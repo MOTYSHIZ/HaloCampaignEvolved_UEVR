@@ -33,6 +33,7 @@
 #include "core/UnitState.hpp"
 #include "core/WeaponObject.hpp"
 #include "core/reload/ReloadEngine.hpp"
+#include "features/roomscale/Roomscale.hpp"   // rs_standing_origin_lock
 #include "features/worldscalefollow/WorldScaleFollow.hpp"
 #include "core/fixes/HmdPoseGate.hpp"
 #include "core/fixes/MeleeInstruments.hpp"
@@ -201,6 +202,8 @@ bool features_leash_block_wanted() {
         if (f->leash_block_wanted != nullptr && f->leash_block_wanted()) return true;
     return false;
 }
+
+std::unique_lock<std::mutex> features_standing_origin_lock() { return rs_standing_origin_lock(); }
 
 bool features_hmd_pose_plausible(const Vec3& hp) {
     return !service_active(SVC_LEASH_GATE) || hmd_pose_plausible(hp);

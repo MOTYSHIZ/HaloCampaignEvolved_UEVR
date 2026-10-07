@@ -708,6 +708,23 @@
 # Game stick dead zone. When your steps go through the left stick, the game's own dead zone on the
 # stick, from 0 to 0.9.
 #roomscaledz=0.30
+# Bring the view back over the Spartan. Your steps walk him to you, but not while he is in the air
+# and not while you move him with the stick, so for that long your view stays where your head went:
+# beside him. Each of these slides your play space back over him while that motion hides it. Sideways
+# only: your height and where you face are untouched. All three are off unless you turn them on.
+#
+# On a jump. 1 = the slide starts as he leaves the ground (the jump button, then him rising).
+#roomscalerecenterjump=0
+# On a jump: how long the slide takes, in seconds, from 0.05 to 1.
+#roomscalerecenterjumptime=0.20
+# When you start moving. 1 = the slide starts when you first push the movement stick.
+#roomscalerecenterstart=0
+# When you start moving: how long the slide takes, in seconds, from 0.05 to 1.
+#roomscalerecenterstarttime=0.20
+# While you move. 1 = for as long as the stick is held, the gap closes at a steady speed.
+#roomscalerecenterwalk=0
+# While you move: how fast the gap closes, in cm of your room a second, from 10 to 300.
+#roomscalerecenterwalkspeed=50.0
 
 # ------------------------------------------------------------------------- AUTO HEIGHT (heightcal)
 # Your view height in the game follows your head's height above your real floor, so you see the

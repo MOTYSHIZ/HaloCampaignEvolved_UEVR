@@ -7011,6 +7011,9 @@ void update() {
         Vec3 hp{}; Quat hq{};
         const auto hi = API::VR::get_hmd_index();
         if (hi >= 0 && get_pose(hi, &hp, &hq, /*use_aim=*/false) && features_hmd_pose_plausible(hp)) {
+            // Held to the end of this scope: the origin read here is edited and written back below, and
+            // roomscale's view recenter moves the same origin from the render pass.
+            const auto origin_lock = features_standing_origin_lock();
             const auto so = API::VR::get_standing_origin();
             // VR room space: Y is up (the VR->UE conversion elsewhere maps VR y to UE z), so the
             // lateral pair is X/Z and vertical is Y.

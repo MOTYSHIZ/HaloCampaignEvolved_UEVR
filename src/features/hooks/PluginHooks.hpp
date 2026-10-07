@@ -8,6 +8,8 @@
 #include "core/host/PluginState.hpp"   // HALO_PLUGIN_STATE_BRIDGE
 #include "uevr/API.h"                  // UEVR_Vector3f
 
+#include <mutex>
+
 struct _XINPUT_STATE;
 
 namespace halo {
@@ -69,7 +71,10 @@ void features_game_tick_before_leash();
 //   features_hmd_pose_plausible: in the pose condition, after get_pose succeeded (core fix).
 //   features_leash_lateral: the statement right before the author's lateral leash; true = skip his.
 //   features_leash_vertical: the statement right before the author's vertical leash; true = skip his.
+//   features_standing_origin_lock: right before the block reads the standing origin; held until the
+//     block has written it back (roomscale: its render-rate view recenter moves the same origin).
 bool features_leash_block_wanted();
+std::unique_lock<std::mutex> features_standing_origin_lock();
 bool features_hmd_pose_plausible(const Vec3& hp);
 bool features_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bool& moved);
 bool features_leash_vertical(const Vec3& hp, const UEVR_Vector3f& so, float& ny, bool& moved);
