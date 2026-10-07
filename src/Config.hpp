@@ -1204,6 +1204,27 @@ struct Config {
     // old tick-rate direct write, kept for A/B.
     bool  nav_render  = true;
 
+    // HEAD-RELATIVE MOTION TRACKER (trackerhead). The HUD tracker draws its contacts relative to
+    // the game camera's yaw, and the aim driver points that camera along the WEAPON, while the HUD
+    // itself rides the head (UI_FollowView). So "up" on the tracker was wherever the gun pointed:
+    // sweep the weapon and every contact swung around the disc with nothing having moved. The fix
+    // turns the widget that paints the contacts (HaloUIMotionTrackerImage, inside
+    // WBP_MotionTracker) by aim yaw minus rendered view yaw, so up is where the player LOOKS. Only
+    // the contacts turn; the disc art stays as drawn. Applied at render rate, released to zero in
+    // stick mode, in menus and whenever the view lock is not the one composing the view. 0 = the
+    // game's own aim-relative tracker.
+    // The wrist HUD's tracker (wristradar) is deliberately NOT covered: that panel is fixed to the
+    // hand or the weapon, where weapon-forward-up is the physically consistent reading.
+    bool  tracker_head = true;
+    // Rotation sense of the correction. +1 = UMG's clockwise-positive angle matches UE's
+    // clockwise-positive yaw (the derivation); -1 is the A/B if contacts turn the wrong way --
+    // a wrong sign is invisible with the gun dead ahead and doubles as it sweeps away.
+    float tracker_head_sign = 1.0f;
+    // Render transform pivot, as fractions of the contact widget's box. The contacts are assumed
+    // to orbit its centre; if they visibly orbit some other point while the weapon sweeps, the
+    // disc is drawn off-centre in the box and this is the steer-by-eye corrector.
+    float tracker_head_pivot[2] = {0.5f, 0.5f};
+
     // WORLD-SPACE NAVPOINTS -- the lane with no angular ceiling (the flat quad spans only
     // ??20.7??????12??, so no screen-space math can put a marker on an enemy 30?? off-centre). One
     // mesh marker per live navpoint, placed along the true world direction recovered by

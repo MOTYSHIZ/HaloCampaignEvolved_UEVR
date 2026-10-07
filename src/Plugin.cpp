@@ -73,6 +73,7 @@
 #include <Xinput.h>
 #include <cstdint>
 #include <cmath>
+#include <limits>
 #include <string>
 // API.hpp uses std::string_view without including it, so the TU must provide it first.
 #include <string_view>
@@ -1307,6 +1308,25 @@ bool          g_nav_shift_applied = false;   // a non-zero RenderTranslation is 
 std::atomic<bool>  g_nav_apply{false};    // tick-evaluated gates; render applies only while true
 std::atomic<float> g_nav_keff{1000.0f};   // measured px-per-tan, EMA of the tick's probe
 
+// HEAD-RELATIVE MOTION TRACKER (trackerhead, doctrine at Config::tracker_head). The live
+// HaloUIMotionTrackerImage widget(s), collected by the same sweep as the navpoints. Same split as
+// navrender: the tick owns the gates, the pivot and the release; the stereo callback owns the
+// angle, because head yaw moves at render rate and a tick-latched angle would swing the contacts
+// a tick late on every head turn.
+TrackedObject  g_trk[4];
+int            g_trk_count = 0;
+API::UFunction* g_trk_fn_angle = nullptr;   // UWidget::SetRenderTransformAngle, resolved at publish
+bool           g_trk_fn_missing = false;    // the function did not resolve: the lane stays down
+bool           g_trk_applied = false;       // a non-zero angle may be in place
+bool           g_trk_pivot_sent = false;    // the pivot went to the widgets currently listed
+float          g_trk_pivot_last[2] = {0.5f, 0.5f};
+float          g_trk_last_angle = 0.0f;     // the last angle written (quantised)
+uint32_t       g_trk_next_scan = 0;         // tick the next resolving sweep may start at
+uint32_t       g_trk_miss = 0;              // consecutive sweeps that found no live tracker
+std::atomic<bool>     g_trk_apply{false};      // tick-evaluated gates; render applies only while true
+std::atomic<bool>     g_trk_aim_fresh{false};  // the view lock published this frame's aim camera yaw
+std::atomic<uint32_t> g_trk_frames{0};         // frames the render writer ran (the tick's liveness proof)
+
 
 
 
@@ -2151,6 +2171,7 @@ constexpr uint8_t VERDICT_RETICLE  = 0x01;
 constexpr uint8_t VERDICT_MENU     = 0x02;
 constexpr uint8_t VERDICT_NAV      = 0x04;
 constexpr uint8_t VERDICT_WIDGETISH= 0x08;   // menudump discovery only
+constexpr uint8_t VERDICT_TRACKER  = 0x10;   // HaloUIMotionTrackerImage (trackerhead)
 
 // A sweep in progress. Everything the loop needs is captured HERE at pass start rather than read
 // from g_cfg inside the loop: a pass now spans several ticks and the config is live-reloaded, so
@@ -2173,6 +2194,10 @@ struct RescanPass {
     TrackedObject ret[8];   int ret_n  = 0;
     TrackedObject nav[4];   int nav_n  = 0;
     TrackedObject menu[8];  int menu_n = 0;
+    // 8, not 4: the class's archetype and the settings preview match the class test too, and are
+    // only told apart from a live widget at publish (tracker_image_is_live).
+    TrackedObject trk[8];   int trk_n  = 0;
+    bool          trk_want = false;
 
     std::wstring wanted;
     wchar_t      nav_w[64] = {0};
@@ -2199,11 +2224,34 @@ uint8_t class_verdict(const void* cls, API::UObject* o) {
     if (cn.find(g_pass.wanted) != std::wstring::npos) f |= VERDICT_RETICLE;
     if (g_pass.menu_detect && is_menuish_class(cn))   f |= VERDICT_MENU;
     if (g_pass.nav_w[0] != 0 && cn.find(g_pass.nav_w) != std::wstring::npos) f |= VERDICT_NAV;
+    if (g_pass.trk_want && cn.find(L"MotionTrackerImage") != std::wstring::npos) f |= VERDICT_TRACKER;
     if (g_pass.menu_dump && (cn.find(L"WBP_") != std::wstring::npos ||
                              cn.find(L"UserWidget") != std::wstring::npos)) f |= VERDICT_WIDGETISH;
 
     g_pass.verdict.emplace(cls, f);
     return f;
+}
+
+// A HaloUIMotionTrackerImage that is actually on the HUD: constructed inside a WBP_MotionTracker
+// INSTANCE. The class test alone also matches the archetype in the blueprint class's WidgetTree
+// (outer chain reaches a generated CLASS) and the settings menu's tracker preview. A write to the
+// archetype is not a no-op -- the next HUD built from it would inherit the angle, including while
+// the correction is released -- so it must never reach the list.
+bool tracker_image_is_live(API::UObject* o) {
+    bool in_tracker = false;
+    int depth = 0;
+    for (API::UObject* p = o->get_outer(); p != nullptr && depth < 12; p = p->get_outer(), ++depth) {
+        const std::wstring cn = class_name_of(p);
+        if (cn.find(L"GeneratedClass") != std::wstring::npos) return false;
+        if (cn.find(L"Preview") != std::wstring::npos) return false;
+        if (cn.find(L"WBP_MotionTracker") != std::wstring::npos) {
+            // The blueprint's class default object is an "instance" by class name too.
+            auto* pc = p->get_class();
+            if (pc != nullptr && p == pc->get_class_default_object()) return false;
+            in_tracker = true;
+        }
+    }
+    return in_tracker;
 }
 
 // Publish a completed pass into the arrays the rest of the plugin reads.
@@ -2241,6 +2289,48 @@ void rescan_publish(uint32_t tick) {
         if (p == nullptr) continue;
         if (!is_menuish_class(class_name_of(p))) continue;
         g_menu_candidates[g_menu_candidate_count++] = g_pass.menu[i];
+    }
+
+    // The motion tracker's contact widget(s). Only a pass that LOOKED may replace the list: a pass
+    // begun with trackerhead off found nothing because it did not ask.
+    if (g_pass.trk_want) {
+        const int had = g_trk_count;
+        g_trk_count = 0;
+        for (int i = 0; i < g_pass.trk_n && g_trk_count < 4; ++i) {
+            auto* p = g_pass.trk[i].get();
+            if (p == nullptr) continue;
+            if (class_name_of(p).find(L"MotionTrackerImage") == std::wstring::npos) continue;
+            if (!tracker_image_is_live(p)) continue;
+            if (g_trk_fn_angle == nullptr && !g_trk_fn_missing) {
+                auto* cls = p->get_class();
+                g_trk_fn_angle = (cls != nullptr) ? cls->find_function(L"SetRenderTransformAngle") : nullptr;
+                if (g_trk_fn_angle == nullptr) {
+                    g_trk_fn_missing = true;
+                    API::get()->log_info("[Halo-CampE-UEVR] TRACKERHEAD: SetRenderTransformAngle did not "
+                                         "resolve on %s -- the tracker stays aim-relative",
+                                         narrow(class_name_of(p)).c_str());
+                }
+            }
+            g_trk[g_trk_count++] = g_pass.trk[i];
+        }
+        if (g_trk_fn_missing) g_trk_count = 0;
+        // A fresh list has not had the pivot, and what angle its widgets carry is unknown (a new
+        // HUD's are at zero, a re-found one's are wherever we left them): NaN matches no angle, so
+        // the next frame writes.
+        g_trk_pivot_sent = false;
+        g_trk_last_angle = std::numeric_limits<float>::quiet_NaN();
+        // BACK OFF WHEN THERE IS NOTHING TO FIND. A hidden HUD, or a build that renamed the widget,
+        // would otherwise re-sweep the whole object array every four seconds for the session.
+        if (g_trk_count == 0) {
+            if (g_trk_miss < 4) ++g_trk_miss;
+            g_trk_next_scan = tick + (120u << g_trk_miss);   // 8 s, 16 s, 32 s, then 64 s
+        } else {
+            g_trk_miss = 0;
+        }
+        if (g_trk_count != had) {
+            API::get()->log_info("[Halo-CampE-UEVR] TRACKERHEAD: %d live tracker widget(s) resolved "
+                                 "(%d candidate(s))", g_trk_count, g_pass.trk_n);
+        }
     }
 
     // ---- PROOF THAT THE SLICED PATH ACTUALLY RAN, and the evidence for the growth story above.
@@ -2365,13 +2455,14 @@ void rescan_slice(uint32_t tick) {
         if (ocls == nullptr) continue;
 
         const uint8_t f = class_verdict(ocls, o);
-        if ((f & (VERDICT_RETICLE | VERDICT_MENU | VERDICT_NAV)) == 0 && !g_pass.menu_dump) continue;
+        if ((f & (VERDICT_RETICLE | VERDICT_MENU | VERDICT_NAV | VERDICT_TRACKER)) == 0 && !g_pass.menu_dump) continue;
 
         if (o == ocls->get_class_default_object()) continue;   // never the CDO
 
         if ((f & VERDICT_RETICLE) && g_pass.ret_n  < 8) g_pass.ret [g_pass.ret_n++ ].set_at(o, i);
         if ((f & VERDICT_NAV)     && g_pass.nav_n  < 4) g_pass.nav [g_pass.nav_n++ ].set_at(o, i);
         if ((f & VERDICT_MENU)    && g_pass.menu_n < 8) g_pass.menu[g_pass.menu_n++].set_at(o, i);
+        if ((f & VERDICT_TRACKER) && g_pass.trk_n  < 8) g_pass.trk [g_pass.trk_n++ ].set_at(o, i);
 
         // Discovery. The match list above is a guess at this game's naming, and a guess that fails
         // silently would leave menu detection permanently off with no clue why. With menudump=1,
@@ -2447,6 +2538,8 @@ void reticle_rescan(uint32_t tick) {
                          && tick - g_ret_ensure_seen_tick < 240)     // still choosing, and bindable
                      || reticle_stray_check_due(tick)                // HUD rebuilt a second crosshair
                      || ((g_cfg.nav_fix || g_cfg.nav_world) && g_nav_count == 0)   // navpoint layer not yet resolved
+                     || (g_cfg.tracker_head && g_trk_count == 0 && !g_trk_fn_missing
+                         && (int32_t)(tick - g_trk_next_scan) >= 0)  // tracker widget not yet resolved (backs off)
                      || (g_cfg.menu_detect && !g_ui_manager_ok.load());   // candidates are the fallback
     if (!needed) return;
 
@@ -2466,6 +2559,7 @@ void reticle_rescan(uint32_t tick) {
     g_pass.start_tick  = tick;
     g_pass.menu_detect = g_cfg.menu_detect;
     g_pass.menu_dump   = g_cfg.menu_dump;
+    g_pass.trk_want    = g_cfg.tracker_head && !g_trk_fn_missing;
     g_pass.wanted      = wanted_widget_class();
 
     // The navpoint class comes from config (navclass -- a pak-inventory guess until confirmed
@@ -2869,6 +2963,138 @@ void hud_navpoint_follow(bool engaged, double aim_pitch, double aim_yaw, uint32_
         API::get()->log_info("[Halo-CampE-UEVR] NAVFIX: dyaw=%.1f dpitch=%.1f -> shift=(%.0f,%.0f)%s",
                              dyaw, dpitch, px, py, projected ? " [projected]" : " [navk]");
     }
+}
+
+// HEAD-RELATIVE MOTION TRACKER (trackerhead) -- doctrine at Config::tracker_head.
+//
+// Third member of the family above: hud_reticle_follow moves the crosshair TO the aim,
+// hud_navpoint_follow shifts the waypoint layer back onto the view, and this turns the tracker's
+// contacts by the same aim-minus-view yaw. A contact the game draws at (bearing - aim) clockwise
+// from up belongs at (bearing - head), which is that plus (aim - head): one in-plane rotation of
+// the widget that paints the contacts, exact at every bearing, no constant to calibrate.
+//
+// The angle itself is written by the stereo callback (tracker_apply_render, render rate). This is
+// the tick half: the gates, the pivot, and the RELEASE -- which is half the feature, exactly as
+// for the navpoints. In stick mode the game camera is the view, so a correction left in place
+// would be this bug built backwards.
+
+// One angle to every listed widget. Game thread (the tick and the stereo callbacks both are).
+void tracker_write_angle(float angle) {
+    if (g_trk_fn_angle == nullptr) return;
+    for (int i = 0; i < g_trk_count; ++i) {
+        auto* o = g_trk[i].get();
+        if (o == nullptr) {
+            // Recycled slot: drop the list and let the sweep re-resolve, as the navpoints do.
+            g_trk_count = 0;
+            return;
+        }
+        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+        *reinterpret_cast<float*>(q) = angle;      // SetRenderTransformAngle(float Angle)
+        o->process_event(g_trk_fn_angle, q);
+    }
+    g_trk_last_angle = angle;
+}
+
+void tracker_release() {
+    if (!g_trk_applied) return;
+    g_trk_applied = false;
+    tracker_write_angle(0.0f);
+    API::get()->log_info("[Halo-CampE-UEVR] TRACKERHEAD: correction released");
+}
+
+void hud_tracker_follow(bool engaged, uint32_t tick) {
+    const bool want = engaged && g_cfg.tracker_head && !g_in_menu.load() && g_trk_count > 0;
+    if (!want) {
+        g_trk_apply = false;   // stop the render-rate writer BEFORE zeroing, or it turns them again
+        tracker_release();
+        return;
+    }
+
+    // IS THE WIDGET STILL ON SCREEN? A rebuilt HUD leaves the old widgets in the object array
+    // until the next collection, so the slot check alone keeps us turning a corpse while the new
+    // tracker sits uncorrected. IsVisible() is false once the Slate widget is gone and stays true
+    // for a widget hidden by a PARENT, so a cutscene's hidden HUD does not trip it. Checked every
+    // ~2 s; a list with nothing visible is released and dropped for the sweep to re-resolve, with
+    // the same back-off as an empty sweep, because a widget the game collapsed itself is found
+    // again by every sweep and must not buy one every few seconds.
+    static uint32_t s_vis_tick = 0, s_vis_miss = 0;
+    if (tick - s_vis_tick >= 64) {
+        s_vis_tick = tick;
+        bool any = false;
+        for (int i = 0; i < g_trk_count && !any; ++i) {
+            any = call_ret_bool(g_trk[i].get(), L"IsVisible");
+        }
+        if (any) {
+            s_vis_miss = 0;
+        } else {
+            g_trk_apply = false;
+            tracker_release();
+            g_trk_count = 0;
+            if (s_vis_miss < 4) ++s_vis_miss;
+            g_trk_next_scan = tick + (120u << s_vis_miss);
+            return;
+        }
+    }
+
+    // The pivot: UMG's default is the centre, so there is nothing to send until the knob moves it
+    // -- then once per change, and once to every freshly resolved widget.
+    const float px = g_cfg.tracker_head_pivot[0], py = g_cfg.tracker_head_pivot[1];
+    const bool moved = (px != g_trk_pivot_last[0] || py != g_trk_pivot_last[1]);
+    if (moved || (!g_trk_pivot_sent && (px != 0.5f || py != 0.5f))) {
+        for (int i = 0; i < g_trk_count; ++i) {
+            auto* o = g_trk[i].get();
+            if (o == nullptr) continue;
+            alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+            auto* d = reinterpret_cast<double*>(q);   // SetRenderTransformPivot(FVector2D Pivot)
+            d[0] = (double)px; d[1] = (double)py;
+            o->call_function(L"SetRenderTransformPivot", q);
+        }
+        g_trk_pivot_last[0] = px; g_trk_pivot_last[1] = py;
+    }
+    g_trk_pivot_sent = true;
+
+    g_trk_apply = true;
+
+    // THE WRITER RUNS ONLY ON FRAMES THE VIEW LOCK COMPOSED. A feature that takes the view over
+    // (a vehicle camera) returns from the stereo callback before the lock, without setting stick
+    // mode, so `engaged` can stay true here while nothing refreshes the angle. A quarter second
+    // of that with an angle in place is a stale correction: release it. The writer picks up again
+    // by itself on the first frame the lock is back, because the release zeroed its last angle.
+    static uint32_t s_frames_seen = 0, s_idle = 0;
+    const uint32_t frames = g_trk_frames.load(std::memory_order_relaxed);
+    if (frames != s_frames_seen) { s_frames_seen = frames; s_idle = 0; }
+    else if (s_idle < 8)         { ++s_idle; }
+    if (s_idle >= 8) tracker_release();
+
+    static uint32_t last_log = 0;
+    if (g_trk_applied && tick - last_log >= 600) {   // ~20 s
+        last_log = tick;
+        API::get()->log_info("[Halo-CampE-UEVR] TRACKERHEAD: contacts turned %.2f deg (aim %.1f, view %.1f, "
+                             "%d widget(s))", g_trk_last_angle, g_dbg_view_in.load(),
+                             g_render_view_yaw.load(), g_trk_count);
+    }
+}
+
+// The render half: called from the post-stereo callback, where this frame's rendered view yaw has
+// just been published and the pre callback's view lock left this frame's aim camera yaw.
+void tracker_apply_render() {
+    if (!g_trk_apply.load(std::memory_order_relaxed)) return;
+    if (!g_trk_aim_fresh.exchange(false, std::memory_order_relaxed)) return;
+    g_trk_frames.fetch_add(1, std::memory_order_relaxed);
+    if (g_stick_mode.load()) return;
+
+    // UE yaw and UMG's render angle are both clockwise-positive (seen from above, and on a y-down
+    // screen), so the correction is the delta as it stands; trackerheadsign is the A/B.
+    float a = g_cfg.tracker_head_sign * wrap180(g_dbg_view_in.load() - g_render_view_yaw.load());
+    if (!std::isfinite(a)) return;
+    // QUARTER-DEGREE STEPS, WRITTEN ON CHANGE. A reflected call that also invalidates the widget
+    // is not something to spend on head tremor: at the tracker's size a quarter degree is well
+    // under a pixel of travel at the rim, and a still head now writes nothing at all. Both eyes
+    // of a frame carry the same two yaws, so the second eye never writes either.
+    a = std::round(a * 4.0f) * 0.25f;
+    if (a == g_trk_last_angle && g_trk_applied) return;
+    tracker_write_angle(a);
+    g_trk_applied = true;
 }
 
 // WORLD-SPACE NAVPOINTS (navworld) -- the lane that has no angular ceiling.
@@ -7364,7 +7590,8 @@ void update() {
     // same frontend test guards this one; the read itself fails closed on garbage regardless.
     {
         const bool want_any = g_cfg.audio_fix || g_cfg.audio_comp || g_cfg.nav_fix
-                           || g_nav_shift_applied;   // releases still pending count as wanted
+                           || g_cfg.tracker_head
+                           || g_nav_shift_applied || g_trk_applied;   // releases still pending count as wanted
         double vf_pitch = 0.0, vf_yaw = 0.0;
         bool   have_aim = false;
         if (want_any) {
@@ -7389,6 +7616,7 @@ void update() {
         // sees "disengaged" and releases, so the flat markers stay game-native under the
         // world-space ones.
         hud_navpoint_follow(fixes_ok && !g_cfg.nav_world, vf_pitch, vf_yaw, tick);
+        hud_tracker_follow(fixes_ok, tick);
         // HONOUR THE BACK-OFF THE FAULT FILTER ALREADY WROTE FOR THIS LANE.
         //
         // report_tick_fault has always recorded a fault against its lane and written an escalating
@@ -13304,6 +13532,11 @@ public:
         // g_nav_count/g_navpoints are tick-written; a stale read here costs one frame of a widget
         // list that TrackedObject::get() re-validates anyway. Same UFunction-from-this-callback
         // precedent as the rig re-apply above.
+        //
+        // The same pair feeds the motion tracker's writer (tracker_apply_render), which needs the
+        // HEAD's yaw as well and so runs in the post callback: this marks g_dbg_view_in as this
+        // frame's, which only this branch of the callback can say.
+        g_trk_aim_fresh.store(true, std::memory_order_relaxed);
         if (g_nav_apply.load() && !g_stick_mode.load()) {
             const float ndyaw = wrap180(g_dbg_view_in.load() - locked);
             if (std::fabs(ndyaw) <= 89.0f) {
@@ -13439,6 +13672,11 @@ public:
             view_roll           = rotation->roll;
         }
         g_have_render_yaw = true;
+
+        // HEAD-RELATIVE MOTION TRACKER, the render half (trackerhead). Both yaws are this frame's
+        // here: the aim camera's from the pre callback's view lock, the rendered view's from the
+        // lines above.
+        tracker_apply_render();
 
         // ---- COMPOSITOR RETICULE, PLACED AT RENDER RATE.
         //
