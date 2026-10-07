@@ -1224,6 +1224,13 @@ struct Config {
     // to orbit its centre; if they visibly orbit some other point while the weapon sweeps, the
     // disc is drawn off-centre in the box and this is the steer-by-eye corrector.
     float tracker_head_pivot[2] = {0.5f, 0.5f};
+    // THE TRACKER'S NORTH ARROW (trackercompass, a part of trackerhead). The arrow that orbits the
+    // disc is not one of the contacts: the tracker blueprint feeds the game's compass yaw to the
+    // background material, so turning the contact widget leaves it following the gun. On, the
+    // blueprint's own setter is called each frame with the compass as it would read at the head's
+    // yaw. How the compass relates to the camera yaw is measured in play, not assumed, and the
+    // arrow stays as the game draws it until that is known. 0 = contacts only.
+    bool  tracker_compass = true;
 
     // WORLD-SPACE NAVPOINTS -- the lane with no angular ceiling (the flat quad spans only
     // ??20.7??????12??, so no screen-space math can put a marker on an enemy 30?? off-centre). One

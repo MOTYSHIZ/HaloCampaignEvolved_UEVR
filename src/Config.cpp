@@ -796,6 +796,7 @@ static bool parse_viewfix_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "navproject") == 0) { g_cfg.nav_project = (v != 0.0); return true; }
     if (_stricmp(key, "navrender")  == 0) { g_cfg.nav_render  = (v != 0.0); return true; }
     if (_stricmp(key, "trackerhead")     == 0) { g_cfg.tracker_head      = (v != 0.0); return true; }
+    if (_stricmp(key, "trackercompass")  == 0) { g_cfg.tracker_compass   = (v != 0.0); return true; }
     if (_stricmp(key, "trackerheadsign") == 0) { g_cfg.tracker_head_sign = (v < 0.0) ? -1.0f : 1.0f; return true; }
     if (_stricmp(key, "trackerheadpivot") == 0) {
         float px = 0.5f, py = 0.5f;
