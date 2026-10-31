@@ -73,6 +73,8 @@ const HaloVrLayerApi* xrbridge_api();
 // to know the call -- all of which mean "not applied", and the caller should say so once.
 // mode: 0 = off, 1 = left eye to every view, 2 = right eye to every view.
 bool xrbridge_set_projection_mono(int mode);
+// The FOV xrLocateViews reports (XrLayerAbi.h: set_view_fov). 0 = the truth.
+bool xrbridge_set_view_fov(float tan_half_h);
 // The mode-5 screen: convergence depth in metres (0 = infinity) and picture scale (1 = as
 // rendered). Same append-and-size-check story.
 bool xrbridge_set_mono_screen(float meters, float size);

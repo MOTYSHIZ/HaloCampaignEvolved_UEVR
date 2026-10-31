@@ -7871,7 +7871,37 @@ void update() {
             // the shape of the 2026-08-05 oscillation, so it is not given the chance.
             {
                 static int s_mono_sent = -1;
-                const int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
+                int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
+#if HALO_VR_DEV
+                // The FOV test shows its picture on the same quad, and needs the near plane nudged on
+                // each edge: UEVR rebuilds its projection only when the near plane changes.
+                {
+                    static float s_fov_sent = 0.0f;
+                    const float fov_test = g_cfg.aim_frame_fov_test;
+                    if (fov_test > 0.0f) want = 6;
+                    if (fov_test != s_fov_sent) {
+                        s_fov_sent = fov_test;
+                        const float t = fov_test > 0.0f ? std::tan(fov_test * 0.5f * 3.14159265f / 180.0f) : 0.0f;
+                        const bool told = halo::xrbridge_set_view_fov(t);
+                        float near_was = -1.0f, near_now = -1.0f;
+                        auto* cm = API::get()->get_console_manager();
+                        auto* nv = cm != nullptr ? cm->find_variable(L"r.SetNearClipPlane") : nullptr;
+                        if (nv != nullptr) {
+                            static float s_near_real = -1.0f;
+                            near_was = nv->get_float();
+                            if (s_near_real < 0.0f) s_near_real = near_was;
+                            const float base = s_near_real > 0.0f ? s_near_real : 10.0f;
+                            nv->set(fov_test > 0.0f ? base + 0.01f : base);
+                            near_now = nv->get_float();
+                        }
+                        API::get()->log_info("[Halo-CampE-UEVR] AIM FRAME FOV TEST %.1f deg: layer %s; "
+                                             "r.SetNearClipPlane %s %.3f -> %.3f. Look for UEVR's 'Derived FOV' "
+                                             "lines in its log: they prove the projection rebuilt.",
+                                             fov_test, told ? "took it" : "REFUSED",
+                                             nv != nullptr ? "found" : "NOT FOUND", near_was, near_now);
+                    }
+                }
+#endif
                 if (want != s_mono_sent) {
                     const bool applied = halo::xrbridge_set_projection_mono(want);
                     s_mono_sent = want;

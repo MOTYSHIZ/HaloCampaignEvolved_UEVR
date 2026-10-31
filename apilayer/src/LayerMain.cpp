@@ -117,6 +117,12 @@ std::atomic<uint64_t> g_layers_appended{0};
 std::atomic<int>      g_projection_mono{0};
 std::atomic<float>    g_mono_distance{0.f};    // mode 5: convergence depth, metres; 0 = infinity
 std::atomic<float>    g_mono_size{1.f};        // mode 5: picture scale; 1 = as rendered
+// The view FOV override (XrLayerAbi.h: set_view_fov), and the truth it replaced: mode 6 sizes its quad
+// from the truth, so the narrowed picture fills the view instead of showing true angles.
+std::atomic<float>    g_view_tan_h{0.f};
+std::atomic<float>    g_real_half_h{0.f};
+std::atomic<float>    g_real_half_v{0.f};
+std::atomic<PFN_xrLocateViews> g_next_locate_views{nullptr};
 std::atomic<float>    g_mono_up{0.f};          // mode 6: quad shift along head-local UP, metres (- lowers)
 std::atomic<float>    g_mono_pitch{0.f};       // mode 6: quad tilt about local RIGHT, radians (- top toward viewer)
 std::atomic<uint64_t> g_mono_patched{0};
@@ -372,8 +378,12 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                         if (!have_movie && src->views != nullptr && src->viewCount >= 2) {
                             const XrCompositionLayerProjectionView& v0 = src->views[0];
                             const XrFovf f = v0.fov;
-                            const float half_h = 0.5f * (tanf(f.angleRight) - tanf(f.angleLeft));
-                            const float half_v = 0.5f * (tanf(f.angleUp)    - tanf(f.angleDown));
+                            const bool  fov_told = g_view_tan_h.load(std::memory_order_relaxed) > 0.f &&
+                                                   g_real_half_h.load(std::memory_order_relaxed) > 0.f;
+                            const float half_h = fov_told ? g_real_half_h.load(std::memory_order_relaxed)
+                                                          : 0.5f * (tanf(f.angleRight) - tanf(f.angleLeft));
+                            const float half_v = fov_told ? g_real_half_v.load(std::memory_order_relaxed)
+                                                          : 0.5f * (tanf(f.angleUp)    - tanf(f.angleDown));
                             const float size = g_mono_size.load(std::memory_order_relaxed);
                             float D = g_mono_distance.load(std::memory_order_relaxed);
                             if (!(D > 0.3f)) D = 2.43f;   // 0/infinity is meaningless for a real screen; UI default
@@ -697,6 +707,34 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroyInstance(XrInstance instance) {
 // The loader-facing dispatch
 // ============================================================================================
 
+// Reports the FOV set_view_fov asked for. Poses are untouched. The first view's real frustum gives the
+// vertical's shape, so the eye render's pixels stay square at any width.
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrLocateViews(XrSession session, const XrViewLocateInfo* info,
+                                                   XrViewState* state, uint32_t capacity,
+                                                   uint32_t* count, XrView* views) {
+    PFN_xrLocateViews next = g_next_locate_views.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(session, info, state, capacity, count, views);
+    if (r != XR_SUCCESS || views == nullptr || capacity == 0 || count == nullptr || *count == 0) return r;
+    const float half_h = 0.5f * (tanf(views[0].fov.angleRight) - tanf(views[0].fov.angleLeft));
+    const float half_v = 0.5f * (tanf(views[0].fov.angleUp)    - tanf(views[0].fov.angleDown));
+    if (!(half_h > 0.f) || !(half_v > 0.f)) return r;
+    g_real_half_h.store(half_h, std::memory_order_relaxed);
+    g_real_half_v.store(half_v, std::memory_order_relaxed);
+    const float tan_h = g_view_tan_h.load(std::memory_order_relaxed);
+    if (!(tan_h > 0.f)) return r;
+    const float h = atanf(tan_h);
+    const float v = atanf(tan_h * half_v / half_h);
+    const uint32_t n = (*count < capacity) ? *count : capacity;
+    for (uint32_t i = 0; i < n; ++i) {
+        views[i].fov.angleLeft  = -h;
+        views[i].fov.angleRight =  h;
+        views[i].fov.angleUp    =  v;
+        views[i].fov.angleDown  = -v;
+    }
+    return r;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, const char* name,
                                                            PFN_xrVoidFunction* function) {
     PFN_xrGetInstanceProcAddr next = g_next_gipa.load(std::memory_order_acquire);
@@ -712,6 +750,14 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, 
     // plugin later resolves through get_proc -- goes straight down the chain untouched.
     if (strcmp(name, "xrEndFrame") == 0) {
         *function = (PFN_xrVoidFunction)layer_xrEndFrame;
+        return XR_SUCCESS;
+    }
+    if (strcmp(name, "xrLocateViews") == 0) {
+        PFN_xrVoidFunction real = nullptr;
+        const XrResult lr = next(instance, name, &real);
+        if (XR_FAILED(lr) || real == nullptr) { *function = real; return lr; }
+        g_next_locate_views.store((PFN_xrLocateViews)real, std::memory_order_release);
+        *function = (PFN_xrVoidFunction)layer_xrLocateViews;
         return XR_SUCCESS;
     }
     if (strcmp(name, "xrCreateSession") == 0) {
@@ -934,6 +980,14 @@ XRAPI_ATTR int XRAPI_CALL api_set_mono_place(float up_m, float pitch_rad) {
     return 1;
 }
 
+XRAPI_ATTR int XRAPI_CALL api_set_view_fov(float tan_half_h) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    const float want = (tan_half_h == tan_half_h && tan_half_h > 0.f) ? tan_half_h : 0.f;
+    const float prev = g_view_tan_h.exchange(want, std::memory_order_relaxed);
+    if (prev != want) logf("view fov told to the application: tan half width %.3f (0 = the truth)", want);
+    return 1;
+}
+
 const HaloVrLayerApi g_api = {
     (uint32_t)sizeof(HaloVrLayerApi),
     HALOVR_LAYER_ABI_VERSION,
@@ -948,6 +1002,7 @@ const HaloVrLayerApi g_api = {
     api_set_projection_mono,   // appended after ABI 1; callers size-check before use
     api_set_mono_screen,       // second append; same discipline
     api_set_mono_place,        // third append; same discipline
+    api_set_view_fov,          // fourth append; same discipline
 };
 
 }   // namespace

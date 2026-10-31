@@ -172,6 +172,16 @@ bool xrbridge_set_mono_screen(float meters, float size) {
     return api->set_mono_screen(meters, size) == 1;
 }
 
+bool xrbridge_set_view_fov(float tan_half_h) {
+    const HaloVrLayerApi* api = xrbridge_api();
+    if (api == nullptr) return false;
+    // Fourth append: a layer built before it ENDS at set_mono_place. Absent is "cannot", not error.
+    constexpr size_t kNeed = offsetof(HaloVrLayerApi, set_view_fov)
+                           + sizeof(((HaloVrLayerApi*)nullptr)->set_view_fov);
+    if (api->struct_size < kNeed || api->set_view_fov == nullptr) return false;
+    return api->set_view_fov(tan_half_h) == 1;
+}
+
 bool xrbridge_set_mono_place(float up_m, float pitch_rad) {
     const HaloVrLayerApi* api = xrbridge_api();
     if (api == nullptr) return false;
