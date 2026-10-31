@@ -176,6 +176,7 @@ local HINTS = {
     scopeframe     = { t = "bool" },
     scopeframesize = { t = "drag", min = 10, max = 170 },
     scopeframestrength = { t = "drag", min = 0.25, max = 8, speed = 0.05 },
+    scopeframehudwidth = { t = "slider", min = 0.5, max = 2 },
     -- Rows the generic widget got wrong: armdriver drew as a raw integer over +-1,000,000 (a drag
     -- could swap the arms out), and these floats drew as integer drags because their catalog default
     -- is spelled without a decimal point ("#roomscalegain=4").

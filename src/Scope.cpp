@@ -3414,6 +3414,7 @@ bool s_calib_frozen = false;
 static void scope_apply(API::UObject* rig, uint32_t tick);
 
 void scope_notice_focus(const Vec3& world_hit, bool valid, uint32_t tick) {
+    if (valid) aimframe_notice_focus(world_hit, tick);
     s_focus       = world_hit;
     s_focus_valid = valid;
     s_focus_tick  = tick;

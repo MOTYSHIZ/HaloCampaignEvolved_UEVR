@@ -977,6 +977,7 @@ std::atomic<bool>  g_rig_have{false};
 std::atomic<float> g_slot_rp_x[XRLAYER_SLOTS]{}, g_slot_rp_y[XRLAYER_SLOTS]{}, g_slot_rp_z[XRLAYER_SLOTS]{};
 std::atomic<bool>  g_slot_rig_pos[XRLAYER_SLOTS]{};
 std::atomic<bool>  g_pane_is_eye_image{false};   // xrlayer_set_pane_is_eye_image
+std::atomic<float> g_frame_hud_width{1.0f};      // xrlayer_set_frame_hud_width
 std::atomic<float> g_slot_rig_fx[XRLAYER_SLOTS]{}, g_slot_rig_fy[XRLAYER_SLOTS]{}, g_slot_rig_fz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_rx[XRLAYER_SLOTS]{}, g_slot_rig_ry[XRLAYER_SLOTS]{}, g_slot_rig_rz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_ux[XRLAYER_SLOTS]{}, g_slot_rig_uy[XRLAYER_SLOTS]{}, g_slot_rig_uz[XRLAYER_SLOTS]{};
@@ -2868,6 +2869,7 @@ uint32_t frame_emit_hud(const XrFrameEndInfo* info, const XrCompositionLayerQuad
         q.pose.position.y += n_view.y;
         q.pose.position.z += n_view.z;
         q.size = frame.size;
+        q.size.width *= g_frame_hud_width.load(std::memory_order_relaxed);
         out[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
     }
     return n;
@@ -3922,6 +3924,7 @@ bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
 }
 
 void xrlayer_set_pane_is_eye_image(bool on) { g_pane_is_eye_image.store(on, std::memory_order_release); }
+void xrlayer_set_frame_hud_width(float multiple) { g_frame_hud_width.store(multiple, std::memory_order_relaxed); }
 
 bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up) {
     if (!g_rig_have.load(std::memory_order_acquire)) return false;

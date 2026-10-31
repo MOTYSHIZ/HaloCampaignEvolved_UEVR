@@ -24,6 +24,9 @@ constexpr float kZoomedBelow = 0.97f;        // of the unzoomed FOV: the game's 
 constexpr uint32_t kRayFreshTicks = 4;
 
 Vec3     s_origin{}, s_dir{};
+Vec3     s_focus{};
+uint32_t s_focus_tick = 0;
+bool     s_focus_seen = false;
 uint32_t s_ray_tick = 0;
 bool     s_ray_seen = false;
 float    s_base_fov = 0.0f;
@@ -86,6 +89,12 @@ void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick) 
     s_ray_seen = true;
 }
 
+void aimframe_notice_focus(const Vec3& world_hit, uint32_t tick) {
+    s_focus = world_hit;
+    s_focus_tick = tick;
+    s_focus_seen = true;
+}
+
 void aimframe_tick(uint32_t tick) {
     if (!aimframe_owns_zoom()) {
         disengage("the frame is off or cannot run");
@@ -137,6 +146,27 @@ void aimframe_tick(uint32_t tick) {
         return;
     }
 
+    // LOOK AT THE HIT, NOT ALONG THE RAY. The eye, the sightline's origin and the game camera the shot
+    // leaves are three different points, so a view parallel to the aim is displaced from the line the
+    // shot follows and misses by that offset at every range, which the zoom then magnifies. Aimed from
+    // the rendered eye at the traced hit, the point the shot lands on is the picture's centre.
+    Vec3 look = s_dir;
+    Vec3 eye = s_origin;
+    const bool focus_fresh = s_focus_seen && (uint32_t)(tick - s_focus_tick) <= kRayFreshTicks;
+    if (forced_fov <= 0.0f && focus_fresh && xrlayer_mono_view_pos(&eye)) {
+        Vec3 to_hit{s_focus.x - eye.x, s_focus.y - eye.y, s_focus.z - eye.z};
+        if (norm3(&to_hit)) look = to_hit;
+    }
+#if HALO_VR_DEV
+    if ((tick % 32) == 0) {
+        const float dx = s_focus.x - eye.x, dy = s_focus.y - eye.y, dz = s_focus.z - eye.z;
+        const float c = dot3(look, s_dir);
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame aim: look is %.2f deg off the aim ray, hit %.0f cm from "
+                             "the eye, focus %s", std::acos(c < 1.0f ? c : 1.0f) / kDeg2Rad,
+                             std::sqrt(dx * dx + dy * dy + dz * dz), focus_fresh ? "fresh" : "STALE");
+    }
+#endif
+
     const float strength = g_cfg.scope_frame_strength > 0.01f ? g_cfg.scope_frame_strength : 1.0f;
     const float tan_h = std::tan(fov * 0.5f * kDeg2Rad) / strength;
     if (std::fabs(tan_h - s_applied_tan) > 1e-4f) {
@@ -147,32 +177,33 @@ void aimframe_tick(uint32_t tick) {
         s_applied_tan = tan_h;
     }
 
-    s_aim_f.store(dot3(s_dir, rig_f), std::memory_order_relaxed);
-    s_aim_r.store(dot3(s_dir, rig_r), std::memory_order_relaxed);
-    s_aim_u.store(dot3(s_dir, rig_u), std::memory_order_relaxed);
+    s_aim_f.store(dot3(look, rig_f), std::memory_order_relaxed);
+    s_aim_r.store(dot3(look, rig_r), std::memory_order_relaxed);
+    s_aim_u.store(dot3(look, rig_u), std::memory_order_relaxed);
 
     // Level with the world: a learned or head up would turn the frame with the head.
-    Vec3 right = cross3(Vec3{0.0f, 0.0f, 1.0f}, s_dir);
+    Vec3 right = cross3(Vec3{0.0f, 0.0f, 1.0f}, look);
     if (!norm3(&right)) right = Vec3{0.0f, 1.0f, 0.0f};   // aiming straight up or down
-    Vec3 up = cross3(s_dir, right);
+    Vec3 up = cross3(look, right);
     (void)norm3(&up);
 
     const float dist = kFrameDistM * uevr_cm_per_metre_cached();
-    const Vec3 centre{s_origin.x + s_dir.x * dist, s_origin.y + s_dir.y * dist, s_origin.z + s_dir.z * dist};
+    const Vec3 centre{eye.x + look.x * dist, eye.y + look.y * dist, eye.z + look.z * dist};
     const float width = 2.0f * dist * std::tan(g_cfg.scope_frame_size * 0.5f * kDeg2Rad);
 
     xrlayer_set_pane_is_eye_image(true);
+    xrlayer_set_frame_hud_width(g_cfg.scope_frame_hud_width);
     xrlayer_notice_quad(XRLAYER_SLOT_PANE, centre, width, 0.0f, 0, width * kFrameHeightOverWidth);
     xrlayer_set_quad_rig_relative(XRLAYER_SLOT_PANE, have_rig, rig_pos, rig_f, rig_r, rig_u);
     if (have_rig) {
-        xrlayer_set_quad_orientation_tracked(XRLAYER_SLOT_PANE, s_dir, up, rig_f, rig_r, rig_u);
+        xrlayer_set_quad_orientation_tracked(XRLAYER_SLOT_PANE, look, up, rig_f, rig_r, rig_u);
     } else {
-        xrlayer_set_quad_orientation(XRLAYER_SLOT_PANE, s_dir, up);
+        xrlayer_set_quad_orientation(XRLAYER_SLOT_PANE, look, up);
     }
     s_view_from_rig.store(have_rig, std::memory_order_relaxed);
-    s_world_x.store(s_dir.x, std::memory_order_relaxed);
-    s_world_y.store(s_dir.y, std::memory_order_relaxed);
-    s_world_z.store(s_dir.z, std::memory_order_relaxed);
+    s_world_x.store(look.x, std::memory_order_relaxed);
+    s_world_y.store(look.y, std::memory_order_relaxed);
+    s_world_z.store(look.z, std::memory_order_relaxed);
 
     if (!s_engaged.exchange(true, std::memory_order_acq_rel)) {
         API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: UP. The game's FOV %.1f of %.1f, strength %.2f, "

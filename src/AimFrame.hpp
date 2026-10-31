@@ -21,6 +21,8 @@ bool aimframe_owns_zoom();
 
 // Game thread, from the on-foot aim site: the ray the shot follows.
 void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick);
+// Game thread, same site: the point the sightline trace hit, which is where the shot lands.
+void aimframe_notice_focus(const Vec3& world_hit, uint32_t tick);
 
 // Game thread, every tick.
 void aimframe_tick(uint32_t tick);

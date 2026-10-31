@@ -64,6 +64,7 @@ static bool parse_scope_key(const char* key, double v) {
     else if (_stricmp(key, "scopezoom")   == 0) g_cfg.scope_zoom     = clampf((float)v, 1.05f, 300.0f);
     else if (_stricmp(key, "scopeframe")  == 0) g_cfg.scope_frame    = (v != 0.0);
     else if (_stricmp(key, "scopeframeforce") == 0) g_cfg.scope_frame_force = clampf((float)v, 0.0f, 120.0f);
+    else if (_stricmp(key, "scopeframehudwidth") == 0) g_cfg.scope_frame_hud_width = clampf((float)v, 0.5f, 2.0f);
     else if (_stricmp(key, "scopeframesize") == 0) g_cfg.scope_frame_size = clampf((float)v, 10.0f, 170.0f);
     else if (_stricmp(key, "scopeframestrength") == 0) g_cfg.scope_frame_strength = clampf((float)v, 0.25f, 8.0f);
     else if (_stricmp(key, "scoperes")    == 0) g_cfg.scope_rt_size  = (int)clampf((float)v, 128.0f, 2048.0f);
