@@ -3276,9 +3276,11 @@ struct Config {
 
     // Research knobs (catalogued in halo_vr_dev.cfg, not shipped in halo_vr.cfg):
     float scope_base_fov    = 70.0f; // pane lens at 1x, deg horizontal
-    // [dev build] AIM FRAME FOV TEST. Horizontal degrees to make the eye renders use, shown head-locked
-    // on a quad; 0 = off. Answers one question: can the layer's reported FOV reach the eye renders?
-    float aim_frame_fov_test = 0.0f;
+    // AIM FRAME ZOOM (scopeframe). The left trigger reaches the game, and its real zoom shows on a plane
+    // on the aim line, with its own art and no scene capture. See AimFrame.hpp. 0 = the lens.
+    bool  scope_frame = true;
+    float scope_frame_size = 100.0f;    // frame width, degrees as seen from the eye
+    float scope_frame_strength = 1.0f;  // multiplies the game's zoom; 1 = the flat game's picture
     int   scope_capture_src = 2;     // ESceneCaptureSource byte; 0 = SCS_SceneColorHDR (linear,
                                      // exposure-free -- pairs with the HDR RT + emissive lens;
                                      // 2 = FinalColorLDR was measured orders-of-magnitude dark

@@ -211,13 +211,6 @@ typedef struct HaloVrLayerApi {
     // struct_size discipline -- call through XrLayerBridge.cpp: xrbridge_set_mono_place.
     // Returns 1 when accepted, 0 when the layer is gated off.
     int (XRAPI_PTR *set_mono_place)(float up_m, float pitch_rad);
-    // THE VIEW FOV THE APPLICATION IS TOLD. While `tan_half_h` > 0, xrLocateViews reports every view as
-    // a symmetric frustum that wide, with the vertical keeping the real frustum's shape so pixels stay
-    // square. UEVR builds its projection from these values, so this is how the game's zoom reaches the
-    // eye renders with no hook into the game. 0 = report the truth. Fourth append after ABI 1, same
-    // struct_size discipline -- call through XrLayerBridge.cpp: xrbridge_set_view_fov.
-    // Returns 1 when accepted, 0 when the layer is gated off.
-    int (XRAPI_PTR *set_view_fov)(float tan_half_h);
 } HaloVrLayerApi;
 
 // THE SIZE ABI 1 SHIPPED WITH -- every field above the append line. A layer reporting at least

@@ -354,6 +354,11 @@ void xrlayer_note_rig(const Vec3& pos, const Vec3& fwd, const Vec3& right, const
 //
 // Supersedes head-relative for a weapon-mounted slot: the rig frame already carries the body's
 // translation, so this cancels both.
+// THE AIM FRAME. While on, the pane slot shows the frame's own eye image and the app's HUD instead of its
+// atlas cell, and no marker is drawn. xrlayer_rig_frame reads the rig as last noted, from any thread.
+void xrlayer_set_pane_is_eye_image(bool on);
+bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up);
+
 void xrlayer_set_quad_rig_relative(int slot, bool on, const Vec3& rig_pos, const Vec3& rig_fwd,
                                    const Vec3& rig_right, const Vec3& rig_up);
 

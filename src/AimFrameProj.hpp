@@ -20,6 +20,8 @@ namespace halo {
 // Game thread. Starts the one search if it has not run. Cheap after that; safe to call every tick.
 void aimframeproj_request();
 bool aimframeproj_ready();
+// The search gave no proof, or a write failed: for the rest of the session the lens has the zoom.
+bool aimframeproj_failed();
 
 // Game thread, on the zoom's edges. Horizontal tangent of half the FOV the eyes should render, with the
 // frustum made symmetric; 0 puts UEVR's own matrices back. False while not ready.

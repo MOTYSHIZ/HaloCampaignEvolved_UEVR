@@ -165,6 +165,7 @@ void aimframeproj_request() {
 }
 
 bool aimframeproj_ready() { return s_state.load(std::memory_order_acquire) == kReady; }
+bool aimframeproj_failed() { return s_state.load(std::memory_order_acquire) == kFailed; }
 
 bool aimframeproj_set(float tan_half_h) {
     if (!aimframeproj_ready()) return false;

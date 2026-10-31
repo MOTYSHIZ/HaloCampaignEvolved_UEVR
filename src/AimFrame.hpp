@@ -1,0 +1,35 @@
+// AIM FRAME ZOOM: the game's real zoom, shown on a plane on the aim line.
+//
+// The trigger reaches the game, so its zoom engages as it does flat: each weapon's magnification and
+// levels, its sound, its art. Nothing is rendered twice; there is no scene capture. While the game is
+// zoomed:
+//
+//   * the eye renders take the game's zoomed FOV (AimFrameProj.hpp) and look along the aim,
+//   * the API layer drops UEVR's projection and HUD layers,
+//   * XrLayer shows the same eye image and HUD on one quad, level with the world, far out on the aim.
+//
+// The world around the frame is not drawn while it is up. When anything needed is missing the frame
+// does not take the zoom and the ordinary lens stays (aimframe_owns_zoom).
+#pragma once
+
+#include "Math.hpp"
+
+namespace halo {
+
+// Is the trigger the game's? False means the lens has it, as before this feature.
+bool aimframe_owns_zoom();
+
+// Game thread, from the on-foot aim site: the ray the shot follows.
+void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick);
+
+// Game thread, every tick.
+void aimframe_tick(uint32_t tick);
+
+// The API layer mode the frame needs now, 0 when it needs none.
+int aimframe_layer_mode();
+
+// Render thread, per eye: where the eye should look while the frame is up, rebuilt against the rig this
+// frame so the picture sweeps at render rate. False when the frame is down.
+bool aimframe_view_rotation(float* pitch_deg, float* yaw_deg);
+
+} // namespace halo

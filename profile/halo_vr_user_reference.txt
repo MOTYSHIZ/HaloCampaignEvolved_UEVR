@@ -263,6 +263,13 @@
 #
 # 1 = the scope is available (and the trigger no longer triggers Halo's flat zoom on foot).
 #scope=1
+# 1 = zooming shows the game's own zoom, art included, on a large frame on your aim line. 0 = the lens
+# on the gun, as in earlier versions.
+#scopeframe=1
+# Width of the frame, degrees.
+#scopeframesize=100.0
+# Zoom strength in the frame. 1 is the flat game's own zoom; higher zooms in further.
+#scopeframestrength=1.0
 # Magnification. The default suits the default lens size (for reference, Halo's own zoom was
 # 2x on the magnum and 2x/8x on the sniper -- a small VR lens wants much more).
 #scopezoom=16

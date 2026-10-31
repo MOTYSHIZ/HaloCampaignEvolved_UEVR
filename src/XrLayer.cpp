@@ -976,6 +976,7 @@ std::atomic<bool>  g_rig_have{false};
 // the control arm publishes no orientation at all and still needs its position corrected.
 std::atomic<float> g_slot_rp_x[XRLAYER_SLOTS]{}, g_slot_rp_y[XRLAYER_SLOTS]{}, g_slot_rp_z[XRLAYER_SLOTS]{};
 std::atomic<bool>  g_slot_rig_pos[XRLAYER_SLOTS]{};
+std::atomic<bool>  g_pane_is_eye_image{false};   // xrlayer_set_pane_is_eye_image
 std::atomic<float> g_slot_rig_fx[XRLAYER_SLOTS]{}, g_slot_rig_fy[XRLAYER_SLOTS]{}, g_slot_rig_fz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_rx[XRLAYER_SLOTS]{}, g_slot_rig_ry[XRLAYER_SLOTS]{}, g_slot_rig_rz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_ux[XRLAYER_SLOTS]{}, g_slot_rig_uy[XRLAYER_SLOTS]{}, g_slot_rig_uz[XRLAYER_SLOTS]{};
@@ -2811,6 +2812,67 @@ void pane_submit_pending() {
 #endif
 }
 
+// THE AIM FRAME'S PICTURE: the rectangle of UEVR's own eye swapchain that holds the whole image, cut to
+// the quad's shape about its centre. Under Mono both views crop one shared image, so their union is the
+// image; otherwise each eye's rectangle is, and the left one shows to both eyes (SteamVR drops per-eye
+// quads, see the NOTE on eyeVisibility below). If no projection arrives the cell stays, which is at worst
+// a frame of the scope's old art.
+void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub) {
+    for (uint32_t i = 0; i < info->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        const auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+        if (proj->views == nullptr || proj->viewCount < 1) continue;
+        XrSwapchainSubImage out = proj->views[0].subImage;
+        if (proj->viewCount >= 2 && proj->views[1].subImage.swapchain == out.swapchain) {
+            const XrRect2Di a = out.imageRect, b = proj->views[1].subImage.imageRect;
+            const bool overlap = a.offset.x < b.offset.x + b.extent.width &&
+                                 b.offset.x < a.offset.x + a.extent.width;
+            if (overlap) {
+                const int32_t x0 = a.offset.x < b.offset.x ? a.offset.x : b.offset.x;
+                const int32_t ax = a.offset.x + a.extent.width, bx = b.offset.x + b.extent.width;
+                out.imageRect.offset.x = x0;
+                out.imageRect.extent.width = (ax > bx ? ax : bx) - x0;
+            }
+        }
+        if (sn.size_h_m > 0.0f && sn.size_m > 0.0f) {
+            const int32_t want = (int32_t)((float)out.imageRect.extent.width * sn.size_h_m / sn.size_m + 0.5f);
+            if (want > 0 && want < out.imageRect.extent.height) {
+                out.imageRect.offset.y += (out.imageRect.extent.height - want) / 2;
+                out.imageRect.extent.height = want;
+            }
+        }
+        *sub = out;
+        return;
+    }
+}
+
+// THE GAME'S HUD, ZOOM ART INCLUDED, ON THE FRAME. UEVR presents it as its own quads; the API layer drops
+// those while the frame is up, and the same images go here, on the frame's plane and a little nearer.
+XrCompositionLayerQuad g_frame_hud[2];
+
+uint32_t frame_emit_hud(const XrFrameEndInfo* info, const XrCompositionLayerQuad& frame, XrSpace space,
+                        const XrCompositionLayerBaseHeader** out, uint32_t room) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < info->layerCount && n < room && n < 2; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
+        XrCompositionLayerQuad& q = g_frame_hud[n];
+        q = *reinterpret_cast<const XrCompositionLayerQuad*>(base);
+        q.next = nullptr;
+        q.space = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.pose = frame.pose;
+        const XrVector3f n_view = xr_rotate(frame.pose.orientation, XrVector3f{0.0f, 0.0f, 0.05f});
+        q.pose.position.x += n_view.x;
+        q.pose.position.y += n_view.y;
+        q.pose.position.z += n_view.z;
+        q.size = frame.size;
+        out[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+    }
+    return n;
+}
+
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
     if (info == nullptr || out == nullptr) return 0;
@@ -2856,6 +2918,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const uint64_t hold      = (uint64_t)g_m_hold_ms.load(std::memory_order_relaxed);
     const uint32_t game_tick = g_game_tick.load(std::memory_order_relaxed);
 
+    const bool eye_frame = g_pane_is_eye_image.load(std::memory_order_acquire);
+
     struct Draw { int slot; float ang; int prio; };
     Draw draw[XRLAYER_SLOTS];
     int  n_draw = 0;
@@ -2864,6 +2928,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     for (int s = 0; s < XRLAYER_SLOTS; ++s) {
         const Snapshot& sn = fr.slot[s];
         g_slot_drop[s].store(0, std::memory_order_relaxed);
+        // The frame replaces the view, so markers placed for that view have no meaning on it.
+        if (eye_frame && s != XRLAYER_SLOT_PANE && s != XRLAYER_SLOT_RETICULE) continue;
+        const bool frame_pane = eye_frame && s == XRLAYER_SLOT_PANE;
         if (!sn.valid) { g_slot_drop[s].store(1, std::memory_order_relaxed); continue; }
         g_slot_cand[s].fetch_add(1, std::memory_order_relaxed);   // had a pose: a real candidate
         // No fresh pose for a while means the drive path is not running (menu, cutscene, loading).
@@ -2871,7 +2938,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         if (game_tick - sn.tick > 8) { g_slot_drop[s].store(2, std::memory_order_relaxed);
                                        g_slot_gate[s][2].fetch_add(1, std::memory_order_relaxed);
                                        g_slot_dropn[s].fetch_add(1, std::memory_order_relaxed); continue; }
-        if (g_cell[s].dim <= 0) { g_slot_drop[s].store(3, std::memory_order_relaxed);
+        if (g_cell[s].dim <= 0 && !frame_pane) { g_slot_drop[s].store(3, std::memory_order_relaxed);
                                   g_slot_gate[s][3].fetch_add(1, std::memory_order_relaxed);
                                   g_slot_dropn[s].fetch_add(1, std::memory_order_relaxed); continue; }
 
@@ -2890,6 +2957,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
 
         if (s == XRLAYER_SLOT_RETICULE) {
             ret_stale = !fresh;
+        } else if (frame_pane) {
+            // EXEMPT: its picture is this frame's eye image, which has no capture to go stale.
         } else if (s == XRLAYER_SLOT_TEXT) {
             // EXEMPT, like the guide below: generated art (XrText.cpp rasterises it), nothing to
             // capture, so the beat never moves. The pose's liveness above is the real gate.
@@ -3157,7 +3226,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         // the capture's alpha is ~0 and blending by it makes the whole pane disappear except where
         // the captured reticule wrote alpha -- the exact bug this per-slot flag was added to fix.
         // So the flag follows the mask having RUN, never merely the mask being configured.
-        q.layerFlags    = (s == XRLAYER_SLOT_PANE && !scopemask_applied())
+        q.layerFlags    = (s == XRLAYER_SLOT_PANE && (eye_frame || !scopemask_applied()))
                         ? 0
                         : XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         q.space         = space;
@@ -3166,6 +3235,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         q.subImage.imageRect.offset = {c.x, c.y};
         q.subImage.imageRect.extent = {c.dim, cell_h(c)};
         q.subImage.imageArrayIndex  = 0;
+        if (s == XRLAYER_SLOT_PANE && eye_frame) frame_show_eye_image(info, fr.slot[s], &q.subImage);
         q.pose = fr.slot[s].pose;
         // Non-square when the caller asked for it (the grab guide); square otherwise, which is
         // every other slot and is what size_h_m == 0 means.
@@ -3181,7 +3251,10 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         if (s == XRLAYER_SLOT_PANE)     { k_pane = k; continue; }
         emit_slot(k);
     }
-    if (k_pane >= 0) emit_slot(k_pane);
+    if (k_pane >= 0) {
+        const XrCompositionLayerQuad& pane_q = emit_slot(k_pane);
+        if (eye_frame) n_ours += frame_emit_hud(info, pane_q, space, out + n_ours, out_capacity - n_ours);
+    }
 
     // ---- SCOPE PANE RETICULE -------------------------------------------------------------------
     //
@@ -3194,7 +3267,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // feature on, pane actually drawn this frame, reticule cell exists, and room in the array. The
     // room test keeps a place for the reticule, which is appended after this quad: the reticule
     // was counted in the slot budget and this quad never was, so it must not take the reticule's.
-    if (g_m_scope_ret.load(std::memory_order_relaxed) != 0 &&
+    if (!eye_frame && g_m_scope_ret.load(std::memory_order_relaxed) != 0 &&
         n_ours + (k_ret >= 0 ? 1u : 0u) < out_capacity) {
         const bool pane_drawn = (k_pane >= 0);
         const Cell& rc = g_cell[XRLAYER_SLOT_RETICULE];
@@ -3845,6 +3918,17 @@ bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
                                    g_view_roll.load(std::memory_order_relaxed));
     *fwd_world = quat_rotate(q, Vec3{1.0f, 0.0f, 0.0f});   // UE forward is +X
     *up_world  = quat_rotate(q, Vec3{0.0f, 0.0f, 1.0f});   // UE up      is +Z
+    return true;
+}
+
+void xrlayer_set_pane_is_eye_image(bool on) { g_pane_is_eye_image.store(on, std::memory_order_release); }
+
+bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up) {
+    if (!g_rig_have.load(std::memory_order_acquire)) return false;
+    *pos   = Vec3{g_rig_px.load(std::memory_order_relaxed), g_rig_py.load(std::memory_order_relaxed), g_rig_pz.load(std::memory_order_relaxed)};
+    *fwd   = Vec3{g_rig_fx.load(std::memory_order_relaxed), g_rig_fy.load(std::memory_order_relaxed), g_rig_fz.load(std::memory_order_relaxed)};
+    *right = Vec3{g_rig_rx.load(std::memory_order_relaxed), g_rig_ry.load(std::memory_order_relaxed), g_rig_rz.load(std::memory_order_relaxed)};
+    *up    = Vec3{g_rig_ux.load(std::memory_order_relaxed), g_rig_uy.load(std::memory_order_relaxed), g_rig_uz.load(std::memory_order_relaxed)};
     return true;
 }
 
