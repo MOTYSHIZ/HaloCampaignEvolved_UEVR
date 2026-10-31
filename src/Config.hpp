@@ -3281,6 +3281,9 @@ struct Config {
     bool  scope_frame = true;
     float scope_frame_size = 100.0f;    // frame width, degrees as seen from the eye
     float scope_frame_strength = 1.0f;  // multiplies the game's zoom; 1 = the flat game's picture
+    // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
+    // on-foot aim, so the plane, the layers and the HUD can be seen headless. 0 = off.
+    float scope_frame_force = 0.0f;
     int   scope_capture_src = 2;     // ESceneCaptureSource byte; 0 = SCS_SceneColorHDR (linear,
                                      // exposure-free -- pairs with the HDR RT + emissive lens;
                                      // 2 = FinalColorLDR was measured orders-of-magnitude dark

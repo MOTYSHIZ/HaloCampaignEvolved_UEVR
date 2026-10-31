@@ -2,6 +2,7 @@
 #include "AimFrame.hpp"
 #include "AimFrameProj.hpp"
 #include "Config.hpp"
+#include "DevTools.hpp"
 #include "Rig.hpp"          // RIG_PARAM_BUF
 #include "XrLayer.hpp"
 #include "core/WorldScale.hpp"
@@ -31,6 +32,8 @@ float    s_applied_tan = 0.0f;
 std::atomic<bool>  s_engaged{false};
 // The aim in the rig's basis, so the render thread can rebuild it against the rig of its own frame.
 std::atomic<float> s_aim_f{1.0f}, s_aim_r{0.0f}, s_aim_u{0.0f};
+std::atomic<bool>  s_view_from_rig{true};
+std::atomic<float> s_world_x{1.0f}, s_world_y{0.0f}, s_world_z{0.0f};
 
 float dot3(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
@@ -90,6 +93,22 @@ void aimframe_tick(uint32_t tick) {
     }
     aimframeproj_tick();
 
+#if HALO_VR_DEV
+    const float forced_fov = g_cfg.scope_frame_force;
+    if (forced_fov > 0.0f) {
+        Vec3 eye{}, view_f{}, view_u{};
+        if (!s_engaged.load(std::memory_order_relaxed) && xrlayer_mono_view_pos(&eye) &&
+            xrlayer_view_basis(&view_f, &view_u)) {
+            s_origin = eye;
+            s_dir = view_f;
+        }
+        s_ray_tick = tick;
+        s_ray_seen = true;
+    }
+#else
+    const float forced_fov = 0.0f;
+#endif
+
     const bool ray_fresh = s_ray_seen && (uint32_t)(tick - s_ray_tick) <= kRayFreshTicks;
     if (!ray_fresh) {
         // A menu, a seat, a cutscene: the frame comes down, and the FOV is learned again afterwards,
@@ -100,19 +119,20 @@ void aimframe_tick(uint32_t tick) {
     }
     aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
 
-    const float fov = game_fov();
+    const float fov = forced_fov > 0.0f ? forced_fov : game_fov();
     if (!(fov > 0.0f)) {
         disengage("the game's FOV cannot be read");
         return;
     }
     if (fov > s_base_fov) s_base_fov = fov;
-    if (!(fov < s_base_fov * kZoomedBelow) || !aimframeproj_ready()) {
+    if ((!(fov < s_base_fov * kZoomedBelow) && forced_fov <= 0.0f) || !aimframeproj_ready()) {
         disengage("the game is not zoomed");
         return;
     }
 
     Vec3 rig_pos{}, rig_f{}, rig_r{}, rig_u{};
-    if (!xrlayer_rig_frame(&rig_pos, &rig_f, &rig_r, &rig_u)) {
+    const bool have_rig = xrlayer_rig_frame(&rig_pos, &rig_f, &rig_r, &rig_u);
+    if (!have_rig && forced_fov <= 0.0f) {
         disengage("no rig frame");
         return;
     }
@@ -142,10 +162,17 @@ void aimframe_tick(uint32_t tick) {
     const float width = 2.0f * dist * std::tan(g_cfg.scope_frame_size * 0.5f * kDeg2Rad);
 
     xrlayer_set_pane_is_eye_image(true);
-    xrlayer_set_quad_head_relative(XRLAYER_SLOT_PANE, false);
     xrlayer_notice_quad(XRLAYER_SLOT_PANE, centre, width, 0.0f, 0, width * kFrameHeightOverWidth);
-    xrlayer_set_quad_rig_relative(XRLAYER_SLOT_PANE, true, rig_pos, rig_f, rig_r, rig_u);
-    xrlayer_set_quad_orientation_tracked(XRLAYER_SLOT_PANE, s_dir, up, rig_f, rig_r, rig_u);
+    xrlayer_set_quad_rig_relative(XRLAYER_SLOT_PANE, have_rig, rig_pos, rig_f, rig_r, rig_u);
+    if (have_rig) {
+        xrlayer_set_quad_orientation_tracked(XRLAYER_SLOT_PANE, s_dir, up, rig_f, rig_r, rig_u);
+    } else {
+        xrlayer_set_quad_orientation(XRLAYER_SLOT_PANE, s_dir, up);
+    }
+    s_view_from_rig.store(have_rig, std::memory_order_relaxed);
+    s_world_x.store(s_dir.x, std::memory_order_relaxed);
+    s_world_y.store(s_dir.y, std::memory_order_relaxed);
+    s_world_z.store(s_dir.z, std::memory_order_relaxed);
 
     if (!s_engaged.exchange(true, std::memory_order_acq_rel)) {
         API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: UP. The game's FOV %.1f of %.1f, strength %.2f, "
@@ -159,12 +186,15 @@ int aimframe_layer_mode() {
 
 bool aimframe_view_rotation(float* pitch_deg, float* yaw_deg) {
     if (!s_engaged.load(std::memory_order_acquire)) return false;
+    Vec3 d{s_world_x.load(std::memory_order_relaxed), s_world_y.load(std::memory_order_relaxed),
+           s_world_z.load(std::memory_order_relaxed)};
     Vec3 pos{}, f{}, r{}, u{};
-    if (!xrlayer_rig_frame(&pos, &f, &r, &u)) return false;
-    const float a = s_aim_f.load(std::memory_order_relaxed);
-    const float b = s_aim_r.load(std::memory_order_relaxed);
-    const float c = s_aim_u.load(std::memory_order_relaxed);
-    Vec3 d{f.x * a + r.x * b + u.x * c, f.y * a + r.y * b + u.y * c, f.z * a + r.z * b + u.z * c};
+    if (s_view_from_rig.load(std::memory_order_relaxed) && xrlayer_rig_frame(&pos, &f, &r, &u)) {
+        const float a = s_aim_f.load(std::memory_order_relaxed);
+        const float b = s_aim_r.load(std::memory_order_relaxed);
+        const float c = s_aim_u.load(std::memory_order_relaxed);
+        d = Vec3{f.x * a + r.x * b + u.x * c, f.y * a + r.y * b + u.y * c, f.z * a + r.z * b + u.z * c};
+    }
     if (!norm3(&d)) return false;
     *yaw_deg = std::atan2(d.y, d.x) / kDeg2Rad;
     *pitch_deg = std::atan2(d.z, std::sqrt(d.x * d.x + d.y * d.y)) / kDeg2Rad;
