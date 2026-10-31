@@ -3,7 +3,7 @@
 #include "AimFrameProj.hpp"
 #include "Config.hpp"
 #include "DevTools.hpp"
-#include "Rig.hpp"          // RIG_PARAM_BUF
+#include "Rig.hpp"          // RIG_PARAM_BUF, call_ret_vec3
 #include "XrLayer.hpp"
 #include "core/WorldScale.hpp"
 #include "uevr/API.hpp"
@@ -164,6 +164,20 @@ void aimframe_tick(uint32_t tick) {
         API::get()->log_info("[Halo-CampE-UEVR] Aim Frame aim: look is %.2f deg off the aim ray, hit %.0f cm from "
                              "the eye, focus %s", std::acos(c < 1.0f ? c : 1.0f) / kDeg2Rad,
                              std::sqrt(dx * dx + dy * dy + dz * dz), focus_fresh ? "fresh" : "STALE");
+        // Where the game's camera is against the eye, in the frame's own axes. A shot leaving it that has
+        // not converged lands this far off: a fixed distance, so a shrinking angle with range.
+        auto* dev_pc = API::get()->get_player_controller(0);
+        auto* dev_pcm = dev_pc != nullptr ? dev_pc->get_property_data<API::UObject*>(L"PlayerCameraManager") : nullptr;
+        Vec3 cam{};
+        if (dev_pcm != nullptr && *dev_pcm != nullptr && call_ret_vec3(*dev_pcm, L"GetCameraLocation", &cam)) {
+            const Vec3 off{cam.x - eye.x, cam.y - eye.y, cam.z - eye.z};
+            Vec3 r_ = cross3(Vec3{0.0f, 0.0f, 1.0f}, look);
+            (void)norm3(&r_);
+            const Vec3 u_ = cross3(look, r_);
+            API::get()->log_info("[Halo-CampE-UEVR] Aim Frame aim: game camera from the eye: up %.1f right %.1f "
+                                 "forward %.1f cm; aimconverge=%d", dot3(off, u_), dot3(off, r_), dot3(off, look),
+                                 g_cfg.aim_converge ? 1 : 0);
+        }
     }
 #endif
 
