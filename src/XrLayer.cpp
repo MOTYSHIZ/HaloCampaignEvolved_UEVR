@@ -2813,11 +2813,14 @@ void pane_submit_pending() {
 #endif
 }
 
-// THE AIM FRAME'S PICTURE: the rectangle of UEVR's own eye swapchain that holds the whole image, cut to
-// the quad's shape about its centre. Under Mono both views crop one shared image, so their union is the
-// image; otherwise each eye's rectangle is, and the left one shows to both eyes (SteamVR drops per-eye
-// quads, see the NOTE on eyeVisibility below). If no projection arrives the cell stays, which is at worst
-// a frame of the scope's old art.
+// THE AIM FRAME'S PICTURE: the whole of the first eye's image in UEVR's swapchain, cut to the quad's shape
+// about its centre. WHOLE, NOT THE VIEW'S RECTANGLE: UEVR renders a symmetric frustum and submits each eye a
+// crop of it (left eye x 0..0.805 on a headset with outward-biased lenses). The frustum's centre is the image's
+// centre, not the crop's, and showing the crop put the real aim point about 12% of the frame's width off to one
+// side. Double-wide: the eyes' rectangles run from the left half's start to the right half's end, so half that
+// span is one eye. Separate swapchains: the same width from the frustum, taken from the wider tangent of the view.
+// The left image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below). If no
+// projection arrives the cell stays, which is at worst a frame of the scope's old art.
 void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub) {
     for (uint32_t i = 0; i < info->layerCount; ++i) {
         const XrCompositionLayerBaseHeader* base = info->layers[i];
@@ -2826,14 +2829,18 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
         if (proj->views == nullptr || proj->viewCount < 1) continue;
         XrSwapchainSubImage out = proj->views[0].subImage;
         if (proj->viewCount >= 2 && proj->views[1].subImage.swapchain == out.swapchain) {
-            const XrRect2Di a = out.imageRect, b = proj->views[1].subImage.imageRect;
-            const bool overlap = a.offset.x < b.offset.x + b.extent.width &&
-                                 b.offset.x < a.offset.x + a.extent.width;
-            if (overlap) {
-                const int32_t x0 = a.offset.x < b.offset.x ? a.offset.x : b.offset.x;
-                const int32_t ax = a.offset.x + a.extent.width, bx = b.offset.x + b.extent.width;
-                out.imageRect.offset.x = x0;
-                out.imageRect.extent.width = (ax > bx ? ax : bx) - x0;
+            const XrRect2Di r = proj->views[1].subImage.imageRect;
+            const int32_t span = r.offset.x + r.extent.width - out.imageRect.offset.x;
+            if (span >= out.imageRect.extent.width) out.imageRect.extent.width = span / 2;
+        } else {
+            const XrFovf f = proj->views[0].fov;
+            const float tl = tanf(f.angleLeft), tr = tanf(f.angleRight);
+            const float wider = -tl > tr ? -tl : tr;
+            if (tr - tl > 0.0f) {
+                const float px = (float)out.imageRect.extent.width / (tr - tl);
+                const int32_t x = out.imageRect.offset.x + (int32_t)((-tl - wider) * px);
+                out.imageRect.offset.x = x > 0 ? x : 0;
+                out.imageRect.extent.width = (int32_t)(2.0f * wider * px + 0.5f);
             }
         }
         if (sn.size_h_m > 0.0f && sn.size_m > 0.0f) {
