@@ -7874,7 +7874,8 @@ void update() {
                 int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
 #if HALO_VR_DEV
                 // The FOV test shows its picture on the same quad, and needs the near plane nudged on
-                // each edge: UEVR rebuilds its projection only when the near plane changes.
+                // each edge (UEVR's own VR_CustomZNear): UEVR rebuilds its projection only when the
+                // near plane changes.
                 {
                     static float s_fov_sent = 0.0f;
                     const float fov_test = g_cfg.aim_frame_fov_test;
@@ -7883,22 +7884,22 @@ void update() {
                         s_fov_sent = fov_test;
                         const float t = fov_test > 0.0f ? std::tan(fov_test * 0.5f * 3.14159265f / 180.0f) : 0.0f;
                         const bool told = halo::xrbridge_set_view_fov(t);
-                        float near_was = -1.0f, near_now = -1.0f;
-                        auto* cm = API::get()->get_console_manager();
-                        auto* nv = cm != nullptr ? cm->find_variable(L"r.SetNearClipPlane") : nullptr;
-                        if (nv != nullptr) {
-                            static float s_near_real = -1.0f;
-                            near_was = nv->get_float();
-                            if (s_near_real < 0.0f) s_near_real = near_was;
-                            const float base = s_near_real > 0.0f ? s_near_real : 10.0f;
-                            nv->set(fov_test > 0.0f ? base + 0.01f : base);
-                            near_now = nv->get_float();
-                        }
-                        API::get()->log_info("[Halo-CampE-UEVR] AIM FRAME FOV TEST %.1f deg: layer %s; "
-                                             "r.SetNearClipPlane %s %.3f -> %.3f. Look for UEVR's 'Derived FOV' "
-                                             "lines in its log: they prove the projection rebuilt.",
-                                             fov_test, told ? "took it" : "REFUSED",
-                                             nv != nullptr ? "found" : "NOT FOUND", near_was, near_now);
+                        // The near plane as UEVR holds it, from the projection it hands out. Any
+                        // change makes it rebuild; the frame's own edge puts the real value back.
+                        static float s_near_real = -1.0f;
+                        UEVR_Matrix4x4f pm{};
+                        API::get()->param()->vr->get_ue_projection_matrix(UEVR_LEFT_EYE, &pm);
+                        const float near_seen = pm.m[3][2];
+                        if (s_near_real < 0.0f && near_seen > 0.0f) s_near_real = near_seen;
+                        const float near_set = fov_test > 0.0f ? s_near_real * 1.001f : s_near_real;
+                        char near_txt[32]{};
+                        snprintf(near_txt, sizeof(near_txt), "%f", near_set);
+                        API::get()->param()->vr->set_mod_value("VR_CustomZNear", near_txt);
+                        API::get()->param()->vr->set_mod_value("VR_EnableCustomZNear", "true");
+                        API::get()->log_info("[Halo-CampE-UEVR] AIM FRAME FOV TEST %.1f deg: layer %s; near "
+                                             "seen %.4f, set %.4f. Look for UEVR's 'Derived FOV' lines in its "
+                                             "log: they prove the projection rebuilt.",
+                                             fov_test, told ? "took it" : "REFUSED", near_seen, near_set);
                     }
                 }
 #endif
