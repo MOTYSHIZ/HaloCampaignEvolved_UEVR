@@ -8,8 +8,11 @@
 #include "core/WorldScale.hpp"
 #include "uevr/API.hpp"
 
+#include <Windows.h>
+
 #include <atomic>
 #include <cmath>
+#include <cstring>
 
 using namespace uevr;
 
@@ -37,6 +40,73 @@ std::atomic<bool>  s_engaged{false};
 std::atomic<float> s_aim_f{1.0f}, s_aim_r{0.0f}, s_aim_u{0.0f};
 std::atomic<bool>  s_view_from_rig{true};
 std::atomic<float> s_world_x{1.0f}, s_world_y{0.0f}, s_world_z{0.0f};
+
+#if HALO_VR_DEV
+// THE SHOT PROBE: what the game actually fires along, against the aim line and the frame's centre, per
+// shot, zoomed or not. The spawn params hold the finished direction (docs: BLAMSPAWN), the only ground
+// truth for it. Read only. Dev builds only.
+// ADDR-HYGIENE: dev-only -- compiled out of player builds, and the prologue is compared before hooking.
+constexpr uintptr_t kRvaCreateProjectile = 0x5A0FC0;
+constexpr uint8_t   kCreatePrologue[] = {
+    0x48,0x89,0x4C,0x24,0x08, 0x41,0x54, 0x41,0x55, 0x48,0x81,0xEC,0x98,0x04,0x00,0x00
+};
+constexpr uintptr_t kParamsDir = 0x28;
+constexpr float     kMineWithinDeg = 20.0f;   // others' rounds point elsewhere
+
+typedef uintptr_t (*CreateFn)(uintptr_t);
+CreateFn s_orig_create = nullptr;
+bool     s_probe_tried = false;
+std::atomic<uint32_t> s_shots{0};
+std::atomic<float> s_ray_x{1.0f}, s_ray_y{0.0f}, s_ray_z{0.0f};
+
+float wrap180_probe(float d) {
+    while (d > 180.0f) d -= 360.0f;
+    while (d < -180.0f) d += 360.0f;
+    return d;
+}
+
+uintptr_t hooked_create_for_probe(uintptr_t params) {
+    if (params != 0 && !IsBadReadPtr((const void*)(params + kParamsDir), 12)) {
+        float v[3];
+        memcpy(v, (const void*)(params + kParamsDir), sizeof(v));
+        const float sx = v[0], sy = -v[1], sz = v[2];      // Blam negates Y against UE
+        const float ax = s_ray_x.load(std::memory_order_relaxed), ay = s_ray_y.load(std::memory_order_relaxed),
+                    az = s_ray_z.load(std::memory_order_relaxed);
+        const float cosine = sx * ax + sy * ay + sz * az;
+        if (cosine > std::cos(kMineWithinDeg * kDeg2Rad)) {
+            const bool up = s_engaged.load(std::memory_order_relaxed);
+            const float lx = up ? s_world_x.load(std::memory_order_relaxed) : ax;
+            const float ly = up ? s_world_y.load(std::memory_order_relaxed) : ay;
+            const float lz = up ? s_world_z.load(std::memory_order_relaxed) : az;
+            const float shot_yaw = std::atan2(sy, sx) / kDeg2Rad, shot_pitch = std::asin(sz) / kDeg2Rad;
+            API::get()->log_info(
+                "[Halo-CampE-UEVR] Aim Frame shot #%u zoomed=%d: above the aim line %.2f deg, right of it %.2f; "
+                "above the frame centre %.2f deg, right of it %.2f",
+                s_shots.fetch_add(1, std::memory_order_relaxed) + 1, up ? 1 : 0,
+                shot_pitch - std::asin(az) / kDeg2Rad, wrap180_probe(shot_yaw - std::atan2(ay, ax) / kDeg2Rad),
+                shot_pitch - std::asin(lz) / kDeg2Rad, wrap180_probe(shot_yaw - std::atan2(ly, lx) / kDeg2Rad));
+        }
+    }
+    return s_orig_create ? s_orig_create(params) : 0;
+}
+
+void shot_probe_install() {
+    if (s_probe_tried) return;
+    HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
+    if (sim == nullptr) return;   // arrives late
+    s_probe_tried = true;
+    void* target = (void*)((uintptr_t)sim + kRvaCreateProjectile);
+    if (IsBadReadPtr(target, sizeof(kCreatePrologue)) ||
+        memcmp(target, kCreatePrologue, sizeof(kCreatePrologue)) != 0) {
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame shot probe: the spawn function is not where it was; no probe");
+        return;
+    }
+    const int id = API::get()->param()->functions->register_inline_hook(
+        target, (void*)&hooked_create_for_probe, (void**)&s_orig_create);
+    API::get()->log_info("[Halo-CampE-UEVR] Aim Frame shot probe: %s (id %d)",
+                         (id >= 0 && s_orig_create != nullptr) ? "installed" : "hook FAILED", id);
+}
+#endif
 
 float dot3(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
@@ -86,6 +156,11 @@ void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick) 
     s_origin = origin;
     s_dir = dir;
     s_ray_tick = tick;
+#if HALO_VR_DEV
+    s_ray_x.store(dir.x, std::memory_order_relaxed);
+    s_ray_y.store(dir.y, std::memory_order_relaxed);
+    s_ray_z.store(dir.z, std::memory_order_relaxed);
+#endif
     s_ray_seen = true;
 }
 
@@ -126,6 +201,9 @@ void aimframe_tick(uint32_t tick) {
         s_base_fov = 0.0f;
         return;
     }
+#if HALO_VR_DEV
+    shot_probe_install();
+#endif
     aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
 
     const float fov = forced_fov > 0.0f ? forced_fov : game_fov();
