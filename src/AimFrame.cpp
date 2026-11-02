@@ -11,6 +11,7 @@
 #include <Windows.h>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -50,7 +51,9 @@ constexpr uintptr_t kRvaCreateProjectile = 0x5A0FC0;
 constexpr uint8_t   kCreatePrologue[] = {
     0x48,0x89,0x4C,0x24,0x08, 0x41,0x54, 0x41,0x55, 0x48,0x81,0xEC,0x98,0x04,0x00,0x00
 };
+constexpr uintptr_t kParamsOrigin = 0x1C;
 constexpr uintptr_t kParamsDir = 0x28;
+constexpr float     kCmPerBlamUnit = 304.8f;
 constexpr float     kMineWithinDeg = 20.0f;   // others' rounds point elsewhere
 
 typedef uintptr_t (*CreateFn)(uintptr_t);
@@ -58,6 +61,9 @@ CreateFn s_orig_create = nullptr;
 bool     s_probe_tried = false;
 std::atomic<uint32_t> s_shots{0};
 std::atomic<float> s_ray_x{1.0f}, s_ray_y{0.0f}, s_ray_z{0.0f};
+// What the eye was last rendered along, and how fast the aim is moving: what a shot is seen against.
+std::atomic<float> s_drawn_x{1.0f}, s_drawn_y{0.0f}, s_drawn_z{0.0f};
+std::atomic<float> s_aim_speed{0.0f};
 
 float wrap180_probe(float d) {
     while (d > 180.0f) d -= 360.0f;
@@ -67,8 +73,9 @@ float wrap180_probe(float d) {
 
 uintptr_t hooked_create_for_probe(uintptr_t params) {
     if (params != 0 && !IsBadReadPtr((const void*)(params + kParamsDir), 12)) {
-        float v[3];
+        float v[3], o[3];
         memcpy(v, (const void*)(params + kParamsDir), sizeof(v));
+        memcpy(o, (const void*)(params + kParamsOrigin), sizeof(o));
         const float sx = v[0], sy = -v[1], sz = v[2];      // Blam negates Y against UE
         const float ax = s_ray_x.load(std::memory_order_relaxed), ay = s_ray_y.load(std::memory_order_relaxed),
                     az = s_ray_z.load(std::memory_order_relaxed);
@@ -85,6 +92,42 @@ uintptr_t hooked_create_for_probe(uintptr_t params) {
                 s_shots.fetch_add(1, std::memory_order_relaxed) + 1, up ? 1 : 0,
                 shot_pitch - std::asin(az) / kDeg2Rad, wrap180_probe(shot_yaw - std::atan2(ay, ax) / kDeg2Rad),
                 shot_pitch - std::asin(lz) / kDeg2Rad, wrap180_probe(shot_yaw - std::atan2(ly, lx) / kDeg2Rad));
+            // AGAINST THE PICTURE ON SCREEN. The game fires its aim as of its last tick; the picture is rebuilt
+            // against the hand every rendered frame, so a moving hand puts one ahead of the other.
+            if (up) {
+                const float dx_ = s_drawn_x.load(std::memory_order_relaxed), dy_ = s_drawn_y.load(std::memory_order_relaxed),
+                            dz_ = s_drawn_z.load(std::memory_order_relaxed);
+                API::get()->log_info(
+                    "[Halo-CampE-UEVR] Aim Frame shot drawn: above the rendered view %.2f deg, right of it %.2f; aim "
+                    "moving %.1f deg/s", shot_pitch - std::asin(dz_) / kDeg2Rad,
+                    wrap180_probe(shot_yaw - std::atan2(dy_, dx_) / kDeg2Rad),
+                    s_aim_speed.load(std::memory_order_relaxed));
+            }
+            // WHERE IT STARTS, against the eye, and where that line ends up at the traced range as seen from
+            // the eye. A perfect direction from another point still lands off, and the zoom magnifies it.
+            Vec3 eye{};
+            if (xrlayer_mono_view_pos(&eye)) {
+                const float bx = o[0] * kCmPerBlamUnit - eye.x, by = -o[1] * kCmPerBlamUnit - eye.y,
+                            bz = o[2] * kCmPerBlamUnit - eye.z;
+                const float range = std::sqrt((s_focus.x - eye.x) * (s_focus.x - eye.x) +
+                                              (s_focus.y - eye.y) * (s_focus.y - eye.y) +
+                                              (s_focus.z - eye.z) * (s_focus.z - eye.z));
+                // In the look's own axes. Level right, up from it. Hit point along the shot's line at that range.
+                float rx = ly, ry = -lx;   // UE: world up x look, with z left out
+                const float rl = std::sqrt(rx * rx + ry * ry);
+                if (rl > 1e-3f && range > 1.0f) {
+                    rx = -rx / rl; ry = -ry / rl;
+                    const float ux = lz * -ry, uy = lz * rx, uz = lx * ry - ly * rx;
+                    const float px = bx + sx * range, py = by + sy * range, pz = bz + sz * range;
+                    const float along = px * lx + py * ly + pz * lz;
+                    API::get()->log_info(
+                        "[Halo-CampE-UEVR] Aim Frame shot start: up %.1f right %.1f forward %.1f cm from the eye; at "
+                        "%.0f cm that line is %.2f deg above the frame centre, %.2f right",
+                        bx * ux + by * uy + bz * uz, bx * rx + by * ry, bx * lx + by * ly + bz * lz, range,
+                        std::atan2(px * ux + py * uy + pz * uz, along) / kDeg2Rad,
+                        std::atan2(px * rx + py * ry, along) / kDeg2Rad);
+                }
+            }
         }
     }
     return s_orig_create ? s_orig_create(params) : 0;
@@ -157,6 +200,18 @@ void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick) 
     s_dir = dir;
     s_ray_tick = tick;
 #if HALO_VR_DEV
+    {
+        static Vec3 s_prev_dir{};
+        static auto s_prev_at = std::chrono::steady_clock::now();
+        const auto at = std::chrono::steady_clock::now();
+        const float dt = std::chrono::duration<float>(at - s_prev_at).count();
+        const float c = dot3(dir, s_prev_dir);
+        if (dt > 0.001f && dt < 0.5f) {
+            s_aim_speed.store(std::acos(c < 1.0f ? c : 1.0f) / kDeg2Rad / dt, std::memory_order_relaxed);
+        }
+        s_prev_dir = dir;
+        s_prev_at = at;
+    }
     s_ray_x.store(dir.x, std::memory_order_relaxed);
     s_ray_y.store(dir.y, std::memory_order_relaxed);
     s_ray_z.store(dir.z, std::memory_order_relaxed);
@@ -319,6 +374,11 @@ bool aimframe_view_rotation(float* pitch_deg, float* yaw_deg) {
         d = Vec3{f.x * a + r.x * b + u.x * c, f.y * a + r.y * b + u.y * c, f.z * a + r.z * b + u.z * c};
     }
     if (!norm3(&d)) return false;
+#if HALO_VR_DEV
+    s_drawn_x.store(d.x, std::memory_order_relaxed);
+    s_drawn_y.store(d.y, std::memory_order_relaxed);
+    s_drawn_z.store(d.z, std::memory_order_relaxed);
+#endif
     *yaw_deg = std::atan2(d.y, d.x) / kDeg2Rad;
     *pitch_deg = std::atan2(d.z, std::sqrt(d.x * d.x + d.y * d.y)) / kDeg2Rad;
     return true;
