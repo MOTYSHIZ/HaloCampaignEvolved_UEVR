@@ -337,7 +337,20 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                         continue;
                     }
                     // MODE 7, THE AIM FRAME: drop all of the app's layers. The plugin's own quads carry
-                    // the same eye image and HUD on the frame.
+                    // the same eye image and HUD on the frame. EXCEPT a projection of a few pixels: UEVR's
+                    // dummy, which draws nothing and is there because Virtual Desktop composites every
+                    // layer with the top layer's pose. Keeping it keeps that working under the frame.
+                    if (base != nullptr && mono == 7 && base->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+                        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+                        if (p->views != nullptr && p->viewCount >= 1 &&
+                            (int64_t)p->views[0].subImage.imageRect.extent.width *
+                                    p->views[0].subImage.imageRect.extent.height <= 64) {
+                            static bool s_said7 = false;
+                            if (!s_said7) { s_said7 = true; logf("mono mode 7: keeping the app's dummy projection (a few pixels)"); }
+                            combined[w++] = base;
+                            continue;
+                        }
+                    }
                     if (base != nullptr && mono == 7) {
                         g_mono_patched.fetch_add(1, std::memory_order_relaxed);
                         continue;

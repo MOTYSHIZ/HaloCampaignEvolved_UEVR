@@ -977,6 +977,7 @@ std::atomic<bool>  g_rig_have{false};
 std::atomic<float> g_slot_rp_x[XRLAYER_SLOTS]{}, g_slot_rp_y[XRLAYER_SLOTS]{}, g_slot_rp_z[XRLAYER_SLOTS]{};
 std::atomic<bool>  g_slot_rig_pos[XRLAYER_SLOTS]{};
 std::atomic<bool>  g_pane_is_eye_image{false};   // xrlayer_set_pane_is_eye_image
+float              g_frame_dist_m = 0.0f;        // where the pane last went, metres; the snapshot builder's own
 std::atomic<float> g_frame_hud_width{1.0f};      // xrlayer_set_frame_hud_width
 std::atomic<float> g_slot_rig_fx[XRLAYER_SLOTS]{}, g_slot_rig_fy[XRLAYER_SLOTS]{}, g_slot_rig_fz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_rx[XRLAYER_SLOTS]{}, g_slot_rig_ry[XRLAYER_SLOTS]{}, g_slot_rig_rz[XRLAYER_SLOTS]{};
@@ -2840,11 +2841,23 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
              kinds, (int)XR_TYPE_COMPOSITION_LAYER_PROJECTION, (int)XR_TYPE_COMPOSITION_LAYER_QUAD);
     }
 #endif
+    // THE LARGEST projection layer is the eye image. UEVR can submit a second one first, a few pixels of
+    // dummy swapchain for Virtual Desktop and SteamVR's overlay; the first one there gave a black frame.
+    const XrCompositionLayerProjection* proj = nullptr;
+    int64_t best_area = 0;
     for (uint32_t i = 0; i < info->layerCount; ++i) {
         const XrCompositionLayerBaseHeader* base = info->layers[i];
         if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
-        const auto* proj = reinterpret_cast<const XrCompositionLayerProjection*>(base);
-        if (proj->views == nullptr || proj->viewCount < 1) continue;
+        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+        if (p->views == nullptr || p->viewCount < 1) continue;
+        const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
+        const int64_t area = (int64_t)e.width * e.height;
+        if (area > best_area) {
+            best_area = area;
+            proj = p;
+        }
+    }
+    if (proj != nullptr) {
         XrSwapchainSubImage out = proj->views[0].subImage;
         if (proj->viewCount >= 2 && proj->views[1].subImage.swapchain == out.swapchain) {
             const XrRect2Di r = proj->views[1].subImage.imageRect;
@@ -4388,12 +4401,25 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
                          + g_rig_uz.load(std::memory_order_relaxed) * c};
         }
 
+        // THE RETICULE IN FRONT OF THE AIM FRAME. Mono flattening put both at the same 100 m, with the
+        // frame's HUD quads 5 cm nearer, and a compositor that orders quads by depth (SteamVR) then
+        // z-fought the reticule with the frame and hid it behind the HUD. Slid along its own ray to
+        // just short of the frame (last frame's distance), it keeps its direction and apparent size.
+        float slot_flat = flat_m;
+        if (s == XRLAYER_SLOT_RETICULE && g_pane_is_eye_image.load(std::memory_order_acquire) &&
+            g_frame_dist_m > 0.0f) {
+            slot_flat = g_frame_dist_m * 0.9f;
+        }
         sn.valid = compute_pose(tgt,
                                 head, view_yaw, view_pitch, view_roll,
                                 g_tgt_cm[s].load(std::memory_order_relaxed),
                                 g_tgt_hold[s].load(std::memory_order_relaxed),
-                                flat_m,
+                                slot_flat,
                                 &sn.pose, &sn.size_m, &sn.ang, orient_p);
+        if (s == XRLAYER_SLOT_PANE) {
+            // Size over angular size is the distance it was finally placed at, flattened or not.
+            g_frame_dist_m = (sn.valid && sn.ang > 0.0f) ? sn.size_m / sn.ang : 0.0f;
+        }
         // Second extent, through the SAME cm_per_m compute_pose used for the first -- read back off
         // size_m rather than re-deriving, so the two axes cannot end up on different scales if the
         // world-scale handling in compute_pose ever changes.
