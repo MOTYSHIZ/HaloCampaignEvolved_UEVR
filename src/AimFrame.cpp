@@ -24,7 +24,11 @@ constexpr float kDeg2Rad = 3.14159265f / 180.0f;
 constexpr int   kLayerDropAppLayers = 7;     // LayerMain.cpp: mono mode 7
 constexpr float kFrameDistM = 20.0f;         // real metres: far enough that both eyes agree on it
 constexpr float kFrameHeightOverWidth = 9.0f / 16.0f;
-constexpr float kZoomedBelow = 0.97f;        // of the unzoomed FOV: the game's own zoom has begun
+// Of the unzoomed FOV. Two thresholds and a hold, because the game's FOV wanders a few degrees without
+// a zoom (seen at 80-81 of 85): one threshold put the frame up and down several times a second.
+constexpr float kZoomedBelow = 0.97f;        // goes up below this, held for kZoomedTicks
+constexpr float kUnzoomedAbove = 0.99f;      // comes down only above this
+constexpr uint32_t kZoomedTicks = 3;
 constexpr uint32_t kRayFreshTicks = 4;
 
 Vec3     s_origin{}, s_dir{};
@@ -34,6 +38,7 @@ bool     s_focus_seen = false;
 uint32_t s_ray_tick = 0;
 bool     s_ray_seen = false;
 float    s_base_fov = 0.0f;
+uint32_t s_zoomed_ticks = 0;
 float    s_applied_tan = 0.0f;
 
 std::atomic<bool>  s_engaged{false};
@@ -267,7 +272,10 @@ void aimframe_tick(uint32_t tick) {
         return;
     }
     if (fov > s_base_fov) s_base_fov = fov;
-    if ((!(fov < s_base_fov * kZoomedBelow) && forced_fov <= 0.0f) || !aimframeproj_ready()) {
+    const bool up_now = s_engaged.load(std::memory_order_relaxed);
+    s_zoomed_ticks = (fov < s_base_fov * kZoomedBelow) ? s_zoomed_ticks + 1 : 0;
+    const bool zoomed = up_now ? (fov < s_base_fov * kUnzoomedAbove) : (s_zoomed_ticks >= kZoomedTicks);
+    if ((!zoomed && forced_fov <= 0.0f) || !aimframeproj_ready()) {
         disengage("the game is not zoomed");
         return;
     }
