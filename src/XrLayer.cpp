@@ -2822,6 +2822,24 @@ void pane_submit_pending() {
 // The left image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below). If no
 // projection arrives the cell stays, which is at worst a frame of the scope's old art.
 void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub) {
+#if HALO_VR_DEV
+    // WHAT THE FRAME'S QUAD IS GIVEN, about every 2 s while it is up: the answer when the frame is black.
+    static uint64_t s_said_at = 0;
+    const uint64_t now_ms = GetTickCount64();
+    const bool say = now_ms - s_said_at > 2000;
+    if (say) s_said_at = now_ms;
+    if (say) {
+        char kinds[96] = {0};
+        size_t kn = 0;
+        for (uint32_t i = 0; i < info->layerCount && kn + 12 < sizeof(kinds); ++i) {
+            const XrCompositionLayerBaseHeader* b = info->layers[i];
+            kn += (size_t)_snprintf_s(kinds + kn, sizeof(kinds) - kn, _TRUNCATE, "%s%d", i ? "," : "",
+                                      b != nullptr ? (int)b->type : -1);
+        }
+        logf("AIM FRAME picture: %u app layer(s), types [%s] (projection = %d, quad = %d)", info->layerCount,
+             kinds, (int)XR_TYPE_COMPOSITION_LAYER_PROJECTION, (int)XR_TYPE_COMPOSITION_LAYER_QUAD);
+    }
+#endif
     for (uint32_t i = 0; i < info->layerCount; ++i) {
         const XrCompositionLayerBaseHeader* base = info->layers[i];
         if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
@@ -2850,9 +2868,25 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
                 out.imageRect.extent.height = want;
             }
         }
+#if HALO_VR_DEV
+        if (say) {
+            const XrSwapchainSubImage& a = proj->views[0].subImage;
+            const XrSwapchainSubImage* b = proj->viewCount >= 2 ? &proj->views[1].subImage : nullptr;
+            logf("AIM FRAME picture: views %u; view0 swapchain %p array %u rect (%d,%d %dx%d); view1 swapchain %p "
+                 "rect (%d,%d %dx%d); shown rect (%d,%d %dx%d); quad %.2f x %.2f m", proj->viewCount,
+                 (void*)a.swapchain, a.imageArrayIndex, a.imageRect.offset.x, a.imageRect.offset.y,
+                 a.imageRect.extent.width, a.imageRect.extent.height, b ? (void*)b->swapchain : nullptr,
+                 b ? b->imageRect.offset.x : 0, b ? b->imageRect.offset.y : 0, b ? b->imageRect.extent.width : 0,
+                 b ? b->imageRect.extent.height : 0, out.imageRect.offset.x, out.imageRect.offset.y,
+                 out.imageRect.extent.width, out.imageRect.extent.height, sn.size_m, sn.size_h_m);
+        }
+#endif
         *sub = out;
         return;
     }
+#if HALO_VR_DEV
+    if (say) logf("AIM FRAME picture: NO projection layer in this frame -- the quad keeps its cell");
+#endif
 }
 
 // THE GAME'S HUD, ZOOM ART INCLUDED, ON THE FRAME. UEVR presents it as its own quads; the API layer drops
