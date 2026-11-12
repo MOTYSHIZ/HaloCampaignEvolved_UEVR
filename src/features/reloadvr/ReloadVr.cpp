@@ -6,7 +6,8 @@
 #include "Config.hpp"
 #include "core/Services.hpp"
 #include "core/host/ArmsState.hpp"        // the author's hide-applied flag
-#include "core/reload/ReloadEngine.hpp"   // reload_engine_reload_busy
+#include "core/reload/ReloadEngine.hpp"   // reload_engine_reload_busy, reload_engine_hand_now
+#include "palettearm/ArmSolve.hpp"         // SupportHandAsk
 #include "uevr/API.hpp"
 
 namespace halo {
@@ -35,6 +36,24 @@ bool reload_vr_arm_hide_held_off() {
     if (*host::g_arms_state.any_hidden) arms_release_hide();
     return true;
 }
+
+// THE SUPPORT HAND UNDER PLAYER IK: what it holds and where on the gun it goes, from the engine's sample.
+// The live build asks and the capture banks reuse its answer, so every bank draws one hand.
+void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& ask) {
+    static palettearm::SupportHandAsk s_last{};
+    if (is_capture_bank) { ask = s_last; return; }
+    const ReloadHandNow n = reload_engine_hand_now();
+    palettearm::SupportHandAsk a{};
+    a.no_action = n.no_action;
+    if (n.held == 1)      a.shape = palettearm::HeldShape::Magazine;
+    else if (n.held == 2) a.shape = palettearm::HeldShape::Shell;
+    else if (n.on_rack && n.place != 1) a.shape = palettearm::HeldShape::Handle;   // a pump keeps the gun's own grip
+    a.on_rack = n.on_rack;
+    if (n.place == 1) { a.place = 1; a.pull_u = n.on_rack ? n.pull_u : 0.0f; }
+    else if (n.place == 2 && n.on_rack) { a.place = 2; a.pull_u = n.pull_u; }
+    s_last = a;
+    ask = a;
+}
 }  // namespace
 
 constinit const FeatureHooks kReloadVrHooks{
@@ -47,6 +66,7 @@ constinit const FeatureHooks kReloadVrHooks{
     .pa_rig_target     = &reload_hold_pa_rig_target,
     .pa_aim_wrist_note = &reload_hold_pa_aim_wrist_note,
     .pa_aim_wrist_keep = &reload_hold_pa_aim_wrist_keep,
+    .pa_support_hand   = &reload_vr_pa_support_hand,
     .enabled  = &reload_vr_enabled,
     // No SVC_WEAPON_OBJECT: the reload reads the round count through the game's own GetMagazine
     // (core/reload/Magazine.hpp), not through the Blam weapon object the sim thread resolves.

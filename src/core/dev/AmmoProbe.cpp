@@ -608,6 +608,138 @@ void anim_state(API::UObject* actor, int* fps, int* frame) {
     }
 }
 
+// ================================================================================================ the parts recorder
+// ammoprobeparts=1: while the game reloads, and for 1.5 s after a shot, every tick: where the held weapon's
+// own parts (each static mesh on one of its sockets: the magazine, the shotgun's shell, a slide or a handle)
+// sit in the frame of the arms' LEFT hand bones, and where that hand sits in the gun mesh's frame. The grip
+// poses for a magazine or a shell, and the support hand on a slide or a handle, are read off the game's own
+// reload animations this way (run it with reloadvr=0 slidevr=0 so the stock reload plays). 2 = every tick.
+struct alignas(16) XfD { double qx, qy, qz, qw; double tx, ty, tz; double pad0; double sx, sy, sz; double pad1; };
+struct QDd { double x, y, z, w; };
+QDd qd_mul2(const QDd& a, const QDd& b) {
+    return QDd{ a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y, a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+                a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w, a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z };
+}
+void qd_rot2(const QDd& q, const double v[3], double out[3]) {
+    const double cx = q.y*v[2] - q.z*v[1], cy = q.z*v[0] - q.x*v[2], cz = q.x*v[1] - q.y*v[0];
+    const double dx = q.y*cz - q.z*cy,     dy = q.z*cx - q.x*cz,     dz = q.x*cy - q.y*cx;
+    out[0] = v[0] + 2.0*(q.w*cx + dx); out[1] = v[1] + 2.0*(q.w*cy + dy); out[2] = v[2] + 2.0*(q.w*cz + dz);
+}
+bool pr_socket(API::UObject* comp, const wchar_t* name, XfD* out) {
+    auto* cls = comp ? comp->get_class() : nullptr;
+    auto* fn = cls ? cls->find_function(L"GetSocketTransform") : nullptr;
+    if (fn == nullptr) return false;
+    auto* pn = fn->find_property(L"InSocketName"); auto* ps = fn->find_property(L"TransformSpace"); auto* pr = fn->find_property(L"ReturnValue");
+    if (pn == nullptr || ps == nullptr || pr == nullptr) return false;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    const API::FName nm = make_fname(name);
+    memcpy(p + pn->get_offset(), &nm, sizeof(API::FName));
+    p[ps->get_offset()] = 0;   // RTS_World
+    comp->process_event(fn, p);
+    memcpy(out, p + pr->get_offset(), sizeof(XfD));
+    return true;
+}
+bool pr_socket_exists(API::UObject* comp, const wchar_t* name) {
+    auto* cls = comp ? comp->get_class() : nullptr;
+    auto* fn = cls ? cls->find_function(L"DoesSocketExist") : nullptr;
+    if (fn == nullptr) return false;
+    auto* pn = fn->find_property(L"InSocketName"); auto* pr = fn->find_property(L"ReturnValue");
+    if (pn == nullptr || pr == nullptr) return false;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    const API::FName nm = make_fname(name);
+    memcpy(p + pn->get_offset(), &nm, sizeof(API::FName));
+    comp->process_event(fn, p);
+    return p[pr->get_offset()] != 0;
+}
+bool pr_world(API::UObject* comp, XfD* out) {
+    auto* cls = comp ? comp->get_class() : nullptr;
+    auto* fn = cls ? cls->find_function(L"K2_GetComponentToWorld") : nullptr;
+    if (fn == nullptr) return false;
+    auto* pr = fn->find_property(L"ReturnValue");
+    if (pr == nullptr) return false;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    comp->process_event(fn, p);
+    memcpy(out, p + pr->get_offset(), sizeof(XfD));
+    return true;
+}
+// b in a's frame: position in cm along a's own axes (a's scale divided out), rotation as a quaternion.
+std::string pr_rel(const XfD& a, const XfD& b) {
+    const QDd qa{-a.qx, -a.qy, -a.qz, a.qw}, qb{b.qx, b.qy, b.qz, b.qw};
+    const double d[3] = {b.tx - a.tx, b.ty - a.ty, b.tz - a.tz};
+    double l[3]; qd_rot2(qa, d, l);
+    const double s = (a.sx > 1e-6) ? a.sx : 1.0;
+    const QDd q = qd_mul2(qa, qb);
+    char buf[160];
+    snprintf(buf, sizeof(buf), "p(%.2f %.2f %.2f) q(%.4f %.4f %.4f %.4f)", l[0] / s, l[1] / s, l[2] / s, q.x, q.y, q.z, q.w);
+    return buf;
+}
+API::UObject* s_pr_arms = nullptr;
+const wchar_t* s_pr_wrist = nullptr; const wchar_t* s_pr_grip = nullptr; const wchar_t* s_pr_wrist_r = nullptr;
+int s_pr_loaded_prev = -1; long long s_pr_shot_at = 0, s_pr_rel_end = 0; bool s_pr_rel_prev = false;
+void parts_record(API::UObject* actor, const Mag& m) {
+    if (g_cfg.ammo_probe_parts == 0 || actor == nullptr) return;
+    const long long now = qpc_now();
+    if (m.ok) {
+        if (s_pr_loaded_prev >= 0 && m.loaded < s_pr_loaded_prev) s_pr_shot_at = now;
+        s_pr_loaded_prev = m.loaded;
+        if (s_pr_rel_prev && !m.reloading) s_pr_rel_end = now;
+        s_pr_rel_prev = m.reloading != 0;
+    }
+    const bool window = g_cfg.ammo_probe_parts >= 2 || (m.ok && m.reloading) ||
+                        (s_pr_shot_at != 0 && now - s_pr_shot_at < ms_to_counts(1500)) ||
+                        (s_pr_rel_end != 0 && now - s_pr_rel_end < ms_to_counts(800));
+    if (!window) return;
+    // The arms: the weapon actor's root is attached to them (at PrimaryWeapon).
+    auto* root = obj_ptr(actor, L"RootComponent");
+    auto* arms = obj_ptr(root, L"AttachParent");
+    if (arms == nullptr || class_name_of(arms).find(L"BPC_FP_SkeletalMesh_C") == std::wstring::npos) return;
+    if (arms != s_pr_arms) {
+        s_pr_arms = arms; s_pr_wrist = nullptr; s_pr_grip = nullptr; s_pr_wrist_r = nullptr;
+        for (const wchar_t* n : {L"Wrist_L", L"wrist_l", L"Hand_L", L"hand_l"}) if (pr_socket_exists(arms, n)) { s_pr_wrist = n; break; }
+        for (const wchar_t* n : {L"Grip_L", L"grip_l"}) if (pr_socket_exists(arms, n)) { s_pr_grip = n; break; }
+        for (const wchar_t* n : {L"Wrist_R", L"wrist_r", L"Hand_R", L"hand_r"}) if (pr_socket_exists(arms, n)) { s_pr_wrist_r = n; break; }
+        say("partrec: arms %s, left wrist bone %s, left grip bone %s, right wrist bone %s", obj_name(arms).c_str(),
+            s_pr_wrist ? nw(s_pr_wrist).c_str() : "NONE", s_pr_grip ? nw(s_pr_grip).c_str() : "NONE", s_pr_wrist_r ? nw(s_pr_wrist_r).c_str() : "NONE");
+    }
+    if (s_pr_wrist == nullptr) return;
+    // The gun mesh ("Default") and every static mesh part attached to it, with the socket it rides.
+    API::UObject* gun = nullptr;
+    std::vector<API::UObject*> comps;
+    struct TArr { API::UObject** data; int32_t num; int32_t max; };
+    for (const wchar_t* prop : {L"BlueprintCreatedComponents", L"InstanceComponents"}) {
+        auto* a = actor->get_property_data<TArr>(prop);
+        if (a == nullptr || IsBadReadPtr(a, sizeof(TArr)) || a->data == nullptr || a->num <= 0 || a->num > 256) continue;
+        for (int32_t i = 0; i < a->num; ++i) {
+            auto* c = a->data[i];
+            if (c == nullptr || !uobject_slot_valid(c) || c->get_fname() == nullptr) continue;
+            if (c->get_fname()->to_string() == L"Default") gun = c;
+            comps.push_back(c);
+        }
+    }
+    if (gun == nullptr) return;
+    XfD wl{}, wr{}, gp{}, gw{};
+    if (!pr_socket(arms, s_pr_wrist, &wl) || !pr_world(gun, &gw)) return;
+    const bool have_grip = s_pr_grip != nullptr && pr_socket(arms, s_pr_grip, &gp);
+    const bool have_r = s_pr_wrist_r != nullptr && pr_socket(arms, s_pr_wrist_r, &wr);
+    std::string line = "wristL/gun " + pr_rel(gw, wl);
+    if (have_grip) line += " | gripL/wristL " + pr_rel(wl, gp);
+    if (have_r) line += " | wristR/gun " + pr_rel(gw, wr);
+    int parts = 0;
+    for (auto* c : comps) {
+        auto** pp = c->get_property_data<API::UObject*>(L"AttachParent");
+        if (pp == nullptr || IsBadReadPtr(pp, sizeof(void*)) || *pp != gun) continue;
+        auto** pm = c->get_property_data<API::UObject*>(L"StaticMesh");
+        if (pm == nullptr || IsBadReadPtr(pm, sizeof(void*)) || *pm == nullptr || (*pm)->get_fname() == nullptr) continue;
+        auto* sock = c->get_property_data<API::FName>(L"AttachSocketName");
+        const std::string sn = (sock != nullptr && !IsBadReadPtr(sock, sizeof(API::FName))) ? nw(sock->to_string()) : "?";
+        XfD pw{};
+        if (!pr_world(c, &pw)) continue;
+        line += " | " + sn + " /wristL " + pr_rel(wl, pw) + " /gun " + pr_rel(gw, pw);
+        if (++parts >= 6) break;
+    }
+    say("partrec rl=%d loaded=%d %s", m.ok ? m.reloading : -1, m.ok ? m.loaded : -1, line.c_str());
+}
+
 } // namespace
 
 void ammo_probe_tick() {
@@ -660,6 +792,7 @@ void ammo_probe_tick() {
         if (o != nullptr && uobject_slot_valid(o) && class_name_of(o).find(L"WeaponActor") != std::wstring::npos) actor = o;
     }
     int fps = -1, frame = -1; anim_state(actor, &fps, &frame);
+    parts_record(actor, m);
     if (m.ok && (!m.same(s_last) || fps != s_last_fps || frame != s_last_frame)) {
         say("mag loaded=%d/%d reserve=%d/%d reloading=%d timer=%.3f canfire=%d result=%d | FirstPersonState=%d ExplicitFrame=%d",
             m.loaded, m.loaded_max, m.inv, m.inv_max, m.reloading, m.timer, m.can_fire, m.result, fps, frame);

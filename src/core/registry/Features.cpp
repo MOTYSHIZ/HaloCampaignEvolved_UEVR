@@ -358,6 +358,7 @@ int  s_pose_latch_layer   = -1;
 // The fork's reload log, so a player who switched it OFF explicitly keeps it off even with the
 // author's reloadlog on. Without this the raise below is one-way.
 int  s_reload_vr_log_layer = -1;
+int  s_reload_hide_arms_layer = -1;
 // The author's rig, arm hide mode and bone list, left alone by the arm hide and rig derivation when a
 // file sets them.
 int  s_arm_hide_mode_layer = -1;
@@ -442,6 +443,7 @@ void features_begin_load() {
     s_palette_hook_layer = -1;
     s_pose_latch_layer = -1;
     s_reload_vr_log_layer = -1;
+    s_reload_hide_arms_layer = -1;
     s_arm_hide_mode_layer = -1;
     s_arm_hide_bone_layer = -1;
     s_rig_layer = -1;
@@ -472,6 +474,7 @@ void features_note_key(const char* key, const char* val) {
     if (_stricmp(key, "palettehook") == 0) { s_palette_hook_layer = s_layer; return; }
     if (_stricmp(key, "paletteposelatch") == 0)   { s_pose_latch_layer = s_layer; return; }
     if (_stricmp(key, "reloadvrlog") == 0)        { s_reload_vr_log_layer = s_layer; return; }
+    if (_stricmp(key, "reloadhidearms") == 0)     { s_reload_hide_arms_layer = s_layer; return; }
     if (_stricmp(key, "armhidemode") == 0) { s_arm_hide_mode_layer = s_layer; return; }
     if (_stricmp(key, "armhidebone") == 0) { s_arm_hide_bone_layer = s_layer; return; }
     if (_stricmp(key, "rig") == 0)         { s_rig_layer = s_layer; return; }
@@ -523,6 +526,7 @@ void features_apply() {
         set.rig         = s_rig_layer >= 0;
         set.armhidemode = s_arm_hide_mode_layer >= 0;
         set.armhidebone = s_arm_hide_bone_layer >= 0;
+        set.reloadhidearms = s_reload_hide_arms_layer >= 0;
         for (int i = 0; i < kCount; ++i)
             if (_stricmp(kFeatures[i].key, "armhide") == 0) set.armhide = s_key_layer[i] >= 0;
         const ArmHideResolution r = arm_hide_derive(g_cfg, set);

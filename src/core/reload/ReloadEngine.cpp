@@ -856,6 +856,48 @@ void reload_engine_gesture_reset() {
     reload_release_windows("gesture reset");
 }
 
+// ---- THE SUPPORT HAND, published for the pose build (reload_engine_hand_now). One sample a tick, every
+// field from this tick's state; the build eases toward it on its own clock.
+namespace {
+std::atomic<int>   s_hn_held{0};
+std::atomic<int>   s_hn_place{0};
+std::atomic<bool>  s_hn_rack{false};
+std::atomic<float> s_hn_pull{0.0f};
+std::atomic<bool>  s_hn_noact{false};
+
+void reload_hand_publish() {
+    const auto& w = rw_held();
+    int held = 0;
+    if (s_reload == ReloadState::MagHeld) held = rw_shell_feed() ? 2 : 1;
+    // The rack part is in the support hand: a grab of the part, or the support grip on a foregrip that racks.
+    const bool on_rack = s_sl_held || (two_hand_latched() && w.rack.support_grip_racks && reload_rack_available());
+    const float pull = s_sl_held ? g_slide_pull.load(std::memory_order_relaxed) * g_cfg.slide_part_sign : 0.0f;
+    // The game's animation must not take the free hand: its own reload is the player's hands now, and a held-
+    // still weapon's shot carries a pump the hand does itself (the shotgun: 8 cm back, half a second in).
+    const long long since_shot = now_ticks() - g_ft_fire_at.load(std::memory_order_relaxed);
+    // Only while the rack is ours: with it off the game's own pump plays, and the hand follows it as before.
+    const bool rack_ours = reload_rack_available();
+    const bool no_action = reload_gestures_busy() || am_game_reloading() ||
+                           (rack_ours && w.rack.hold_still && since_shot >= 0 && since_shot < ms_to_ticks(1500));
+    s_hn_held.store(held, std::memory_order_relaxed);
+    s_hn_place.store(rack_ours ? static_cast<int>(w.rack.hand) : 0, std::memory_order_relaxed);
+    s_hn_rack.store(on_rack, std::memory_order_relaxed);
+    s_hn_pull.store(std::isfinite(pull) ? pull : 0.0f, std::memory_order_relaxed);
+    s_hn_noact.store(no_action, std::memory_order_relaxed);
+}
+}  // namespace
+
+ReloadHandNow reload_engine_hand_now() {
+    ReloadHandNow n;
+    if (!reload_engine_active()) return n;
+    n.held = s_hn_held.load(std::memory_order_relaxed);
+    n.place = s_hn_place.load(std::memory_order_relaxed);
+    n.on_rack = s_hn_rack.load(std::memory_order_relaxed);
+    n.pull_u = s_hn_pull.load(std::memory_order_relaxed);
+    n.no_action = s_hn_noact.load(std::memory_order_relaxed);
+    return n;
+}
+
 void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     // A SHELL LET GO goes back to the pouch: the gesture's "grip released" leaves a magazine weapon
     // waiting at the belt (MagOut), but a shell weapon has no magazine out to wait for. The same for a
@@ -880,6 +922,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     // off never stops the reload state from saving.
     mag_hide_enforce();
     reload_state_mirror();
+    reload_hand_publish();
 }
 
 void reload_engine_released() {
@@ -1068,12 +1111,47 @@ bool reload_engine_mag_cands_stale(int rank) {
     return true;
 }
 
+// THE MAGAZINE (OR SHELL) IN THE DRAWN HAND (halo_vr_reloads.json "handHold"). While Player IK draws the
+// arms, the magazine sits where the game's own reload holds it: the hold read off that animation (where the
+// part sits on the left wrist bone), composed with the wrist bone as it stands this tick. False -- and the
+// controller placement below -- when the arms are hidden or are the old ones, the weapon has no hold, the aim
+// hand is the left (the hold is the left hand's), or the bone cannot be read.
+static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
+    const auto& w = rw_held();
+    if (!w.have_hold || g_cfg.arm_driver != 2 || g_cfg.arm_hide || g_cfg.aim_left_hand) return false;
+    auto* arms = follow_object(fp_weapon_root(), L"AttachParent");
+    if (arms == nullptr || class_name_of(arms).find(L"BPC_FP_SkeletalMesh_C") == std::wstring::npos) return false;
+    static const API::FName s_wrist = make_fname(L"Wrist_L");
+    XformD wx{};
+    if (!sc_socket_world(arms, s_wrist, &wx)) return false;
+    const double qn = std::sqrt(wx.qx * wx.qx + wx.qy * wx.qy + wx.qz * wx.qz + wx.qw * wx.qw);
+    if (!(qn > 0.5) || !std::isfinite(wx.tx) || !std::isfinite(wx.ty) || !std::isfinite(wx.tz)) return false;
+    const QD qw{wx.qx / qn, wx.qy / qn, wx.qz / qn, wx.qw / qn};
+    const double s = (wx.sx > 1e-6) ? wx.sx : 1.0;
+    const double off[3] = {w.hold[0] * s, w.hold[1] * s, w.hold[2] * s};
+    double o[3]; qd_rot(qw, off, o);
+    const QD q = qd_mul(qw, QD{w.hold[3], w.hold[4], w.hold[5], w.hold[6]});
+    *place = Vec3{(float)(wx.tx + o[0]), (float)(wx.ty + o[1]), (float)(wx.tz + o[2])};
+    quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, pd, yd, rd);
+    return true;
+}
+
 bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hpos, float pitchr, float yawr, float rollr) {
     Vec3  place = holster_room_to_world(gpos, hpos);
     float pd = pitchr * RAD2DEG, yd = yawr * RAD2DEG, rd = rollr * RAD2DEG;
+    const bool in_drawn_hand = hand_hold_world(&place, &pd, &yd, &rd);
+    {
+        static int s_said = -1;
+        if (g_cfg.reload_vr_log && (int)in_drawn_hand != s_said) {
+            s_said = (int)in_drawn_hand;
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD in hand: %s", in_drawn_hand
+                ? "placed in the drawn hand (the game's own hold on Wrist_L, halo_vr_reloads.json handHold)"
+                : "placed from the controller (reloadhandoff)");
+        }
+    }
     // The in-hand tuning (reloadhandoff / reloadhandrot), in the hand's frame: UE local
     // axes are x forward, y right, z up, so (right, up, forward) maps to (z, x, y).
-    {
+    if (!in_drawn_hand) {
         const Quat qh = rotator_to_quat(pd, yd, rd);
         const Vec3 lo{g_cfg.reload_hand_off[2] * 100.0f, g_cfg.reload_hand_off[0] * 100.0f, g_cfg.reload_hand_off[1] * 100.0f};
         const Vec3 wo = quat_rotate(qh, lo);

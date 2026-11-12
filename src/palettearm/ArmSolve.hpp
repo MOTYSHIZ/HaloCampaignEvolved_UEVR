@@ -253,6 +253,27 @@ HandPose blend_hand_poses(const HandPose* table, const HandPoseBlend& blend);
 // Rotations only: the knuckles stay where the palm puts them. Call AFTER the wrist is placed.
 bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose& pose, float authored);
 
+// ---- THE MANUAL RELOAD'S HOLDS, taken whole from frames of the game's own animation (2026-11-12): the
+// closed grip that pulls a magazine out of the assault rifle in its empty reload, the fingers round a
+// shotgun shell on its way into the port, and the hook on the rifle's charging handle. Parent-relative
+// rotations in the kHandPose* layout, applied over whatever the fingers already hold: `weight` 0 = as they
+// are, 1 = the recorded shape. The skeleton's own offsets, as apply_hand_pose. Call AFTER the wrist is placed.
+enum class HeldShape : int { None = 0, Magazine, Shell, Handle };
+bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape shape, float weight);
+
+// What a manual reload asks of the SUPPORT hand (features_pa_support_hand), each frame.
+struct SupportHandAsk {
+    HeldShape shape{HeldShape::None};   // the fingers (None = the gestures and the gun's own grip, as always)
+    int   place{0};                     // 0 = where the controller puts it; 1 = on the foregrip at its learned rest
+                                        // (the shotgun's pump); 2 = the game's own charging-handle grip
+    float pull_u{0.0f};                 // how far the rack is drawn back along the barrel, palette units
+    bool  on_rack{false};               // the hand works the rack part now (the grab, or the pump under the grip)
+    bool  no_action{false};             // the game's own reload, or the pump inside a shot, must not take the hand
+};
+// The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
+// off the assault rifle's empty reload as the hand closes on the handle.
+void rack_handle_relation(Vec3& pos, Mat3& basis);
+
 // A rotation part of the way from `a` to `b`, along the SHORT ARC.
 //
 // blend_basis() is a normalised lerp, and says itself that it is only meaningful for nearby
