@@ -2,6 +2,7 @@
 #include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
 #include "core/reload/AmmoModel.hpp"  // the player's own count (Engine_ammo_model.inl)
 #include "DevTools.hpp"                 // HALO_VR_DEV: the probes and dumps below compile out of player builds
+#include "XrLayer.hpp"                  // xrlayer_reload_ring: the reload ring around the reticule (D2)
 #include "core/config/CfgRead.hpp"
 #include "core/PalettePose.hpp"   // placement_aim_fix
 

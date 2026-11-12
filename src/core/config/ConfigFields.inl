@@ -1677,6 +1677,14 @@
     // the player's own count -- a magazine that is out shows empty, a game refill nobody asked for
     // shows as reserve. 0 = the game's own count. Live.
     bool  reload_show_ours = true;
+    // THE RELOAD RING (reloadring, decision D2): a thin ring around the reticule that fills while the
+    // game's own reload runs after the player's hands have finished theirs -- the trigger is waiting
+    // for the game, and this shows how long. Driven by the game's ReloadTimer (counts down to the
+    // moment the rounds are credited) and, after that, the time this weapon's reload took to end last
+    // time. On the compositor layer (OpenXR), so it needs xrlayer. 0 = off. Live.
+    int   reload_ring = 1;
+    float reload_ring_scale = 1.6f;   // the ring's size against the reticule quad (reloadringscale)
+    float reload_ring_alpha = 0.6f;   // its opacity (reloadringalpha)
     // reloadstepsound in the cfg is ADDITIVE (2026-09-05): each line appends weapon entries that
     // take precedence over the shipped table, per weapon and step, so one short line can retune
     // one gun without retyping the table (the cfg line buffer is 256 chars).

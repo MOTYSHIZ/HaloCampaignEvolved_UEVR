@@ -482,6 +482,13 @@ std::atomic<uint32_t> g_text_in_ms{0}, g_text_hold_ms{0}, g_text_out_ms{0};
 uint32_t              g_text_up_gen = 0;
 int                   g_text_up_level = -1;      // alpha step last written (0..kTextSteps)
 std::atomic<bool>     g_text_reupload{false};    // fill_upload wiped the cell: write it again
+// THE RELOAD RING (slot 13): the fill step the game thread wants, -1 = hidden; the step the submit
+// thread last wrote into the staging buffer; and a re-write after fill_upload wiped the cell.
+constexpr int         kRingSteps = 32;
+std::atomic<int>      g_ring_level{-1};
+std::atomic<float>    g_ring_alpha{0.7f};
+int                   g_ring_up_level = -2;
+std::atomic<bool>     g_ring_reupload{false};
 constexpr int         kTextSteps = 16;           // fade resolution: 16 rewrites over a fade, no more
 
 // The generated ring's cell edge when no atlas is built (nav off) -- kept as its own name so the
@@ -1053,6 +1060,35 @@ constexpr int RING_DIM = 128;
 // THE RING, with its geometry passed in (fractions of the cell): the reticule's fallback ring and the
 // vehicle aim marker are the same drawing with different numbers, tuned apart. dot_frac <= 0 draws no
 // centre dot at all (a zero-radius dot still feathers into a faint speck at the centre pixel).
+// THE RELOAD RING'S ART: a faint full track and, over it, the filled arc from 12 o'clock clockwise.
+// Premultiplied white, in the swapchain's channel order. `fill` 0..1.
+void generate_arc(uint8_t* out, int dim, size_t stride, float fill, float a, bool bgra) {
+    const float kPi = 3.14159265f;
+    const float c  = (float)dim * 0.5f - 0.5f;
+    const float R  = (float)dim * 0.44f;   // radius, px
+    const float T  = (float)dim * 0.030f;  // half-thickness, px
+    const float AA = 1.25f;
+    const float sweep = fill * 2.0f * kPi;
+    for (int y = 0; y < dim; ++y) {
+        for (int x = 0; x < dim; ++x) {
+            const float dx = (float)x - c, dy = (float)y - c;
+            const float d  = std::sqrt(dx * dx + dy * dy);
+            float band = 1.0f - (std::fabs(d - R) - T) / AA;
+            if (band > 1.0f) band = 1.0f;
+            if (band < 0.0f) band = 0.0f;
+            // Angle from 12 o'clock, clockwise, 0..2pi (image y grows downward).
+            float ang = std::atan2(dx, -dy);
+            if (ang < 0.0f) ang += 2.0f * kPi;
+            const float on = (ang <= sweep) ? 1.0f : 0.25f;   // the track shows faintly ahead of the fill
+            const float cov = band * on * a;
+            uint8_t* p = out + (size_t)y * stride + (size_t)x * 4;
+            const uint8_t v = (uint8_t)(cov * 255.0f + 0.5f);
+            p[0] = v; p[1] = v; p[2] = v; p[3] = v;
+            (void)bgra;   // white: the same bytes in either channel order
+        }
+    }
+}
+
 void generate_ring(uint8_t* out, int dim, size_t stride, float r, float g, float b, float a, bool bgra,
                    float radius_frac, float thick_frac, float dot_frac) {
     const float c  = (float)dim * 0.5f - 0.5f;
@@ -1437,8 +1473,10 @@ bool fill_upload(float r, float g, float b, float a) {
         }
     }
     // The text panel's cell is left at zero here like any unfed cell -- and this pass has just wiped
-    // whatever notice it held, so the submit thread writes the current one back in.
+    // whatever notice it held, so the submit thread writes the current one back in. The reload ring's
+    // cell likewise.
     g_text_reupload.store(true, std::memory_order_relaxed);
+    g_ring_reupload.store(true, std::memory_order_relaxed);
 
     void* mapped = nullptr;
     D3D12_RANGE none{0, 0};
@@ -1503,6 +1541,34 @@ bool text_upload_step(uint64_t now) {
     g_text_up_gen = gen;
     g_text_up_level = level;
     g_text_reupload.store(false, std::memory_order_relaxed);
+    return true;
+}
+
+// THE RELOAD RING'S STAGING WRITE. SUBMIT THREAD, on the text panel's terms: only when the fill moved a
+// step (or fill_upload wiped the cell), never blocking -- skipped while the GPU may still be copying from
+// the staging buffer. A 128 px cell, 32 steps over a reload: nothing per frame while nothing changes.
+bool ring_upload_step() {
+    const Cell& rc = g_cell[XRLAYER_SLOT_RELOAD];
+    if (rc.dim <= 0 || g_upload == nullptr) return false;
+    const int level = g_ring_level.load(std::memory_order_relaxed);
+    const bool reup = g_ring_reupload.load(std::memory_order_relaxed);
+    if (level == g_ring_up_level && !reup) return false;
+    if (g_fence != nullptr && g_fence_v != 0 && g_fence->GetCompletedValue() < g_fence_v) return false;
+    const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                           ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    void* mapped = nullptr;
+    D3D12_RANGE none{0, 0};
+    if (FAILED(g_upload->Map(0, &none, &mapped)) || mapped == nullptr) return false;
+    uint8_t* const cell0 = (uint8_t*)mapped + (size_t)rc.y * row_pitch + (size_t)rc.x * 4;
+    if (level < 0) {
+        for (int y = 0; y < rc.dim; ++y) memset(cell0 + (size_t)y * row_pitch, 0, (size_t)rc.dim * 4);
+    } else {
+        generate_arc(cell0, rc.dim, row_pitch, (float)level / (float)kRingSteps,
+                     g_ring_alpha.load(std::memory_order_relaxed), g_is_bgra);
+    }
+    g_upload->Unmap(0, nullptr);
+    g_ring_up_level = level;
+    g_ring_reupload.store(false, std::memory_order_relaxed);
     return true;
 }
 
@@ -1704,7 +1770,7 @@ constexpr D3D12_RESOURCE_STATES ENGINE_SRC_COLOR =
 // Every upstream instrument said "healthy", because every upstream stage WAS healthy. The one
 // question none of them asked is whether the pixels the quad points at survived the frame.
 bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool guide_cell, bool text_cell,
-               bool vehaim_cell) {
+               bool vehaim_cell, bool reload_cell) {
     if (dst == nullptr || g_list == nullptr || g_queue == nullptr) return false;
 
     // Pick this frame's allocator and wait ONLY if the GPU has not finished what that allocator
@@ -1765,7 +1831,7 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
     // GENERATED cells laid back over a captured atlas -- cell 0 for the reticule's stale fall-back,
     // the guide's cell whenever the guide is being drawn, the text panel's while a notice shows, and the
     // vehicle-facing marker's while it is posed.
-    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell) {
+    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell || reload_cell) {
         const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
                                ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
 
@@ -1818,6 +1884,8 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
             if (text_cell)   lay_back(g_cell[XRLAYER_SLOT_TEXT]);
             // The vehicle-facing marker's ring, likewise: only while it is posed.
             if (vehaim_cell) lay_back(g_cell[XRLAYER_SLOT_VEHAIM]);
+            // The reload ring, likewise: only while it is posed.
+            if (reload_cell) lay_back(g_cell[XRLAYER_SLOT_RELOAD]);
         }
     }
 
@@ -2493,6 +2561,27 @@ void build_atlas_layout() {
         logf("no slack in the atlas for the vehicle-facing marker's cell -- it will not present.");
     }
 
+    // THE RELOAD RING'S CELL (slot 13): spare space on the same terms -- the first free 128 px square in
+    // the slack to the reticule's right, clear of every cell already placed. No room = no ring.
+    {
+        constexpr int RING_DIM = 128;
+        auto overlaps = [](const Cell& a, int x, int y, int d) {
+            if (a.dim <= 0) return false;
+            return x < a.x + a.dim && a.x < x + d && y < a.y + cell_h(a) && a.y < y + d;
+        };
+        const int cand[4][2] = { { g_ret_dim, RING_DIM }, { g_ret_dim + RING_DIM, RING_DIM },
+                                 { g_ret_dim + 2 * RING_DIM, 0 }, { g_ret_dim + 2 * RING_DIM, RING_DIM } };
+        for (const auto& c : cand) {
+            if (c[0] + RING_DIM > w || c[1] + RING_DIM > g_ret_dim) continue;
+            bool clear = true;
+            for (int s = 0; s < XRLAYER_SLOTS && clear; ++s) if (s != XRLAYER_SLOT_RELOAD && overlaps(g_cell[s], c[0], c[1], RING_DIM)) clear = false;
+            if (!clear) continue;
+            g_cell[XRLAYER_SLOT_RELOAD] = Cell{(int32_t)c[0], (int32_t)c[1], (int32_t)RING_DIM};
+            break;
+        }
+        if (g_cell[XRLAYER_SLOT_RELOAD].dim <= 0) logf("no slack in the atlas for the reload ring's cell -- it will not present.");
+    }
+
     // THE TEXT PANEL'S ROW (slot 11), laid UNDER everything above -- so every existing cell keeps its
     // exact rectangle -- and the one cell that is not square. Unlike the guide it cannot live in slack:
     // readable lines of text need a wide cell, and the slack is 128px tall. It is the FIRST thing to go
@@ -2523,13 +2612,16 @@ void build_atlas_layout() {
     const Cell& gc = g_cell[XRLAYER_SLOT_GUIDE];
     const Cell& tc = g_cell[XRLAYER_SLOT_TEXT];
     const Cell& vc = g_cell[XRLAYER_SLOT_VEHAIM];
+    const Cell& rlc = g_cell[XRLAYER_SLOT_RELOAD];
     logf("atlas: %dx%d -- cell 0 reticule %dpx at (0,0), %d navpoint cells %dpx from y=%d, "
-         "pane %dpx at y=%d%s, guide %dpx at (%d,%d)%s, text %dx%d at y=%d%s, vehicle marker %dpx at (%d,%d)%s",
+         "pane %dpx at y=%d%s, guide %dpx at (%d,%d)%s, text %dx%d at y=%d%s, vehicle marker %dpx at (%d,%d)%s, "
+         "reload ring %dpx at (%d,%d)%s",
          g_sc_w, g_sc_h, g_ret_dim, XRLAYER_NAV_COUNT, nd, g_ret_dim,
          pane, g_ret_dim + rows * nd, pane > 0 ? "" : " (none)",
          gc.dim, gc.x, gc.y, gc.dim > 0 ? "" : " (NONE -- no atlas slack, guide will not present)",
          tc.dim, cell_h(tc), tc.y, tc.dim > 0 ? "" : " (none)",
-         vc.dim, vc.x, vc.y, vc.dim > 0 ? "" : " (none)");
+         vc.dim, vc.x, vc.y, vc.dim > 0 ? "" : " (none)",
+         rlc.dim, rlc.x, rlc.y, rlc.dim > 0 ? "" : " (none)");
 }
 
 // HOW MANY COMPOSITION LAYERS WILL THIS RUNTIME ACCEPT? Ask it. GAME THREAD, once.
@@ -2893,9 +2985,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         } else if (s == XRLAYER_SLOT_TEXT) {
             // EXEMPT, like the guide below: generated art (XrText.cpp rasterises it), nothing to
             // capture, so the beat never moves. The pose's liveness above is the real gate.
-        } else if (s == XRLAYER_SLOT_VEHAIM) {
-            // EXEMPT, like the guide: the generated ring, nothing to capture. Posed every frame while
-            // wanted and retired when not, so the pose's liveness above is the whole gate.
+        } else if (s == XRLAYER_SLOT_VEHAIM || s == XRLAYER_SLOT_RELOAD) {
+            // EXEMPT, like the guide: generated rings, nothing to capture. Posed while wanted and
+            // retired when not, so the pose's liveness above is the whole gate.
         } else if (s == XRLAYER_SLOT_GUIDE) {
             // EXEMPT, for the same reason slot 0 is: its art is GENERATED, not captured.
             //
@@ -3073,6 +3165,10 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     if (text_upload_step(now)) {
         for (size_t i = 0; i < g_image_dirty.size(); ++i) g_image_dirty[i] = true;
     }
+    // The reload ring: a new fill step into the staging buffer (never waits).
+    if (ring_upload_step()) {
+        for (size_t i = 0; i < g_image_dirty.size(); ++i) g_image_dirty[i] = true;
+    }
 
     // The generated atlas never changes, so while nothing has been captured each image is written
     // once and then reused -- acquire/wait/release and nothing else. Once real art is arriving the
@@ -3095,9 +3191,13 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const bool vehaim_cell = from_atlas &&
                              g_tgt_live[XRLAYER_SLOT_VEHAIM].load(std::memory_order_relaxed) &&
                              g_cell[XRLAYER_SLOT_VEHAIM].dim > 0;
+    // The reload ring's cell, on the guide's terms: re-laid over captured art while posed.
+    const bool reload_cell = from_atlas &&
+                             g_tgt_live[XRLAYER_SLOT_RELOAD].load(std::memory_order_relaxed) &&
+                             g_cell[XRLAYER_SLOT_RELOAD].dim > 0;
     const bool need_copy  = from_atlas || (idx < g_image_dirty.size() && g_image_dirty[idx]);
     if (need_copy && idx < g_images.size()) {
-        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell) &&
+        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell, reload_cell) &&
             idx < g_image_dirty.size()) {
             g_image_dirty[idx] = false;
         }
@@ -3944,6 +4044,7 @@ void xrlayer_notice_reticule(const Vec3& world_pos, float apparent_scale) {
             }
         }
         xrlayer_retire_quad(XRLAYER_SLOT_RETICULE);
+        xrlayer_retire_quad(XRLAYER_SLOT_RELOAD);
         return;
     }
     // Not hiding this pass -- reset the watchdog so the next scope-in starts a fresh window, and
@@ -3977,6 +4078,44 @@ void xrlayer_notice_reticule(const Vec3& world_pos, float apparent_scale) {
     } else {
         xrlayer_clear_quad_orientation(XRLAYER_SLOT_RETICULE);
     }
+
+    // THE RELOAD RING rides the reticule: the same point, the same anchoring (head-relative or not, as
+    // layer_anchor just set it for slot 0) and the same orientation, a little larger. A view-relative
+    // reticule (a vehicle camera) carries no ring: no weapon of ours is in the hands there.
+    if (g_ring_level.load(std::memory_order_relaxed) >= 0 && g_cell[XRLAYER_SLOT_RELOAD].dim > 0 &&
+        !g_tgt_viewrel[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed)) {
+        g_tgt_headrel[XRLAYER_SLOT_RELOAD].store(g_tgt_headrel[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                                                 std::memory_order_relaxed);
+        if (g_slot_orient_on[XRLAYER_SLOT_RETICULE].load(std::memory_order_acquire)) {
+            xrlayer_set_quad_orientation(XRLAYER_SLOT_RELOAD,
+                Vec3{g_slot_fwd_x[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_fwd_y[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_fwd_z[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed)},
+                Vec3{g_slot_up_x[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_up_y[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_up_z[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed)});
+        } else {
+            xrlayer_clear_quad_orientation(XRLAYER_SLOT_RELOAD);
+        }
+        float scale = g_cfg.reload_ring_scale; if (scale < 0.5f) scale = 0.5f; if (scale > 4.0f) scale = 4.0f;
+        xrlayer_notice_quad(XRLAYER_SLOT_RELOAD, world_pos, widget_cm * scale, /*hold_cm=*/0.0f, /*priority=*/1);
+    } else if (g_tgt_live[XRLAYER_SLOT_RELOAD].load(std::memory_order_relaxed)) {
+        xrlayer_retire_quad(XRLAYER_SLOT_RELOAD);
+    }
+}
+
+void xrlayer_reload_ring(float fill) {
+    int level = -1;
+    if (fill >= 0.0f) {
+        if (fill > 1.0f) fill = 1.0f;
+        level = (int)(fill * (float)kRingSteps + 0.5f);
+    }
+    float a = g_cfg.reload_ring_alpha; if (a < 0.05f) a = 0.05f; if (a > 1.0f) a = 1.0f;
+    if (std::fabs(a - g_ring_alpha.load(std::memory_order_relaxed)) > 1e-4f) {
+        g_ring_alpha.store(a, std::memory_order_relaxed);
+        g_ring_reupload.store(true, std::memory_order_relaxed);
+    }
+    g_ring_level.store(level, std::memory_order_relaxed);
 }
 
 bool xrlayer_slot_ready(int slot) {
@@ -4812,8 +4951,8 @@ void xrlayer_tick() {
                  // at "8:]" and the GUIDE's counters, the one thing being investigated, were the
                  // bytes that fell off the end. A truncated instrument does not read as broken; it
                  // reads as "slot 10 is absent", which is a FINDING, and I nearly reported it as
-                 // one. 11 slots * 40 bytes + slack.
-                 static char buf[1400];
+                 // one. Each entry is now ~95 bytes, and with the reload ring there are 14 slots.
+                 static char buf[2048];
                  buf[0] = 0;   // NUL terminator, written as 0: a char escape here has
                  for (int s2 = 0; s2 < XRLAYER_SLOTS; ++s2) {
                      const uint32_t cn = g_slot_cand[s2].load(std::memory_order_relaxed);

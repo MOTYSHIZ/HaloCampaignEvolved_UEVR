@@ -25,6 +25,66 @@ int          s_am_press_tries = 0;     // presses sent for the current need
 long long    s_am_catchup_at = 0;
 int          s_am_catchups = 0;
 std::atomic<bool> g_am_block{false};   // the count holds the trigger back (read on any thread)
+// THE RELOAD RING (reloadring, D2): the game's reload as a fraction, while the player waits on it.
+long long    s_rg_credit_at = 0;       // the game credited the rounds (ReloadTimer reached 0) this reload
+float        s_rg_timer0 = 0.0f;       // ReloadTimer when the reload began, seconds
+long long    s_rg_t0 = 0;
+float        s_rg_shown = -2.0f;       // the fill last handed to the layer (-1 hidden)
+struct RgTail { std::string key; float ms = 0.0f; };
+RgTail       s_rg_tail[8];             // per weapon: credit -> end of the reload, last seen
+float rg_tail_ms(const std::string& key) {
+    for (auto& t : s_rg_tail) if (!t.key.empty() && t.key == key) return t.ms;
+    return 700.0f;   // measured 570 ms (Magnum) to 1230 ms (Battle Rifle); a first guess until seen
+}
+void rg_tail_learn(const std::string& key, float ms) {
+    if (key.empty() || ms < 50.0f || ms > 4000.0f) return;
+    RgTail* slot = nullptr;
+    for (auto& t : s_rg_tail) if (t.key == key) slot = &t;
+    if (slot == nullptr) for (auto& t : s_rg_tail) if (t.key.empty()) { slot = &t; break; }
+    if (slot == nullptr) slot = &s_rg_tail[0];
+    slot->key = key; slot->ms = ms;
+}
+void rg_show(float f) {
+    if (f == s_rg_shown) return;
+    s_rg_shown = f;
+    xrlayer_reload_ring(f);
+}
+// One tick of the ring. The game's reload runs in two parts: ReloadTimer counting down to the moment
+// the rounds are credited, then the rest of the animation until bReloading falls (measured on the
+// Magnum and the Battle Rifle). The ring fills over both, the second part sized by what it took on this
+// weapon last time.
+void rg_tick(const MagazineRead& m, bool waiting) {
+    const long long nowt = now_ticks();
+    if (m.reloading && !s_am_prev_reloading) { s_rg_t0 = nowt; s_rg_timer0 = m.reload_timer > 0.05f ? m.reload_timer : 0.05f; s_rg_credit_at = 0; }
+    if (m.reloading && s_rg_t0 != 0 && s_rg_credit_at == 0 && m.reload_timer <= 0.0f) s_rg_credit_at = nowt;
+    if (!m.reloading && s_am_prev_reloading && s_rg_credit_at != 0) {
+        const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - s_rg_credit_at)).count();
+        rg_tail_learn(weapon_key(), ms);
+    }
+    if (!m.reloading) s_rg_t0 = 0;
+#if HALO_VR_DEV
+    // reloadring=2 (dev): the ring cycles every 2 s regardless, so its placement and art can be looked
+    // at without timing a capture into a real reload.
+    if (g_cfg.reload_ring == 2) {
+        const long long ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt)).count();
+        rg_show((float)((int)((ms % 2000) * 32 / 2000)) / 32.0f);
+        return;
+    }
+#endif
+    if (!g_cfg.reload_ring || !waiting || !m.reloading || s_rg_t0 == 0) { rg_show(-1.0f); return; }
+    const float tail = rg_tail_ms(weapon_key()) / 1000.0f;
+    const float wa = s_rg_timer0 / (s_rg_timer0 + tail);
+    float f;
+    if (s_rg_credit_at == 0) {
+        f = wa * (1.0f - m.reload_timer / s_rg_timer0);
+    } else {
+        const float since = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - s_rg_credit_at)).count() / 1000.0f;
+        f = wa + (1.0f - wa) * (since < tail ? since / tail : 1.0f);
+    }
+    if (f < 0.0f) f = 0.0f;
+    if (f > 1.0f) f = 1.0f;
+    rg_show((float)(int)(f * 32.0f + 0.5f) / 32.0f);   // the layer's own step, so a change is a new picture
+}
 
 // How the held weapon loads and cycles, as the rack machinery sees it.
 ammo::Traits am_traits() {
@@ -49,6 +109,7 @@ void am_forget_all(const char* why) {
     s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0;
     s_am_shown_loaded = -1; s_am_shown_reserve = -1;
     g_am_block.store(false, std::memory_order_relaxed);
+    rg_show(-1.0f);
     // The counters go back to the game's count with it: this is also the path that runs when both
     // reload features are switched off, after which nothing would ever turn the presentation off.
     if (magazine_presenting()) { magazine_present(false, -1, 0, 0); magazine_present_refresh(true); }
@@ -95,6 +156,7 @@ void am_tick() {
     if (!ok) {
         if (s_am_have) { s_am.release_held(); s_am_have = false; }
         g_am_block.store(false, std::memory_order_relaxed);
+        rg_show(-1.0f);
         magazine_present(false, -1, 0, 0);
         s_am_prev_reloading = false;
         return;
@@ -175,6 +237,9 @@ void am_tick() {
     // hook on the count can reach. Repainting with our count on the next tick puts it right.
     const bool game_event = (s_am_game_loaded >= 0 && m.loaded != s_am_game_loaded) || m.reloading != s_am_prev_reloading;
     s_am_game_loaded = m.loaded;
+    // THE RING: the player's hands are done (the gesture is idle, the gun holds rounds of ours) and the
+    // game's reload is what the trigger waits on.
+    rg_tick(m, s_reload == ReloadState::Idle && s_am.loaded() > 0);
     s_am_prev_reloading = m.reloading;
 
     g_am_block.store(!s_am.trigger_ok(), std::memory_order_relaxed);

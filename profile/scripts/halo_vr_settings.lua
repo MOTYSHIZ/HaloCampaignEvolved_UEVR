@@ -351,6 +351,7 @@ local LABELS = {
     reloadakmute = "Silence the game's reload sound",
     reloadakmimic = "Reload step sounds",
     reloadpresspartial = "Round chambered: when the game reloads",
+    reloadring = "Reload ring around the crosshair",
     meleespeed = "Swing speed needed", holstermarkers = "Holster markers", holsterradius = "Holster reach",
     wristradar = "Radar dots on the motion tracker", wristhudplacement = "HUD placement", forcetubekick = "Kick strength",
     vehview = "View turns with the vehicle", vehhidebody = "Hide your body while seated",
