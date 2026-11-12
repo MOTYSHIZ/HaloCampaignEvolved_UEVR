@@ -64,5 +64,8 @@ bool magazine_presenting();
 // to them (components=true), and the HUD cradle and reticle run their own refresh events. Game
 // thread. Returns the number of handlers that ran.
 int  magazine_present_refresh(bool components);
+// Tint the HUD's ammo cradle amber while the gun holds rounds but nothing is chambered (true), white
+// otherwise. On change only; game thread.
+void magazine_hud_tint(bool warn);
 
 } // namespace halo

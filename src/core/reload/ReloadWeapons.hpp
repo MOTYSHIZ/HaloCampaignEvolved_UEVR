@@ -1,0 +1,97 @@
+#pragma once
+
+// HOW EACH WEAPON RELOADS BY HAND (halo_vr_reloads.json). Weapons differ: a pistol drops a magazine and
+// racks its slide, a rifle has a charging handle, the shotgun has no magazine at all and takes shells one
+// at a time through a port under the gun. One entry per weapon says which.
+//
+//   { "version": 1,
+//     "weapons": {
+//       "Shotgun": { "match": ["Shotgun"], "feed": "shell", "reloadButton": false, "pouchPart": "ShellJnt",
+//                    "rack": { "part": "PumpJnt_M", "motion": "pump", "afterEveryShot": true,
+//                              "onlyWhenNeeded": true, "supportGripRacks": true } },
+//       ...
+//       "default": { "feed": "magazine", "reloadButton": true, "rack": { "supportGripRacks": false } } } }
+//
+// A weapon is picked by the LONGEST "match" string (case-insensitive substrings; the entry's own key when
+// absent) found in the held weapon's class key or its mesh stem, the earlier entry on a tie; "default"
+// catches the rest. A field an entry leaves out takes the "default" entry's value. Keys starting with '_'
+// are notes and ignored. Unknown keys are listed in the log and do not stop the file loading.
+//
+// The file is written once from the built-in table and is the player's after that, with one exception:
+// a file nobody has edited (its "_generated" stamp still matches its text) is rewritten when the
+// built-in table changes, so an untouched file follows updates and an edited one is never overwritten.
+//
+// Pure: no engine, no file I/O. The reload engine reads the file and hands the text in.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace halo::reloadweapons {
+
+// What the weapon is loaded with.
+enum class Feed : uint8_t {
+    Magazine = 0,   // a detachable magazine: drop it, fetch a fresh one, seat it
+    Shell = 1,      // one round at a time into a tube (the shotgun): no magazine to drop
+};
+
+// How the rack part moves under the hand.
+enum class Motion : uint8_t {
+    Slide = 0,      // pulled back to the end and let go (a pistol slide, a charging handle)
+    Pump = 1,       // back to the end, then forward to the end; the grip stays closed
+    PullDown = 2,   // pulled DOWN rather than back (the rocket launcher's clamp)
+};
+
+struct Rack {
+    std::vector<std::string> parts;   // the weapon parts (sockets) that move together; empty = no rack
+    Motion motion = Motion::Slide;
+    bool  hinge = false;              // the part swings about its socket instead of sliding
+    bool  after_every_shot = false;   // every shot leaves the chamber empty until the rack
+    bool  only_when_needed = false;   // the rack is live only while it has work (a reload, an empty chamber)
+    bool  support_grip_racks = false; // the two-handed support grip racks it by moving; false = grip the part itself
+    bool  hold_still = false;         // the game's own animation never moves the part (or plays its sound): only the hand does
+    float zone_back = 0.0f, zone_up = 0.0f, zone_right = 0.0f;   // metres: where the hand grips it, from the part
+};
+
+struct Weapon {
+    std::string name;                 // the entry's key in the file
+    std::vector<std::string> match;   // case-insensitive substrings of the weapon's class key or mesh stem
+    Feed  feed = Feed::Magazine;
+    bool  reload_button = true;       // the reload button starts a reload (drops the magazine)
+    std::string pouch_part;           // the weapon part fetched from the belt; empty = its magazine
+    float mag_insert = -1.0f;         // metres below the seat the magazine starts in; < 0 = the global value
+    Rack  rack;
+};
+
+struct Table {
+    std::vector<Weapon> weapons;      // in file order
+    Weapon fallback;                  // "default"
+};
+
+Table default_table();
+
+// The file text. `stamp` adds the "_generated" line (the hash of the rest of the text), which is how a
+// later build tells an untouched file from an edited one.
+std::string table_to_json(const Table& t, bool stamp);
+
+struct ParseResult {
+    bool ok = false;
+    std::string error;                // "line L col C: what"
+    int weapons = 0;
+    std::vector<std::string> ignored; // keys that mean nothing here
+    bool untouched = false;           // the "_generated" stamp matches the text: nobody has edited it
+};
+// On failure `out` is left as it was.
+ParseResult table_from_json(const char* text, std::size_t len, Table& out);
+
+// The entry for a weapon: its class key (e.g. "BP_FP_Shotgun_WeaponActor_C" or "FP_Shotgun") and its mesh
+// stem (e.g. "shotgun"). Never null: the fallback when nothing matches.
+const Weapon& match_weapon(const Table& t, const std::string& key, const std::string& stem);
+
+// The rack in the rack table's spec syntax ("PartA+PartB@pump@everyshot@back=0.03"), "" with no rack part.
+std::string rack_spec(const Weapon& w);
+
+const char* feed_name(Feed f);
+const char* motion_name(Motion m);
+
+} // namespace halo::reloadweapons

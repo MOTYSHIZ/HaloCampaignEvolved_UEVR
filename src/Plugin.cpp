@@ -133,6 +133,7 @@
 #include "MotionAimControl.hpp"
 #include "features/vehcam/VehCam.hpp"   // veh_cam_next_prev() / veh_cam_mode_next(): left Y / left X in a vehicle
 #include "features/vehcam/VehCamSelect.hpp"   // vehcam_presets_init/poll: halo_vr_vehcams.json
+#include "core/reload/ReloadEngine.hpp"         // reload_weapons_init/poll: halo_vr_reloads.json
 #include "AimTrace.hpp"
 #include "MemScan.hpp"
 
@@ -6400,6 +6401,7 @@ void update() {
         load_config();
         palettearm_hand_poses_poll();   // halo_vr_handposes.json: one stat, read on change
         vehcam_presets_poll();          // halo_vr_vehcams.json: the same
+        reload_weapons_poll();          // halo_vr_reloads.json: the same
         features_config_loaded();
         if (menu_applied > 0) {
             API::get()->log_info("[Halo-CampE-UEVR] settings menu: applied %d change(s) to halo_vr_user.cfg",
@@ -11904,6 +11906,15 @@ public:
             else
                 strcpy_s(vc, MAX_PATH, "halo_vr_vehcams.json");
             vehcam_presets_init(vc);
+        }
+        {   // How each weapon reloads by hand: its own JSON file, same rule -- written from the built-in
+            // table if absent, user-owned after that (an untouched file follows the build's table).
+            char rl[MAX_PATH] = {0};
+            if (n > 0 && n < MAX_PATH)
+                sprintf_s(rl, MAX_PATH, "%s\\UnrealVRMod\\HaloCampaignEvolved\\halo_vr_reloads.json", appdata);
+            else
+                strcpy_s(rl, MAX_PATH, "halo_vr_reloads.json");
+            reload_weapons_init(rl);
         }
         load_config();                // writes a commented default halo_vr.cfg if none exists
 

@@ -255,7 +255,7 @@ int broadcast(API::UObject* comp, const wchar_t* prop_name, std::string* names) 
 // The widgets are found through UWidgetBlueprintLibrary::GetAllWidgetsOfClass (the engine's own lookup,
 // limited to this world's user widgets: no walk of the object array), filtered by class name, cached, and
 // looked for again only when none is alive, at most every 2 s.
-struct HudWidget { TrackedObject w; bool cradle; };
+struct HudWidget { TrackedObject w; bool cradle; int tint = -1; };   // tint: what magazine_hud_tint last set (-1 = never)
 constexpr int kHud = 8;
 HudWidget s_hud[kHud];
 int       s_hud_n = 0;
@@ -302,7 +302,7 @@ void hud_find() {
             const std::wstring cn = class_name_of(w);
             const bool cradle = cn == L"WBP_WeaponCradle_C";
             if (!cradle && cn != L"WBP_FirstPersonReticle_C") continue;
-            s_hud[s_hud_n].w.set(w); s_hud[s_hud_n].cradle = cradle; ++s_hud_n;
+            s_hud[s_hud_n].w.set(w); s_hud[s_hud_n].cradle = cradle; s_hud[s_hud_n].tint = -1; ++s_hud_n;
         }
     }
     if (a->data != nullptr) { if (auto* fm = API::FMalloc::get()) fm->free(a->data); }
@@ -355,6 +355,39 @@ void magazine_present(bool on, int32_t datum, int loaded, int reserve) {
 }
 
 bool magazine_presenting() { return s_pr_on.load(std::memory_order_relaxed) && s_pr_hooked; }
+
+// THE "NOTHING CHAMBERED" TINT (user 2026-11-12): a magazine in (or shells in the tube) with nothing in
+// the chamber is a gun that will not fire until it is racked, and the counter alone cannot say so -- it
+// shows the rounds that are there. The cradle widget is tinted through UUserWidget::SetColorAndOpacity,
+// on change only, and back to white when the round is chambered.
+void magazine_hud_tint(bool warn) {
+    const int want = warn ? 1 : 0;
+    bool any = false;
+    for (int i = 0; i < s_hud_n; ++i) if (s_hud[i].cradle && s_hud[i].w.get() != nullptr) any = true;
+    if (!any) {
+        if (!warn) return;   // nothing tinted, nothing to undo
+        const uint64_t now = GetTickCount64();
+        if (s_hud_find_ms != 0 && now - s_hud_find_ms < 2000) return;
+        s_hud_find_ms = now;
+        hud_find();
+    }
+    for (int i = 0; i < s_hud_n; ++i) {
+        HudWidget& h = s_hud[i];
+        auto* w = h.w.get();
+        if (!h.cradle || w == nullptr || h.tint == want) continue;
+        auto* cls = w->get_class(); if (cls == nullptr) continue;
+        auto* fn = cls->find_function(L"SetColorAndOpacity");
+        if (fn == nullptr || fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) { h.tint = want; continue; }
+        auto* prop = fn->find_property(L"InColorAndOpacity");
+        if (prop == nullptr) { h.tint = want; continue; }
+        alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+        float* c = reinterpret_cast<float*>(p + prop->get_offset());
+        if (warn) { c[0] = 1.0f; c[1] = 0.78f; c[2] = 0.12f; c[3] = 1.0f; }   // amber: loaded, not chambered
+        else      { c[0] = 1.0f; c[1] = 1.0f;  c[2] = 1.0f;  c[3] = 1.0f; }
+        w->process_event(fn, p);
+        h.tint = want;
+    }
+}
 
 int magazine_present_refresh(bool components) {
     if (!s_pr_hooked) return 0;   // also with presentation just switched off: the counters take the game's count back

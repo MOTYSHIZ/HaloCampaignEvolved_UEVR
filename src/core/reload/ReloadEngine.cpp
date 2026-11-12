@@ -1,6 +1,7 @@
 #include "core/reload/ReloadEngine.hpp"
 #include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
 #include "core/reload/AmmoModel.hpp"  // the player's own count (Engine_ammo_model.inl)
+#include "core/reload/ReloadWeapons.hpp"   // how each weapon reloads by hand (Engine_weapons.inl)
 #include "DevTools.hpp"                 // HALO_VR_DEV: the probes and dumps below compile out of player builds
 #include "XrLayer.hpp"                  // xrlayer_reload_ring: the reload ring around the reticule (D2)
 #include "core/config/CfgRead.hpp"
@@ -130,6 +131,8 @@ bool mag_well_world_now(Vec3* loc, Vec3* rot, bool* rot_ok);
 // fragment above) draws through it and it is defined in the rack fragment below.
 Vec3 reload_hand_world(const Vec3& hand_room, const Vec3& head_room);
 Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
+
+#include "core/reload/Engine_weapons.inl"   // halo_vr_reloads.json: how each weapon reloads by hand
 
 #include "core/reload/Engine_mag_anim_sound.inl"   // the weapon's own magazine, the well marker, the holds, the sound
 
@@ -371,6 +374,13 @@ bool reload_engine_press_ignored() {
         }
         // Long after the reset: this tap is the player's, on the body they have now. Let it through.
     }
+    // NO MAGAZINE TO DROP (halo_vr_reloads.json "reloadButton": false -- the shotgun, user 2026-11-12): the
+    // button does nothing; the weapon is loaded by hand from the belt.
+    if (!weapon_in_list(g_cfg.reload_skip_weapons) && !rw_held().reload_button) {
+        if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD button does nothing on %s (entry '%s'): it is loaded by hand",
+                                                      weapon_key().c_str(), rw_held().name.c_str());
+        return true;
+    }
     if (!weapon_in_list(g_cfg.reload_skip_weapons)) return false;
     // No magazine on this weapon (plasma rifle, plasma pistol, sentinel beam): nothing to
     // drop, nothing to seat, and the game's own reload does nothing to it either.
@@ -396,6 +406,7 @@ bool reload_engine_belt_grab_ok(bool belt) {
 
 void reload_engine_grabbed(float hand_y) {
     s_grab_y = hand_y;   // where the mag was picked up: the lift gate measures from here
+    if (rw_shell_feed()) { am_shell_grabbed(); return; }
     // reloadpresspartial 2: a partial magazine's reload goes to the game as the fresh one leaves the belt.
     if (s_sl_press_pending && g_cfg.reload_press_partial == 2) {
         s_sl_press_pending = false; s_sl_press_due_at = 0;
@@ -406,6 +417,13 @@ void reload_engine_grabbed(float hand_y) {
 // THE SEAT COMPLETES: the magazine is home. The rack lock, the press (or the wait for the rack),
 // the sounds, and the state back to Idle. Called by the seat gesture, and by the dev driver.
 void reload_seat_complete(long long nowt) {
+    if (rw_shell_feed()) {
+        // ONE SHELL, ONE ROUND (user 2026-11-12: one shell in an empty shotgun filled the whole count).
+        reload_slide_reset();
+        am_shell_seated();
+        set_state(ReloadState::Idle, "shell in");
+        return;
+    }
     am_on_seat();   // the fresh magazine counts at once, whether or not the game has refilled yet
     reload_hold_note_seat();   // the magazine is fully in: armdriver 2's gun hold (reloadgunhold) starts here
     reload_haptic_step("seated", 3, 0.08f, 1.0f);
@@ -653,6 +671,14 @@ void reload_engine_dev_step(const char* step) {
         s_dev_grip = false;
         if (s_reload == ReloadState::Idle) refused = "nothing to cancel";
         else set_state(ReloadState::Idle, "dev: cancelled, mag re-seated");
+    } else if (s == "shell") {
+        if (s_reload != ReloadState::Idle) refused = "not idle";
+        else if (!rw_shell_feed()) refused = "not a weapon loaded by the shell";
+        else {
+            s_dev_grip = true;
+            reload_engine_grabbed(1.0e6f);
+            set_state(ReloadState::MagHeld, "dev: shell taken from the pouch");
+        }
     } else if (s == "rack") {
         if (s_sl_lock_pending) s_sl_rack_done = true;
         am_on_rack();
@@ -703,7 +729,9 @@ int reload_engine_fire_suppressed() {
     // Slide weapons keep the trigger LIVE with the magazine out: whatever the game still has
     // loaded is the chambered round(s), and the game locks the slide back itself when they run
     // out. Everything else keeps the original suppression.
-    if (g_cfg.reload_hold_fire && s_reload != ReloadState::Idle) {
+    // A shell in the hand is not a magazine out: the gun still fires what is chambered (the count's gate
+    // below decides), so loading one shell at a time never takes the trigger away.
+    if (g_cfg.reload_hold_fire && s_reload != ReloadState::Idle && !g_rw_shell_now.load(std::memory_order_relaxed)) {
         if (!(rack && slide_weapon_ok() && slide_chamber_ok())) return 1;
         if (s_sl_chamber_left <= 0) return 1;   // the one chambered round is spent (or never was)
     }
@@ -829,6 +857,10 @@ void reload_engine_gesture_reset() {
 }
 
 void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
+    // A SHELL LET GO goes back to the pouch: the gesture's "grip released" leaves a magazine weapon
+    // waiting at the belt (MagOut), but a shell weapon has no magazine out to wait for. The same for a
+    // record restored as MagOut on a weapon that now loads by the shell.
+    if (s_reload == ReloadState::MagOut && rw_shell_feed()) set_state(ReloadState::Idle, "shell let go");
     // The rack, the pump, the chamber and the rest of the reload's own ticks ride with it, not with
     // melee: switching melee off must not switch the slide off. They keep their pose gate.
     if (poses_ok) {
@@ -868,6 +900,37 @@ void reload_engine_released() {
 // ---- THE BELT MAGAZINE (Holster.cpp's hooks)
 
 Vec3 reload_engine_mag_belt_point() { return mag_belt_point(); }
+
+// ---- HOW EACH WEAPON RELOADS (halo_vr_reloads.json, Engine_weapons.inl)
+
+void reload_weapons_init(const char* path) {
+    if (path == nullptr || path[0] == 0) return;
+    strcpy_s(s_rw_path, sizeof(s_rw_path), path);
+    // Written ONCE from the built-in table when the player has no file ('wx' refuses an existing one),
+    // stamped so a later build can tell it was never edited. User-owned, never shipped.
+    FILE* f = nullptr;
+    if (fopen_s(&f, s_rw_path, "wx") == 0 && f != nullptr) {
+        const std::string text = rw::table_to_json(rw::default_table(), true);
+        fwrite(text.data(), 1, text.size(), f);
+        fclose(f);
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: wrote the built-in table to %s", s_rw_path);
+    }
+    rw_poll();
+}
+
+void reload_weapons_poll() { rw_poll(); }
+
+// ---- THE SHELL POUCH. A weapon loaded by the shell has no magazine to drop: its pouch is open on the
+// belt whenever it has room and there is a shell to load, and a grip there takes one into the hand.
+bool reload_engine_pouch_open() { return s_reload == ReloadState::Idle && am_pouch_open(); }
+
+bool reload_engine_shell_grab(bool grip_held) {
+    static bool s_prev = false;
+    const bool pressed = grip_held && !s_prev;   // a fresh close of the hand, not a grip carried in
+    s_prev = grip_held;
+    if (!pressed || !reload_engine_pouch_open() || holster_offhand_busy()) return false;
+    return g_cfg.reload_mag != 0 && g_cfg.holster_enabled && holster_mag_hand_in();
+}
 
 // ---- THE PICK (reloadmagpick, doctrine and the rank scale in ConfigFields.inl). Our two exact
 // answers, in the order the mode asks for them: the weapon's own magazine component (rank 4) and

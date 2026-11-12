@@ -109,6 +109,9 @@ $forbidden = @('halo_vr_user.cfg', 'halo_vr_calib.cfg', 'halo_vr_calib_left.cfg'
                 # the built-in cameras and theirs after that, and the other two are its per-seat memory
                 # and a crash-repair marker. An author's own would overwrite a player's tuning.
                 'halo_vr_vehcams.json', 'halo_vr_vehcams_last.txt', 'halo_vr_vehcams.decoupledpitch.restore',
+                # How each weapon reloads by hand: written once from the built-in table, the player's
+                # after that (an untouched one follows the build's table on its own), and its temp file.
+                'halo_vr_reloads.json', 'halo_vr_reloads.json.tmp',
                 'apilayer\halo_vr_layer.log',
                 # The third-party cutscene-detection plugin was RETIRED 2026-09-08: our own fix
                 # (the movie as an OpenXR quad, cutscenemono=6) replaced it and it is gone from the
