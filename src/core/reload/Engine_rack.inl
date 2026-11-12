@@ -786,12 +786,12 @@ API::UObject* mag_asset_by_name_impl() {
             for (int32_t i = 0; i < nn; ++i) {
                 auto* o = static_cast<API::UObject*>(arr->get_object(i));
                 if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
+                if (!walk_is(o, s_wc_static_mesh)) continue;   // the class first: a pointer compare, not a name string
                 const auto* fn = o->get_fname(); if (fn == nullptr) continue;
                 std::wstring nm = fn->to_string(); for (auto& ch : nm) ch = (wchar_t)towlower(ch);
                 if (nm.rfind(want_mag, 0) != 0 && nm.rfind(want_meg, 0) != 0) continue;
                 if (nm.find(L"shadow") != std::wstring::npos) continue;   // the shadow proxy, not the part
                 if (nm.find(L"_ui_") != std::wstring::npos) continue;     // the readout's copy
-                if (class_name_of(o) != L"StaticMesh") continue;
                 s_mesh.set_at(o, i);
                 if (g_cfg.reload_vr_log)
                     API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine asset by name for %s: %ls (walk %d)",
@@ -2027,7 +2027,7 @@ API::UObject* sp_find_static_mesh(const std::wstring& shortname_in) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"StaticMesh") continue;
+        if (!walk_is(o, s_wc_static_mesh)) continue;
         const auto* fn = o->get_fname(); if (fn == nullptr) continue;
         std::wstring nm = fn->to_string(); for (auto& ch : nm) ch = (wchar_t)towlower(ch);
         if (nm == shortname) return o;
@@ -2098,7 +2098,7 @@ void sp_collect_weapon_meshes(const std::wstring& stem, std::vector<std::pair<st
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"StaticMesh") continue;
+        if (!walk_is(o, s_wc_static_mesh)) continue;
         const auto* fn = o->get_fname(); if (fn == nullptr) continue;
         std::wstring nm = fn->to_string(); for (auto& ch : nm) ch = (wchar_t)towlower(ch);
         if (nm.rfind(prefix, 0) != 0) continue;

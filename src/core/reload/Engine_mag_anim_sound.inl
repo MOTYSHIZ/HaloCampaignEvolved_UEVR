@@ -8,6 +8,26 @@
 // the right substring can be read off rather than guessed.
 struct FRawArrayRO_ { void* data; int32_t num; int32_t max; };
 
+// ---- THE CLASS TEST FOR AN OBJECT-ARRAY WALK. The walks below used to build every object's class
+// name as a string to compare it, ~290k strings on the frame of a reload. The class is resolved once
+// by its path and each object's class POINTER compared instead; a path that does not resolve falls
+// back to the name, so a renamed module costs speed, never correctness.
+struct WalkClass { const wchar_t* path; const wchar_t* name; API::UClass* cls; bool tried; };
+bool walk_is(API::UObject* o, WalkClass& wc) {
+    if (!wc.tried) { wc.tried = true; wc.cls = API::get()->find_uobject<API::UClass>(wc.path); }
+    if (wc.cls != nullptr) return o->get_class() == wc.cls;
+    return class_name_of(o) == wc.name;
+}
+WalkClass s_wc_ak_event   { L"Class /Script/AkAudio.AkAudioEvent", L"AkAudioEvent", nullptr, false };
+WalkClass s_wc_ak_rtpc    { L"Class /Script/AkAudio.AkRtpc",       L"AkRtpc",       nullptr, false };
+WalkClass s_wc_ak_comp    { L"Class /Script/AkAudio.AkComponent",  L"AkComponent",  nullptr, false };
+WalkClass s_wc_static_mesh{ L"Class /Script/Engine.StaticMesh",    L"StaticMesh",   nullptr, false };
+WalkClass s_wc_anim_seq   { L"Class /Script/Engine.AnimSequence",  L"AnimSequence", nullptr, false };
+// How long a walk took, for the evidence line (reloadvrlog).
+double walk_ms_since(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
 TrackedObject s_mag_hidden;   // the component we hid -- what release must undo
 
 template <typename F>
@@ -641,7 +661,7 @@ API::UObject* find_anim_sequence(const std::string& sub) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AnimSequence") continue;
+        if (!walk_is(o, s_wc_anim_seq)) continue;
         const auto* fn = o->get_fname();
         if (fn == nullptr) continue;
         std::wstring nm = fn->to_string();
@@ -1231,7 +1251,20 @@ AkMuted s_akm[24]; int s_akm_n = 0;
 long long s_akm_until = 0;
 // The set is remembered per weapon stem: the first press pays the object-array walk, the rest
 // re-check the handles (one slot compare each). Up to 25 walks per press before (audit, 2026-09-06).
-std::string s_akm_cache_stem; AkMuted s_akm_cache[24]; int s_akm_cache_n = 0;
+// SEVERAL weapons are remembered: with one, two weapons reloaded in turn walked the array on every
+// reload.
+struct AkMuteCache { std::string stem; AkMuted ev[24]; int n = 0; long long used = 0; };
+AkMuteCache s_akm_caches[6];
+AkMuteCache* ak_mute_cache_find(const std::string& stem) {
+    for (auto& c : s_akm_caches) if (c.n > 0 && c.stem == stem) return &c;
+    return nullptr;
+}
+AkMuteCache* ak_mute_cache_slot(const std::string& stem) {
+    if (auto* c = ak_mute_cache_find(stem)) return c;
+    AkMuteCache* oldest = &s_akm_caches[0];
+    for (auto& c : s_akm_caches) { if (c.n == 0) return &c; if (c.used < oldest->used) oldest = &c; }
+    return oldest;
+}
 const char* ak_weapon_token(const std::string& stem) {
     if (stem.rfind("magnum", 0) == 0) return "magnum_";
     if (stem.rfind("assaultrifle", 0) == 0) return "ar_";
@@ -1267,27 +1300,29 @@ void ak_id_mute_begin() {
     const std::wstring t_player = chm ? (L"weaanim_player_" + wtok) : wtok;
     const std::wstring t_nonplayer = chm ? (L"weaanim_nonplayer_" + wtok) : (wtok + L"_nonplayer");
     bool from_cache = false;
-    if (s_akm_cache_n > 0 && s_akm_cache_stem == stem) {
+    if (AkMuteCache* c = ak_mute_cache_find(stem)) {
         from_cache = true;
-        for (int i = 0; i < s_akm_cache_n; ++i) if (s_akm_cache[i].ev.get() == nullptr) { from_cache = false; break; }
+        c->used = now_ticks();
+        for (int i = 0; i < c->n; ++i) if (c->ev[i].ev.get() == nullptr) { from_cache = false; break; }
         if (from_cache) {
-            for (int i = 0; i < s_akm_cache_n; ++i) {
-                s_akm[i] = s_akm_cache[i];
+            for (int i = 0; i < c->n; ++i) {
+                s_akm[i] = c->ev[i];
                 if (auto* o = s_akm[i].ev.get()) {
                     if (g_cfg.reload_ak_mute == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = 0; }
                     else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
                 }
             }
-            s_akm_n = s_akm_cache_n;
+            s_akm_n = c->n;
         }
     }
     if (!from_cache) {
     auto* arr = API::get()->get_uobject_array(); if (arr == nullptr) return;
+    const auto t0 = std::chrono::steady_clock::now();
     const int32_t nn = arr->get_object_count();
     for (int32_t i = 0; i < nn && s_akm_n < 24; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkAudioEvent") continue;
+        if (!walk_is(o, s_wc_ak_event)) continue;
         const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
         std::wstring lo = fnm->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
         const bool is_player = lo.find(t_player) != std::wstring::npos;
@@ -1302,8 +1337,10 @@ void ak_id_mute_begin() {
         if (g_cfg.reload_ak_mute == 1) *idp = 0;
         else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
     }
-    s_akm_cache_stem = stem; s_akm_cache_n = s_akm_n;
-    for (int i = 0; i < s_akm_n; ++i) s_akm_cache[i] = s_akm[i];
+    AkMuteCache* c = ak_mute_cache_slot(stem);
+    c->stem = stem; c->n = s_akm_n; c->used = now_ticks();
+    for (int i = 0; i < s_akm_n; ++i) c->ev[i] = s_akm[i];
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute set for '%s': %d event(s), walk %.1f ms", stem.c_str(), s_akm_n, walk_ms_since(t0));
     }
     s_akm_until = now_ticks() + ms_to_ticks(g_cfg.reload_mute_ms);
     int nid = 0;
@@ -1387,7 +1424,7 @@ void ak_bus_volume(float vol) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkComponent") continue;
+        if (!walk_is(o, s_wc_ak_comp)) continue;
         API::UObject* owner = nullptr;
         { alignas(16) uint8_t p[64] = {0}; o->call_function(L"GetOwner", p); owner = *reinterpret_cast<API::UObject**>(p); }
         if (owner == nullptr || (owner != wpn && (wpn_owner == nullptr || owner != wpn_owner))) continue;
@@ -1512,15 +1549,21 @@ API::UObject* ak_find_event(const std::string& name_in) {
     slot->found = false; slot->at = nowt; slot->obj = TrackedObject{};
     auto* arr = API::get()->get_uobject_array(); if (arr == nullptr) return nullptr;
     std::wstring want(name.begin(), name.end());
+    const auto t0 = std::chrono::steady_clock::now();
     const int32_t nn = arr->get_object_count();
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkAudioEvent") continue;
+        if (!walk_is(o, s_wc_ak_event)) continue;
         const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
         std::wstring lo = fnm->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
-        if (lo == want) { slot->obj.set_at(o, i); slot->found = true; return o; }
+        if (lo == want) {
+            slot->obj.set_at(o, i); slot->found = true;
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE step event '%s' found in %.1f ms", name.c_str(), walk_ms_since(t0));
+            return o;
+        }
     }
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE step event '%s' not loaded (%.1f ms)", name.c_str(), walk_ms_since(t0));
     return nullptr;
 }
 // The RTPC (see Config.hpp ak_rtpc): the AkRtpc asset by name, set on an actor (or globally).
@@ -1533,7 +1576,7 @@ API::UObject* ak_find_rtpc(const std::string& name) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkRtpc") continue;
+        if (!walk_is(o, s_wc_ak_rtpc)) continue;
         const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
         if (fnm->to_string() == want) { s_name = name; s_obj.set(o); return o; }
     }
