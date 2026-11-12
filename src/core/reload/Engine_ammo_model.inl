@@ -29,37 +29,75 @@ std::atomic<bool> g_am_block{false};   // the count holds the trigger back (read
 long long    s_rg_credit_at = 0;       // the game credited the rounds (ReloadTimer reached 0) this reload
 float        s_rg_timer0 = 0.0f;       // ReloadTimer when the reload began, seconds
 long long    s_rg_t0 = 0;
+std::string  s_rg_key;                 // the weapon this reload belongs to (read once, at its start)
+int          s_rg_loaded0 = 0;         // the game's count when its reload began
+int          s_rg_loaded_last = 0;     // ...and last tick: a rise mid-reload is one round loaded
+float        s_rg_round_t0 = 0.0f;     // ReloadTimer as it re-armed for the round now loading
 float        s_rg_shown = -2.0f;       // the fill last handed to the layer (-1 hidden)
-struct RgTail { std::string key; float ms = 0.0f; };
-RgTail       s_rg_tail[8];             // per weapon: credit -> end of the reload, last seen
+struct RgWeapon { std::string key; float tail_ms = 0.0f; bool per_round = false; };
+RgWeapon     s_rg_wpn[8];              // per weapon: credit -> end of the reload, and round-by-round loading
+RgWeapon* rg_find(const std::string& key) {
+    for (auto& w : s_rg_wpn) if (!w.key.empty() && w.key == key) return &w;
+    return nullptr;
+}
+RgWeapon* rg_slot(const std::string& key) {
+    if (RgWeapon* w = rg_find(key)) return w;
+    for (auto& w : s_rg_wpn) if (w.key.empty()) { w.key = key; return &w; }
+    s_rg_wpn[0] = RgWeapon{}; s_rg_wpn[0].key = key;
+    return &s_rg_wpn[0];
+}
 float rg_tail_ms(const std::string& key) {
-    for (auto& t : s_rg_tail) if (!t.key.empty() && t.key == key) return t.ms;
-    return 700.0f;   // measured 570 ms (Magnum) to 1230 ms (Battle Rifle); a first guess until seen
+    const RgWeapon* w = rg_find(key);
+    // Measured 570 ms (Magnum) to 1230 ms (Battle Rifle); a first guess until this weapon is seen.
+    return (w != nullptr && w->tail_ms > 0.0f) ? w->tail_ms : 700.0f;
 }
 void rg_tail_learn(const std::string& key, float ms) {
     if (key.empty() || ms < 50.0f || ms > 4000.0f) return;
-    RgTail* slot = nullptr;
-    for (auto& t : s_rg_tail) if (t.key == key) slot = &t;
-    if (slot == nullptr) for (auto& t : s_rg_tail) if (t.key.empty()) { slot = &t; break; }
-    if (slot == nullptr) slot = &s_rg_tail[0];
-    slot->key = key; slot->ms = ms;
+    rg_slot(key)->tail_ms = ms;
+}
+// A weapon that loads ONE ROUND AT A TIME (the shotgun, measured: ~1.0 s to the first shell, then one
+// every 0.52 s, ReloadTimer re-armed for each and the game's count rising during the reload). Known by
+// name before its first reload, learned from the game after.
+bool rg_per_round(const std::string& key) {
+    if (const RgWeapon* w = rg_find(key)) if (w->per_round) return true;
+    return key.find("Shotgun") != std::string::npos || key.find("shotgun") != std::string::npos;
 }
 void rg_show(float f) {
     if (f == s_rg_shown) return;
     s_rg_shown = f;
     xrlayer_reload_ring(f);
+    if (g_cfg.reload_vr_log && g_cfg.reload_ring == 1) {
+        if (f < 0.0f) API::get()->log_info("[Halo-CampE-UEVR] RING hidden");
+        else API::get()->log_info("[Halo-CampE-UEVR] RING %.2f (game %d/%d, timer %.3f, ours %d)", f, s_am_mag.loaded,
+                                  s_am_mag.loaded_max, s_am_mag.reload_timer, s_am.loaded());
+    }
 }
-// One tick of the ring. The game's reload runs in two parts: ReloadTimer counting down to the moment
-// the rounds are credited, then the rest of the animation until bReloading falls (measured on the
-// Magnum and the Battle Rifle). The ring fills over both, the second part sized by what it took on this
-// weapon last time.
+// One tick of the ring. A MAGAZINE weapon's reload runs in two parts: ReloadTimer counting down to the
+// moment the rounds are credited, then the rest of the animation until bReloading falls (measured on the
+// Magnum and the Battle Rifle); the ring fills over both, the second part sized by what it took on this
+// weapon last time. A ROUND-BY-ROUND weapon fills by the rounds still to come, each by its own timer, and
+// is done when the game holds the player's count: the shotgun fires through the rest of its own reload
+// (measured: the shot went out 150 ms after the round that matched the player's count, mid-reload).
 void rg_tick(const MagazineRead& m, bool waiting) {
     const long long nowt = now_ticks();
-    if (m.reloading && !s_am_prev_reloading) { s_rg_t0 = nowt; s_rg_timer0 = m.reload_timer > 0.05f ? m.reload_timer : 0.05f; s_rg_credit_at = 0; }
-    if (m.reloading && s_rg_t0 != 0 && s_rg_credit_at == 0 && m.reload_timer <= 0.0f) s_rg_credit_at = nowt;
-    if (!m.reloading && s_am_prev_reloading && s_rg_credit_at != 0) {
+    if (m.reloading && !s_am_prev_reloading) {
+        s_rg_t0 = nowt; s_rg_timer0 = m.reload_timer > 0.05f ? m.reload_timer : 0.05f; s_rg_credit_at = 0;
+        s_rg_key = weapon_key(); s_rg_loaded0 = s_rg_loaded_last = m.loaded; s_rg_round_t0 = s_rg_timer0;
+    }
+    if (m.reloading && s_rg_t0 != 0) {
+        if (s_rg_credit_at == 0 && m.reload_timer <= 0.0f) s_rg_credit_at = nowt;
+        if (m.loaded > s_rg_loaded_last) {
+            // A round credited with the timer already re-armed for the next: round by round.
+            if (m.reload_timer > 0.0f && !s_rg_key.empty()) rg_slot(s_rg_key)->per_round = true;
+            s_rg_round_t0 = m.reload_timer;
+        } else if (m.reload_timer > s_rg_round_t0) {
+            s_rg_round_t0 = m.reload_timer;
+        }
+        s_rg_loaded_last = m.loaded;
+    }
+    if (!m.reloading && s_am_prev_reloading && s_rg_credit_at != 0 && !rg_per_round(s_rg_key)) {
         const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - s_rg_credit_at)).count();
-        rg_tail_learn(weapon_key(), ms);
+        rg_tail_learn(s_rg_key, ms);
     }
     if (!m.reloading) s_rg_t0 = 0;
 #if HALO_VR_DEV
@@ -72,9 +110,23 @@ void rg_tick(const MagazineRead& m, bool waiting) {
     }
 #endif
     if (!g_cfg.reload_ring || !waiting || !m.reloading || s_rg_t0 == 0) { rg_show(-1.0f); return; }
-    const float tail = rg_tail_ms(weapon_key()) / 1000.0f;
-    const float wa = s_rg_timer0 / (s_rg_timer0 + tail);
     float f;
+    if (rg_per_round(s_rg_key)) {
+        const int target = s_am.loaded();
+        if (m.loaded >= target) { rg_show(-1.0f); return; }   // the trigger is free: the game has the player's rounds
+        const int need = (target - s_rg_loaded0) > 0 ? (target - s_rg_loaded0) : 1;
+        const float t0 = s_rg_round_t0 > 0.05f ? s_rg_round_t0 : 0.05f;
+        float part = 1.0f - m.reload_timer / t0;
+        if (part < 0.0f) part = 0.0f;
+        if (part > 1.0f) part = 1.0f;
+        f = ((float)(m.loaded - s_rg_loaded0) + part) / (float)need;
+        if (f < 0.0f) f = 0.0f;
+        if (f > 1.0f) f = 1.0f;
+        rg_show((float)(int)(f * 32.0f + 0.5f) / 32.0f);
+        return;
+    }
+    const float tail = rg_tail_ms(s_rg_key) / 1000.0f;
+    const float wa = s_rg_timer0 / (s_rg_timer0 + tail);
     if (s_rg_credit_at == 0) {
         f = wa * (1.0f - m.reload_timer / s_rg_timer0);
     } else {
