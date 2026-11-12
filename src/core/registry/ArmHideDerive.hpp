@@ -15,6 +15,7 @@ struct ArmHideLayers {
     bool armhide     = false;
     bool armhidemode = false;
     bool armhidebone = false;
+    bool reloadhidearms = false;   // manual reload's own hide (a fork key, but the same rule: set = the player's)
 };
 
 struct ArmHideResolution {

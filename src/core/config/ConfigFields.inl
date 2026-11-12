@@ -1813,7 +1813,9 @@
     //   2 = the same through SetVisibility (his armhidemode 1)
     //   3 = hide them only while a reload is in progress (the drop until the seat and the rack finish)
     // Resolved in features_apply: an armhide (or armhidemode) set in any cfg file wins, and while the
-    // palette weapon is requested it owns the arm hide, so this stands down. Default 1.
+    // palette weapon is requested it owns the arm hide, so this stands down; and under Player IK
+    // (armdriver 2) it stands down unless a cfg file sets it, because those hands are the player's own and
+    // hold the magazine (ArmHideDerive.cpp). Default 1.
     int   reload_hide_arms = 1;
     // Derived, not a key: the approach in effect after that resolution (0 = none).
     int   reload_hide_arms_active = 0;

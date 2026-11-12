@@ -496,8 +496,9 @@
 # weapon's measurement steady once it settles, so the game's running animation cannot move it;
 # 0 is the old behaviour.
 #zonesnap=1
-# Hide the arms while manual reload is on: 0 never, 1 always (default), 2 always, other method, 3 only
-# during a reload. A choice of your own for Hide the stock arms wins.
+# Hide the arms while manual reload is on: 0 never, 1 always, 2 always, other method, 3 only during a
+# reload. With Player IK (the default arms) your hands stay and hold the magazine unless you set this
+# yourself; with the old arms it defaults to 1. A choice of your own for Hide the stock arms wins.
 #reloadhidearms=1
 # Markers stay put in the room. 1 keeps the belt magazine, the grab dots and dropped magazines fixed in
 # the room when you move your head; 0 places them from your head, so they shift as it moves.
