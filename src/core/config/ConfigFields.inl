@@ -1995,6 +1995,14 @@
     // the same measurement under any arm driver. 0 off (nothing runs, nothing is allocated), 1 on:
     // one CSV per session under data, a summary line each second. Capped at 15 minutes or 200000 rows.
     int   driver_probe = 0;
+    // AMMOPROBE (dev, core/dev/AmmoProbe): the presented-ammo reload plan's measurement pass. 0 off.
+    int   ammo_probe = 0;              // 1: the held weapon's magazine (GetMagazine) and FirstPersonState, logged on change
+    int   ammo_probe_hook = 0;         // 1: a post-hook on GetMagazine counts its callers (installed once, never removed)
+    int   ammo_probe_fake = -1;        // >= 0: the hook hands the held weapon's callers this RoundsLoaded
+    int   ammo_probe_refresh = 0;      // any change fires the HUD cradle's and the reticle's own refresh once
+    int   ammo_probe_digits = -1;      // >= 0: the AR/BR display digits are set to this
+    int   ammo_probe_digits_mode = 1;  // 1 custom primitive data, 2 the slot's dynamic instance, 3 SetScalarParameterValueOnMaterials
+    char  ammo_probe_do[200] = "";     // "<nonce>:<step>,...": fire<ms>, shots<n>, reload, swap, wait<ms>, refresh, cradle
     char  reload_mag_off_w[256] = "Magnum:-0.22/-0.50/0.00";
     // THE RELOAD WHILE RUNNING (from the headset, 2026-09-11: the mag is not keeping up, reloading on the
     // move is nearly impossible). Root cause, verified in code: the seat and rack tests map the

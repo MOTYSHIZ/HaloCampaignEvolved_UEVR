@@ -28,6 +28,7 @@
 #include "core/FireInput.hpp"
 #include "core/MarkerFaces.hpp"
 #include "core/dev/CutsceneDump.hpp"
+#include "core/dev/AmmoProbe.hpp"
 #include "core/dev/DriverProbe.hpp"
 #include "core/PalettePose.hpp"
 #include "core/UnitState.hpp"
@@ -178,6 +179,7 @@ void features_render_frame() {
     for (const FeatureHooks* f : kFeatureList)
         if (f->render_frame != nullptr) { SlotTimer st_(f, PROBE_LANE_RENDER); f->render_frame(); }
     if (reload_engine_active()) gesture_render_tick();
+    ammo_probe_render_frame();   // core/dev: the render callback's thread, for the ammoprobe pass
 }
 
 void features_stereo_post_eye(int index, UEVR_Vector3f* position, bool is_double) {
@@ -711,6 +713,7 @@ void features_engine_tick_end() {
     for (const FeatureHooks* f : kFeatureList)
         if (f->engine_tick_end != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_TICK_OUT); f->engine_tick_end(); }
     driver_probe_engine_tick_end();   // core/dev: the driverprobe key's edge, and the author's buckets for this tick
+    ammo_probe_tick();                // core/dev: the ammoprobe measurement pass
 }
 void features_post_engine_tick() {
     for (const FeatureHooks* f : kFeatureList)

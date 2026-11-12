@@ -94,6 +94,7 @@
 #include "features/hooks/PluginHooks.hpp"
 #include "features/hooks/MotionAimHooks.hpp"
 #include "core/MarkerFaces.hpp"
+#include "core/dev/AmmoProbe.hpp"   // dev builds: the ammoprobe pass's own presses
 #include "core/PalettePose.hpp"     // the on-foot reticule's STOMPLOG marks
 #include "core/ReticuleDepth.hpp"   // the on-foot reticule's trace depth publish
 #include "core/UnitState.hpp"
@@ -14308,6 +14309,8 @@ public:
         if (g_cfg.reload_mask != 0 && reload_press_active()) {
             state->Gamepad.wButtons |= (WORD)g_cfg.reload_mask;
         }
+        // Dev builds: the ammoprobe pass presses fire, reload and switch-weapon on a script.
+        ammo_probe_xinput(state);
 
         // ---- MOVEMENT DIRECTION. Rotate the LEFT stick into the player's facing frame.
         // Done here because this is the last point before the game reads it, and it must NOT be
