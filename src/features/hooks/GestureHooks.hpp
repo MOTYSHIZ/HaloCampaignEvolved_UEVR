@@ -48,6 +48,9 @@ void features_reload_press_accepted();
 // reload_update, MAG_OUT: the author's belt test in, whether the grab zone holds; grabbed = before MAG_HELD.
 bool features_reload_belt_grab_ok(bool belt);
 void features_reload_grabbed(float hand_y);
+// reload_update, Idle, every tick: a weapon loaded by the shell takes one from its belt pouch on a fresh
+// grip there. `grip` = the fetch hand's grip, false while both hands are on the gun. true = MAG_HELD now.
+bool features_reload_shell_grab(bool grip);
 // reload_update, MAG_HELD after the grip check: true = the engine ran the well and the seat (the case breaks).
 bool features_reload_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r, const Vec3* head);
 // gesture_reset, first statement: the engine's reset, the two-handed hold (stabilityfixes), feature slots.

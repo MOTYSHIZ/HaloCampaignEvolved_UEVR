@@ -706,11 +706,14 @@ void holster_update(float dt) {
     // as the grenades do.
     if (g_cfg.reload_mag != 0) {
         const ReloadState rs = reload_state();
+        // A weapon loaded by the shell keeps its pouch open on the belt while IDLE (room in the tube, a
+        // shell to load): there is no magazine to drop first. It shows and tests exactly as MAG_OUT does.
+        const bool pouch = rs == ReloadState::Idle && features_holster_pouch_open();
         const Vec3 mo = features_holster_mag_belt_point({g_cfg.reload_mag_off[0], g_cfg.reload_mag_off[1], g_cfg.reload_mag_off[2]});
         // The fetch hand's distance to the belt point, published for Gesture's grab test. Gated on
-        // MAG_OUT so a hand idling at the hip between reloads publishes nothing.
+        // MAG_OUT (or an open pouch) so a hand idling at the hip between reloads publishes nothing.
         bool in = false;
-        if (rs == ReloadState::MagOut && ghand_ok) {
+        if ((rs == ReloadState::MagOut || pouch) && ghand_ok) {
             const float ddx = ghand.x - mo.x, ddy = ghand.y - mo.y, ddz = ghand.z - mo.z;
             const float d = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
             in = d <= g_cfg.reload_mag_radius;
@@ -733,7 +736,7 @@ void holster_update(float dt) {
             // THE MAG MATCHES THE GUN. Re-picked only when the key changes (SetStaticMesh per tick
             // is neither needed nor kind), and a transiently empty key changes nothing -- the mesh
             // in hand outlives a weapon-lowered frame, exactly as the reload state itself does.
-            if (rs != ReloadState::Idle) {
+            if (rs != ReloadState::Idle || pouch) {
                 const std::string wk = weapon_key();
                 if (features_holster_mag_repick(wk.c_str(), s_mag_mesh_key.c_str())) {
                     int rank = 0;
@@ -778,7 +781,7 @@ void holster_update(float dt) {
                 if (l > 1e-4f) { out.x /= l; out.y /= l; out.z /= l; }
                 return out;
             };
-            if (rs == ReloadState::MagOut) {
+            if (rs == ReloadState::MagOut || pouch) {
                 const Vec3 room{anchor.x + mo.x * c + mo.z * s, anchor.y + mo.y, anchor.z + (-mo.x * s + mo.z * c)};
                 // The belt mag holds the BODY's yaw, so it sits on the hip the same way no matter
                 // where in the world you face, instead of pointing at map north.
@@ -813,7 +816,7 @@ void holster_update(float dt) {
                 holster_marker_show(m, false);
                 marker_render_drop(m);
             }
-            features_holster_mag_drawn(m, rs != ReloadState::Idle);
+            features_holster_mag_drawn(m, rs != ReloadState::Idle || pouch);
         }
     }
     if (zone != s_in_zone) {

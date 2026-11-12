@@ -64,6 +64,7 @@ void am_note_press();
 void am_on_rack();
 int  am_chamber();                          // the player's chambered round (0/1), -1 = no count this tick
 bool am_mag_this_tick(MagazineRead* out);   // this tick's game magazine read, if the count took one
+bool am_game_reloading();                   // the game's own reload is running (this tick's read)
 #if HALO_VR_DEV
 bool s_dev_grip = false;   // the dev driver holds the fetch grip (reload_engine_dev_step)
 #endif
@@ -507,7 +508,12 @@ void slide_update(const Vec3& head) {
     // takes the rack without a new press; pulling back racks it, and the FORWARD return completes
     // it (there is no grip release to wait for). A hand still in the zone grabs again for the
     // next cycle.
-    if (!s_sl_held && grip && rack_live && (two_hand_latched() || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= g_cfg.slide_radius * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
+    // ONLY WHERE THE PART IS THE GRIP (halo_vr_reloads.json "supportGripRacks", user 2026-11-12): the
+    // shotgun's pump is its foregrip, so the support hand on it pumps by moving. A pistol slide or a
+    // rifle's charging handle is a part of its own: the support hand on the gun leaves it alone and the
+    // player lets go of the gun and grips the part (the grab below).
+    const bool support_racks = two_hand_latched() && rw_held().rack.support_grip_racks;
+    if (!s_sl_held && grip && rack_live && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= g_cfg.slide_radius * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
         s_sl_held = true; s_sl_th = true; s_sl_racked = false; s_sl_grab_ue = hp; s_sl_release_at = 0;
         slide_haptic(0.04f, 0.5f);
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE grabbed by the support hand (two-hand hold) at %.0fcm", dist_m * 100.0f);
@@ -720,9 +726,14 @@ void slide_montage_tick() {
 API::UObject* native_mag_mesh_impl(bool fresh) {
     static std::string s_key; static TrackedObject s_mesh; static bool s_none = false; static long long s_at = 0;
     const std::string key = weapon_key();
+    // THE BELT ITEM IS THE WEAPON'S OWN PART (halo_vr_reloads.json "pouchPart"): the part attached at that
+    // socket, by the socket's name, where a weapon has no magazine to fetch (the shotgun's shell, ShellJnt).
+    const std::string pouch = rw_held().pouch_part;
+    const std::string want_key = key + "|" + pouch;
     if (fresh && s_mesh.get() == nullptr) s_none = false;
-    if (key != s_key || (s_mesh.get() == nullptr && !s_none) || (s_none && now_ticks() - s_at > ms_to_ticks(2000))) {
-        s_key = key; s_mesh = TrackedObject{}; s_none = false; s_at = now_ticks();
+    if (want_key != s_key || (s_mesh.get() == nullptr && !s_none) || (s_none && now_ticks() - s_at > ms_to_ticks(2000))) {
+        s_key = want_key; s_mesh = TrackedObject{}; s_none = false; s_at = now_ticks();
+        std::wstring pouch_lc(pouch.begin(), pouch.end()); for (auto& ch : pouch_lc) ch = (wchar_t)towlower(ch);
         auto* src = reload_weapon_default_comp();
         if (src != nullptr) {
             weapon_components([&](API::UObject* c) {
@@ -730,14 +741,28 @@ API::UObject* native_mag_mesh_impl(bool fresh) {
                 if (pp == nullptr || IsBadReadPtr(pp, sizeof(void*)) || *pp != src) return true;
                 auto** pm = c->get_property_data<API::UObject*>(L"StaticMesh");
                 if (pm == nullptr || IsBadReadPtr(pm, sizeof(void*)) || *pm == nullptr || (*pm)->get_fname() == nullptr) return true;
-                std::wstring lo = (*pm)->get_fname()->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
-                if (lo.find(L"magazine") == std::wstring::npos && lo.find(L"megazine") == std::wstring::npos) return true;
+                if (!pouch_lc.empty()) {
+                    auto* sock = c->get_property_data<API::FName>(L"AttachSocketName");
+                    if (sock == nullptr || IsBadReadPtr(sock, sizeof(API::FName))) return true;
+                    std::wstring sl = sock->to_string(); for (auto& ch : sl) ch = (wchar_t)towlower(ch);
+                    if (sl != pouch_lc) return true;
+                } else {
+                    std::wstring lo = (*pm)->get_fname()->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
+                    if (lo.find(L"magazine") == std::wstring::npos && lo.find(L"megazine") == std::wstring::npos) return true;
+                }
                 s_mesh.set(*pm);
-                if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD native magazine mesh for %s: %ls", key.c_str(), (*pm)->get_full_name().c_str());
+                if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD native %s mesh for %s: %ls", pouch.empty() ? "magazine" : pouch.c_str(), key.c_str(), (*pm)->get_full_name().c_str());
                 return false;
             });
         }
-        if (s_mesh.get() == nullptr) s_none = true;
+        if (s_mesh.get() == nullptr) {
+            s_none = true;
+            static std::string s_said_for;   // once per weapon and part: this retries every 2 s
+            if (g_cfg.reload_vr_log && !pouch.empty() && s_said_for != want_key) {
+                s_said_for = want_key;
+                API::get()->log_info("[Halo-CampE-UEVR] RELOAD no part at socket %s on %s (yet)", pouch.c_str(), key.c_str());
+            }
+        }
     }
     return s_mesh.get();
 }
@@ -765,8 +790,19 @@ API::UObject* native_mag_mesh_impl(bool fresh) {
 API::UObject* mag_asset_by_name_impl() {
     static std::string s_key; static TrackedObject s_mesh; static bool s_none = false;
     static long long s_at = 0; static int s_walks = 0;
-    const std::string key = weapon_key();
-    if (key.empty()) return nullptr;
+    const std::string wkey = weapon_key();
+    if (wkey.empty()) return nullptr;
+    // A weapon whose belt item is a part (halo_vr_reloads.json "pouchPart", e.g. ShellJnt) is asked for
+    // SM_<stem>_<part>*, the part name less its "Jnt": SM_Shotgun_Shell..., never ..._ShellSlider...
+    std::wstring pouch_stem;
+    {
+        const std::string& pp = rw_held().pouch_part;
+        for (char ch : pp) pouch_stem.push_back((wchar_t)towlower((unsigned char)ch));
+        const size_t jnt = pouch_stem.find(L"jnt");
+        if (jnt != std::wstring::npos) pouch_stem.erase(jnt);
+        while (!pouch_stem.empty() && pouch_stem.back() == L'_') pouch_stem.pop_back();
+    }
+    const std::string key = pouch_stem.empty() ? wkey : wkey + "|" + rw_held().pouch_part;
     const bool fresh_key = (key != s_key);
     const bool retry = s_none && s_walks < 3 && now_ticks() - s_at > ms_to_ticks(2000);
     if (fresh_key || (s_mesh.get() == nullptr && !s_none) || retry) {
@@ -774,14 +810,14 @@ API::UObject* mag_asset_by_name_impl() {
         s_mesh = TrackedObject{}; s_none = false; s_at = now_ticks(); ++s_walks;
         std::wstring stem;
         {
-            std::string k = key;
+            std::string k = wkey;
             if (k.rfind("FP_", 0) == 0) k.erase(0, 3);
             for (char ch : k) stem.push_back((wchar_t)towlower((unsigned char)ch));
         }
         auto* arr = (stem.empty()) ? nullptr : API::get()->get_uobject_array();
         if (arr != nullptr) {
-            const std::wstring want_mag = L"sm_" + stem + L"_magazine";
-            const std::wstring want_meg = L"sm_" + stem + L"_megazine";
+            const std::wstring want_mag = L"sm_" + stem + L"_" + (pouch_stem.empty() ? std::wstring(L"magazine") : pouch_stem);
+            const std::wstring want_meg = pouch_stem.empty() ? (L"sm_" + stem + L"_megazine") : want_mag;
             const int32_t nn = arr->get_object_count();
             for (int32_t i = 0; i < nn; ++i) {
                 auto* o = static_cast<API::UObject*>(arr->get_object(i));
@@ -790,6 +826,11 @@ API::UObject* mag_asset_by_name_impl() {
                 const auto* fn = o->get_fname(); if (fn == nullptr) continue;
                 std::wstring nm = fn->to_string(); for (auto& ch : nm) ch = (wchar_t)towlower(ch);
                 if (nm.rfind(want_mag, 0) != 0 && nm.rfind(want_meg, 0) != 0) continue;
+                if (!pouch_stem.empty()) {
+                    // The part's own name, not a longer one that starts the same (Shell vs ShellSlider).
+                    const std::wstring rest = nm.substr(want_mag.size());
+                    if (!rest.empty() && rest[0] != L'_' && rest.rfind(L"jnt", 0) != 0) continue;
+                }
                 if (nm.find(L"shadow") != std::wstring::npos) continue;   // the shadow proxy, not the part
                 if (nm.find(L"_ui_") != std::wstring::npos) continue;     // the readout's copy
                 s_mesh.set_at(o, i);
@@ -1042,6 +1083,10 @@ void hidden_reload_tick() {
     // rack completes; the rack is live while the lock waits, hold or no hold.
     if (g_sl_zone_every_shot.load(std::memory_order_relaxed) && cur < s_prev && s_prev > 0 && !s_sl_lock_pending && s_reload == ReloadState::Idle) {
         s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false;
+        // THE GAME'S OWN PUMP, SILENCED (halo_vr_reloads.json "holdStill"): its shot plays a pump the hand
+        // is about to do, two pumps a shot (user 2026-11-12). The mute window refuses the weapon's
+        // chamber and reload events and lets through the ones the plugin posts for the hand's pump.
+        if (rw_held().rack.hold_still) ak_mute_begin();
         if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE shot fired on a pump weapon: locked until the rack");
     }
     if (s_prev >= 0 && cur > s_prev + 1) g_last_refill_at = nowt;
@@ -2065,7 +2110,7 @@ API::UObject* sp_spawn_part(API::UObject* actor, API::UObject* mesh, API::UObjec
     { alignas(16) uint8_t q[64] = {0}; memcpy(q, scl, 24); part->call_function(L"SetRelativeScale3D", q); }
     return part;
 }
-// The rackable bone for this weapon stem, from the slide_bones table; slide_part_bone otherwise.
+// The rackable bone for this weapon stem: a slidebones override, else halo_vr_reloads.json, else slide_part_bone.
 std::wstring sp_rack_bone_in(const char* table, const std::wstring& stem) {
     std::string tbl = trim_cfg(table);
     std::string lstem(stem.begin(), stem.end()); for (auto& ch : lstem) ch = (char)tolower((unsigned char)ch);
@@ -2086,7 +2131,12 @@ std::wstring sp_rack_bone_in(const char* table, const std::wstring& stem) {
 }
 std::wstring sp_rack_bone_for(const std::wstring& stem) {
     std::wstring r = sp_rack_bone_in(g_cfg.slide_bones_override, stem);   // the cfg's per-weapon overrides first
-    if (r.empty()) r = sp_rack_bone_in(g_cfg.slide_bones, stem);
+    if (r.empty()) {
+        // Then the weapon's entry in halo_vr_reloads.json, in the same spec syntax.
+        std::string ls; for (wchar_t ch : stem) ls.push_back((char)towlower(ch));
+        const std::string spec = rw::rack_spec(rw::match_weapon(s_rw_table, weapon_key(), ls));
+        r.assign(spec.begin(), spec.end());
+    }
     if (r.empty()) { const std::string d = trim_cfg(g_cfg.slide_part_bone); r.assign(d.begin(), d.end()); }
     return r;
 }
@@ -2314,7 +2364,18 @@ API::UObject* sp_drop_proxy_for(API::UObject* m) {
 }
 // ---- NATIVE PARTS (mode 7). The game's own rack component, found among the real mesh's
 // children by the mesh it renders; its socket keeps every game animation, our offset rides on it.
-struct NpPart { TrackedObject comp; double orig[3]; double orig_rot[3]; API::FName bone; };
+// held: re-attached to the gun's own frame at `rest` (halo_vr_reloads.json "holdStill"), so the game's
+// animation of its socket no longer moves it; prev_t/still find a resting socket to take `rest` from.
+struct NpPart { TrackedObject comp; double orig[3]; double orig_rot[3]; API::FName bone;
+                XformD rest{}; bool have_rest = false; bool held = false; double prev_t[3] = {0, 0, 0}; int still = 0; };
+// An FRotator (pitch, yaw, roll in degrees, as stored) as a quaternion.
+QD rot_to_qd(const double r[3]) {
+    const double d = 3.14159265358979323846 / 360.0;
+    const double sp = std::sin(r[0] * d), cp = std::cos(r[0] * d);
+    const double sy = std::sin(r[1] * d), cy = std::cos(r[1] * d);
+    const double sr = std::sin(r[2] * d), cr = std::cos(r[2] * d);
+    return QD{ cr * sp * sy - sr * cp * cy, -cr * sp * cy - sr * cp * sy, cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy };
+}
 NpPart s_np_parts[4]; int s_np_count = 0; bool s_np_rot = false;
 TrackedObject s_np_slide, s_np_src; API::FName s_np_bone; std::wstring s_np_bone_w; std::wstring s_np_stem; double s_np_orig[3] = {0, 0, 0}; bool s_np_have = false;
 bool s_np_quiet = false;   // slide_part_tick: the listing line is off after the second failed try
@@ -2404,7 +2465,14 @@ void np_set_rel(API::UObject* c, const double loc[3], const double rot[3]) {
 }
 void np_teardown() {
     g_sl_zone_back.store(0.0f, std::memory_order_relaxed); g_sl_zone_up.store(0.0f, std::memory_order_relaxed); g_sl_zone_right.store(0.0f, std::memory_order_relaxed); g_sl_zone_reload_only.store(false, std::memory_order_relaxed); g_sl_zone_every_shot.store(false, std::memory_order_relaxed); g_sl_zone_pump.store(false, std::memory_order_relaxed); g_sl_zone_pull_down.store(false, std::memory_order_relaxed); g_sl_insert.store(-1.0f, std::memory_order_relaxed); g_slide_zone_hot.store(false, std::memory_order_relaxed);
-    for (int i = 0; i < s_np_count; ++i) { if (auto* c = s_np_parts[i].comp.get()) np_set_rel(c, s_np_parts[i].orig, s_np_parts[i].orig_rot); s_np_parts[i] = NpPart{}; }
+    for (int i = 0; i < s_np_count; ++i) {
+        if (auto* c = s_np_parts[i].comp.get()) {
+            // A part held still goes back onto its own socket before its own transform is restored.
+            if (s_np_parts[i].held) { if (auto* src = s_np_src.get()) sp_attach(c, src, s_np_parts[i].bone, 0); }
+            np_set_rel(c, s_np_parts[i].orig, s_np_parts[i].orig_rot);
+        }
+        s_np_parts[i] = NpPart{};
+    }
     s_np_count = 0;
     s_np_slide = TrackedObject{}; s_np_src = TrackedObject{}; s_np_have = false;
     g_slide_rack_found = false;
@@ -2416,9 +2484,62 @@ void np_tick() {
     const float pull_cm = g_slide_pull.load(std::memory_order_relaxed) * 304.8f;
     const double along = -(double)(pull_cm * g_cfg.slide_part_sign) - (double)g_cfg.slide_part_test;
     double gun_axis[3] = {0, 0, 0}; gun_axis[g_cfg.slide_part_axis] = along;   // in the gun mesh's frame
+    // HELD STILL (halo_vr_reloads.json "holdStill", the shotgun): the game's shot animates the pump's socket
+    // through a pump the hand is about to do (user 2026-11-12: two pumps a shot). The part leaves that
+    // socket for the gun's own frame, at the socket's RESTING pose, and only the hand's pull moves it.
+    const bool hold = !s_np_rot && rw_held().rack.hold_still;
     for (int i = 0; i < s_np_count; ++i) {
         auto* pc = s_np_parts[i].comp.get();
         if (pc == nullptr) continue;
+        NpPart& np = s_np_parts[i];
+        auto* hsrc = s_np_src.get();
+        if (!hold && np.held && hsrc != nullptr) {
+            sp_attach(pc, hsrc, np.bone, 0);   // the entry changed: back onto the socket, the loop below poses it
+            np.held = false; np.have_rest = false; np.still = 0;
+        }
+        if (hold && hsrc != nullptr) {
+            XformD now{};
+            if (sp_socket_component(hsrc, np.bone, &now)) {
+                const double mx = now.tx - np.prev_t[0], my = now.ty - np.prev_t[1], mz = now.tz - np.prev_t[2];
+                np.prev_t[0] = now.tx; np.prev_t[1] = now.ty; np.prev_t[2] = now.tz;
+                np.still = (mx * mx + my * my + mz * mz < 0.0004) ? np.still + 1 : 0;   // under 0.02 cm a tick
+                // The rest pose is the socket SETTLED: still for 15 ticks, no shot for 1.5 s and no reload,
+                // so a draw's or a shot's own pump is never taken for it.
+                const long long since_shot = now_ticks() - g_ft_fire_at.load(std::memory_order_relaxed);
+                if (!np.have_rest && np.still >= 15 && since_shot > ms_to_ticks(1500) && s_reload == ReloadState::Idle && !am_game_reloading()) {
+                    np.rest = now; np.have_rest = true;
+                    if (g_cfg.slide_log || g_cfg.reload_vr_log)
+                        API::get()->log_info("[Halo-CampE-UEVR] SLIDEPART hold: %ls resting at (%.2f %.2f %.2f) in the gun's frame -- the game's animation no longer moves it",
+                                             s_np_bone_w.c_str(), now.tx, now.ty, now.tz);
+                }
+#if HALO_VR_DEV
+                // What the game's animation does to the socket after a shot (the pump inside the shot or
+                // not), every tick for 1.5 s: the evidence the hold is aimed at the right motion.
+                if (g_cfg.slide_log && since_shot < ms_to_ticks(1500))
+                    API::get()->log_info("[Halo-CampE-UEVR] SLIDEPART socket %ls +%lldms: (%.2f %.2f %.2f)%s", s_np_bone_w.c_str(),
+                                         (long long)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(since_shot)).count(),
+                                         now.tx, now.ty, now.tz, np.held ? " held" : "");
+#endif
+            }
+            if (np.have_rest) {
+                if (!np.held) { sp_attach(pc, hsrc, make_fname(L"None"), 0); np.held = true; }
+                const QD qr{np.rest.qx, np.rest.qy, np.rest.qz, np.rest.qw};
+                const QD q = qd_mul(qr, rot_to_qd(np.orig_rot));
+                double t[3]; qd_rot(qr, np.orig, t);
+                XformD rel{};
+                rel.qx = q.x; rel.qy = q.y; rel.qz = q.z; rel.qw = q.w;
+                rel.tx = np.rest.tx + t[0] + gun_axis[0]; rel.ty = np.rest.ty + t[1] + gun_axis[1]; rel.tz = np.rest.tz + t[2] + gun_axis[2];
+                rel.sx = np.rest.sx != 0.0 ? np.rest.sx : 1.0; rel.sy = np.rest.sy != 0.0 ? np.rest.sy : 1.0; rel.sz = np.rest.sz != 0.0 ? np.rest.sz : 1.0;
+                if (auto* fn = sc_fn(pc, L"K2_SetRelativeTransform")) {
+                    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true; const bool no = false, yes = true;
+                    sm_put(fn, p, sizeof(p), L"NewTransform", &rel, sizeof(XformD), &ok);
+                    sm_put(fn, p, sizeof(p), L"bSweep", &no, 1, &ok);
+                    sm_put(fn, p, sizeof(p), L"bTeleport", &yes, 1, &ok);
+                    if (ok) fn->call(pc, p);
+                }
+                continue;
+            }
+        }
         double loc[3] = {s_np_parts[i].orig[0], s_np_parts[i].orig[1], s_np_parts[i].orig[2]};
         double rot[3] = {s_np_parts[i].orig_rot[0], s_np_parts[i].orig_rot[1], s_np_parts[i].orig_rot[2]};
         if (s_np_rot) {

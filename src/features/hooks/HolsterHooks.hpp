@@ -54,6 +54,9 @@ bool features_holster_mag_pick_use(const char* wk, uevr::API::UObject* mesh, int
 bool features_holster_mag_pick_final(uevr::API::UObject* mesh, int rank);
 // The same caller, in place of the author's "rank < 3": whether to re-run his name survey.
 bool features_holster_mag_resurvey(int rank);
+// holster_update, the magazine marker block: the belt shows (and the grab zone tests) the weapon's pouch
+// while the gesture is IDLE, because a weapon loaded by the shell has no magazine to drop first.
+bool features_holster_pouch_open();
 // holster_update, the last statement of the magazine marker block: nothing but the weapon in hand's own
 // magazine may be visible on it.
 void features_holster_mag_drawn(uevr::API::UObject* m, bool wanted);

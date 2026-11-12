@@ -1,0 +1,381 @@
+#include "core/reload/ReloadWeapons.hpp"
+
+#include "core/JsonLite.hpp"
+
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace halo::reloadweapons {
+
+namespace {
+
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+Weapon weapon(const char* name, const char* part) {
+    Weapon w;
+    w.name = name;
+    w.match.push_back(name);
+    if (part != nullptr && part[0] != 0) w.rack.parts.push_back(part);
+    return w;
+}
+
+// FNV-1a, 32 bit: the stamp of a generated file.
+uint32_t fnv1a(const std::string& s) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : s) { h ^= c; h *= 16777619u; }
+    return h;
+}
+
+constexpr const char* kStampKey = "\"_generated\": \"";
+
+// The text with its "_generated" line taken out, and that line's value.
+std::string strip_stamp(const std::string& text, std::string* value) {
+    const std::size_t at = text.find(kStampKey);
+    if (at == std::string::npos) return text;
+    std::size_t line0 = text.rfind('\n', at);
+    line0 = (line0 == std::string::npos) ? 0 : line0 + 1;
+    std::size_t line1 = text.find('\n', at);
+    line1 = (line1 == std::string::npos) ? text.size() : line1 + 1;
+    const std::size_t v0 = at + std::strlen(kStampKey);
+    const std::size_t v1 = text.find('"', v0);
+    if (value != nullptr && v1 != std::string::npos && v1 < line1) *value = text.substr(v0, v1 - v0);
+    return text.substr(0, line0) + text.substr(line1);
+}
+
+std::string esc(const std::string& s) {
+    std::string o;
+    for (char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += c; }
+        else if (static_cast<unsigned char>(c) < 0x20) { char b[8]; std::snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+        else o += c;
+    }
+    return o;
+}
+
+std::string num(float v) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.4f", static_cast<double>(v));
+    std::string s(b);
+    while (!s.empty() && s.back() == '0') s.pop_back();
+    if (!s.empty() && s.back() == '.') s.pop_back();
+    if (s == "-0") s = "0";
+    return s;
+}
+
+std::string str_list(const std::vector<std::string>& v) {
+    if (v.size() == 1) return "\"" + esc(v[0]) + "\"";
+    std::string o = "[";
+    for (std::size_t i = 0; i < v.size(); ++i) o += (i ? ", \"" : "\"") + esc(v[i]) + "\"";
+    return o + "]";
+}
+
+// One entry, every field written, so the file is the whole table and nothing in it is hidden.
+std::string weapon_json(const Weapon& w, bool fallback) {
+    std::string o = "{\n";
+    if (!fallback) o += "      \"match\": " + str_list(w.match) + ",\n";
+    o += std::string("      \"feed\": \"") + feed_name(w.feed) + "\",\n";
+    o += std::string("      \"reloadButton\": ") + (w.reload_button ? "true" : "false") + ",\n";
+    o += "      \"pouchPart\": \"" + esc(w.pouch_part) + "\",\n";
+    o += "      \"magInsert\": " + (w.mag_insert < 0.0f ? std::string("null") : num(w.mag_insert)) + ",\n";
+    const Rack& r = w.rack;
+    o += "      \"rack\": {\n";
+    o += "        \"part\": " + (r.parts.empty() ? std::string("\"\"") : str_list(r.parts)) + ",\n";
+    o += std::string("        \"motion\": \"") + motion_name(r.motion) + "\",\n";
+    o += std::string("        \"hinge\": ") + (r.hinge ? "true" : "false") + ",\n";
+    o += std::string("        \"afterEveryShot\": ") + (r.after_every_shot ? "true" : "false") + ",\n";
+    o += std::string("        \"onlyWhenNeeded\": ") + (r.only_when_needed ? "true" : "false") + ",\n";
+    o += std::string("        \"supportGripRacks\": ") + (r.support_grip_racks ? "true" : "false") + ",\n";
+    o += std::string("        \"holdStill\": ") + (r.hold_still ? "true" : "false") + ",\n";
+    o += "        \"zoneBack\": " + num(r.zone_back) + ",\n";
+    o += "        \"zoneUp\": " + num(r.zone_up) + ",\n";
+    o += "        \"zoneRight\": " + num(r.zone_right) + "\n";
+    o += "      }\n    }";
+    return o;
+}
+
+// ---- READING
+using jsonlite::Value;
+
+struct Ctx {
+    const char* text;
+    std::string err;
+    std::vector<std::string> ignored;
+    bool fail(const Value& v, const std::string& what) {
+        if (!err.empty()) return false;
+        int line = 0, col = 0;
+        jsonlite::line_col(text, v.at, line, col);
+        char b[64];
+        std::snprintf(b, sizeof(b), "line %d col %d: ", line, col);
+        err = b + what;
+        return false;
+    }
+};
+
+bool read_bool(Ctx& c, const Value& v, const std::string& where, bool& out) {
+    if (v.is_null()) return true;
+    if (!v.is_bool()) return c.fail(v, where + " must be true or false");
+    out = v.b;
+    return true;
+}
+
+bool read_num(Ctx& c, const Value& v, const std::string& where, float& out, bool null_is_unset, float unset) {
+    if (v.is_null()) { if (null_is_unset) out = unset; return true; }
+    if (!v.is_num() || !std::isfinite(v.n)) return c.fail(v, where + " must be a number");
+    out = static_cast<float>(v.n);
+    return true;
+}
+
+bool read_str_list(Ctx& c, const Value& v, const std::string& where, std::vector<std::string>& out) {
+    if (v.is_null()) return true;
+    std::vector<std::string> r;
+    if (v.is_str()) { if (!v.s.empty()) r.push_back(v.s); }
+    else if (v.is_arr()) {
+        for (const Value& e : v.items) {
+            if (!e.is_str()) return c.fail(e, where + " must hold text");
+            if (!e.s.empty()) r.push_back(e.s);
+        }
+    } else return c.fail(v, where + " must be text or a list of text");
+    out = r;
+    return true;
+}
+
+bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
+    if (v.is_null()) return true;
+    if (!v.is_obj()) return c.fail(v, where + " must be an object");
+    for (std::size_t i = 0; i < v.keys.size(); ++i) {
+        const std::string& k = v.keys[i];
+        const Value& e = v.items[i];
+        const std::string w = where + "." + k;
+        if (!k.empty() && k[0] == '_') continue;
+        if (k == "part") { if (!read_str_list(c, e, w, r.parts)) return false; }
+        else if (k == "motion") {
+            if (e.is_null()) continue;
+            if (!e.is_str()) return c.fail(e, w + " must be \"slide\", \"pump\" or \"pulldown\"");
+            const std::string m = lower(e.s);
+            if (m == "slide") r.motion = Motion::Slide;
+            else if (m == "pump") r.motion = Motion::Pump;
+            else if (m == "pulldown") r.motion = Motion::PullDown;
+            else return c.fail(e, w + " must be \"slide\", \"pump\" or \"pulldown\"");
+        }
+        else if (k == "hinge") { if (!read_bool(c, e, w, r.hinge)) return false; }
+        else if (k == "afterEveryShot") { if (!read_bool(c, e, w, r.after_every_shot)) return false; }
+        else if (k == "onlyWhenNeeded") { if (!read_bool(c, e, w, r.only_when_needed)) return false; }
+        else if (k == "supportGripRacks") { if (!read_bool(c, e, w, r.support_grip_racks)) return false; }
+        else if (k == "holdStill") { if (!read_bool(c, e, w, r.hold_still)) return false; }
+        else if (k == "zoneBack") { if (!read_num(c, e, w, r.zone_back, true, 0.0f)) return false; }
+        else if (k == "zoneUp") { if (!read_num(c, e, w, r.zone_up, true, 0.0f)) return false; }
+        else if (k == "zoneRight") { if (!read_num(c, e, w, r.zone_right, true, 0.0f)) return false; }
+        else c.ignored.push_back(w);
+    }
+    return true;
+}
+
+bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
+    if (!v.is_obj()) return c.fail(v, name + " must be an object");
+    for (std::size_t i = 0; i < v.keys.size(); ++i) {
+        const std::string& k = v.keys[i];
+        const Value& e = v.items[i];
+        const std::string where = name + "." + k;
+        if (!k.empty() && k[0] == '_') continue;
+        if (k == "match") { if (!read_str_list(c, e, where, w.match)) return false; }
+        else if (k == "feed") {
+            if (e.is_null()) continue;
+            if (!e.is_str()) return c.fail(e, where + " must be \"magazine\" or \"shell\"");
+            const std::string f = lower(e.s);
+            if (f == "magazine") w.feed = Feed::Magazine;
+            else if (f == "shell") w.feed = Feed::Shell;
+            else return c.fail(e, where + " must be \"magazine\" or \"shell\"");
+        }
+        else if (k == "reloadButton") { if (!read_bool(c, e, where, w.reload_button)) return false; }
+        else if (k == "pouchPart") {
+            if (e.is_null()) continue;
+            if (!e.is_str()) return c.fail(e, where + " must be text");
+            w.pouch_part = e.s;
+        }
+        else if (k == "magInsert") { if (!read_num(c, e, where, w.mag_insert, true, -1.0f)) return false; }
+        else if (k == "rack") { if (!read_rack(c, e, where, w.rack)) return false; }
+        else c.ignored.push_back(where);
+    }
+    return true;
+}
+
+} // namespace
+
+const char* feed_name(Feed f) { return f == Feed::Shell ? "shell" : "magazine"; }
+
+const char* motion_name(Motion m) {
+    switch (m) {
+        case Motion::Pump: return "pump";
+        case Motion::PullDown: return "pulldown";
+        default: return "slide";
+    }
+}
+
+// THE BUILT-IN TABLE. The rack parts and their zones are the shipped rack table as it stood (the pak's own
+// part names, measured in the headset 2026-09-04..06); what is new is the feed, the reload button, the
+// belt item and whether the support grip racks.
+Table default_table() {
+    Table t;
+    t.fallback.name = "default";
+    t.fallback.feed = Feed::Magazine;
+    t.fallback.reload_button = true;
+    // A charging handle or a slide is a part of its own: the support hand holding the gun does not work
+    // it by moving, the player grips the part. The shotgun's pump IS its foregrip, so it says otherwise.
+    t.fallback.rack.support_grip_racks = false;
+
+    Weapon magnum = weapon("Magnum", "Slide_M");
+    magnum.rack.zone_back = 0.03f;   // the serrations sit behind the slide's centre
+    magnum.mag_insert = 0.20f;
+    t.weapons.push_back(magnum);
+
+    Weapon shotgun = weapon("Shotgun", "PumpJnt_M");
+    shotgun.feed = Feed::Shell;
+    shotgun.reload_button = false;   // no magazine to drop: shells go in by hand
+    shotgun.pouch_part = "ShellJnt_M";   // the shell the game's own reload holds (its part SM_Shotgun_ShellJnt_M_Default)
+    shotgun.rack.motion = Motion::Pump;
+    shotgun.rack.after_every_shot = true;
+    shotgun.rack.only_when_needed = true;
+    shotgun.rack.support_grip_racks = true;
+    shotgun.rack.hold_still = true;  // its shot plays a pump; the hand does the pump (user 2026-11-12: two pumps a shot)
+    t.weapons.push_back(shotgun);
+
+    t.weapons.push_back(weapon("BattleRifle", "Ophandle_M"));
+    Weapon fuel = weapon("FuelRodCannon", "Slider_M");
+    fuel.match = {"FuelRod"};        // BP_FP_FlakCannon renders it: the mesh stem says fuelrodcannon
+    t.weapons.push_back(fuel);
+    t.weapons.push_back(weapon("AssaultRifle", "Ejector_L"));
+    t.weapons.push_back(weapon("SniperRifle", "Ejector_L"));
+    t.weapons.push_back(weapon("SMG", "EjectorJnt_R"));
+    Weapon spiker = weapon("SpikeRifle", "Hammer_M");
+    spiker.rack.parts.push_back("HammerPin_M");
+    t.weapons.push_back(spiker);
+    t.weapons.push_back(weapon("NeedleRifle", "EnergyRotatorJnt_M"));
+    Weapon rocket = weapon("RocketLauncher", "Upperpart_R");
+    rocket.rack.hinge = true;
+    rocket.rack.motion = Motion::PullDown;
+    rocket.rack.zone_up = -0.06f;
+    rocket.rack.zone_right = -0.05f;
+    t.weapons.push_back(rocket);
+    return t;
+}
+
+std::string table_to_json(const Table& t, bool stamp) {
+    std::string o = "{\n";
+    o += "  \"version\": 1,\n";
+    o += "  \"_about\": \"How each weapon reloads by hand. A weapon takes the entry with the longest 'match' found in its "
+         "name; 'default' takes the rest, and a field an entry leaves out comes from 'default'. feed: magazine or shell "
+         "(one at a time, no magazine). reloadButton: the reload button drops the magazine. pouchPart: the part you take "
+         "from your belt (empty = the magazine). magInsert: metres below the well the magazine starts going in "
+         "(null = the setting reloadinsert). rack.part: the part that racks ('' = none). rack.motion: slide (back, "
+         "let go), pump (back, then forward) or pulldown. rack.hinge: it swings rather than slides. "
+         "rack.afterEveryShot: each shot needs a rack. rack.onlyWhenNeeded: the rack works only while there is work "
+         "for it. rack.supportGripRacks: your support hand on the gun racks it by moving; false = grip the part "
+         "itself. rack.holdStill: the game's own animation and sounds never work the part, only your hand does. "
+         "rack.zoneBack/Up/Right: metres from the part to where you grip it. Delete this file to get the "
+         "built-in table back.\",\n";
+    o += "  \"weapons\": {\n";
+    for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";
+    o += "    \"default\": " + weapon_json(t.fallback, true) + "\n";
+    o += "  }\n}\n";
+    if (!stamp) return o;
+    char b[16];
+    std::snprintf(b, sizeof(b), "%08x", fnv1a(o));
+    // Second line, so a reader that strips it gets back exactly the text that was hashed.
+    const std::size_t nl = o.find('\n');
+    return o.substr(0, nl + 1) + "  " + kStampKey + b + "\",\n" + o.substr(nl + 1);
+}
+
+ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
+    ParseResult res;
+    // Line endings do not count as an edit: the stamp is checked on the text with every CR LF made LF,
+    // so a file an editor saved back unchanged (or one written in text mode) still reads as untouched.
+    std::string all;
+    all.reserve(len);
+    for (std::size_t i = 0; i < len; ++i) if (!(text[i] == '\r' && i + 1 < len && text[i + 1] == '\n')) all += text[i];
+    {
+        std::string value;
+        const std::string body = strip_stamp(all, &value);
+        if (!value.empty()) {
+            char b[16];
+            std::snprintf(b, sizeof(b), "%08x", fnv1a(body));
+            res.untouched = (value == b);
+        }
+    }
+    Value root;
+    std::string perr;
+    if (!jsonlite::parse(text, len, root, perr)) { res.error = perr; return res; }
+    Ctx c{text, {}, {}};
+    if (!root.is_obj()) { c.fail(root, "the file must be one object"); res.error = c.err; return res; }
+    const Value* ver = root.get("version");
+    if (ver != nullptr && !(ver->is_num() && ver->n == 1.0)) { c.fail(*ver, "version must be 1"); res.error = c.err; return res; }
+    for (std::size_t i = 0; i < root.keys.size(); ++i) {
+        const std::string& k = root.keys[i];
+        if (k == "version" || k == "weapons" || (!k.empty() && k[0] == '_')) continue;
+        res.ignored.push_back(k);
+    }
+    const Value* ws = root.get("weapons");
+    if (ws == nullptr) { c.fail(root, "no \"weapons\""); res.error = c.err; return res; }
+    if (!ws->is_obj()) { c.fail(*ws, "\"weapons\" must be an object"); res.error = c.err; return res; }
+
+    Table t;
+    t.fallback = default_table().fallback;
+    if (const Value* d = ws->get("default")) {
+        if (!read_weapon(c, *d, "default", t.fallback)) { res.error = c.err; return res; }
+        t.fallback.name = "default";
+        t.fallback.match.clear();
+    }
+    for (std::size_t i = 0; i < ws->keys.size(); ++i) {
+        const std::string& k = ws->keys[i];
+        if (k == "default" || (!k.empty() && k[0] == '_')) continue;
+        Weapon w = t.fallback;
+        w.name = k;
+        w.match = {k};
+        if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
+        t.weapons.push_back(w);
+    }
+    for (const std::string& s : c.ignored) res.ignored.push_back(s);
+    res.ok = true;
+    res.weapons = static_cast<int>(t.weapons.size());
+    out = std::move(t);
+    return res;
+}
+
+const Weapon& match_weapon(const Table& t, const std::string& key, const std::string& stem) {
+    const std::string lk = lower(key), ls = lower(stem);
+    const Weapon* best = nullptr;
+    std::size_t best_len = 0;
+    for (const Weapon& w : t.weapons) {
+        for (const std::string& m : w.match) {
+            const std::string lm = lower(m);
+            if (lm.empty() || lm.size() <= best_len) continue;
+            const bool hit = (!lk.empty() && lk.find(lm) != std::string::npos) ||
+                             (!ls.empty() && ls.find(lm) != std::string::npos);
+            if (hit) { best = &w; best_len = lm.size(); }
+        }
+    }
+    return best != nullptr ? *best : t.fallback;
+}
+
+std::string rack_spec(const Weapon& w) {
+    const Rack& r = w.rack;
+    if (r.parts.empty()) return "";
+    std::string s;
+    for (std::size_t i = 0; i < r.parts.size(); ++i) s += (i ? "+" : "") + r.parts[i];
+    if (r.hinge) s += "@rot";
+    if (r.motion == Motion::Pump) s += "@pump";
+    if (r.motion == Motion::PullDown) s += "@pulldown";
+    if (r.after_every_shot) s += "@everyshot";
+    if (r.only_when_needed) s += "@reloadonly";
+    if (r.zone_back != 0.0f) s += "@back=" + num(r.zone_back);
+    if (r.zone_up != 0.0f) s += "@up=" + num(r.zone_up);
+    if (r.zone_right != 0.0f) s += "@right=" + num(r.zone_right);
+    if (w.mag_insert >= 0.0f) s += "@insert=" + num(w.mag_insert);
+    return s;
+}
+
+} // namespace halo::reloadweapons

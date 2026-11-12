@@ -555,6 +555,7 @@ void do_parse(const std::string& spec) {
         else if (tok == "seat")   s_steps.push_back({'H', 0, "seat"});
         else if (tok == "cancel") s_steps.push_back({'H', 0, "cancel"});
         else if (tok == "rack")   s_steps.push_back({'H', 0, "rack"});
+        else if (tok == "shell")  s_steps.push_back({'H', 0, "shell"});
         pos = comma + 1;
     }
     say("input sequence '%s': %zu step(s)", spec.c_str(), s_steps.size());

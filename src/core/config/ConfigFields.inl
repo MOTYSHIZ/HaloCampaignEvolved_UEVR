@@ -858,7 +858,9 @@
     // take precedence over the shipped table, so one short line retunes one gun
     // ("slidebones=Shotgun:PumpJnt_M@reloadonly@back=-0.08") without retyping the table.
     char  slide_bones_override[512] = "";
-    char  slide_bones[320] = "Magnum:Slide_M@back=0.03@insert=0.20,Shotgun:PumpJnt_M@reloadonly@everyshot@pump,BattleRifle:Ophandle_M,FuelRodCannon:Slider_M,AssaultRifle:Ejector_L,SniperRifle:Ejector_L,SMG:EjectorJnt_R,SpikeRifle:Hammer_M+HammerPin_M,NeedleRifle:EnergyRotatorJnt_M,RocketLauncher:Upperpart_R@rot@pulldown@up=-0.06@right=-0.05";
+    // THE SHIPPED TABLE MOVED (2026-11-12) into halo_vr_reloads.json ("rack" on each weapon, built-in
+    // table in core/reload/ReloadWeapons.cpp, same parts and zones): the per-weapon reload behaviour has
+    // one home. slidebones above still wins over it, entry by entry, as a dev override.
     // A rack spec may name several parts joined by + (they move together: spiker hammer and
     // pin) and end in @rot for a HINGE (the rocket launcher's clamp): the parts rotate about
     // slide_part_rot_axis (0 pitch, 1 yaw, 2 roll) by slide_part_rot_deg per cm of pull.

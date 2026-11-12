@@ -237,6 +237,11 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
             // magazine goes in -- that deferral IS the feature.
             features_reload_press_accepted();
             set_state(ReloadState::MagOut, "reload pressed, mag dropped");
+        } else if (features_reload_shell_grab(grip_held && !two_hand_latched()) && have_left) {
+            // A weapon loaded by the shell has no magazine to drop: a fresh grip at its belt pouch
+            // takes one shell straight into the hand.
+            features_reload_grabbed(hand_l.y);
+            set_state(ReloadState::MagHeld, "shell taken from the pouch");
         }
         break;
 

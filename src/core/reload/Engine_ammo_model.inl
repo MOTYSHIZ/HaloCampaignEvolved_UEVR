@@ -25,6 +25,9 @@ int          s_am_press_tries = 0;     // presses sent for the current need
 long long    s_am_catchup_at = 0;
 int          s_am_catchups = 0;
 std::atomic<bool> g_am_block{false};   // the count holds the trigger back (read on any thread)
+std::atomic<bool> g_rw_shell_now{false};   // the weapon in hand is loaded by the shell (read on any thread)
+int          s_shell_pending = 0;      // shells pushed in ahead of the game: each counts when the game has loaded one more
+bool         s_am_tint = false;        // the cradle is tinted for "loaded, nothing chambered"
 // THE RELOAD RING (reloadring, D2): the game's reload as a fraction, while the player waits on it.
 long long    s_rg_credit_at = 0;       // the game credited the rounds (ReloadTimer reached 0) this reload
 float        s_rg_timer0 = 0.0f;       // ReloadTimer when the reload began, seconds
@@ -146,9 +149,74 @@ ammo::Traits am_traits() {
     t.chamber_on_seat = !(rack && g_cfg.slide_lock_reload);
     // A pump between shots (@everyshot): each shot leaves the chamber empty until the rack.
     t.cycle = (rack && g_sl_zone_every_shot.load(std::memory_order_relaxed)) ? ammo::Cycle::Manual : ammo::Cycle::Auto;
-    // The shotgun loads by the magazine gesture until per-round loading lands.
-    t.feed = ammo::Feed::Magazine;
+    // halo_vr_reloads.json "feed": a weapon loaded by the shell takes one round at a time into its tube.
+    t.feed = (rw_held().feed == rw::Feed::Shell) ? ammo::Feed::PerRound : ammo::Feed::Magazine;
     return t;
+}
+
+void am_log_state(const char* what);
+
+// The held weapon has a rack the player can work (slidevr on and a rack part found).
+bool am_rack_workable() { return reload_rack_available() && slide_weapon_ok() && slide_rack_available(); }
+
+// ---- THE SHELLS (halo_vr_reloads.json "feed": "shell"). One shell from the belt pouch at a time, one
+// round in the tube per shell seated. Nothing drops; the reload button does nothing.
+// The pouch is open while the tube has room and there is a shell left to load.
+bool am_pouch_open() {
+    if (!rw_shell_feed() || !s_am_have) return false;
+    return s_am.loaded() + s_shell_pending < s_am_mag.loaded_max && s_am.shown_reserve() - s_shell_pending > 0;
+}
+
+// An empty chamber with a shell behind it: the pump is wanted. Armed as the shot after each round arms
+// it, so the pump zone is live and the trigger waits; with no rack to work, the shell is chambered at once.
+void am_shell_chamber_check() {
+    if (!s_am_have || s_am.chamber() > 0 || s_am.mag() <= 0) return;
+    if (am_rack_workable()) {
+        if (!s_sl_lock_pending) { s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false; }
+    } else if (s_am.rack()) {
+        am_log_state("chambered with no rack to work");
+    }
+}
+
+// Keep the game ahead of the hands: its reload loads a shell every ~0.52 s once pressed, so it is
+// pressed as the first shell leaves the pouch, and again whenever a shell is waiting on a game that
+// stopped loading (a shot ends its reload).
+void am_shell_press(const char* why) {
+    if (!s_am_have || s_am_mag.reloading || !s_am.game_can_reload() || s_am_press_at != 0 || reload_press_active()) return;
+    reload_press_now(why);
+}
+
+void am_shell_grabbed() { am_shell_press("shell taken from the pouch"); }
+
+void am_shell_seated() {
+    if (!s_am_have) return;
+    const ammo::Insert r = s_am.insert_round();
+    const char* what = "shell refused: this weapon is not loaded by the shell";
+    switch (r) {
+        case ammo::Insert::Accepted: what = "shell in"; break;
+        case ammo::Insert::Wait: ++s_shell_pending; what = "shell in, waiting for the game to load one more"; break;
+        case ammo::Insert::Full: what = "shell refused: the tube is full"; break;
+        case ammo::Insert::NoReserve: what = "shell refused: no shells left"; break;
+        default: break;
+    }
+    if (r == ammo::Insert::Accepted || r == ammo::Insert::Wait) {
+        reload_haptic_step("seated", 3, 0.06f, 0.8f);
+        ak_step_sound("seated");
+        am_shell_chamber_check();
+        am_shell_press("shell in");
+    }
+    am_log_state(what);
+}
+
+// Shells waiting on the game count as the game loads them.
+void am_shell_drain() {
+    while (s_shell_pending > 0) {
+        const ammo::Insert r = s_am.insert_round();
+        if (r == ammo::Insert::Wait) break;
+        --s_shell_pending;
+        if (r == ammo::Insert::Accepted) { am_log_state("a waiting shell counted"); am_shell_chamber_check(); }
+        else { s_shell_pending = 0; am_log_state("waiting shells dropped (the tube is full or no shells are left)"); }
+    }
 }
 
 bool am_game_reloading() { return s_am_have && s_am_mag.reloading; }
@@ -157,7 +225,8 @@ bool am_mag_this_tick(MagazineRead* out) { if (!s_am_have) return false; *out = 
 
 void am_forget_all(const char* why) {
     s_am.forget_all();
-    s_am_have = false; s_am_datum = -1; s_am_mismatch = 0;
+    s_am_have = false; s_am_datum = -1; s_am_mismatch = 0; s_shell_pending = 0;
+    if (s_am_tint) { s_am_tint = false; magazine_hud_tint(false); }
     s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0;
     s_am_shown_loaded = -1; s_am_shown_reserve = -1;
     g_am_block.store(false, std::memory_order_relaxed);
@@ -208,13 +277,18 @@ void am_tick() {
     if (!ok) {
         if (s_am_have) { s_am.release_held(); s_am_have = false; }
         g_am_block.store(false, std::memory_order_relaxed);
+        g_rw_shell_now.store(false, std::memory_order_relaxed);
+        s_shell_pending = 0;
+        if (s_am_tint) { s_am_tint = false; magazine_hud_tint(false); }
         rg_show(-1.0f);
         magazine_present(false, -1, 0, 0);
         s_am_prev_reloading = false;
         return;
     }
-    if (datum != s_am_datum) { s_am_datum = datum; s_am_mismatch = 0; s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0; s_am_game_loaded = -1; }
+    if (datum != s_am_datum) { s_am_datum = datum; s_am_mismatch = 0; s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0; s_am_game_loaded = -1; s_shell_pending = 0; }
     s_am_mag = m; s_am_have = true;
+    const bool shell = rw_shell_feed();
+    g_rw_shell_now.store(shell, std::memory_order_relaxed);
     ammo::Sim sim; sim.loaded = m.loaded; sim.reserve = m.reserve; sim.capacity = m.loaded_max; sim.reloading = m.reloading;
     s_am.sample((uint32_t)datum, sim, am_traits());
     if (g_cfg.reload_vr_log && (s_am.last_shots() > 0 || s_am.last_unbacked() > 0))
@@ -225,8 +299,13 @@ void am_tick() {
     // event above; this catches the ones that do not (a restore, a reset, the watchdog) after they
     // have held for a few ticks, so a swap whose state is restored later in the same tick is not
     // misread as a drop.
+    // A shell weapon's magazine never comes out: a shell in the hand is not a dropped magazine.
     const bool gesture_out = s_reload != ReloadState::Idle;
-    if (gesture_out == s_am.mag_in()) {
+    if (shell) {
+        s_am_mismatch = 0;
+        am_shell_drain();
+        if (s_shell_pending > 0) am_shell_press("a shell is waiting");
+    } else if (gesture_out == s_am.mag_in()) {
         if (++s_am_mismatch >= 3) {
             if (gesture_out) s_am.drop_mag(); else s_am.reseat_dropped();
             s_am_mismatch = 0;
@@ -295,6 +374,17 @@ void am_tick() {
     s_am_prev_reloading = m.reloading;
 
     g_am_block.store(!s_am.trigger_ok(), std::memory_order_relaxed);
+
+    // LOADED, NOTHING CHAMBERED: rounds in the magazine (or the tube) and an empty chamber the player
+    // must rack. The counter shows the rounds; the tint says the gun will not fire yet.
+    {
+        const bool tint = g_cfg.reload_show_ours && am_rack_workable() && s_am.mag_in() && s_am.mag() > 0 && s_am.chamber() == 0;
+        if (tint != s_am_tint) {
+            s_am_tint = tint;
+            magazine_hud_tint(tint);
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] AMMO counter tint %s", tint ? "ON: loaded, nothing chambered" : "off");
+        }
+    }
 
     // THE COUNTERS (reloadshowours): ours, refreshed whenever it changes.
     if (g_cfg.reload_show_ours) {
