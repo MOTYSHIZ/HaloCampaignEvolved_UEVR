@@ -62,6 +62,11 @@ static bool parse_scope_key(const char* key, double v) {
     // Ceiling 300, not a "sane magnification": the scope's effectiveness depends on the pane
     // SCALE, so a small far pane legitimately wants very high magnification to matter.
     else if (_stricmp(key, "scopezoom")   == 0) g_cfg.scope_zoom     = clampf((float)v, 1.05f, 300.0f);
+    else if (_stricmp(key, "scopeframe")  == 0) g_cfg.scope_frame    = (v != 0.0);
+    else if (_stricmp(key, "scopeframeforce") == 0) g_cfg.scope_frame_force = clampf((float)v, 0.0f, 120.0f);
+    else if (_stricmp(key, "scopeframehudwidth") == 0) g_cfg.scope_frame_hud_width = clampf((float)v, 0.5f, 2.0f);
+    else if (_stricmp(key, "scopeframesize") == 0) g_cfg.scope_frame_size = clampf((float)v, 10.0f, 170.0f);
+    else if (_stricmp(key, "scopeframestrength") == 0) g_cfg.scope_frame_strength = clampf((float)v, 0.25f, 8.0f);
     else if (_stricmp(key, "scoperes")    == 0) g_cfg.scope_rt_size  = (int)clampf((float)v, 128.0f, 2048.0f);
     else if (_stricmp(key, "scopediv")    == 0) g_cfg.scope_div      = (int)clampf((float)v, 1.0f, 8.0f);
     // EVERY PLACEMENT KEY RE-VALIDATES THE BLOCK, exactly as aimoffyaw/aimoffpitch do.

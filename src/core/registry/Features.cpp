@@ -208,6 +208,11 @@ const FeatureRow kFeatures[] = {
       "scopeabtest,scopecamfwd,scopecvardump,scopehz,scopepp,scopeprobe,scopereticle,scopereticlescale,"
       "scoperollfix,scoperound,scopewpn",
       "scope", FEATURE_BOOL(scope_lens) },
+    { "scopeframe",   1, Tier::Stable, "", "Aim Frame Zoom",
+      "Zooming shows the game's own zoom on a large frame on your aim line, instead of the lens on the gun.",
+      "scopeframesize,scopeframestrength,scopeframehudwidth",
+      "",
+      "xrlayer", FEATURE_BOOL(scope_frame) },
     { "slidevr",      1, Tier::Experimental, "Reload", "Rack the slide",
       "Rack the slide, pump or charging handle with your other hand.",
       "slidefire,slidefireback,slidefireentry,slideoff,slidepartrotaxis,slideradius,slidetravel,"

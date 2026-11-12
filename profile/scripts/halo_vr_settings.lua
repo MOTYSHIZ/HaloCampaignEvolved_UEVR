@@ -173,6 +173,10 @@ local HINTS = {
     scopebright    = { t = "drag", min = 0, max = 10 },
     scopethresh    = { t = "slider", min = 0.05, max = 1 },
     scopehold      = { t = "bool" },
+    scopeframe     = { t = "bool" },
+    scopeframesize = { t = "drag", min = 10, max = 170 },
+    scopeframestrength = { t = "drag", min = 0.25, max = 8, speed = 0.05 },
+    scopeframehudwidth = { t = "slider", min = 0.5, max = 2 },
     -- Rows the generic widget got wrong: armdriver drew as a raw integer over +-1,000,000 (a drag
     -- could swap the arms out), and these floats drew as integer drags because their catalog default
     -- is spelled without a decimal point ("#roomscalegain=4").
@@ -300,6 +304,8 @@ local HINTS = {
 -- Plain-language names for the User Settings panel, which never shows a raw key. The DEV panel keeps
 -- the keys: it is the developers' view.
 local LABELS = {
+    scopeframe = "Aim Frame Zoom", scopeframesize = "Aim Frame size",
+    scopeframestrength = "Aim Frame zoom strength", scopeframehudwidth = "HUD width in the frame",
     turnmode = "Turning", snapdeg = "Snap turn angle", smoothdps = "Smooth turn speed",
     turndz = "Turn stick dead zone", mapdpadshift = "Right stick up turns the left stick into a d-pad",
     mapdpaddz = "D-pad stick threshold", maprstickdz = "Right stick gesture threshold",

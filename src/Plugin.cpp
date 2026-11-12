@@ -123,6 +123,7 @@
 #include "Scope.hpp"
 #include "ScopeBlit.hpp"     // cutscene_blit_set_active / scope_blit_register (render-thread blit)
 #include "XrLayerBridge.hpp" // xrbridge_set_projection_mono (cutscene mono via the API layer)
+#include "AimFrame.hpp"       // the Aim Frame: the eyes look along the aim while it is up
 // For scopelayer_configure_cell_early() only -- the pane's atlas cell must be requested from
 // update() BEFORE xrlayer_tick() builds the atlas. Everything else in the scope lane is reached
 // through Scope.hpp.
@@ -7872,7 +7873,8 @@ void update() {
             // the shape of the 2026-08-05 oscillation, so it is not given the chance.
             {
                 static int s_mono_sent = -1;
-                const int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
+                int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
+                if (const int frame_mode = halo::aimframe_layer_mode()) want = frame_mode;
                 if (want != s_mono_sent) {
                     const bool applied = halo::xrbridge_set_projection_mono(want);
                     s_mono_sent = want;
@@ -13457,6 +13459,19 @@ public:
         // rotation and the head pose simultaneous. Last in the callback so it sees this frame's view.
         // Roll must be passed: the pose maths rotates by the head orientation, which carries roll.
         features_stereo_post_eye_publish(index);
+        // THE AIM FRAME: the eye looks along the aim. Last, after everything above has read the true
+        // view, because the compositor's placement needs the head's rotation, not this one.
+        {
+            float frame_pitch = 0.0f, frame_yaw = 0.0f;
+            if (halo::aimframe_view_rotation(&frame_pitch, &frame_yaw)) {
+                if (is_double) {
+                    auto* r = reinterpret_cast<UEVR_Rotatord*>(rotation);
+                    r->pitch = frame_pitch; r->yaw = frame_yaw; r->roll = 0.0;
+                } else {
+                    rotation->pitch = frame_pitch; rotation->yaw = frame_yaw; rotation->roll = 0.0f;
+                }
+            }
+        }
         features_stereo_post_eye_late(index);
         if (g_have_eye_pos.load()) {
             // The view BASE's rotation for this frame -- what room-relative quads (the text panel) are

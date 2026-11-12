@@ -1,0 +1,395 @@
+// How and why: AimFrame.hpp.
+#include "AimFrame.hpp"
+#include "AimFrameProj.hpp"
+#include "Config.hpp"
+#include "DevTools.hpp"
+#include "Rig.hpp"          // RIG_PARAM_BUF, call_ret_vec3
+#include "XrLayer.hpp"
+#include "core/WorldScale.hpp"
+#include "uevr/API.hpp"
+
+#include <Windows.h>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+using namespace uevr;
+
+namespace halo {
+namespace {
+
+constexpr float kDeg2Rad = 3.14159265f / 180.0f;
+constexpr int   kLayerDropAppLayers = 7;     // LayerMain.cpp: mono mode 7
+constexpr float kFrameDistM = 20.0f;         // real metres: far enough that both eyes agree on it
+constexpr float kFrameHeightOverWidth = 9.0f / 16.0f;
+// Of the unzoomed FOV. Two thresholds and a hold, because the game's FOV wanders a few degrees without
+// a zoom (seen at 80-81 of 85): one threshold put the frame up and down several times a second.
+constexpr float kZoomedBelow = 0.97f;        // goes up below this, held for kZoomedTicks
+constexpr float kUnzoomedAbove = 0.99f;      // comes down only above this
+constexpr uint32_t kZoomedTicks = 3;
+constexpr uint32_t kRayFreshTicks = 4;
+
+Vec3     s_origin{}, s_dir{};
+Vec3     s_focus{};
+uint32_t s_focus_tick = 0;
+bool     s_focus_seen = false;
+uint32_t s_ray_tick = 0;
+bool     s_ray_seen = false;
+float    s_base_fov = 0.0f;
+uint32_t s_zoomed_ticks = 0;
+float    s_applied_tan = 0.0f;
+
+std::atomic<bool>  s_engaged{false};
+// The aim in the rig's basis, so the render thread can rebuild it against the rig of its own frame.
+std::atomic<float> s_aim_f{1.0f}, s_aim_r{0.0f}, s_aim_u{0.0f};
+std::atomic<bool>  s_view_from_rig{true};
+std::atomic<float> s_world_x{1.0f}, s_world_y{0.0f}, s_world_z{0.0f};
+
+#if HALO_VR_DEV
+// THE SHOT PROBE: what the game actually fires along, against the aim line and the frame's centre, per
+// shot, zoomed or not. The spawn params hold the finished direction (docs: BLAMSPAWN), the only ground
+// truth for it. Read only. Dev builds only.
+// ADDR-HYGIENE: dev-only -- compiled out of player builds, and the prologue is compared before hooking.
+constexpr uintptr_t kRvaCreateProjectile = 0x5A0FC0;
+constexpr uint8_t   kCreatePrologue[] = {
+    0x48,0x89,0x4C,0x24,0x08, 0x41,0x54, 0x41,0x55, 0x48,0x81,0xEC,0x98,0x04,0x00,0x00
+};
+constexpr uintptr_t kParamsOrigin = 0x1C;
+constexpr uintptr_t kParamsDir = 0x28;
+constexpr float     kCmPerBlamUnit = 304.8f;
+constexpr float     kMineWithinDeg = 20.0f;   // others' rounds point elsewhere
+
+typedef uintptr_t (*CreateFn)(uintptr_t);
+CreateFn s_orig_create = nullptr;
+bool     s_probe_tried = false;
+std::atomic<uint32_t> s_shots{0};
+std::atomic<float> s_ray_x{1.0f}, s_ray_y{0.0f}, s_ray_z{0.0f};
+// What the eye was last rendered along, and how fast the aim is moving: what a shot is seen against.
+std::atomic<float> s_drawn_x{1.0f}, s_drawn_y{0.0f}, s_drawn_z{0.0f};
+std::atomic<float> s_aim_speed{0.0f};
+
+float wrap180_probe(float d) {
+    while (d > 180.0f) d -= 360.0f;
+    while (d < -180.0f) d += 360.0f;
+    return d;
+}
+
+uintptr_t hooked_create_for_probe(uintptr_t params) {
+    if (params != 0 && !IsBadReadPtr((const void*)(params + kParamsDir), 12)) {
+        float v[3], o[3];
+        memcpy(v, (const void*)(params + kParamsDir), sizeof(v));
+        memcpy(o, (const void*)(params + kParamsOrigin), sizeof(o));
+        const float sx = v[0], sy = -v[1], sz = v[2];      // Blam negates Y against UE
+        const float ax = s_ray_x.load(std::memory_order_relaxed), ay = s_ray_y.load(std::memory_order_relaxed),
+                    az = s_ray_z.load(std::memory_order_relaxed);
+        const float cosine = sx * ax + sy * ay + sz * az;
+        if (cosine > std::cos(kMineWithinDeg * kDeg2Rad)) {
+            const bool up = s_engaged.load(std::memory_order_relaxed);
+            const float lx = up ? s_world_x.load(std::memory_order_relaxed) : ax;
+            const float ly = up ? s_world_y.load(std::memory_order_relaxed) : ay;
+            const float lz = up ? s_world_z.load(std::memory_order_relaxed) : az;
+            const float shot_yaw = std::atan2(sy, sx) / kDeg2Rad, shot_pitch = std::asin(sz) / kDeg2Rad;
+            API::get()->log_info(
+                "[Halo-CampE-UEVR] Aim Frame shot #%u zoomed=%d: above the aim line %.2f deg, right of it %.2f; "
+                "above the frame centre %.2f deg, right of it %.2f",
+                s_shots.fetch_add(1, std::memory_order_relaxed) + 1, up ? 1 : 0,
+                shot_pitch - std::asin(az) / kDeg2Rad, wrap180_probe(shot_yaw - std::atan2(ay, ax) / kDeg2Rad),
+                shot_pitch - std::asin(lz) / kDeg2Rad, wrap180_probe(shot_yaw - std::atan2(ly, lx) / kDeg2Rad));
+            // AGAINST THE PICTURE ON SCREEN. The game fires its aim as of its last tick; the picture is rebuilt
+            // against the hand every rendered frame, so a moving hand puts one ahead of the other.
+            if (up) {
+                const float dx_ = s_drawn_x.load(std::memory_order_relaxed), dy_ = s_drawn_y.load(std::memory_order_relaxed),
+                            dz_ = s_drawn_z.load(std::memory_order_relaxed);
+                API::get()->log_info(
+                    "[Halo-CampE-UEVR] Aim Frame shot drawn: above the rendered view %.2f deg, right of it %.2f; aim "
+                    "moving %.1f deg/s", shot_pitch - std::asin(dz_) / kDeg2Rad,
+                    wrap180_probe(shot_yaw - std::atan2(dy_, dx_) / kDeg2Rad),
+                    s_aim_speed.load(std::memory_order_relaxed));
+            }
+            // WHERE IT STARTS, against the eye, and where that line ends up at the traced range as seen from
+            // the eye. A perfect direction from another point still lands off, and the zoom magnifies it.
+            Vec3 eye{};
+            if (xrlayer_mono_view_pos(&eye)) {
+                const float bx = o[0] * kCmPerBlamUnit - eye.x, by = -o[1] * kCmPerBlamUnit - eye.y,
+                            bz = o[2] * kCmPerBlamUnit - eye.z;
+                const float range = std::sqrt((s_focus.x - eye.x) * (s_focus.x - eye.x) +
+                                              (s_focus.y - eye.y) * (s_focus.y - eye.y) +
+                                              (s_focus.z - eye.z) * (s_focus.z - eye.z));
+                // In the look's own axes. Level right, up from it. Hit point along the shot's line at that range.
+                float rx = ly, ry = -lx;   // UE: world up x look, with z left out
+                const float rl = std::sqrt(rx * rx + ry * ry);
+                if (rl > 1e-3f && range > 1.0f) {
+                    rx = -rx / rl; ry = -ry / rl;
+                    const float ux = lz * -ry, uy = lz * rx, uz = lx * ry - ly * rx;
+                    const float px = bx + sx * range, py = by + sy * range, pz = bz + sz * range;
+                    const float along = px * lx + py * ly + pz * lz;
+                    API::get()->log_info(
+                        "[Halo-CampE-UEVR] Aim Frame shot start: up %.1f right %.1f forward %.1f cm from the eye; at "
+                        "%.0f cm that line is %.2f deg above the frame centre, %.2f right",
+                        bx * ux + by * uy + bz * uz, bx * rx + by * ry, bx * lx + by * ly + bz * lz, range,
+                        std::atan2(px * ux + py * uy + pz * uz, along) / kDeg2Rad,
+                        std::atan2(px * rx + py * ry, along) / kDeg2Rad);
+                }
+            }
+        }
+    }
+    return s_orig_create ? s_orig_create(params) : 0;
+}
+
+void shot_probe_install() {
+    if (s_probe_tried) return;
+    HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
+    if (sim == nullptr) return;   // arrives late
+    s_probe_tried = true;
+    void* target = (void*)((uintptr_t)sim + kRvaCreateProjectile);
+    if (IsBadReadPtr(target, sizeof(kCreatePrologue)) ||
+        memcmp(target, kCreatePrologue, sizeof(kCreatePrologue)) != 0) {
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame shot probe: the spawn function is not where it was; no probe");
+        return;
+    }
+    const int id = API::get()->param()->functions->register_inline_hook(
+        target, (void*)&hooked_create_for_probe, (void**)&s_orig_create);
+    API::get()->log_info("[Halo-CampE-UEVR] Aim Frame shot probe: %s (id %d)",
+                         (id >= 0 && s_orig_create != nullptr) ? "installed" : "hook FAILED", id);
+}
+#endif
+
+float dot3(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+Vec3 cross3(const Vec3& a, const Vec3& b) {
+    return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+bool norm3(Vec3* v) {
+    const float l = std::sqrt(dot3(*v, *v));
+    if (!(l > 1e-4f)) return false;
+    v->x /= l; v->y /= l; v->z /= l;
+    return true;
+}
+
+// The game camera's FOV. UEVR overrides only the projection, so this still holds the flat game's value,
+// zoom included. One reflected call per tick while the feature is on, no walk of anything.
+float game_fov() {
+    auto* pc = API::get()->get_player_controller(0);
+    if (pc == nullptr) return 0.0f;
+    auto* pcm = pc->get_property_data<API::UObject*>(L"PlayerCameraManager");
+    if (pcm == nullptr || *pcm == nullptr) return 0.0f;
+    alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+    (*pcm)->call_function(L"GetFOVAngle", q);
+    const float fov = *reinterpret_cast<float*>(q);
+    return (fov > 1.0f && fov < 170.0f) ? fov : 0.0f;
+}
+
+void disengage(const char* why) {
+    if (!s_engaged.exchange(false, std::memory_order_acq_rel)) return;
+    aimframeproj_set(0.0f);
+    s_applied_tan = 0.0f;
+    xrlayer_set_pane_is_eye_image(false);
+    xrlayer_retire_quad(XRLAYER_SLOT_PANE);
+    API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: DOWN (%s)", why);
+}
+
+} // namespace
+
+bool aimframe_owns_zoom() {
+    return g_cfg.scope_frame && g_cfg.xr_layer && !aimframeproj_failed();
+}
+
+void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick) {
+    if (!g_cfg.scope_frame) return;
+    Vec3 dir{target.x - origin.x, target.y - origin.y, target.z - origin.z};
+    if (!norm3(&dir)) return;
+    s_origin = origin;
+    s_dir = dir;
+    s_ray_tick = tick;
+#if HALO_VR_DEV
+    {
+        static Vec3 s_prev_dir{};
+        static auto s_prev_at = std::chrono::steady_clock::now();
+        const auto at = std::chrono::steady_clock::now();
+        const float dt = std::chrono::duration<float>(at - s_prev_at).count();
+        const float c = dot3(dir, s_prev_dir);
+        if (dt > 0.001f && dt < 0.5f) {
+            s_aim_speed.store(std::acos(c < 1.0f ? c : 1.0f) / kDeg2Rad / dt, std::memory_order_relaxed);
+        }
+        s_prev_dir = dir;
+        s_prev_at = at;
+    }
+    s_ray_x.store(dir.x, std::memory_order_relaxed);
+    s_ray_y.store(dir.y, std::memory_order_relaxed);
+    s_ray_z.store(dir.z, std::memory_order_relaxed);
+#endif
+    s_ray_seen = true;
+}
+
+void aimframe_notice_focus(const Vec3& world_hit, uint32_t tick) {
+    s_focus = world_hit;
+    s_focus_tick = tick;
+    s_focus_seen = true;
+}
+
+void aimframe_tick(uint32_t tick) {
+    if (!aimframe_owns_zoom()) {
+        disengage("the frame is off or cannot run");
+        return;
+    }
+    aimframeproj_tick();
+
+#if HALO_VR_DEV
+    const float forced_fov = g_cfg.scope_frame_force;
+    if (forced_fov > 0.0f) {
+        Vec3 eye{}, view_f{}, view_u{};
+        if (!s_engaged.load(std::memory_order_relaxed) && xrlayer_mono_view_pos(&eye) &&
+            xrlayer_view_basis(&view_f, &view_u)) {
+            s_origin = eye;
+            s_dir = view_f;
+        }
+        s_ray_tick = tick;
+        s_ray_seen = true;
+    }
+#else
+    const float forced_fov = 0.0f;
+#endif
+
+    const bool ray_fresh = s_ray_seen && (uint32_t)(tick - s_ray_tick) <= kRayFreshTicks;
+    if (!ray_fresh) {
+        // A menu, a seat, a cutscene: the frame comes down, and the FOV is learned again afterwards,
+        // since a player can change it in the game's own menu.
+        disengage("no aim");
+        s_base_fov = 0.0f;
+        return;
+    }
+#if HALO_VR_DEV
+    shot_probe_install();
+#endif
+    aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
+
+    const float fov = forced_fov > 0.0f ? forced_fov : game_fov();
+    if (!(fov > 0.0f)) {
+        disengage("the game's FOV cannot be read");
+        return;
+    }
+    if (fov > s_base_fov) s_base_fov = fov;
+    const bool up_now = s_engaged.load(std::memory_order_relaxed);
+    s_zoomed_ticks = (fov < s_base_fov * kZoomedBelow) ? s_zoomed_ticks + 1 : 0;
+    const bool zoomed = up_now ? (fov < s_base_fov * kUnzoomedAbove) : (s_zoomed_ticks >= kZoomedTicks);
+    if ((!zoomed && forced_fov <= 0.0f) || !aimframeproj_ready()) {
+        disengage("the game is not zoomed");
+        return;
+    }
+
+    Vec3 rig_pos{}, rig_f{}, rig_r{}, rig_u{};
+    const bool have_rig = xrlayer_rig_frame(&rig_pos, &rig_f, &rig_r, &rig_u);
+    if (!have_rig && forced_fov <= 0.0f) {
+        disengage("no rig frame");
+        return;
+    }
+
+    // LOOK AT THE HIT, NOT ALONG THE RAY. The eye, the sightline's origin and the game camera the shot
+    // leaves are three different points, so a view parallel to the aim is displaced from the line the
+    // shot follows and misses by that offset at every range, which the zoom then magnifies. Aimed from
+    // the rendered eye at the traced hit, the point the shot lands on is the picture's centre.
+    Vec3 look = s_dir;
+    Vec3 eye = s_origin;
+    const bool focus_fresh = s_focus_seen && (uint32_t)(tick - s_focus_tick) <= kRayFreshTicks;
+    if (forced_fov <= 0.0f && focus_fresh && xrlayer_mono_view_pos(&eye)) {
+        Vec3 to_hit{s_focus.x - eye.x, s_focus.y - eye.y, s_focus.z - eye.z};
+        if (norm3(&to_hit)) look = to_hit;
+    }
+#if HALO_VR_DEV
+    if ((tick % 32) == 0) {
+        const float dx = s_focus.x - eye.x, dy = s_focus.y - eye.y, dz = s_focus.z - eye.z;
+        const float c = dot3(look, s_dir);
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame aim: look is %.2f deg off the aim ray, hit %.0f cm from "
+                             "the eye, focus %s", std::acos(c < 1.0f ? c : 1.0f) / kDeg2Rad,
+                             std::sqrt(dx * dx + dy * dy + dz * dz), focus_fresh ? "fresh" : "STALE");
+        // Where the game's camera is against the eye, in the frame's own axes. A shot leaving it that has
+        // not converged lands this far off: a fixed distance, so a shrinking angle with range.
+        auto* dev_pc = API::get()->get_player_controller(0);
+        auto* dev_pcm = dev_pc != nullptr ? dev_pc->get_property_data<API::UObject*>(L"PlayerCameraManager") : nullptr;
+        Vec3 cam{};
+        if (dev_pcm != nullptr && *dev_pcm != nullptr && call_ret_vec3(*dev_pcm, L"GetCameraLocation", &cam)) {
+            const Vec3 off{cam.x - eye.x, cam.y - eye.y, cam.z - eye.z};
+            Vec3 r_ = cross3(Vec3{0.0f, 0.0f, 1.0f}, look);
+            (void)norm3(&r_);
+            const Vec3 u_ = cross3(look, r_);
+            API::get()->log_info("[Halo-CampE-UEVR] Aim Frame aim: game camera from the eye: up %.1f right %.1f "
+                                 "forward %.1f cm; aimconverge=%d", dot3(off, u_), dot3(off, r_), dot3(off, look),
+                                 g_cfg.aim_converge ? 1 : 0);
+        }
+    }
+#endif
+
+    const float strength = g_cfg.scope_frame_strength > 0.01f ? g_cfg.scope_frame_strength : 1.0f;
+    const float tan_h = std::tan(fov * 0.5f * kDeg2Rad) / strength;
+    if (std::fabs(tan_h - s_applied_tan) > 1e-4f) {
+        if (!aimframeproj_set(tan_h)) {
+            disengage("the projection could not be written");
+            return;
+        }
+        s_applied_tan = tan_h;
+    }
+
+    s_aim_f.store(dot3(look, rig_f), std::memory_order_relaxed);
+    s_aim_r.store(dot3(look, rig_r), std::memory_order_relaxed);
+    s_aim_u.store(dot3(look, rig_u), std::memory_order_relaxed);
+
+    // Level with the world: a learned or head up would turn the frame with the head.
+    Vec3 right = cross3(Vec3{0.0f, 0.0f, 1.0f}, look);
+    if (!norm3(&right)) right = Vec3{0.0f, 1.0f, 0.0f};   // aiming straight up or down
+    Vec3 up = cross3(look, right);
+    (void)norm3(&up);
+
+    const float dist = kFrameDistM * uevr_cm_per_metre_cached();
+    const Vec3 centre{eye.x + look.x * dist, eye.y + look.y * dist, eye.z + look.z * dist};
+    const float width = 2.0f * dist * std::tan(g_cfg.scope_frame_size * 0.5f * kDeg2Rad);
+
+    xrlayer_set_pane_is_eye_image(true);
+    xrlayer_set_frame_hud_width(g_cfg.scope_frame_hud_width);
+    xrlayer_notice_quad(XRLAYER_SLOT_PANE, centre, width, 0.0f, 0, width * kFrameHeightOverWidth);
+    xrlayer_set_quad_rig_relative(XRLAYER_SLOT_PANE, have_rig, rig_pos, rig_f, rig_r, rig_u);
+    if (have_rig) {
+        xrlayer_set_quad_orientation_tracked(XRLAYER_SLOT_PANE, look, up, rig_f, rig_r, rig_u);
+    } else {
+        xrlayer_set_quad_orientation(XRLAYER_SLOT_PANE, look, up);
+    }
+    s_view_from_rig.store(have_rig, std::memory_order_relaxed);
+    s_world_x.store(look.x, std::memory_order_relaxed);
+    s_world_y.store(look.y, std::memory_order_relaxed);
+    s_world_z.store(look.z, std::memory_order_relaxed);
+
+    if (!s_engaged.exchange(true, std::memory_order_acq_rel)) {
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: UP. The game's FOV %.1f of %.1f, strength %.2f, "
+                             "frame %.0f deg", fov, s_base_fov, strength, g_cfg.scope_frame_size);
+    }
+}
+
+int aimframe_layer_mode() {
+    return s_engaged.load(std::memory_order_acquire) ? kLayerDropAppLayers : 0;
+}
+
+bool aimframe_view_rotation(float* pitch_deg, float* yaw_deg) {
+    if (!s_engaged.load(std::memory_order_acquire)) return false;
+    Vec3 d{s_world_x.load(std::memory_order_relaxed), s_world_y.load(std::memory_order_relaxed),
+           s_world_z.load(std::memory_order_relaxed)};
+    Vec3 pos{}, f{}, r{}, u{};
+    if (s_view_from_rig.load(std::memory_order_relaxed) && xrlayer_rig_frame(&pos, &f, &r, &u)) {
+        const float a = s_aim_f.load(std::memory_order_relaxed);
+        const float b = s_aim_r.load(std::memory_order_relaxed);
+        const float c = s_aim_u.load(std::memory_order_relaxed);
+        d = Vec3{f.x * a + r.x * b + u.x * c, f.y * a + r.y * b + u.y * c, f.z * a + r.z * b + u.z * c};
+    }
+    if (!norm3(&d)) return false;
+#if HALO_VR_DEV
+    s_drawn_x.store(d.x, std::memory_order_relaxed);
+    s_drawn_y.store(d.y, std::memory_order_relaxed);
+    s_drawn_z.store(d.z, std::memory_order_relaxed);
+#endif
+    *yaw_deg = std::atan2(d.y, d.x) / kDeg2Rad;
+    *pitch_deg = std::atan2(d.z, std::sqrt(d.x * d.x + d.y * d.y)) / kDeg2Rad;
+    return true;
+}
+
+} // namespace halo
