@@ -382,7 +382,10 @@ void magazine_hud_tint(bool warn) {
         if (prop == nullptr) { h.tint = want; continue; }
         alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
         float* c = reinterpret_cast<float*>(p + prop->get_offset());
-        if (warn) { c[0] = 1.0f; c[1] = 0.78f; c[2] = 0.12f; c[3] = 1.0f; }   // amber: loaded, not chambered
+        // AMBER OVER CYAN. The tint MULTIPLIES the widget's own colours, and the HUD art is cyan, so a
+        // plain amber turned it lime green (measured 2026-11-12). Red above 1 lifts the little red the
+        // cyan has: cyan comes out amber, white comes out yellow.
+        if (warn) { c[0] = 4.0f; c[1] = 0.9f; c[2] = 0.15f; c[3] = 1.0f; }   // loaded, not chambered
         else      { c[0] = 1.0f; c[1] = 1.0f;  c[2] = 1.0f;  c[3] = 1.0f; }
         w->process_event(fn, p);
         h.tint = want;

@@ -909,7 +909,7 @@ void reload_weapons_init(const char* path) {
     // Written ONCE from the built-in table when the player has no file ('wx' refuses an existing one),
     // stamped so a later build can tell it was never edited. User-owned, never shipped.
     FILE* f = nullptr;
-    if (fopen_s(&f, s_rw_path, "wx") == 0 && f != nullptr) {
+    if (fopen_s(&f, s_rw_path, "wbx") == 0 && f != nullptr) {   // binary: the stamp is of these exact bytes
         const std::string text = rw::table_to_json(rw::default_table(), true);
         fwrite(text.data(), 1, text.size(), f);
         fclose(f);

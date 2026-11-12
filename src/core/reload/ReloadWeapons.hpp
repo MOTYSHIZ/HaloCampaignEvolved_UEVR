@@ -6,7 +6,7 @@
 //
 //   { "version": 1,
 //     "weapons": {
-//       "Shotgun": { "match": ["Shotgun"], "feed": "shell", "reloadButton": false, "pouchPart": "ShellJnt",
+//       "Shotgun": { "match": ["Shotgun"], "feed": "shell", "reloadButton": false, "pouchPart": "ShellJnt_M",
 //                    "rack": { "part": "PumpJnt_M", "motion": "pump", "afterEveryShot": true,
 //                              "onlyWhenNeeded": true, "supportGripRacks": true } },
 //       ...

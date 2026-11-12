@@ -236,7 +236,7 @@ Table default_table() {
     Weapon shotgun = weapon("Shotgun", "PumpJnt_M");
     shotgun.feed = Feed::Shell;
     shotgun.reload_button = false;   // no magazine to drop: shells go in by hand
-    shotgun.pouch_part = "ShellJnt"; // the shell the game's own reload holds
+    shotgun.pouch_part = "ShellJnt_M";   // the shell the game's own reload holds (its part SM_Shotgun_ShellJnt_M_Default)
     shotgun.rack.motion = Motion::Pump;
     shotgun.rack.after_every_shot = true;
     shotgun.rack.only_when_needed = true;
@@ -292,7 +292,11 @@ std::string table_to_json(const Table& t, bool stamp) {
 
 ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     ParseResult res;
-    const std::string all(text, len);
+    // Line endings do not count as an edit: the stamp is checked on the text with every CR LF made LF,
+    // so a file an editor saved back unchanged (or one written in text mode) still reads as untouched.
+    std::string all;
+    all.reserve(len);
+    for (std::size_t i = 0; i < len; ++i) if (!(text[i] == '\r' && i + 1 < len && text[i + 1] == '\n')) all += text[i];
     {
         std::string value;
         const std::string body = strip_stamp(all, &value);

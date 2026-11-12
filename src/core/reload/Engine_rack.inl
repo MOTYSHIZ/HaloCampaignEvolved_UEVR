@@ -757,8 +757,11 @@ API::UObject* native_mag_mesh_impl(bool fresh) {
         }
         if (s_mesh.get() == nullptr) {
             s_none = true;
-            if (g_cfg.reload_vr_log && !pouch.empty())
+            static std::string s_said_for;   // once per weapon and part: this retries every 2 s
+            if (g_cfg.reload_vr_log && !pouch.empty() && s_said_for != want_key) {
+                s_said_for = want_key;
                 API::get()->log_info("[Halo-CampE-UEVR] RELOAD no part at socket %s on %s (yet)", pouch.c_str(), key.c_str());
+            }
         }
     }
     return s_mesh.get();
