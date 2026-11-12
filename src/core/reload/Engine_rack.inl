@@ -62,6 +62,8 @@ bool    s_sl_trig_prev = false;
 bool am_press_wanted(const char* why);
 void am_note_press();
 void am_on_rack();
+int  am_chamber();                          // the player's chambered round (0/1), -1 = no count this tick
+bool am_mag_this_tick(MagazineRead* out);   // this tick's game magazine read, if the count took one
 #if HALO_VR_DEV
 bool s_dev_grip = false;   // the dev driver holds the fetch grip (reload_engine_dev_step)
 #endif
@@ -928,14 +930,17 @@ void slide_fire_tick() {
 // or a read that failed. Game thread.
 int held_rounds() {
     MagazineRead m;
-    return (magazine_held(&m) && m.magazine) ? m.loaded : -1;
+    if (!am_mag_this_tick(&m) && !magazine_held(&m)) return -1;
+    return m.magazine ? m.loaded : -1;
 }
-// Is the gun in hand empty right now? The hidden reload's lock, else the game's count, else the
-// AnimBP's ammunition frame. The frame alone reads 0 on a freshly spawned weapon until its first
-// reload (logged: 14 rounds, frame 0), which dropped a loaded rifle as empty: trigger dead with the
-// mag out, a rack forced, the game's reload pressed at the drop.
+// Is the gun in hand empty right now? The hidden reload's lock, else the PLAYER's chamber (the game
+// may already have refilled a gun the player has not), else the game's count, else the AnimBP's
+// ammunition frame. The frame alone reads 0 on a freshly spawned weapon until its first reload
+// (logged: 14 rounds, frame 0), which dropped a loaded rifle as empty: trigger dead with the mag out,
+// a rack forced, the game's reload pressed at the drop.
 bool weapon_empty_now() {
     if (s_true_empty) return true;
+    if (const int c = am_chamber(); c >= 0) return c == 0;
     const int r = held_rounds();
     if (r >= 0) return r == 0;
     return slide_ammo_frame() == 0;
@@ -1005,7 +1010,8 @@ void hidden_reload_tick() {
     // or this tick would judge -- or clear -- one weapon's flags on another gun's count.
     if (tracked && s_rs_cur_datum != -1 && g_wpn_obj_index.load(std::memory_order_relaxed) != s_rs_cur_datum) { s_prev = -1; return; }
     MagazineRead mag;
-    if (!magazine_held(&mag) || !mag.magazine) { s_prev = -1; return; }
+    if (!am_mag_this_tick(&mag) && !magazine_held(&mag)) { s_prev = -1; return; }
+    if (!mag.magazine) { s_prev = -1; return; }
     const int cur = mag.loaded;
     const long long nowt = now_ticks();
     // A REAL last shot only: the count falling to zero by a shot or a burst (a full-auto burst can
@@ -1046,14 +1052,14 @@ void hidden_reload_tick() {
 
 // The game's reload press with everything that rides it: the hold, the animation clamp, the sound
 // mute. It also ends the hidden reload's empty lock: the press is our reload.
-void reload_press_now(const char* why) {
+bool reload_press_now(const char* why) {
     const long long nowt = now_ticks();
     ++s_rt_presses;
     if (s_true_empty) {
         s_true_empty = false;
         if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the empty lock ends with our reload (%s)", why);
     }
-    if (!am_press_wanted(why)) return;
+    if (!am_press_wanted(why)) return false;
     am_note_press();
     const bool coop = net_is_coop();
     g_reload_hold_until.store(nowt + ms_to_ticks(coop ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms), std::memory_order_relaxed);
@@ -1065,6 +1071,7 @@ void reload_press_now(const char* why) {
     reload_state_hold_begin();
     ak_mute_begin();
     if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD pressed (%s): %d ms, rounds %d", why, coop ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms, held_rounds());
+    return true;
 }
 bool reload_gestures_busy() { return s_reload != ReloadState::Idle || s_sl_lock_pending || s_sl_reload_due; }
 // ---- SLIDECHAMBER: the reload a seated mag is waiting for fires once the rack has completed and
@@ -1073,7 +1080,7 @@ bool reload_gestures_busy() { return s_reload != ReloadState::Idle || s_sl_lock_
 void slide_chamber_tick() {
     if (s_sl_press_due_at != 0 && now_ticks() >= s_sl_press_due_at) {
         s_sl_press_due_at = 0;
-        if (s_reload != ReloadState::Idle) { s_sl_pressed_early = true; reload_press_now("chambered round fired"); }
+        if (s_reload != ReloadState::Idle) s_sl_pressed_early = reload_press_now("chambered round fired");
     }
     if (!s_sl_reload_due) return;
     if (s_reload != ReloadState::Idle || !slide_weapon_ok() || !slide_chamber_ok()) { s_sl_reload_due = false; return; }

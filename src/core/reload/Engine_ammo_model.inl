@@ -40,6 +40,8 @@ ammo::Traits am_traits() {
 }
 
 bool am_game_reloading() { return s_am_have && s_am_mag.reloading; }
+int  am_chamber() { return s_am_have ? s_am.chamber() : -1; }
+bool am_mag_this_tick(MagazineRead* out) { if (!s_am_have) return false; *out = s_am_mag; return true; }
 
 void am_forget_all(const char* why) {
     s_am.forget_all();
@@ -47,6 +49,9 @@ void am_forget_all(const char* why) {
     s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0;
     s_am_shown_loaded = -1; s_am_shown_reserve = -1;
     g_am_block.store(false, std::memory_order_relaxed);
+    // The counters go back to the game's count with it: this is also the path that runs when both
+    // reload features are switched off, after which nothing would ever turn the presentation off.
+    if (magazine_presenting()) { magazine_present(false, -1, 0, 0); magazine_present_refresh(true); }
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] AMMO forgot every weapon's count (%s)", why);
 }
 
@@ -178,12 +183,14 @@ void am_tick() {
     if (g_cfg.reload_show_ours) {
         const int shown_l = s_am.loaded(), shown_r = s_am.shown_reserve();
         magazine_present(true, datum, shown_l, shown_r);
-        if (shown_l != s_am_shown_loaded || shown_r != s_am_shown_reserve || game_event) {
+        if (shown_l != s_am_shown_loaded || shown_r != s_am_shown_reserve) {
             s_am_shown_loaded = shown_l; s_am_shown_reserve = shown_r;
-            magazine_present_refresh();
+            magazine_present_refresh(true);
+        } else if (game_event) {
+            magazine_present_refresh(false);   // the game already ran the weapon actors' handlers for it
         }
     } else {
-        if (magazine_presenting()) { magazine_present(false, -1, 0, 0); magazine_present_refresh(); }
+        if (magazine_presenting()) { magazine_present(false, -1, 0, 0); magazine_present_refresh(true); }
         s_am_shown_loaded = -1; s_am_shown_reserve = -1;
     }
 }

@@ -133,7 +133,7 @@ bool magazine_read(API::UObject* comp, MagazineRead* out) {
     // A count no weapon carries is not a count: the call answered something else.
     const bool sane = m.loaded >= 0 && m.loaded <= 10000 && m.loaded_max >= 0 && m.loaded_max <= 10000
                    && m.reserve >= 0 && m.reserve <= 100000 && m.reserve_max >= 0 && m.reserve_max <= 100000
-                   && m.loaded <= m.loaded_max + 1;
+                   && (m.loaded <= m.loaded_max + 1 || m.loaded_max == 0);   // no magazine: not a count, not an error
     if (!sane) {
         if (!s_said_insane) {
             s_said_insane = true;
@@ -356,7 +356,7 @@ void magazine_present(bool on, int32_t datum, int loaded, int reserve) {
 
 bool magazine_presenting() { return s_pr_on.load(std::memory_order_relaxed) && s_pr_hooked; }
 
-int magazine_present_refresh() {
+int magazine_present_refresh(bool components) {
     if (!s_pr_hooked) return 0;   // also with presentation just switched off: the counters take the game's count back
     // The held component, plus every other component the hook has matched for this datum (the HUD
     // reads the third-person actor's).
@@ -373,7 +373,7 @@ int magazine_present_refresh() {
     static int s_said = 0;
     std::string names;
     int ran = 0;
-    for (int k = 0; k < nc; ++k) {
+    for (int k = 0; k < nc && components; ++k) {
         ran += broadcast(comps[k], L"OnRoundsLoadedChanged_BP", s_said < 3 ? &names : nullptr);
         ran += broadcast(comps[k], L"OnRoundsInventoryChanged_BP", s_said < 3 ? &names : nullptr);
     }

@@ -61,7 +61,8 @@ void magazine_present(bool on, int32_t datum, int loaded, int reserve);
 bool magazine_presenting();
 // Ask the counters to redraw now: each of the held weapon's components broadcasts its own
 // rounds-changed events (OnRoundsLoadedChanged_BP, OnRoundsInventoryChanged_BP) to whatever is bound
-// to them. Game thread. Returns the number of handlers that ran.
-int  magazine_present_refresh();
+// to them (components=true), and the HUD cradle and reticle run their own refresh events. Game
+// thread. Returns the number of handlers that ran.
+int  magazine_present_refresh(bool components);
 
 } // namespace halo

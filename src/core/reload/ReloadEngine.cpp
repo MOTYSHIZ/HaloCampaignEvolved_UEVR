@@ -397,8 +397,8 @@ void reload_engine_grabbed(float hand_y) {
     s_grab_y = hand_y;   // where the mag was picked up: the lift gate measures from here
     // reloadpresspartial 2: a partial magazine's reload goes to the game as the fresh one leaves the belt.
     if (s_sl_press_pending && g_cfg.reload_press_partial == 2) {
-        s_sl_press_pending = false; s_sl_press_due_at = 0; s_sl_pressed_early = true;
-        reload_press_now("fresh magazine grabbed");
+        s_sl_press_pending = false; s_sl_press_due_at = 0;
+        s_sl_pressed_early = reload_press_now("fresh magazine grabbed");
     }
 }
 
@@ -420,7 +420,7 @@ void reload_seat_complete(long long nowt) {
     }
     if (rack_first && g_cfg.slide_chamber) {
         // SLIDECHAMBER: the mag is in, the chamber is not. The rack ends the reload.
-        if (s_sl_press_pending || s_sl_press_due_at != 0) { s_sl_press_pending = false; s_sl_press_due_at = 0; s_sl_pressed_early = true; reload_press_now("seat (waited)"); }
+        if (s_sl_press_pending || s_sl_press_due_at != 0) { s_sl_press_pending = false; s_sl_press_due_at = 0; s_sl_pressed_early = reload_press_now("seat (waited)"); }
         s_sl_reload_due = true;
         if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD seated on an empty gun: waiting for the rack");
     } else if (s_sl_pressed_early) {
@@ -685,7 +685,9 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
             const bool empty_now = weapon_empty_now();
             const bool chamber_shot = reload_rack_available() && slide_weapon_ok() && slide_chamber_ok();   // the fire gate's own test
             if (empty_now || !chamber_shot || g_cfg.reload_press_partial == 1) {
-                s_sl_pressed_early = true; reload_press_now(empty_now ? "mag drop" : "mag drop (round chambered)");
+                // Pressed early only if the press went out: a press the game had no use for (it is
+                // full) must leave the seat to press again if a shot has been fired meanwhile.
+                s_sl_pressed_early = reload_press_now(empty_now ? "mag drop" : "mag drop (round chambered)");
             } else {
                 s_sl_press_pending = true;
                 if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press waits for the %s",
