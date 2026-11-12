@@ -28,6 +28,7 @@ struct _XINPUT_STATE;
 namespace halo {
 
 struct HeadClamp;   // core/EyeTrace.hpp
+namespace palettearm { struct SupportHandAsk; }   // palettearm/ArmSolve.hpp
 struct PalettePoseProvider;   // core/PalettePose.hpp
 enum class HolsterSlot : int;   // Holster.hpp
 
@@ -270,6 +271,9 @@ struct FeatureHooks {
                               const palettearm::Mat3& desired_wrist);
     void (*pa_aim_wrist_keep)(bool is_aim, bool is_capture_bank, palettearm::Vec3& wrist_target,
                               palettearm::Mat3& desired_wrist);
+    // features_pa_support_hand: once per pose build, before the support arm is placed: what a manual
+    // reload asks of the support hand (what it holds, where on the gun it goes). While enabled.
+    void (*pa_support_hand)(bool is_capture_bank, palettearm::SupportHandAsk& ask);
 
     // ---- RUNTIME STATE (every table fills these).
     // Whether the feature is enabled right now: its master key(s), read from g_cfg. Any thread.

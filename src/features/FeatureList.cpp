@@ -781,6 +781,12 @@ void features_pa_aim_wrist_keep(bool is_aim, bool is_capture_bank, palettearm::V
         if (f->pa_aim_wrist_keep != nullptr && f->enabled != nullptr && f->enabled())
             f->pa_aim_wrist_keep(is_aim, is_capture_bank, wrist_target, desired_wrist);
 }
+// THE SUPPORT HAND IN A MANUAL RELOAD. Each enabled slot sees the previous one's answer.
+void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& ask) {
+    for (const FeatureHooks* f : kFeatureList)
+        if (f->pa_support_hand != nullptr && f->enabled != nullptr && f->enabled())
+            f->pa_support_hand(is_capture_bank, ask);
+}
 void features_pa_drive_done(const PaDriveDone& done) { render_time_note_build(done); }
 void features_pa_bank_mirrored(palettearm::BlamMatrix4x3* bank, std::uint32_t node_count,
                                std::int32_t model_tag, std::int32_t weapon_slot, std::uint8_t bank_index) {

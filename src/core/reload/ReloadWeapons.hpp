@@ -42,6 +42,13 @@ enum class Motion : uint8_t {
     PullDown = 2,   // pulled DOWN rather than back (the rocket launcher's clamp)
 };
 
+// Where the support hand goes while it works the rack (Player IK only; the hand is drawn there).
+enum class Hand : uint8_t {
+    Free = 0,       // it stays on the controller (it is at the part already: that is where the grab is) and closes
+    Pump = 1,       // it rides the gun where it rests on the foregrip, carried back by the pull
+    Handle = 2,     // the game's own charging-handle grip (measured on the assault rifle), carried back by the pull
+};
+
 struct Rack {
     std::vector<std::string> parts;   // the weapon parts (sockets) that move together; empty = no rack
     Motion motion = Motion::Slide;
@@ -50,6 +57,7 @@ struct Rack {
     bool  only_when_needed = false;   // the rack is live only while it has work (a reload, an empty chamber)
     bool  support_grip_racks = false; // the two-handed support grip racks it by moving; false = grip the part itself
     bool  hold_still = false;         // the game's own animation never moves the part (or plays its sound): only the hand does
+    Hand  hand = Hand::Free;          // where the support hand is drawn while it works the rack
     float zone_back = 0.0f, zone_up = 0.0f, zone_right = 0.0f;   // metres: where the hand grips it, from the part
 };
 
@@ -60,6 +68,11 @@ struct Weapon {
     bool  reload_button = true;       // the reload button starts a reload (drops the magazine)
     std::string pouch_part;           // the weapon part fetched from the belt; empty = its magazine
     float mag_insert = -1.0f;         // metres below the seat the magazine starts in; < 0 = the global value
+    // Where the magazine (or the shell) sits in the left hand, read off the game's own reload: centimetres
+    // along the hand's wrist bone (Wrist_L) axes, then its rotation in that frame as a quaternion (x, y, z, w).
+    // Unset = it is placed from the controller (reloadhandoff), as before. Used while the arms are drawn.
+    bool  have_hold = false;
+    float hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     Rack  rack;
 };
 
@@ -93,5 +106,6 @@ std::string rack_spec(const Weapon& w);
 
 const char* feed_name(Feed f);
 const char* motion_name(Motion m);
+const char* hand_name(Hand h);
 
 } // namespace halo::reloadweapons

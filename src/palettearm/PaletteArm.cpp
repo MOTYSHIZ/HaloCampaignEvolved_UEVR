@@ -603,6 +603,15 @@ float s_sup_curl = 0.0f;                        // the support hand's current cu
 std::atomic<bool> s_in_grip[2]{}, s_in_trig[2]{}, s_in_thumb[2]{};
 std::atomic<bool> s_unarmed{false};             // on foot with no weapon (palettearm_note_unarmed)
 pa::HandPoseBlend s_pose_blend[2]{};            // eased weight of each tuned pose, per hand
+// ---- THE MANUAL RELOAD'S SUPPORT HAND (features_pa_support_hand), eased on the live build's clock and read
+// by the banks as they are. The shape and the placement keep their last kind while they fade out.
+pa::HeldShape s_rh_shape = pa::HeldShape::None;
+float s_rh_shape_w = 0.0f;                      // the held shape's weight over the fingers
+int   s_rh_place = 0;                           // 1 the pump's rest on the foregrip, 2 the charging-handle grip
+float s_rh_place_w = 0.0f;
+float s_rh_rack_w = 0.0f;                       // the hand works the rack part (a pump grabbed without the hold)
+float s_rh_pull = 0.0f;                         // palette units back along the barrel
+float s_rh_noact_w = 0.0f;                      // the game's own reload / shot pump may not take the hand
 float             s_aim_gesture_w = 0.0f;       // eased 0..1: how much of the aim hand is the gesture's
 // THE POSE TABLE, from halo_vr_handposes.json (palettearm_hand_poses_poll). Double-buffered: the poll
 // fills the back copy and flips the index, the drive copies the front one -- a reload never hands the
@@ -1572,6 +1581,35 @@ bool drive_palette(const pa::PaletteAccess& access) {
         }
     }
     ::halo::features_pa_anim_gates(access.is_capture_bank, join_w, off_w, stock_w_all, hold_w);
+    // ---- WHAT A MANUAL RELOAD ASKS OF THE SUPPORT HAND (features_pa_support_hand): a held magazine or
+    // shell, the hand on the rack, the game's own reload kept off it. Eased over ~60 ms so a grab closes the
+    // hand rather than snapping it; the pull is taken as it comes, because the hand must stay on the part.
+    {
+        pa::SupportHandAsk ask{};
+        ::halo::features_pa_support_hand(access.is_capture_bank, ask);
+        if (!access.is_capture_bank) {
+            static std::chrono::steady_clock::time_point s_rh_t{};
+            const auto now = std::chrono::steady_clock::now();
+            float dt = std::chrono::duration<float>(now - s_rh_t).count();
+            s_rh_t = now;
+            if (!(dt > 0.0f) || dt > 0.1f) dt = 0.1f;
+            const float k = 1.0f - std::exp(-dt / 0.06f);
+            const auto ease = [k](float& v, float target) { v += (target - v) * k; if (std::fabs(target - v) < 0.002f) v = target; };
+            if (ask.shape != pa::HeldShape::None && ask.shape != s_rh_shape) {
+                // A different hold: from what the hand has now, not from the old shape's weight.
+                if (s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.0f) s_rh_shape_w = 0.0f;
+                s_rh_shape = ask.shape;
+            }
+            ease(s_rh_shape_w, ask.shape != pa::HeldShape::None ? 1.0f : 0.0f);
+            if (s_rh_shape_w <= 0.0f) s_rh_shape = pa::HeldShape::None;
+            if (ask.place != 0 && ask.place != s_rh_place) { s_rh_place = ask.place; s_rh_place_w = 0.0f; }
+            ease(s_rh_place_w, ask.place != 0 ? 1.0f : 0.0f);
+            if (s_rh_place_w <= 0.0f) s_rh_place = 0;
+            ease(s_rh_rack_w, ask.on_rack ? 1.0f : 0.0f);
+            ease(s_rh_noact_w, ask.no_action ? 1.0f : 0.0f);
+            if (ask.place != 0) s_rh_pull = std::isfinite(ask.pull_u) ? ask.pull_u : 0.0f;
+        }
+    }
     float    melee_gun_w  = 0.0f;                            // `hold`, once the rest pose is known
     float    melee_left_w = off_w;                           // `off`
     pa::Vec3 gun_eff_pos{};
@@ -2643,7 +2681,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                      ? ::halo::two_hand_hold_weight() : 0.0f;
             float w = hold_w;
             // ...the action hand-over, less whatever the melee preference keeps off it.
-            const float act_w = (prefs.sup_anim != 0) ? s_action.weight * (1.0f - melee_left_w) : 0.0f;
+            // ...and less whatever a manual reload holds off it: the game's own reload is the player's hands
+            // then, and a held-still weapon's shot carries a pump the hand does itself.
+            const float act_w = (prefs.sup_anim != 0) ? s_action.weight * (1.0f - melee_left_w) * (1.0f - s_rh_noact_w) : 0.0f;
             w = (std::max)(w, act_w);
             w = (std::max)(w, sprint_join_w);                    // pasprintanim 0: the whole animation
             if (w > 0.0f) {
@@ -2661,6 +2701,40 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     // from ANY orientation, and a lerp has no answer half way between opposites.
                     desired_wrist = pa::slerp_basis(desired_wrist, on_gun_basis, w);
                     s_dbg_grab_w  = w;
+                }
+            }
+        }
+        // ---- THE MANUAL RELOAD'S HAND ON THE RACK (features_pa_support_hand). The PUMP (place 1): wherever the
+        // hand is on the gun or holds the pump, it sits at its learned REST relation on the foregrip
+        // (s_action.hand) instead of the authored one -- the shotgun's own shot pulls the authored hand 8 cm
+        // back half a second after every shot, and the player pumps now -- carried back along the barrel by
+        // the pull. The HANDLE (place 2): the game's own charging-handle grip (the assault rifle's empty
+        // reload), carried back the same way, while the hand works the handle. The barrel is the marker's
+        // LEFT axis, muzzle-ward, so a pull takes it off the relation's y.
+        if (aim_is_right && !plan.is_aim && wpn_delta_valid && s_rh_place_w > 0.001f &&
+            !s_hfreeze_active.load(std::memory_order_acquire)) {
+            pa::Vec3 rel_pos{};
+            pa::Mat3 rel_basis{};
+            float gate = 0.0f;
+            if (s_rh_place == 1 && s_action.hand.have) {
+                rel_pos = s_action.hand.pos; rel_basis = s_action.hand.basis;
+                gate = (std::max)(::halo::two_hand_hold_weight(), s_rh_rack_w);
+            } else if (s_rh_place == 2) {
+                pa::rack_handle_relation(rel_pos, rel_basis);
+                gate = 1.0f;
+            }
+            const float rw = s_rh_place_w * (std::min)(1.0f, gate);
+            if (rw > 0.001f) {
+                rel_pos.y -= s_rh_pull;
+                const pa::Vec3 rp = gun_eff_pos + pa::transform_vector(gun_eff_basis, rel_pos);
+                const pa::Mat3 rb = pa::multiply(gun_eff_basis, rel_basis);
+                const pa::Vec3 on_pos = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, rp);
+                const pa::Mat3 on_basis = pa::multiply(wpn_delta_basis, rb);
+                if (pa::valid_basis(on_basis) && pa::finite(on_pos)) {
+                    wrist_target  = wrist_target + (on_pos - wrist_target) * rw;
+                    desired_wrist = pa::slerp_basis(desired_wrist, on_basis, rw);
+                    // The fingers: the pump keeps the gun's own grip, so it counts as on the gun.
+                    if (s_rh_place == 1) s_dbg_grab_w = (std::max)(s_dbg_grab_w.load(std::memory_order_relaxed), rw);
                 }
             }
         }
@@ -2926,6 +3000,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
         if (on_gun > 0.001f)
             pa::blend_hand_to_rest(access.palette, support_arm, s_sup_fingers, pa::kMaxPaletteNodes, melee_left_w * on_gun);
     }
+    // ---- THE MANUAL RELOAD'S HOLDS (features_pa_support_hand): the magazine, the shell, the charging
+    // handle -- whole shapes from the game's own reload, over whatever the gestures gave the fingers.
+    if (tracking.support_valid && support_posed && s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.001f)
+        pa::apply_held_shape(access.palette, support_arm, s_rh_shape, s_rh_shape_w);
 #if HALO_VR_DEV
     if (g_cfg.two_hand_log && !access.is_capture_bank && tracking.support_valid && support_posed) {
         static std::uint32_t s_mn = 0;

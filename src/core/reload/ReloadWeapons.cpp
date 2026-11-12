@@ -82,6 +82,13 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("      \"reloadButton\": ") + (w.reload_button ? "true" : "false") + ",\n";
     o += "      \"pouchPart\": \"" + esc(w.pouch_part) + "\",\n";
     o += "      \"magInsert\": " + (w.mag_insert < 0.0f ? std::string("null") : num(w.mag_insert)) + ",\n";
+    if (w.have_hold) {
+        o += "      \"handHold\": [";
+        for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(w.hold[i]);
+        o += "],\n";
+    } else {
+        o += "      \"handHold\": null,\n";
+    }
     const Rack& r = w.rack;
     o += "      \"rack\": {\n";
     o += "        \"part\": " + (r.parts.empty() ? std::string("\"\"") : str_list(r.parts)) + ",\n";
@@ -91,6 +98,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("        \"onlyWhenNeeded\": ") + (r.only_when_needed ? "true" : "false") + ",\n";
     o += std::string("        \"supportGripRacks\": ") + (r.support_grip_racks ? "true" : "false") + ",\n";
     o += std::string("        \"holdStill\": ") + (r.hold_still ? "true" : "false") + ",\n";
+    o += std::string("        \"hand\": \"") + hand_name(r.hand) + "\",\n";
     o += "        \"zoneBack\": " + num(r.zone_back) + ",\n";
     o += "        \"zoneUp\": " + num(r.zone_up) + ",\n";
     o += "        \"zoneRight\": " + num(r.zone_right) + "\n";
@@ -167,6 +175,15 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "onlyWhenNeeded") { if (!read_bool(c, e, w, r.only_when_needed)) return false; }
         else if (k == "supportGripRacks") { if (!read_bool(c, e, w, r.support_grip_racks)) return false; }
         else if (k == "holdStill") { if (!read_bool(c, e, w, r.hold_still)) return false; }
+        else if (k == "hand") {
+            if (e.is_null()) continue;
+            if (!e.is_str()) return c.fail(e, w + " must be \"free\", \"pump\" or \"handle\"");
+            const std::string h = lower(e.s);
+            if (h == "free") r.hand = Hand::Free;
+            else if (h == "pump") r.hand = Hand::Pump;
+            else if (h == "handle") r.hand = Hand::Handle;
+            else return c.fail(e, w + " must be \"free\", \"pump\" or \"handle\"");
+        }
         else if (k == "zoneBack") { if (!read_num(c, e, w, r.zone_back, true, 0.0f)) return false; }
         else if (k == "zoneUp") { if (!read_num(c, e, w, r.zone_up, true, 0.0f)) return false; }
         else if (k == "zoneRight") { if (!read_num(c, e, w, r.zone_right, true, 0.0f)) return false; }
@@ -198,6 +215,20 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             w.pouch_part = e.s;
         }
         else if (k == "magInsert") { if (!read_num(c, e, where, w.mag_insert, true, -1.0f)) return false; }
+        else if (k == "handHold") {
+            if (e.is_null()) { w.have_hold = false; continue; }
+            if (!e.is_arr() || e.items.size() != 7) return c.fail(e, where + " must be null or 7 numbers: x, y, z (cm), then a quaternion x, y, z, w");
+            float h[7];
+            for (std::size_t j = 0; j < 7; ++j) {
+                if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], where + " must hold numbers");
+                h[j] = static_cast<float>(e.items[j].n);
+            }
+            const float qn = std::sqrt(h[3] * h[3] + h[4] * h[4] + h[5] * h[5] + h[6] * h[6]);
+            if (!(qn > 1e-4f)) return c.fail(e, where + ": the rotation must not be all zero");
+            for (int j = 3; j < 7; ++j) h[j] /= qn;
+            for (int j = 0; j < 7; ++j) w.hold[j] = h[j];
+            w.have_hold = true;
+        }
         else if (k == "rack") { if (!read_rack(c, e, where, w.rack)) return false; }
         else c.ignored.push_back(where);
     }
@@ -207,6 +238,14 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
 } // namespace
 
 const char* feed_name(Feed f) { return f == Feed::Shell ? "shell" : "magazine"; }
+
+const char* hand_name(Hand h) {
+    switch (h) {
+        case Hand::Pump: return "pump";
+        case Hand::Handle: return "handle";
+        default: return "free";
+    }
+}
 
 const char* motion_name(Motion m) {
     switch (m) {
@@ -242,13 +281,22 @@ Table default_table() {
     shotgun.rack.only_when_needed = true;
     shotgun.rack.support_grip_racks = true;
     shotgun.rack.hold_still = true;  // its shot plays a pump; the hand does the pump (user 2026-11-12: two pumps a shot)
+    shotgun.rack.hand = Hand::Pump;
+    // The shell in the game's own reload, half way into the port (three loads, within 2 cm of each other).
+    shotgun.have_hold = true;
+    { const float h[7] = {6.97f, 11.57f, -7.92f, -0.0877f, -0.4865f, 0.1247f, 0.8603f}; for (int i = 0; i < 7; ++i) shotgun.hold[i] = h[i]; }
     t.weapons.push_back(shotgun);
 
     t.weapons.push_back(weapon("BattleRifle", "Ophandle_M"));
     Weapon fuel = weapon("FuelRodCannon", "Slider_M");
     fuel.match = {"FuelRod"};        // BP_FP_FlakCannon renders it: the mesh stem says fuelrodcannon
     t.weapons.push_back(fuel);
-    t.weapons.push_back(weapon("AssaultRifle", "Ejector_L"));
+    Weapon ar = weapon("AssaultRifle", "Ejector_L");
+    ar.rack.hand = Hand::Handle;     // its empty reload pulls this handle: the grip is read off that animation
+    // The magazine as the game's own reload pulls it out of the well (the hand closed round it).
+    ar.have_hold = true;
+    { const float h[7] = {13.21f, 10.95f, -5.67f, -0.1125f, -0.8072f, -0.3201f, -0.4831f}; for (int i = 0; i < 7; ++i) ar.hold[i] = h[i]; }
+    t.weapons.push_back(ar);
     t.weapons.push_back(weapon("SniperRifle", "Ejector_L"));
     t.weapons.push_back(weapon("SMG", "EjectorJnt_R"));
     Weapon spiker = weapon("SpikeRifle", "Hammer_M");
@@ -276,8 +324,11 @@ std::string table_to_json(const Table& t, bool stamp) {
          "rack.afterEveryShot: each shot needs a rack. rack.onlyWhenNeeded: the rack works only while there is work "
          "for it. rack.supportGripRacks: your support hand on the gun racks it by moving; false = grip the part "
          "itself. rack.holdStill: the game's own animation and sounds never work the part, only your hand does. "
-         "rack.zoneBack/Up/Right: metres from the part to where you grip it. Delete this file to get the "
-         "built-in table back.\",\n";
+         "rack.hand: where your drawn hand goes while it works the rack: free (stays where your hand is), pump "
+         "(rides the foregrip) or handle (the game's own charging-handle grip). handHold: where the magazine or "
+         "shell sits in your drawn hand, from the game's own reload (cm along the wrist bone, then a quaternion); "
+         "null = placed from the controller. rack.zoneBack/Up/Right: metres from the part to where you grip it. "
+         "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
     for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";
     o += "    \"default\": " + weapon_json(t.fallback, true) + "\n";

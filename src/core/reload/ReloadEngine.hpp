@@ -95,6 +95,17 @@ void reload_engine_released();
 // A reload is in progress: the engine runs and the magazine is out, the seat is pending, or the lock
 // waits for the rack. Game thread.
 bool reload_engine_reload_busy();
+
+// THE SUPPORT HAND'S PART IN A MANUAL RELOAD, sampled once a game tick for the first-person pose build
+// (Player IK, the sim thread): features/reloadvr turns it into palettearm's SupportHandAsk. Any thread.
+struct ReloadHandNow {
+    int   held = 0;          // what the support hand holds: 0 nothing, 1 a magazine, 2 a shell
+    int   place = 0;         // halo_vr_reloads.json rack.hand: 0 free, 1 pump (the foregrip), 2 the charging-handle grip
+    bool  on_rack = false;   // it works the rack part now (the grab, or the shotgun's support grip on the pump)
+    float pull_u = 0.0f;     // how far the rack is drawn back, palette units along the barrel
+    bool  no_action = false; // the game's own reload, or the pump inside a held-still weapon's shot, is playing
+};
+ReloadHandNow reload_engine_hand_now();
 // DEV BUILDS ONLY (an empty stub otherwise): drive the reload without hands, for headless tests.
 // "drop" (the reload tap), "grab" (the fresh magazine taken, grip held), "seat" (the seat completes),
 // "cancel" (the same magazine back in), "rack". Game thread.

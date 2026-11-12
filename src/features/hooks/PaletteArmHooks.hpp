@@ -13,6 +13,8 @@
 
 namespace halo {
 
+namespace palettearm { struct SupportHandAsk; }   // palettearm/ArmSolve.hpp
+
 // hooked_build (the sim thread), right after the drive pointer is taken and before the palette is derived.
 long long features_pose_hook_begin();
 
@@ -54,6 +56,12 @@ void features_pa_aim_wrist_note(bool is_aim, bool is_capture_bank,
                                 const palettearm::Mat3& desired_wrist);
 void features_pa_aim_wrist_keep(bool is_aim, bool is_capture_bank, palettearm::Vec3& wrist_target,
                                 palettearm::Mat3& desired_wrist);
+
+// drive_palette, once per build before the arms are placed: what a manual reload asks of the SUPPORT hand
+// -- the shape its fingers hold (a magazine, a shell, a charging handle), whether it rides the gun on the
+// rack part and how far that is drawn, and whether the game's own animations may take it. The build eases
+// toward the answer; a slot that wants nothing leaves `ask` as it came (nothing asked).
+void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& ask);
 
 // drive_palette, the end of a successful LIVE solve: the frame the build maps controller poses
 // through, and the pose each group was placed with. Read only.
