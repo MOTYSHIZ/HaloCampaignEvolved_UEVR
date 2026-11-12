@@ -47,4 +47,21 @@ bool magazine_held(MagazineRead* out);
 // The same read on any UBlamWeaponComponent.
 bool magazine_read(uevr::API::UObject* blam_weapon_component, MagazineRead* out);
 
+// ---- THE PRESENTED COUNT. While the manual reload manages the held weapon, every counter that reads
+// GetMagazine through reflection -- the HUD cradle, the reticle readouts, the Battle Rifle's on-gun
+// display -- is shown the player's own count: a post-hook on GetMagazine rewrites RoundsLoaded and
+// RoundsInventory in the RESULT for the held weapon's components (matched by the weapon's Blam datum,
+// so the first-person and the third-person actor's component alike). The game's own native callers
+// never pass through ProcessEvent, so nothing the game decides changes; only what is drawn. Our own
+// reads (magazine_read) are never rewritten.
+//
+// Game thread. on=false hands every counter back to the game. The hook is installed the first time
+// presentation turns on and stays (it does nothing while off).
+void magazine_present(bool on, int32_t datum, int loaded, int reserve);
+bool magazine_presenting();
+// Ask the counters to redraw now: each of the held weapon's components broadcasts its own
+// rounds-changed events (OnRoundsLoadedChanged_BP, OnRoundsInventoryChanged_BP) to whatever is bound
+// to them. Game thread. Returns the number of handlers that ran.
+int  magazine_present_refresh();
+
 } // namespace halo
