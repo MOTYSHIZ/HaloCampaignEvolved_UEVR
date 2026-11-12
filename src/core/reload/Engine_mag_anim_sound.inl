@@ -714,7 +714,12 @@ void reload_state_hold_begin() {
         if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: no FirstPersonState on %ls", class_name_of(animbp).c_str());
         return;
     }
-    s_sh_idle = *p;
+    // A hold already running keeps its idle value (a second begin only extends it), and a passing state
+    // is never taken for idle: begun at the last shot, *p is the fire state (19), and begun as the game's
+    // own reload starts it can already be 5 or 6. Holding 19 froze the gun in its fire pose for the
+    // whole hidden reload (measured on the Magnum); 0 is idle.
+    const bool running = s_sh_until != 0 && s_sh_inst.get() == animbp;
+    if (!running) s_sh_idle = (*p == 5 || *p == 6 || *p == 19) ? 0 : *p;
     s_sh_inst.set(animbp);
     s_sh_press_at = now_ticks();
     s_sh_until = s_sh_press_at + ms_to_ticks(net_is_coop() ? g_cfg.reload_anim_ms_coop : g_cfg.reload_anim_ms);
@@ -722,6 +727,8 @@ void reload_state_hold_begin() {
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: begins, FirstPersonState held at %d on %ls", (int)s_sh_idle, class_name_of(animbp).c_str());
 }
 bool reload_gestures_busy();   // the mag is out, the seat is pending, or the lock waits for the rack (defined below)
+bool am_game_reloading();      // the game's magazine says it is reloading (Engine_ammo_model.inl)
+long long s_sh_game_reload_seen = 0;   // the game last re-asserted a reload value of FirstPersonState
 void reload_state_hold_tick() {
     if (s_sh_until == 0) return;
     auto* animbp = s_sh_inst.get();
@@ -730,7 +737,12 @@ void reload_state_hold_tick() {
     const long long nowt = now_ticks();
     // Coop: the refill is the proof the game's reload ran; until it lands the hold stays (capped).
     const bool coop_wait = net_is_coop() && g_last_refill_at < s_sh_press_at && nowt < s_sh_until + ms_to_ticks(4000);
-    const bool over = nowt >= s_sh_until && !coop_wait && (!reload_gestures_busy() || nowt >= s_sh_until + ms_to_ticks(6000));
+    // ...and while the GAME's reload is still running: its magazine says so, or it is still trying to
+    // put its reload state (5 from empty, 6 with rounds left; measured) back on the weapon. The
+    // window used to close at reloadanimms whatever the game was doing, and the tail of an
+    // auto-reload showed (the Battle Rifle's runs ~3 s). Capped at +4 s.
+    const bool game_busy = (am_game_reloading() || nowt - s_sh_game_reload_seen < ms_to_ticks(400)) && nowt < s_sh_until + ms_to_ticks(4000);
+    const bool over = nowt >= s_sh_until && !coop_wait && !game_busy && (!reload_gestures_busy() || nowt >= s_sh_until + ms_to_ticks(6000));
     if (animbp == nullptr || over) {
         if (g_cfg.reload_vr_log)
             API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: held FirstPersonState=%d for %d ticks, game re-asserted %d times%s",
@@ -742,7 +754,7 @@ void reload_state_hold_tick() {
     auto* p = animbp->get_property_data<uint8_t>(L"FirstPersonState");
     if (p == nullptr || IsBadWritePtr(p, 1)) return;
     ++s_sh_ticks;
-    if (*p != s_sh_idle) { ++s_sh_reasserts; *p = s_sh_idle; }
+    if (*p != s_sh_idle) { ++s_sh_reasserts; if (*p == 5 || *p == 6) s_sh_game_reload_seen = nowt; *p = s_sh_idle; }
 }
 
 // ---- AUDIODUMP: where does the reload SOUND come from? The state hold killed the animation

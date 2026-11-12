@@ -98,6 +98,7 @@ RsRec* rs_slot() {
     return oldest;
 }
 void rs_forget_all(const char* why) {
+    am_forget_all(why);   // the player's own count goes with the records (death, level load, switched off)
     for (auto& rec : s_rs_recs) rec = RsRec{};
     s_rs_hands[0].clear(); s_rs_hands[1].clear();
     s_rs_loaded_datum = -1;

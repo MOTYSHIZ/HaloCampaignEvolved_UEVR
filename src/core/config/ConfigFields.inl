@@ -1665,6 +1665,18 @@
     // wait. 0 = the old order: at the seat, or at the rack on an empty gun. The counter is held
     // at frame 0 while the mag is out so the early refill does not show.
     int   reload_press_at = 1;
+    // THE PARTIAL MAGAZINE'S PRESS (reloadpresspartial, with reloadpressat 1): a weapon that can fire
+    // its chambered round with the magazine out, reloaded with a round still chambered, sends the
+    // game's reload 0 = at the seat (or the chambered shot, whichever is first), 1 = at the drop (the
+    // shortest wait after the seat, but the chambered round cannot fire while the game reloads),
+    // 2 = when the fresh magazine leaves the belt (the chambered round stays usable until then).
+    // Measured game reloads: credited 1.05-1.19 s after the press, firing again at 1.7-2.4 s.
+    int   reload_press_partial = 2;
+    // RELOADSHOWOURS: while the manual reload manages the weapon, every ammo counter that reads the
+    // game's magazine (the HUD cradle, the reticle readouts, the Battle Rifle's on-gun display) shows
+    // the player's own count -- a magazine that is out shows empty, a game refill nobody asked for
+    // shows as reserve. 0 = the game's own count. Live.
+    bool  reload_show_ours = true;
     // reloadstepsound in the cfg is ADDITIVE (2026-09-05): each line appends weapon entries that
     // take precedence over the shipped table, per weapon and step, so one short line can retune
     // one gun without retyping the table (the cfg line buffer is 256 chars).

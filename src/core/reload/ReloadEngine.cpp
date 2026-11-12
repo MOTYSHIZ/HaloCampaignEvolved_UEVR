@@ -1,5 +1,6 @@
 #include "core/reload/ReloadEngine.hpp"
 #include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
+#include "core/reload/AmmoModel.hpp"  // the player's own count (Engine_ammo_model.inl)
 #include "DevTools.hpp"                 // HALO_VR_DEV: the probes and dumps below compile out of player builds
 #include "core/config/CfgRead.hpp"
 #include "core/PalettePose.hpp"   // placement_aim_fix
@@ -133,6 +134,8 @@ Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 
 #include "core/reload/Engine_rack.inl"   // the rack, the montage, slide fire, chamber and phantom, the parts
 
+#include "core/reload/Engine_ammo_model.inl"   // the player's own ammunition count, the trigger, the press, the counters
+
 #include "core/reload/Engine_ammo_dump_magdrop.inl"   // the rounds probe and the dropped magazine
 
 // The belt point for the weapon in hand: a reloadmagoffw entry if one matches, the fork's own
@@ -220,6 +223,7 @@ void reload_engine_tick_begin(float dt, bool active) {
         }
         g_wpn_obj_index.store(idx, std::memory_order_relaxed);
     }
+    am_tick();
 }
 
 void reload_engine_disabled() {
@@ -296,6 +300,9 @@ bool reload_engine_grip_held() {
     // MAG_OUT with the trigger suppressed and two-handing never latched, together, because both
     // gated on it. Holsters never had this problem; they have always read the action.
     const bool fetch_right    = g_cfg.aim_left_hand;   // the hand that is NOT aiming fetches
+#if HALO_VR_DEV
+    if (s_dev_grip) return true;   // the dev driver's grab (reload_engine_dev_step)
+#endif
     return holster_grip_held(fetch_right);
 }
 
@@ -388,6 +395,50 @@ bool reload_engine_belt_grab_ok(bool belt) {
 
 void reload_engine_grabbed(float hand_y) {
     s_grab_y = hand_y;   // where the mag was picked up: the lift gate measures from here
+    // reloadpresspartial 2: a partial magazine's reload goes to the game as the fresh one leaves the belt.
+    if (s_sl_press_pending && g_cfg.reload_press_partial == 2) {
+        s_sl_press_pending = false; s_sl_press_due_at = 0; s_sl_pressed_early = true;
+        reload_press_now("fresh magazine grabbed");
+    }
+}
+
+// THE SEAT COMPLETES: the magazine is home. The rack lock, the press (or the wait for the rack),
+// the sounds, and the state back to Idle. Called by the seat gesture, and by the dev driver.
+void reload_seat_complete(long long nowt) {
+    am_on_seat();   // the fresh magazine counts at once, whether or not the game has refilled yet
+    reload_hold_note_seat();   // the magazine is fully in: armdriver 2's gun hold (reloadgunhold) starts here
+    reload_haptic_step("seated", 3, 0.08f, 1.0f);
+    reload_slide_reset();
+    // Locked back until racked ONLY if the gun was empty when the mag left --
+    // a chambered round needs no rack, that is how a pistol works.
+    const bool rack_first = reload_rack_available() && g_cfg.slide_lock_reload && slide_weapon_ok() && slide_chamber_ok() && slide_rack_available()
+                            && (s_sl_empty_at_drop || weapon_in_list(g_cfg.slide_always_weapons));
+    if (rack_first) {
+        s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false;
+    } else {
+        s_sl_locked_back = false;   // no rack will clear it: a stale flag kept the record alive and the rack zone live
+    }
+    if (rack_first && g_cfg.slide_chamber) {
+        // SLIDECHAMBER: the mag is in, the chamber is not. The rack ends the reload.
+        if (s_sl_press_pending || s_sl_press_due_at != 0) { s_sl_press_pending = false; s_sl_press_due_at = 0; s_sl_pressed_early = true; reload_press_now("seat (waited)"); }
+        s_sl_reload_due = true;
+        if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD seated on an empty gun: waiting for the rack");
+    } else if (s_sl_pressed_early) {
+        s_sl_pressed_early = false;
+        if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD seated, the game's reload already went out (at the drop, the grab or the chambered shot)");
+    } else {
+        s_sl_press_pending = false; s_sl_press_due_at = 0;
+        reload_press_now("seat");
+    }
+    if (g_cfg.anim_vars) anim_vars_begin();
+    audio_dump_begin();
+    ak_dump("seat");
+    ak_step_sound("seated");
+    if (g_cfg.anim_dump) {
+        s_anim_dump_until = nowt + ms_to_ticks(2500);
+        API::get()->log_info("[Halo-CampE-UEVR] ANIMDUMP begin (seat)");
+    }
+    set_state(ReloadState::Idle, "magazine seated, reload fired");
 }
 
 bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p, const Vec3* head_p) {
@@ -574,44 +625,44 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
                 g_reload_slide_t.store(t, std::memory_order_relaxed);
                 done = (t >= 1.0f);
             }
-            if (done) {
-                reload_hold_note_seat();   // the magazine is fully in: armdriver 2's gun hold (reloadgunhold) starts here
-                reload_haptic_step("seated", 3, 0.08f, 1.0f);
-                reload_slide_reset();
-                // Locked back until racked ONLY if the gun was empty when the mag left --
-                // a chambered round needs no rack, that is how a pistol works.
-                const bool rack_first = reload_rack_available() && g_cfg.slide_lock_reload && slide_weapon_ok() && slide_chamber_ok() && slide_rack_available()
-                                        && (s_sl_empty_at_drop || weapon_in_list(g_cfg.slide_always_weapons));
-                if (rack_first) {
-                    s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false;
-                } else {
-                    s_sl_locked_back = false;   // no rack will clear it: a stale flag kept the record alive and the rack zone live
-                }
-                if (rack_first && g_cfg.slide_chamber) {
-                    // SLIDECHAMBER: the mag is in, the chamber is not. The rack ends the reload.
-                    if (s_sl_press_pending || s_sl_press_due_at != 0) { s_sl_press_pending = false; s_sl_press_due_at = 0; s_sl_pressed_early = true; reload_press_now("seat (waited)"); }
-                    s_sl_reload_due = true;
-                    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD seated on an empty gun: waiting for the rack");
-                } else if (s_sl_pressed_early) {
-                    s_sl_pressed_early = false;
-                    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD seated, the sim reloaded at the drop");
-                } else {
-                    s_sl_press_pending = false; s_sl_press_due_at = 0;
-                    reload_press_now("seat");
-                }
-                if (g_cfg.anim_vars) anim_vars_begin();
-                audio_dump_begin();
-                ak_dump("seat");
-                ak_step_sound("seated");
-                if (g_cfg.anim_dump) {
-                    s_anim_dump_until = nowt + ms_to_ticks(2500);
-                    API::get()->log_info("[Halo-CampE-UEVR] ANIMDUMP begin (seat)");
-                }
-                set_state(ReloadState::Idle, "magazine seated, reload fired");
-            }
+            if (done) reload_seat_complete(nowt);
         }
     }
     return true;
+}
+
+void reload_engine_dev_step(const char* step) {
+#if HALO_VR_DEV
+    const std::string s = step != nullptr ? step : "";
+    const char* refused = nullptr;
+    if (s == "drop") {
+        if (s_reload != ReloadState::Idle) refused = "not idle";
+        else { reload_engine_press_accepted(); set_state(ReloadState::MagOut, "dev: reload tapped, mag dropped"); }
+    } else if (s == "grab") {
+        if (s_reload != ReloadState::MagOut) refused = "no magazine out";
+        else {
+            s_dev_grip = true;
+            reload_engine_grabbed(1.0e6f);   // a grab height no hand reaches: the pose-driven seat never fires on its own
+            set_state(ReloadState::MagHeld, "dev: grabbed from belt");
+        }
+    } else if (s == "seat") {
+        if (s_reload != ReloadState::MagHeld) refused = "no magazine in hand";
+        else { reload_seat_complete(now_ticks()); s_dev_grip = false; }
+    } else if (s == "cancel") {
+        s_dev_grip = false;
+        if (s_reload == ReloadState::Idle) refused = "nothing to cancel";
+        else set_state(ReloadState::Idle, "dev: cancelled, mag re-seated");
+    } else if (s == "rack") {
+        if (s_sl_lock_pending) s_sl_rack_done = true;
+        am_on_rack();
+    } else {
+        refused = "unknown step";
+    }
+    API::get()->log_info("[Halo-CampE-UEVR] RELOAD dev step '%s'%s%s -> %s", s.c_str(), refused ? " refused: " : "", refused ? refused : "", state_name(s_reload));
+    am_log_state("after the dev step");
+#else
+    (void)step;
+#endif
 }
 
 void reload_engine_state_set(ReloadState prev, ReloadState next) {
@@ -619,12 +670,27 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
     // where the gun should be showing a magazine.
     mag_hide_apply(next != ReloadState::Idle);
     // ...and on the way out it FALLS: the drop is spawned from the component just hidden.
+    // The player's count follows the magazine: out with the gesture (a restore included), and back in
+    // as it was when the gesture ends any way but a seat (a cancel, the watchdog, a reset).
+    if (prev == ReloadState::Idle && next != ReloadState::Idle) am_on_drop();
+    if (prev != ReloadState::Idle && next == ReloadState::Idle) am_on_reseat();
     if (prev == ReloadState::Idle && next == ReloadState::MagOut && !s_restoring_mag_out) { if (!slide_parts_mag_drop()) mag_drop_spawn(); ak_dump("drop"); ak_step_sound("drop"); ak_step_sound("open");
         reload_haptic_step("drop", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
-        if (g_cfg.reload_press_at == 1 && slide_weapon_ok()) {
+        // WHEN THE GAME'S RELOAD GOES OUT (reloadpressat 1). An empty gun: now, so the game's reload
+        // runs under the fetch. A round still chambered (reloadpresspartial): now, at the fresh
+        // magazine's grab, or at the seat -- the chambered round can fire until the press, because
+        // the game will not fire during its own reload. A weapon that cannot fire with the magazine
+        // out has no chambered shot to keep, so it is pressed now.
+        if (g_cfg.reload_press_at == 1) {
             const bool empty_now = weapon_empty_now();
-            if (empty_now) { s_sl_pressed_early = true; reload_press_now("mag drop"); }
-            else { s_sl_press_pending = true; if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press waits for the chambered shot or the seat"); }
+            const bool chamber_shot = reload_rack_available() && slide_weapon_ok() && slide_chamber_ok();   // the fire gate's own test
+            if (empty_now || !chamber_shot || g_cfg.reload_press_partial == 1) {
+                s_sl_pressed_early = true; reload_press_now(empty_now ? "mag drop" : "mag drop (round chambered)");
+            } else {
+                s_sl_press_pending = true;
+                if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press waits for the %s",
+                                                              g_cfg.reload_press_partial == 2 ? "fresh magazine's grab or the chambered shot" : "seat or the chambered shot");
+            }
         }
     }
 }
@@ -644,6 +710,7 @@ int reload_engine_fire_suppressed() {
     // so a trigger left live with slidevr off fired it forever; the dry stop and the hidden reload
     // promise a dead trigger too.
     if (s_true_empty) return 1;
+    if (am_blocks()) return 1;   // the player's own count has no round for the next shot
     if (rack) {
         if (s_sl_lock_pending) return 1;
         if (s_sl_held && g_slide_pull.load(std::memory_order_relaxed) > g_cfg.slide_travel * 0.33f) return 1;

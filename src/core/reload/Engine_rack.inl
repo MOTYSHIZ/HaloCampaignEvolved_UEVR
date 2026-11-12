@@ -58,6 +58,13 @@ bool    s_true_empty = false;         // the hidden reload's lock: the last roun
 int     s_sl_chamber_left = 0;
 bool    s_sl_trig_prev = false;
 // The weapon AnimBP's ammunition frame: 0 = empty / slide locked back, else loaded. -1 = none.
+// The player's own count (Engine_ammo_model.inl, included after this file).
+bool am_press_wanted(const char* why);
+void am_note_press();
+void am_on_rack();
+#if HALO_VR_DEV
+bool s_dev_grip = false;   // the dev driver holds the fetch grip (reload_engine_dev_step)
+#endif
 int32_t slide_ammo_frame() {
     auto* animbp = reload_weapon_anim_instance();
     if (animbp == nullptr) return -1;
@@ -274,7 +281,7 @@ void slide_update(const Vec3& head) {
             s_sl_release_pull = g_slide_pull.load(std::memory_order_relaxed);
             s_sl_release_at = now_ticks();
             if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE released (%s) at pull %.4f", why, s_sl_release_pull);
-            if (s_sl_racked) { slide_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); }
+            if (s_sl_racked) { slide_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); am_on_rack(); }
         }
         s_sl_held = false; s_sl_racked = false; s_sl_th = false;
     };
@@ -316,7 +323,7 @@ void slide_update(const Vec3& head) {
     }
     {
         static bool s_ep_held = false;
-        if (s_sl_pressed_early && s_reload != ReloadState::Idle && !s_sl_lock_pending) {
+        if (s_sl_pressed_early && s_reload != ReloadState::Idle && !s_sl_lock_pending && slide_weapon_ok()) {
             if (auto* animbp = reload_weapon_anim_instance()) {
                 if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame")) {
                     // An empty gun shows the slide back (0); a gun with a round chambered keeps the
@@ -977,7 +984,7 @@ void hidden_reload_tick() {
     static long long s_key_at = 0;
     const bool hidden = reload_hidden_mode();
     if (!hidden || (s_reload == ReloadState::Idle && !s_true_empty && !s_sl_pressed_early)) s_hide_display = false;
-    g_wristhud_hide_cradle.store(hidden && (s_true_empty || s_hide_display), std::memory_order_relaxed);
+    g_wristhud_hide_cradle.store(hidden && (s_true_empty || s_hide_display) && !magazine_presenting(), std::memory_order_relaxed);
     if (hidden && (s_true_empty || s_hide_display)) ad_write_zero(false);
     const std::string key = weapon_key();
     // Tracked only while the tracker runs (it lives in reload_update, behind reloadvr): with it
@@ -1001,10 +1008,11 @@ void hidden_reload_tick() {
     if (!magazine_held(&mag) || !mag.magazine) { s_prev = -1; return; }
     const int cur = mag.loaded;
     const long long nowt = now_ticks();
-    // A REAL last shot only: exactly one round going to zero on a weapon held two seconds. A
-    // weapon's count reads 0 while it initialises, and the first build fired the dry trigger in the
-    // mission's first second and froze the pose under a live gun (the climbing pitch, 2026-09-07).
-    if (hidden && !s_true_empty && s_prev == 1 && cur == 0 && nowt - s_key_at > ms_to_ticks(2000)
+    // A REAL last shot only: the count falling to zero by a shot or a burst (a full-auto burst can
+    // go from 2 or 3 straight to 0 between two ticks) on a weapon held two seconds. A weapon's count
+    // reads 0 while it initialises, and the first build fired the dry trigger in the mission's first
+    // second and froze the pose under a live gun (the climbing pitch, 2026-09-07).
+    if (hidden && !s_true_empty && s_prev > 0 && s_prev <= 6 && cur == 0 && nowt - s_key_at > ms_to_ticks(2000)
         && s_reload == ReloadState::Idle && !s_sl_reload_due && !s_sl_pressed_early && !weapon_in_list(g_cfg.reload_skip_weapons)) {
         // The last round went out and the game reloads underneath: freeze the pose, mute it, show
         // empty, dead trigger. Nothing clears this but our own reload (reload_press_now) or a swap.
@@ -1045,6 +1053,8 @@ void reload_press_now(const char* why) {
         s_true_empty = false;
         if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the empty lock ends with our reload (%s)", why);
     }
+    if (!am_press_wanted(why)) return;
+    am_note_press();
     const bool coop = net_is_coop();
     g_reload_hold_until.store(nowt + ms_to_ticks(coop ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms), std::memory_order_relaxed);
     s_sl_press_at = nowt;

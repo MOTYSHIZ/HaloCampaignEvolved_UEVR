@@ -68,7 +68,20 @@ void Model::release_held() { held_ = nullptr; last_shots_ = 0; last_unbacked_ = 
 bool Model::drop_mag() {
     if (held_ == nullptr || held_->traits.feed != Feed::Magazine || !held_->mag_in) return false;
     held_->mag_in = false;
+    held_->dropped = held_->mag;
     held_->mag = 0;
+    return true;
+}
+
+bool Model::reseat_dropped() {
+    if (held_ == nullptr || held_->traits.feed != Feed::Magazine || held_->mag_in) return false;
+    Record& r = *held_;
+    r.mag_in = true;
+    // Never more than the gun or the ammo can hold now: rounds fired in the meantime came from the
+    // chamber, and a burst past ours took the shown reserve down with it.
+    r.mag = clamp0(min2(r.dropped, min2(r.capacity - r.chamber, total() - r.chamber)));
+    r.dropped = 0;
+    if (r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
     return true;
 }
 
@@ -76,6 +89,7 @@ bool Model::seat_mag() {
     if (held_ == nullptr || held_->traits.feed != Feed::Magazine || held_->mag_in) return false;
     Record& r = *held_;
     r.mag_in = true;
+    r.dropped = 0;
     r.mag = clamp0(min2(r.capacity - r.chamber, total() - r.chamber));
     if (r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
     return true;

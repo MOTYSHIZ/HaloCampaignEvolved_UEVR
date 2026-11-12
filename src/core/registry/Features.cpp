@@ -228,7 +228,7 @@ const FeatureRow kFeatures[] = {
       "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadhandoff,reloadhandrot,"
       "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadmagbelt,"
       "reloadmagoffw,reloadmagpick,"
-      "reloadposefreeze,reloadresetholds,"
+      "reloadposefreeze,reloadpresspartial,reloadresetholds,"
       "reloadroomanchor,reloadseat,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
       "reloadstatehide,reloadstatelevel,reloadstatesave,reloadstatewaitms,reloadwellmarker,zonesnap",
       "akfnregister,akfnsetlisteners,akfnsetposition,akfnsetrtpc,akfnsetswitch,akfnunregister,aklog,"
@@ -237,7 +237,7 @@ const FeatureRow kFeatures[] = {
       "coopmaskms,magdrop,magdropms,magdump,maghide,maghidename,reloadanimms,reloadanimmscoop,"
       "reloadaudiodump,reloadframe,reloadgunholdlog,reloadrumblelog,reloadholdstate,reloadinsert,reloadinsertdone,reloadinsertmode,"
       "reloadinsertsign,reloadmaskms,reloadmutems,reloadmutevariant,reloadpauseanim,reloadpressat,"
-      "reloadpressms,reloadpressmscoop,reloadshotgunlog,reloadskipweapons,reloadstatelog,reloadstepsound,"
+      "reloadpressms,reloadpressmscoop,reloadshotgunlog,reloadshowours,reloadskipweapons,reloadstatelog,reloadstepsound,"
       "reloadstepvariant,reloadstepvia,reloadvrlog,reloadwellfwd,reloadwellmarkerscale,reloadwwisedump,"
       "wellmarkercolor,wpnammodump,zonehandrel",
       "", FEATURE_BOOL(reload_vr) },

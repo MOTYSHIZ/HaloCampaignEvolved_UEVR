@@ -51,6 +51,8 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
         return true;
     }
     if (_stricmp(key, "reloadpressat")   == 0) { g_cfg.reload_press_at = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "reloadpresspartial") == 0) { g_cfg.reload_press_partial = (int)clampf((float)v, 0.0f, 2.0f); return true; }
+    if (_stricmp(key, "reloadshowours")  == 0) { g_cfg.reload_show_ours = (v != 0.0); return true; }
     if (_stricmp(key, "akpostrva")      == 0) { g_cfg.ak_post_rva = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "akmutenames")    == 0) { strncpy_s(g_cfg.ak_mute_names, val, _TRUNCATE); return true; }
     if (_stricmp(key, "akrtpc")         == 0) { strncpy_s(g_cfg.ak_rtpc, val, _TRUNCATE); return true; }

@@ -95,6 +95,10 @@ void reload_engine_released();
 // A reload is in progress: the engine runs and the magazine is out, the seat is pending, or the lock
 // waits for the rack. Game thread.
 bool reload_engine_reload_busy();
+// DEV BUILDS ONLY (an empty stub otherwise): drive the reload without hands, for headless tests.
+// "drop" (the reload tap), "grab" (the fresh magazine taken, grip held), "seat" (the seat completes),
+// "cancel" (the same magazine back in), "rack". Game thread.
+void reload_engine_dev_step(const char* step);
 
 // The held weapon's OWN magazine mesh: the first-person gun is separate static mesh
 // components on the skeleton's sockets, and one of them is the magazine. nullptr when the

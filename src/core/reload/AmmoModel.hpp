@@ -72,6 +72,7 @@ struct Record {
     bool     used = false;
     bool     mag_in = true;
     int      mag = 0;        // rounds in the magazine (tube shells on a per-round weapon)
+    int      dropped = 0;    // rounds in the magazine that last came out (reseat_dropped puts them back)
     int      chamber = 0;    // 0 or 1
     int      capacity = 0;   // the game's RoundsLoadedMaximum, last seen
     Traits   traits{};
@@ -93,6 +94,7 @@ public:
     // ---- what the player's hands do to the held weapon. Each returns false when it does nothing.
     bool drop_mag();          // a magazine weapon with its magazine in: out it comes, its rounds back to the shown reserve
     bool seat_mag();          // a magazine weapon with its magazine out: a fresh one goes in
+    bool reseat_dropped();    // the magazine that came out goes back in as it was (a cancelled reload)
     bool rack();              // an empty chamber with a round behind it: chamber it
     Insert insert_round();    // a per-round weapon: one round into the tube
 

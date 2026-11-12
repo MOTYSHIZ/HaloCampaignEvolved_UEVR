@@ -396,6 +396,10 @@
 # level starts with nothing in progress; 1 keeps them, and a weapon of the same type in your hands
 # afterwards picks its state back up.
 #reloadstatelevel=0
+# Manual reload: when a magazine still has a round chambered, when the game's own reload starts:
+# 0 at the seat (or when you fire the chambered round), 1 at the drop (shortest wait after the seat,
+# but the chambered round cannot fire meanwhile), 2 when the fresh magazine leaves your belt.
+#reloadpresspartial=2
 # Manual reload: silence the game's own reload sound (4 is the default method, 0 is off).
 #reloadakmute=4
 # Manual reload: how the reload step sounds are played (7 is the default method, 0 is off).
