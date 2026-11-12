@@ -1990,6 +1990,7 @@
     int   ammo_probe_digits = -1;      // >= 0: the AR/BR display digits are set to this
     int   ammo_probe_digits_mode = 1;  // 1 custom primitive data, 2 the slot's dynamic instance, 3 SetScalarParameterValueOnMaterials
     char  ammo_probe_do[200] = "";     // "<nonce>:<step>,...": fire<ms>, shots<n>, reload, swap, wait<ms>, refresh, cradle
+    int   ammo_probe_parts = 0;        // 1: the weapon's parts and the left hand's bones during the game's reload (and after a shot); 2 every tick
     char  reload_mag_off_w[256] = "Magnum:-0.22/-0.50/0.00";
     // THE RELOAD WHILE RUNNING (from the headset, 2026-09-11: the mag is not keeping up, reloading on the
     // move is nearly impossible). Root cause, verified in code: the seat and rack tests map the
