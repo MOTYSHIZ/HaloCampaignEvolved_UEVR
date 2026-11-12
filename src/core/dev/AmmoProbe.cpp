@@ -10,6 +10,7 @@
 
 #include "Config.hpp"
 #include "Rig.hpp"         // fp_weapon_actor
+#include "core/reload/ReloadEngine.hpp"   // reload_engine_dev_step: the hand events, without hands
 #include "UeObject.hpp"    // TrackedObject, class_name_of, make_fname, RIG_PARAM_BUF
 #include "uevr/API.hpp"
 
@@ -528,7 +529,7 @@ void display_set(int value, int mode) {
 // ================================================================================================ input
 std::atomic<long long> s_rt_until{0}, s_x_until{0}, s_y_until{0};
 std::atomic<uint32_t> s_xi_tid{0};
-struct Step { char kind; int ms; };
+struct Step { char kind; int ms; const char* hand = nullptr; };
 std::vector<Step> s_steps; size_t s_step_i = 0; long long s_step_until = 0;
 std::string s_do_last;
 
@@ -549,6 +550,11 @@ void do_parse(const std::string& spec) {
         else if (tok.rfind("wait", 0) == 0)   s_steps.push_back({'w', n});
         else if (tok.rfind("refresh", 0) == 0) s_steps.push_back({'R', 0});
         else if (tok.rfind("cradle", 0) == 0)  s_steps.push_back({'C', 0});
+        else if (tok == "drop")   s_steps.push_back({'H', 0, "drop"});
+        else if (tok == "grab")   s_steps.push_back({'H', 0, "grab"});
+        else if (tok == "seat")   s_steps.push_back({'H', 0, "seat"});
+        else if (tok == "cancel") s_steps.push_back({'H', 0, "cancel"});
+        else if (tok == "rack")   s_steps.push_back({'H', 0, "rack"});
         pos = comma + 1;
     }
     say("input sequence '%s': %zu step(s)", spec.c_str(), s_steps.size());
@@ -565,6 +571,7 @@ void do_tick(const Mag& m) {
     case 'w': s_step_until = now + ms_to_counts(st.ms); break;
     case 'R': widgets_refresh(); s_step_until = now; break;
     case 'C': cradle_report("asked"); s_step_until = now; break;
+    case 'H': reload_engine_dev_step(st.hand); s_step_until = now; break;
     }
     if (st.kind != 'w') say("step %zu/%zu %c%d (rounds %d, reserve %d, reloading %d)", s_step_i, s_steps.size(), st.kind, st.ms, m.loaded, m.inv, m.reloading);
     if (s_step_i == s_steps.size()) say("input sequence done");
