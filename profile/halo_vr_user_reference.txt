@@ -396,14 +396,17 @@
 # level starts with nothing in progress; 1 keeps them, and a weapon of the same type in your hands
 # afterwards picks its state back up.
 #reloadstatelevel=0
+# Manual reload: when a magazine still has a round chambered, when the game's own reload starts:
+# 0 at the seat (or when you fire the chambered round), 1 at the drop (shortest wait after the seat,
+# but the chambered round cannot fire meanwhile), 2 when the fresh magazine leaves your belt.
+#reloadpresspartial=2
+# Manual reload: a thin ring around the crosshair fills while the game finishes its own reload after
+# yours, so you can see when the gun will fire again. 0 is off. Needs the OpenXR runtime (xrlayer).
+#reloadring=1
 # Manual reload: silence the game's own reload sound (4 is the default method, 0 is off).
 #reloadakmute=4
 # Manual reload: how the reload step sounds are played (7 is the default method, 0 is off).
 #reloadakmimic=7
-# Manual reload: in co-op the gun stays empty until you reload it yourself.
-#reloadcoophide=1
-# Manual reload: the same when playing alone.
-#reloadhidesolo=1
 # Magazine seating distance. How close your fetch hand must come to your weapon hand before the
 # magazine goes in, in metres. Hand to hand, not hand to weapon: the gun is a separate actor whose
 # grip point moves per weapon, while both controllers are always known.

@@ -220,26 +220,26 @@ const FeatureRow kFeatures[] = {
       "slidemarkersize,slidemontage,slidemorph,slidepart,slidepartaxis,slidepartbind,slidepartbone,"
       "slidepartdropmode,slidepartframe,slideparthide,slidepartkids,slidepartmagdrop,slidepartmaghide,"
       "slidepartmat,slidepartopendeg,slidepartorphans,slidepartpivot,slidepartrotdeg,slidepartshadow,"
-      "slidepartsign,slideparttest,slidepartui,slidephantom,slideseq,slideseqback,slideseqfwd,slideseqsweep,"
-      "slidesign,slideslot,slideundoreload,slideweapons,slidezone",
+      "slidepartsign,slideparttest,slidepartui,slideseq,slideseqback,slideseqfwd,slideseqsweep,"
+      "slidesign,slideslot,slideweapons,slidezone",
       "", FEATURE_BOOL(slide_vr) },
     { "reloadvr",     1, Tier::Experimental, "Reload", "Manual reload",
       "Drop the magazine, fetch a fresh one from your belt and push it into the gun.",
-      "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadcoophide,reloadhandoff,reloadhandrot,"
-      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadhidesolo,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadmagbelt,"
+      "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadhandoff,reloadhandrot,"
+      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadmagbelt,"
       "reloadmagoffw,reloadmagpick,"
-      "reloadposefreeze,reloadresetholds,"
+      "reloadposefreeze,reloadpresspartial,reloadresetholds,reloadring,"
       "reloadroomanchor,reloadseat,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
       "reloadstatehide,reloadstatelevel,reloadstatesave,reloadstatewaitms,reloadwellmarker,zonesnap",
       "akfnregister,akfnsetlisteners,akfnsetposition,akfnsetrtpc,akfnsetswitch,akfnunregister,aklog,"
       "akmimic4event,akmutenames,akpostrva,akrtpc,akrtpcglobal,akrtpcrestore,akrtpcvalue,akstack,akvtcount,"
-      "akvtdump,akvtglobal,ammoscrub,ammoseq,animdump,animobjs,animseqset,animvars,animvarset,coopauto,"
-      "coopmaskms,coopstopat,magdrop,magdropms,magdump,maghide,maghidename,reloadanimms,reloadanimmscoop,"
+      "akvtdump,akvtglobal,ammoscrub,ammoseq,animdump,animobjs,animseqset,animvars,animvarset,"
+      "coopmaskms,magdrop,magdropms,magdump,maghide,maghidename,reloadanimms,reloadanimmscoop,"
       "reloadaudiodump,reloadframe,reloadgunholdlog,reloadrumblelog,reloadholdstate,reloadinsert,reloadinsertdone,reloadinsertmode,"
       "reloadinsertsign,reloadmaskms,reloadmutems,reloadmutevariant,reloadpauseanim,reloadpressat,"
-      "reloadpressms,reloadpressmscoop,reloadshotgunlog,reloadskipweapons,reloadstatelog,reloadstepsound,"
+      "reloadpressms,reloadpressmscoop,reloadringalpha,reloadringscale,reloadshotgunlog,reloadshowours,reloadskipweapons,reloadstatelog,reloadstepsound,"
       "reloadstepvariant,reloadstepvia,reloadvrlog,reloadwellfwd,reloadwellmarkerscale,reloadwwisedump,"
-      "reserveoff,roundsoff,wellmarkercolor,wpnammodump,zonehandrel",
+      "wellmarkercolor,wpnammodump,zonehandrel",
       "", FEATURE_BOOL(reload_vr) },
     // DevExperimental since the v0.6.0 release review (2026-09-28): on this build it strips 0x2000,
     // which the base mod's rebind turns into EQUIPMENT (mapfrom 0x2000 -> 0x0200), while grenades are
@@ -482,11 +482,6 @@ void features_apply() {
         kFeatures[i].set(g_cfg, tier_on(kFeatures[i].tier) ? kFeatures[i].on : 0);
     }
 
-    // SUB-SETTINGS FOLLOW THEIR MASTER where the code would otherwise act without it.
-    //   The hidden reload (co-op, and solo) keeps the gun dead until the manual reload gesture gives
-    //   it back; with manual reload off nothing ever would.
-    if (!g_cfg.reload_vr) { g_cfg.coop_hide = false; g_cfg.hide_solo = false; }
-
     // THE FORK'S RELOAD EVIDENCE ANSWERS TO EITHER LOG SWITCH. About forty fork lines moved from
     // the author's reloadlog onto the fork's own reloadvrlog when the manual reload became a
     // feature. reloadlog is HIS key, parsed by HIS parser, so it cannot go in the alias table --
@@ -622,8 +617,6 @@ static const EffectiveKey kEffectiveKeys[] = {
     { "reloadvr",         [] { return (double)g_cfg.reload_vr; } },
     { "reloadseat",       [] { return (double)g_cfg.reload_seat_dist; } },
     { "slidevr",          [] { return (double)g_cfg.slide_vr; } },
-    { "reloadcoophide",         [] { return (double)g_cfg.coop_hide; } },
-    { "reloadhidesolo",         [] { return (double)g_cfg.hide_solo; } },
     { "meleeswing",       [] { return (double)g_cfg.melee_swing; } },
     { "meleeleft",        [] { return (double)g_cfg.melee_left; } },
     { "grenadeswallow",   [] { return (double)g_cfg.grenade_swallow; } },

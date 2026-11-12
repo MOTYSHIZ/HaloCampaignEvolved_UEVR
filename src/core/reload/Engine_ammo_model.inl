@@ -1,0 +1,313 @@
+// core reload engine (runs while reloadvr or slidevr is on): the player's own ammunition count, on the game's.
+// Textual fragment, included by core/reload/ReloadEngine.cpp in its anonymous namespace, after the rack. Not compiled on its own.
+//
+// THE PLAYER'S OWN AMMUNITION (core/reload/AmmoModel). While the manual reload runs, the gun in the
+// player's hands is counted here -- a magazine in or out and a chamber -- apart from the game's count,
+// which is let run AHEAD: the game reloads by itself and nothing at the input level stops it, so its
+// refill is hidden and the player's hands decide what is loaded. Three things read this count:
+//   * the trigger: held back when the next shot needs a round the player does not have (am_blocks);
+//   * every counter: the GetMagazine presentation hook shows ours (core/reload/Magazine.hpp);
+//   * the press: the game's reload is pressed only when the game has something to load, checked to
+//     have been taken, and pressed again to catch the game up when it fell behind the player's hands.
+// Nothing here writes the game. Game thread, once per engine tick (am_tick), plus the hand events.
+
+ammo::Model  s_am;
+bool         s_am_on = false;          // reloadvr is managing the count
+bool         s_am_have = false;        // a held weapon with a magazine is being counted this tick
+MagazineRead s_am_mag{};               // this tick's read of the game's magazine
+int32_t      s_am_datum = -1;
+bool         s_am_prev_reloading = false;
+int          s_am_mismatch = 0;        // ticks the gesture and the count have disagreed about the magazine
+int          s_am_shown_loaded = -1, s_am_shown_reserve = -1;   // what the counters were last refreshed to
+int          s_am_game_loaded = -1;    // the game's loaded count last tick: a change is a game event the HUD drew
+long long    s_am_press_at = 0;        // our last press that went out, while it is being checked (0 = none)
+int          s_am_press_tries = 0;     // presses sent for the current need
+long long    s_am_catchup_at = 0;
+int          s_am_catchups = 0;
+std::atomic<bool> g_am_block{false};   // the count holds the trigger back (read on any thread)
+// THE RELOAD RING (reloadring, D2): the game's reload as a fraction, while the player waits on it.
+long long    s_rg_credit_at = 0;       // the game credited the rounds (ReloadTimer reached 0) this reload
+float        s_rg_timer0 = 0.0f;       // ReloadTimer when the reload began, seconds
+long long    s_rg_t0 = 0;
+std::string  s_rg_key;                 // the weapon this reload belongs to (read once, at its start)
+int          s_rg_loaded0 = 0;         // the game's count when its reload began
+int          s_rg_loaded_last = 0;     // ...and last tick: a rise mid-reload is one round loaded
+float        s_rg_round_t0 = 0.0f;     // ReloadTimer as it re-armed for the round now loading
+float        s_rg_shown = -2.0f;       // the fill last handed to the layer (-1 hidden)
+struct RgWeapon { std::string key; float tail_ms = 0.0f; bool per_round = false; };
+RgWeapon     s_rg_wpn[8];              // per weapon: credit -> end of the reload, and round-by-round loading
+RgWeapon* rg_find(const std::string& key) {
+    for (auto& w : s_rg_wpn) if (!w.key.empty() && w.key == key) return &w;
+    return nullptr;
+}
+RgWeapon* rg_slot(const std::string& key) {
+    if (RgWeapon* w = rg_find(key)) return w;
+    for (auto& w : s_rg_wpn) if (w.key.empty()) { w.key = key; return &w; }
+    s_rg_wpn[0] = RgWeapon{}; s_rg_wpn[0].key = key;
+    return &s_rg_wpn[0];
+}
+float rg_tail_ms(const std::string& key) {
+    const RgWeapon* w = rg_find(key);
+    // Measured 570 ms (Magnum) to 1230 ms (Battle Rifle); a first guess until this weapon is seen.
+    return (w != nullptr && w->tail_ms > 0.0f) ? w->tail_ms : 700.0f;
+}
+void rg_tail_learn(const std::string& key, float ms) {
+    if (key.empty() || ms < 50.0f || ms > 4000.0f) return;
+    rg_slot(key)->tail_ms = ms;
+}
+// A weapon that loads ONE ROUND AT A TIME (the shotgun, measured: ~1.0 s to the first shell, then one
+// every 0.52 s, ReloadTimer re-armed for each and the game's count rising during the reload). Known by
+// name before its first reload, learned from the game after.
+bool rg_per_round(const std::string& key) {
+    if (const RgWeapon* w = rg_find(key)) if (w->per_round) return true;
+    return key.find("Shotgun") != std::string::npos || key.find("shotgun") != std::string::npos;
+}
+void rg_show(float f) {
+    if (f == s_rg_shown) return;
+    s_rg_shown = f;
+    xrlayer_reload_ring(f);
+    if (g_cfg.reload_vr_log && g_cfg.reload_ring == 1) {
+        if (f < 0.0f) API::get()->log_info("[Halo-CampE-UEVR] RING hidden");
+        else API::get()->log_info("[Halo-CampE-UEVR] RING %.2f (game %d/%d, timer %.3f, ours %d)", f, s_am_mag.loaded,
+                                  s_am_mag.loaded_max, s_am_mag.reload_timer, s_am.loaded());
+    }
+}
+// One tick of the ring. A MAGAZINE weapon's reload runs in two parts: ReloadTimer counting down to the
+// moment the rounds are credited, then the rest of the animation until bReloading falls (measured on the
+// Magnum and the Battle Rifle); the ring fills over both, the second part sized by what it took on this
+// weapon last time. A ROUND-BY-ROUND weapon fills by the rounds still to come, each by its own timer, and
+// is done when the game holds the player's count: the shotgun fires through the rest of its own reload
+// (measured: the shot went out 150 ms after the round that matched the player's count, mid-reload).
+void rg_tick(const MagazineRead& m, bool waiting) {
+    const long long nowt = now_ticks();
+    if (m.reloading && !s_am_prev_reloading) {
+        s_rg_t0 = nowt; s_rg_timer0 = m.reload_timer > 0.05f ? m.reload_timer : 0.05f; s_rg_credit_at = 0;
+        s_rg_key = weapon_key(); s_rg_loaded0 = s_rg_loaded_last = m.loaded; s_rg_round_t0 = s_rg_timer0;
+    }
+    if (m.reloading && s_rg_t0 != 0) {
+        if (s_rg_credit_at == 0 && m.reload_timer <= 0.0f) s_rg_credit_at = nowt;
+        if (m.loaded > s_rg_loaded_last) {
+            // A round credited with the timer already re-armed for the next: round by round.
+            if (m.reload_timer > 0.0f && !s_rg_key.empty()) rg_slot(s_rg_key)->per_round = true;
+            s_rg_round_t0 = m.reload_timer;
+        } else if (m.reload_timer > s_rg_round_t0) {
+            s_rg_round_t0 = m.reload_timer;
+        }
+        s_rg_loaded_last = m.loaded;
+    }
+    if (!m.reloading && s_am_prev_reloading && s_rg_credit_at != 0 && !rg_per_round(s_rg_key)) {
+        const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - s_rg_credit_at)).count();
+        rg_tail_learn(s_rg_key, ms);
+    }
+    if (!m.reloading) s_rg_t0 = 0;
+#if HALO_VR_DEV
+    // reloadring=2 (dev): the ring cycles every 2 s regardless, so its placement and art can be looked
+    // at without timing a capture into a real reload.
+    if (g_cfg.reload_ring == 2) {
+        const long long ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt)).count();
+        rg_show((float)((int)((ms % 2000) * 32 / 2000)) / 32.0f);
+        return;
+    }
+#endif
+    if (!g_cfg.reload_ring || !waiting || !m.reloading || s_rg_t0 == 0) { rg_show(-1.0f); return; }
+    float f;
+    if (rg_per_round(s_rg_key)) {
+        const int target = s_am.loaded();
+        if (m.loaded >= target) { rg_show(-1.0f); return; }   // the trigger is free: the game has the player's rounds
+        const int need = (target - s_rg_loaded0) > 0 ? (target - s_rg_loaded0) : 1;
+        const float t0 = s_rg_round_t0 > 0.05f ? s_rg_round_t0 : 0.05f;
+        float part = 1.0f - m.reload_timer / t0;
+        if (part < 0.0f) part = 0.0f;
+        if (part > 1.0f) part = 1.0f;
+        f = ((float)(m.loaded - s_rg_loaded0) + part) / (float)need;
+        if (f < 0.0f) f = 0.0f;
+        if (f > 1.0f) f = 1.0f;
+        rg_show((float)(int)(f * 32.0f + 0.5f) / 32.0f);
+        return;
+    }
+    const float tail = rg_tail_ms(s_rg_key) / 1000.0f;
+    const float wa = s_rg_timer0 / (s_rg_timer0 + tail);
+    if (s_rg_credit_at == 0) {
+        f = wa * (1.0f - m.reload_timer / s_rg_timer0);
+    } else {
+        const float since = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - s_rg_credit_at)).count() / 1000.0f;
+        f = wa + (1.0f - wa) * (since < tail ? since / tail : 1.0f);
+    }
+    if (f < 0.0f) f = 0.0f;
+    if (f > 1.0f) f = 1.0f;
+    rg_show((float)(int)(f * 32.0f + 0.5f) / 32.0f);   // the layer's own step, so a change is a new picture
+}
+
+// How the held weapon loads and cycles, as the rack machinery sees it.
+ammo::Traits am_traits() {
+    ammo::Traits t;
+    const bool rack = reload_rack_available() && slide_weapon_ok() && slide_chamber_ok() && slide_rack_available();
+    // A weapon the player racks after an empty seat: the seat leaves the chamber empty for the rack.
+    t.chamber_on_seat = !(rack && g_cfg.slide_lock_reload);
+    // A pump between shots (@everyshot): each shot leaves the chamber empty until the rack.
+    t.cycle = (rack && g_sl_zone_every_shot.load(std::memory_order_relaxed)) ? ammo::Cycle::Manual : ammo::Cycle::Auto;
+    // The shotgun loads by the magazine gesture until per-round loading lands.
+    t.feed = ammo::Feed::Magazine;
+    return t;
+}
+
+bool am_game_reloading() { return s_am_have && s_am_mag.reloading; }
+int  am_chamber() { return s_am_have ? s_am.chamber() : -1; }
+bool am_mag_this_tick(MagazineRead* out) { if (!s_am_have) return false; *out = s_am_mag; return true; }
+
+void am_forget_all(const char* why) {
+    s_am.forget_all();
+    s_am_have = false; s_am_datum = -1; s_am_mismatch = 0;
+    s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0;
+    s_am_shown_loaded = -1; s_am_shown_reserve = -1;
+    g_am_block.store(false, std::memory_order_relaxed);
+    rg_show(-1.0f);
+    // The counters go back to the game's count with it: this is also the path that runs when both
+    // reload features are switched off, after which nothing would ever turn the presentation off.
+    if (magazine_presenting()) { magazine_present(false, -1, 0, 0); magazine_present_refresh(true); }
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] AMMO forgot every weapon's count (%s)", why);
+}
+
+void am_log_state(const char* what) {
+    if (!g_cfg.reload_vr_log || !s_am_have) return;
+    API::get()->log_info("[Halo-CampE-UEVR] AMMO %s: ours %d (mag %s %d, chamber %d), shown reserve %d | game %d/%d reserve %d%s",
+                         what, s_am.loaded(), s_am.mag_in() ? "in" : "out", s_am.mag(), s_am.chamber(), s_am.shown_reserve(),
+                         s_am_mag.loaded, s_am_mag.loaded_max, s_am_mag.reserve, s_am_mag.reloading ? " reloading" : "");
+}
+
+// ---- THE HAND EVENTS (the gesture machine and the rack call these)
+void am_on_drop() { if (s_am_have && s_am.drop_mag()) am_log_state("magazine out"); }
+void am_on_seat() { if (s_am_have && s_am.seat_mag()) am_log_state("fresh magazine seated"); }
+void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the same magazine went back in"); }
+void am_on_rack() { if (s_am_have && s_am.rack()) am_log_state("racked"); }
+
+// Called by reload_press_now before it presses: false = the game has nothing to load (it is already
+// full, or has no reserve), so a press would do nothing but risk an Interact.
+bool am_press_wanted(const char* why) {
+    if (!s_am_have || s_am.game_can_reload()) return true;
+    if (g_cfg.reload_vr_log || g_cfg.slide_log)
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD press not sent (%s): the game has nothing to load (%d/%d, reserve %d)",
+                             why, s_am_mag.loaded, s_am_mag.loaded_max, s_am_mag.reserve);
+    return false;
+}
+void am_note_press() { s_am_press_at = now_ticks(); ++s_am_press_tries; }
+
+// The trigger, as the count sees it. Any thread.
+bool am_blocks() { return g_am_block.load(std::memory_order_relaxed); }
+
+void am_tick() {
+    if (!reload_manual_available()) {
+        if (s_am_on) { s_am_on = false; am_forget_all("manual reload off"); magazine_present(false, -1, 0, 0); }
+        return;
+    }
+    s_am_on = true;
+    const long long nowt = now_ticks();
+    MagazineRead m;
+    const int32_t datum = g_wpn_obj_index.load(std::memory_order_relaxed);
+    const bool ok = datum != -1 && magazine_held(&m) && m.magazine && !weapon_in_list(g_cfg.reload_skip_weapons);
+    if (!ok) {
+        if (s_am_have) { s_am.release_held(); s_am_have = false; }
+        g_am_block.store(false, std::memory_order_relaxed);
+        rg_show(-1.0f);
+        magazine_present(false, -1, 0, 0);
+        s_am_prev_reloading = false;
+        return;
+    }
+    if (datum != s_am_datum) { s_am_datum = datum; s_am_mismatch = 0; s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0; s_am_game_loaded = -1; }
+    s_am_mag = m; s_am_have = true;
+    ammo::Sim sim; sim.loaded = m.loaded; sim.reserve = m.reserve; sim.capacity = m.loaded_max; sim.reloading = m.reloading;
+    s_am.sample((uint32_t)datum, sim, am_traits());
+    if (g_cfg.reload_vr_log && (s_am.last_shots() > 0 || s_am.last_unbacked() > 0))
+        API::get()->log_info("[Halo-CampE-UEVR] AMMO shot: %d of ours, %d past ours (game %d -> ours %d)",
+                             s_am.last_shots(), s_am.last_unbacked(), m.loaded, s_am.loaded());
+
+    // THE GESTURE IS THE AUTHORITY ON WHETHER THE MAGAZINE IS IN. Every path that moves it calls an
+    // event above; this catches the ones that do not (a restore, a reset, the watchdog) after they
+    // have held for a few ticks, so a swap whose state is restored later in the same tick is not
+    // misread as a drop.
+    const bool gesture_out = s_reload != ReloadState::Idle;
+    if (gesture_out == s_am.mag_in()) {
+        if (++s_am_mismatch >= 3) {
+            if (gesture_out) s_am.drop_mag(); else s_am.reseat_dropped();
+            s_am_mismatch = 0;
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] AMMO followed the gesture: magazine %s", gesture_out ? "out" : "back in");
+        }
+    } else {
+        s_am_mismatch = 0;
+    }
+
+    // DID THE GAME TAKE OUR PRESS? It starts reloading 38-50 ms after one (measured). Not within
+    // 400 ms means the tap was taken as Interact or the game was busy: press once more, then stand
+    // down -- the catch-up below tries again later if the game is still behind.
+    if (s_am_press_at != 0) {
+        if (m.reloading) { s_am_press_at = 0; s_am_press_tries = 0; }
+        else if (nowt - s_am_press_at > ms_to_ticks(400) && !reload_press_active() && (m.can_fire || nowt - s_am_press_at > ms_to_ticks(2500))) {
+            // Not while the weapon is still coming up (a draw after a swap): the game takes no reload
+            // until it can fire, so a press then is wasted (measured: the catch-up on a swap back).
+            if (s_am_press_tries < 2 && s_am.game_can_reload() && m.can_fire) {
+                if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press not taken within 400 ms: pressing once more");
+                reload_press_now("retry");
+            } else {
+                if (s_am.game_can_reload())
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game took none of %d presses (an Interact nearby?); standing down", s_am_press_tries);
+                s_am_press_at = 0; s_am_press_tries = 0;
+            }
+        }
+    }
+    // THE GAME BEHIND THE HANDS: a magazine seated, and the game's reload never ran or was cut short
+    // (a swap mid-reload). Pressed again, spaced out and capped; after that, or when the game cannot
+    // load any more, ours comes down to the game's count rather than holding the trigger forever.
+    // Never while a press is still to come by design: the magazine out, a seat waiting for its rack
+    // (the rack sends the press), or a press waiting for the grab or the chambered shot.
+    const bool press_due = reload_gestures_busy() || s_sl_press_pending || s_sl_press_due_at != 0 || reload_press_active();
+    if (s_am.behind() == 0) s_am_catchups = 0;
+    else if (!press_due && !m.reloading && m.can_fire && s_am_press_at == 0 && nowt - s_am_catchup_at > ms_to_ticks(1500)) {
+        s_am_catchup_at = nowt;
+        if (s_am.game_can_reload() && s_am_catchups < 3) {
+            ++s_am_catchups;
+            if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game is %d behind the hands: pressing (%d of 3)", s_am.behind(), s_am_catchups);
+            reload_press_now("catch up");
+        } else {
+            API::get()->log_info("[Halo-CampE-UEVR] AMMO the game stayed %d behind the hands (game %d/%d, reserve %d): ours comes down to the game's count",
+                                 s_am.behind(), m.loaded, m.loaded_max, m.reserve);
+            s_am.clamp_to_game();
+            s_am_catchups = 0;
+        }
+    }
+
+    // THE GAME'S OWN RELOAD, UNASKED (the auto-reload after the last round, or one after an ammo
+    // pickup): hidden like ours. The press we sent is ours if it went out in the last 800 ms.
+    if (m.reloading && !s_am_prev_reloading && reload_hidden_mode() && (s_sl_press_at == 0 || nowt - s_sl_press_at > ms_to_ticks(800))) {
+        ak_mute_begin();
+        reload_state_hold_begin();
+        reload_anim_rate_begin();
+        if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the game reloads by itself (%d/%d, reserve %d); hidden, ours stays %d",
+                                                      m.loaded, m.loaded_max, m.reserve, s_am.loaded());
+    }
+    // A GAME EVENT the HUD has already drawn: its own refill or reload end animates the cradle's strip
+    // from the event's delta (measured: all ticks drawn as freshly loaded while ours was 0), which no
+    // hook on the count can reach. Repainting with our count on the next tick puts it right.
+    const bool game_event = (s_am_game_loaded >= 0 && m.loaded != s_am_game_loaded) || m.reloading != s_am_prev_reloading;
+    s_am_game_loaded = m.loaded;
+    // THE RING: the player's hands are done (the gesture is idle, the gun holds rounds of ours) and the
+    // game's reload is what the trigger waits on.
+    rg_tick(m, s_reload == ReloadState::Idle && s_am.loaded() > 0);
+    s_am_prev_reloading = m.reloading;
+
+    g_am_block.store(!s_am.trigger_ok(), std::memory_order_relaxed);
+
+    // THE COUNTERS (reloadshowours): ours, refreshed whenever it changes.
+    if (g_cfg.reload_show_ours) {
+        const int shown_l = s_am.loaded(), shown_r = s_am.shown_reserve();
+        magazine_present(true, datum, shown_l, shown_r);
+        if (shown_l != s_am_shown_loaded || shown_r != s_am_shown_reserve) {
+            s_am_shown_loaded = shown_l; s_am_shown_reserve = shown_r;
+            magazine_present_refresh(true);
+        } else if (game_event) {
+            magazine_present_refresh(false);   // the game already ran the weapon actors' handlers for it
+        }
+    } else {
+        if (magazine_presenting()) { magazine_present(false, -1, 0, 0); magazine_present_refresh(true); }
+        s_am_shown_loaded = -1; s_am_shown_reserve = -1;
+    }
+}

@@ -63,8 +63,10 @@ void reload_haptic_raw(int hand, float seconds, float amp);                     
 void reload_haptic_step(const char* step, int hands, float seconds, float amp); // hands: bit 1 left, bit 2 right; reloadhaptic*
 void reload_rumble_tick();                                            // game thread, once a tick, after reload_hold_window_publish
 void reload_rumble_set_state(uint32_t user_index, void* vibration);   // the XInputSetState callback, after UEVR's own pulse
-// Render path (once per frame, from the stereo callback): the on-weapon ammo display is written
-// to 0 while the hidden reload is pending, after the game's own tick has set it.
+// Render path (once per frame, from the stereo callback -- which runs on the GAME thread, measured
+// 2026-11-11: same thread id as the engine tick): the weapon's ammunition frame is written to 0 while
+// the hidden reload is pending, after the game's own tick has set it. A property write, no UFunction
+// call (the dev build's display hunt adds some).
 void gesture_render_tick();
 
 // ---- HOOK IMPLEMENTATIONS (dispatched by src/features/FeatureList.cpp). Game thread unless noted.
@@ -93,6 +95,10 @@ void reload_engine_released();
 // A reload is in progress: the engine runs and the magazine is out, the seat is pending, or the lock
 // waits for the rack. Game thread.
 bool reload_engine_reload_busy();
+// DEV BUILDS ONLY (an empty stub otherwise): drive the reload without hands, for headless tests.
+// "drop" (the reload tap), "grab" (the fresh magazine taken, grip held), "seat" (the seat completes),
+// "cancel" (the same magazine back in), "rack". Game thread.
+void reload_engine_dev_step(const char* step);
 
 // The held weapon's OWN magazine mesh: the first-person gun is separate static mesh
 // components on the skeleton's sockets, and one of them is the magazine. nullptr when the

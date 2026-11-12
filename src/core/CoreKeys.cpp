@@ -39,6 +39,14 @@ bool core_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "holsterpollthrowlog") == 0) { g_cfg.holster_throw_log = (v != 0.0); return true; }
     if (_stricmp(key, "cutscenegrab")    == 0) { g_cfg.cutscene_grab = (int)v; return true; }
     if (_stricmp(key, "driverprobe")     == 0) { g_cfg.driver_probe = (int)v; return true; }
+    // AMMOPROBE (dev, core/dev/AmmoProbe).
+    if (_stricmp(key, "ammoprobe")          == 0) { g_cfg.ammo_probe = (int)v; return true; }
+    if (_stricmp(key, "ammoprobehook")      == 0) { g_cfg.ammo_probe_hook = (int)v; return true; }
+    if (_stricmp(key, "ammoprobefake")      == 0) { g_cfg.ammo_probe_fake = (int)v; return true; }
+    if (_stricmp(key, "ammoproberefresh")   == 0) { g_cfg.ammo_probe_refresh = (int)v; return true; }
+    if (_stricmp(key, "ammoprobedigits")    == 0) { g_cfg.ammo_probe_digits = (int)v; return true; }
+    if (_stricmp(key, "ammoprobedigitsmode") == 0) { g_cfg.ammo_probe_digits_mode = (int)v; return true; }
+    if (_stricmp(key, "ammoprobedo")        == 0) { strncpy_s(g_cfg.ammo_probe_do, val, _TRUNCATE); return true; }
     // The palette weapon's diagnostic log switch, also read by the wrist HUD's one-shot widget log.
     if (_stricmp(key, "palettewpnlog")  == 0) { g_cfg.palette_weapon_log   = (v != 0.0); return true; }
     // The reload engine's keys (core/reload).

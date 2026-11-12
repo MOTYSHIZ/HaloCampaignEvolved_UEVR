@@ -51,13 +51,22 @@ int32_t slide_forward_frame() { if (s_sl_lock_frame != 0) return s_sl_lock_frame
 bool    s_sl_rack_done = false;
 bool    s_sl_empty_at_drop = false;   // the pistol was empty (slide locked back) when the mag left
 bool    s_sl_reload_due = false;      // SLIDECHAMBER: a seated mag waiting for the rack to fire the reload
-bool    s_true_empty = false;         // SLIDEPHANTOM: the gun is empty while the sim reads one round
+bool    s_true_empty = false;         // the hidden reload's lock: the last round went out, the trigger stays dead until our reload
 // ONE CHAMBERED ROUND. With the magazine out a pistol fires exactly once (the round already in
 // the chamber), then nothing until a fresh magazine is seated. Counted on trigger press edges
 // while the reload is in flight; the press itself is seen through the ForceTube's fire stamp.
 int     s_sl_chamber_left = 0;
 bool    s_sl_trig_prev = false;
 // The weapon AnimBP's ammunition frame: 0 = empty / slide locked back, else loaded. -1 = none.
+// The player's own count (Engine_ammo_model.inl, included after this file).
+bool am_press_wanted(const char* why);
+void am_note_press();
+void am_on_rack();
+int  am_chamber();                          // the player's chambered round (0/1), -1 = no count this tick
+bool am_mag_this_tick(MagazineRead* out);   // this tick's game magazine read, if the count took one
+#if HALO_VR_DEV
+bool s_dev_grip = false;   // the dev driver holds the fetch grip (reload_engine_dev_step)
+#endif
 int32_t slide_ammo_frame() {
     auto* animbp = reload_weapon_anim_instance();
     if (animbp == nullptr) return -1;
@@ -274,7 +283,7 @@ void slide_update(const Vec3& head) {
             s_sl_release_pull = g_slide_pull.load(std::memory_order_relaxed);
             s_sl_release_at = now_ticks();
             if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE released (%s) at pull %.4f", why, s_sl_release_pull);
-            if (s_sl_racked) { slide_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); }
+            if (s_sl_racked) { slide_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); am_on_rack(); }
         }
         s_sl_held = false; s_sl_racked = false; s_sl_th = false;
     };
@@ -316,7 +325,7 @@ void slide_update(const Vec3& head) {
     }
     {
         static bool s_ep_held = false;
-        if (s_sl_pressed_early && s_reload != ReloadState::Idle && !s_sl_lock_pending) {
+        if (s_sl_pressed_early && s_reload != ReloadState::Idle && !s_sl_lock_pending && slide_weapon_ok()) {
             if (auto* animbp = reload_weapon_anim_instance()) {
                 if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame")) {
                     // An empty gun shows the slide back (0); a gun with a round chambered keeps the
@@ -777,12 +786,12 @@ API::UObject* mag_asset_by_name_impl() {
             for (int32_t i = 0; i < nn; ++i) {
                 auto* o = static_cast<API::UObject*>(arr->get_object(i));
                 if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
+                if (!walk_is(o, s_wc_static_mesh)) continue;   // the class first: a pointer compare, not a name string
                 const auto* fn = o->get_fname(); if (fn == nullptr) continue;
                 std::wstring nm = fn->to_string(); for (auto& ch : nm) ch = (wchar_t)towlower(ch);
                 if (nm.rfind(want_mag, 0) != 0 && nm.rfind(want_meg, 0) != 0) continue;
                 if (nm.find(L"shadow") != std::wstring::npos) continue;   // the shadow proxy, not the part
                 if (nm.find(L"_ui_") != std::wstring::npos) continue;     // the readout's copy
-                if (class_name_of(o) != L"StaticMesh") continue;
                 s_mesh.set_at(o, i);
                 if (g_cfg.reload_vr_log)
                     API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine asset by name for %s: %ls (walk %d)",
@@ -916,33 +925,28 @@ void slide_fire_tick() {
     }
 }
 
-// ---- SLIDECHAMBER: the reload a seated mag is waiting for fires once the rack has completed and
-// the fire-state slide has snapped home (so the game's reload animation, which the state hold
-// then suppresses, never overlaps the rack's own motion).
-uint16_t* rounds_field() {
-    // The object pointer is resolved on the sim thread from the published datum, so right after a
-    // swap it can still be the previous weapon's: no read or write lands on that gun.
-    const int32_t held = g_wpn_obj_index.load(std::memory_order_relaxed);
-    if (held != -1 && g_wpn_obj_ptr_datum.load(std::memory_order_relaxed) != held) return nullptr;
-    const uintptr_t obj = g_wpn_obj_ptr.load(std::memory_order_relaxed);
-    const int off = g_cfg.rounds_off;
-    if (obj == 0 || off <= 0 || off > 0x7FE) return nullptr;
-    auto* r = reinterpret_cast<uint16_t*>(obj + (uintptr_t)off);
-    if (IsBadWritePtr(r, sizeof(uint16_t))) return nullptr;
-    return r;
+// The rounds loaded in the held weapon, as the game counts them: the GetMagazine read the HUD draws
+// from (core/reload/Magazine.hpp). -1 = no count: nothing held, a weapon with no magazine (plasma),
+// or a read that failed. Game thread.
+int held_rounds() {
+    MagazineRead m;
+    if (!am_mag_this_tick(&m) && !magazine_held(&m)) return -1;
+    return m.magazine ? m.loaded : -1;
 }
-// Is the gun in hand empty right now? The rounds counter when it reads (the phantom's one round
-// counts as empty), else the AnimBP's two-state ammunition frame. The frame alone reads 0 on a
-// freshly spawned weapon until its first reload (logged: 14 rounds, frame 0), which dropped a loaded
-// rifle as empty: trigger dead with the mag out, a rack forced, the game's reload pressed at the drop.
+// Is the gun in hand empty right now? The hidden reload's lock, else the PLAYER's chamber (the game
+// may already have refilled a gun the player has not), else the game's count, else the AnimBP's
+// ammunition frame. The frame alone reads 0 on a freshly spawned weapon until its first reload
+// (logged: 14 rounds, frame 0), which dropped a loaded rifle as empty: trigger dead with the mag out,
+// a rack forced, the game's reload pressed at the drop.
 bool weapon_empty_now() {
     if (s_true_empty) return true;
-    if (auto* r = rounds_field()) return *r == 0;
+    if (const int c = am_chamber(); c >= 0) return c == 0;
+    const int r = held_rounds();
+    if (r >= 0) return r == 0;
     return slide_ammo_frame() == 0;
 }
-// ---- SLIDEPHANTOM: see Config.hpp. Runs every tick on the game thread against the resolved
-// weapon object (ordinary heap memory once resolved).
-// The session kind: standalone (single player) or networked (coop, host or client).
+// The session kind: standalone (single player) or networked (coop, host or client). The reload press
+// is shorter in a networked session (reloadpressmscoop), where a longer one picked up ground weapons.
 bool net_is_coop() {
     static long long s_at = 0; static bool s_coop = false; static bool s_said = false;
     const long long nowt = now_ticks();
@@ -959,153 +963,79 @@ bool net_is_coop() {
     const bool coop = !standalone;
     bool server = false;
     { alignas(16) uint8_t q[64] = {0}; *reinterpret_cast<void**>(q) = pawn; cdo->call_function(L"IsServer", q); server = q[8] != 0; }
-    if (coop != s_coop || !s_said) { s_said = true; API::get()->log_info("[Halo-CampE-UEVR] NET: session is %s, this machine is the %s%s", coop ? "NETWORKED (coop)" : "standalone", server ? "HOST" : "CLIENT", (coop && g_cfg.coop_auto) ? (g_cfg.coop_hide ? " -- hidden reload: the host reloads underneath, frozen and locked until our gesture" : " -- phantom round and auto-reload undo stand down") : ""); }
+    if (coop != s_coop || !s_said) { s_said = true; API::get()->log_info("[Halo-CampE-UEVR] NET: session is %s, this machine is the %s", coop ? "NETWORKED (coop)" : "standalone", server ? "HOST" : "CLIENT"); }
     s_coop = coop;
     return s_coop;
 }
-// The hidden reload applies in coop (reloadcoophide) and, with reloadhidesolo, in solo too.
-bool reload_hidden_mode() {
-    if (!g_cfg.coop_hide) return false;
-    if (g_cfg.hide_solo) return true;
-    return g_cfg.coop_auto && net_is_coop();
-}
-void ad_write_zero(bool render_path);   // the anim-variable readout probe (defined with the display block below)
-// The phantom's per-weapon flags live outside the tick so the per-weapon reload state carries them.
-// The displays read 0 from the dry shot until the mag is SEATED (not the drop, where the press
+// THE HIDDEN RELOAD is the only way the manual reload meets the game's own reload, solo and co-op
+// alike: the game reloads by itself ~375 ms after the last round leaves and nothing at the input
+// level stops that, so the reload is let run, never written to or undone, and hidden from the player
+// until their hands have done the reload. (The old solo path held a phantom round in the game's
+// counter and undid the game's refill by writing its memory; the co-op dry stop kept the last round
+// back. Both are gone: the first wrote the simulation, the second cost rounds.)
+bool reload_hidden_mode() { return reload_manual_available(); }
+void ad_write_zero(bool render_path);   // the anim-variable readout (defined with the display block below)
+// The hidden reload's per-weapon flags live outside the tick so the per-weapon reload state carries
+// them. The displays read 0 from the dry shot until the mag is SEATED (not the drop, where the press
 // clears the lock): s_hide_display outlives s_true_empty through the gesture.
 bool    s_hide_display = false;
-int     s_coop_lock_rounds = 1;
-int     s_ph_reserve_seen = -1;   // the reserve offset the phantom tick is using (reloadshotgunlog)
 int     s_rt_taps = 0, s_rt_presses = 0;   // taps the engine saw and presses it sent (reloadshotgunlog)
-bool    s_ph_rebase = false;      // the weapon in hand changed identity: re-seed the counter caches
+bool    s_ph_rebase = false;      // the weapon in hand changed identity: re-seed the counter cache
 int32_t s_rs_cur_datum = -1;      // the held weapon's datum read this tick by the reload state tracker
-void slide_phantom_tick() {
+// ---- THE HIDDEN RELOAD'S TICK. Every tick on the game thread, against the game's own count.
+void hidden_reload_tick() {
     static std::string s_key;
     static int s_prev = -1;
-    static uint16_t s_snap[0x400]; static bool s_have_snap = false;   // last tick's first 0x800 bytes, for the reserve search
-    static int s_reserve = -1;
-    if (g_cfg.slide_phantom == 0 && !g_cfg.slide_undo_reload) {
-        // The hidden reload's display hide is released below this return; switched off mid-lock it
-        // stayed set and the ammo displays read 0 on a loaded gun.
-        s_true_empty = false; s_hide_display = false; g_wristhud_hide_cradle.store(false, std::memory_order_relaxed);
-        s_prev = -1; s_have_snap = false; return;
-    }
-    const bool coop = g_cfg.coop_auto && net_is_coop();
+    static long long s_key_at = 0;
     const bool hidden = reload_hidden_mode();
     if (!hidden || (s_reload == ReloadState::Idle && !s_true_empty && !s_sl_pressed_early)) s_hide_display = false;
-    g_wristhud_hide_cradle.store(hidden && (s_true_empty || s_hide_display), std::memory_order_relaxed);
+    g_wristhud_hide_cradle.store(hidden && (s_true_empty || s_hide_display) && !magazine_presenting(), std::memory_order_relaxed);
     if (hidden && (s_true_empty || s_hide_display)) ad_write_zero(false);
-    if (coop && !g_cfg.coop_hide && g_cfg.coop_stop_at <= 0) { s_true_empty = false; s_prev = -1; s_have_snap = false; return; }
     const std::string key = weapon_key();
-    static long long s_key_at = 0, s_shot_at = 0;
     // Tracked only while the tracker runs (it lives in reload_update, behind reloadvr): with it
-    // stopped nothing saves or loads the flags on a swap, and its datum goes stale.
+    // stopped nothing saves or loads the flags on a swap.
     const bool tracked = g_cfg.reload_state_id != 0 && reload_manual_available();
     if (key != s_key || (tracked && s_ph_rebase)) {
         // Tracked: the flags already belong to the weapon now in hand (the tracker saved the old
-        // weapon's and loaded this one's earlier in this tick); only the counter caches re-seed.
+        // weapon's and loaded this one's earlier in this tick); only the counter cache re-seeds.
         // Dropping the flag here is what handed a gun back its full magazine for free.
-        if (s_true_empty && g_cfg.slide_log) API::get()->log_info(tracked ? "[Halo-CampE-UEVR] PHANTOM: weapon changed; the flag stays with its weapon's record"
-                                                                          : "[Halo-CampE-UEVR] PHANTOM: weapon changed while truly empty; flag dropped");
-        s_key = key; s_key_at = now_ticks(); s_prev = -1; s_have_snap = false; s_reserve = (g_cfg.reserve_off >= 0) ? g_cfg.reserve_off : -1;
+        if (s_true_empty && (g_cfg.slide_log || g_cfg.reload_vr_log))
+            API::get()->log_info(tracked ? "[Halo-CampE-UEVR] HIDDEN: weapon changed; the empty lock stays with its weapon's record"
+                                         : "[Halo-CampE-UEVR] HIDDEN: weapon changed while locked empty; lock dropped");
+        s_key = key; s_key_at = now_ticks(); s_prev = -1;
         if (!tracked) { s_true_empty = false; s_hide_display = false; }
         s_ph_rebase = false;
     }
-    auto* r = rounds_field();
-    if (r == nullptr) { s_prev = -1; s_have_snap = false; return; }
-    // Tracked: right after a swap the object pointer can still be the previous weapon's (it is
-    // resolved on the sim thread from a published datum); reading or writing that counter would
-    // judge -- or clear -- this weapon's flags on the wrong gun.
-    if (tracked && s_rs_cur_datum != -1 && g_wpn_obj_ptr_datum.load(std::memory_order_relaxed) != s_rs_cur_datum) { s_prev = -1; s_have_snap = false; return; }
-    const int cur = (int)*r;
-    const uintptr_t obj = g_wpn_obj_ptr.load(std::memory_order_relaxed);
-    const bool obj_ok = obj != 0 && !IsBadReadPtr((const void*)obj, 0x800);
-    // A REFILL THE PLAYER DID NOT ASK FOR: rounds jumped up while no reload of ours was in flight.
-    // The reserve counter is the u16 that dropped by the same amount in the same tick.
-    if (s_prev >= 0 && cur > s_prev + 1 && obj_ok && s_have_snap) {
-        const int refill = cur - s_prev;
-        const uint16_t* now16 = reinterpret_cast<const uint16_t*>(obj);
-        int found = -1, nfound = 0;
-        for (int i = 0; i < 0x400; ++i) {
-            if (i * 2 == g_cfg.rounds_off) continue;
-            if ((int)s_snap[i] - (int)now16[i] == refill && s_snap[i] < 4000) { if (found < 0) found = i * 2; ++nfound; }
-        }
-        if (found >= 0 && s_reserve < 0) { s_reserve = found; API::get()->log_info("[Halo-CampE-UEVR] PHANTOM: reserve counter found at +0x%03X (dropped by %d with the refill; %d candidate(s))", (unsigned)found, refill, nfound); }
-        const bool ours = s_sl_reload_due || s_sl_pressed_early
-                       || (g_reload_hold_until.load(std::memory_order_relaxed) > now_ticks() - ms_to_ticks(2000))
-                       || (s_sl_press_at != 0 && now_ticks() - s_sl_press_at < ms_to_ticks(g_cfg.reload_mute_ms + 1500));
-        if (!coop && !hidden && g_cfg.slide_undo_reload && s_true_empty && !ours) {
-            *r = 0;
-            if (s_reserve >= 0 && s_reserve < 0x7FE) {
-                auto* rs = reinterpret_cast<uint16_t*>(obj + (uintptr_t)s_reserve);
-                if (!IsBadWritePtr(rs, 2)) { const int v = (int)*rs + refill; *rs = (uint16_t)(v > 65535 ? 65535 : v); }
-            }
-            reload_state_hold_begin();   // the game's reload animation stays off screen
-            API::get()->log_info("[Halo-CampE-UEVR] PHANTOM: undid a game auto-reload of %d rounds (reserve %s); gun stays empty", refill, s_reserve >= 0 ? "restored" : "UNKNOWN, not restored");
-            s_prev = 0;
-            if (obj_ok) { memcpy(s_snap, reinterpret_cast<const void*>(obj), sizeof(s_snap)); s_have_snap = true; }
-            return;
-        }
-    }
-    // NEVER an auto-reload (from the headset, 2026-09-06): the lock has no timeout. With no reserve the
-    // last round simply stays locked, which costs one round and never a zero. The searched reserve
-    // offset is not trusted here (in coop it picked a field that reads 0 with a full mag); only a
-    // cfg-given reserve offset may veto the lock.
-    bool reserve_empty = false;
-    if (coop && obj_ok && g_cfg.reserve_off >= 0 && s_reserve >= 0 && s_reserve < 0x7FE) { const auto* rs = reinterpret_cast<const uint16_t*>(obj + (uintptr_t)s_reserve); if (!IsBadReadPtr(rs, 2) && *rs == 0) reserve_empty = true; }
-    // FULL AUTO (2026-09-06 21:43, one shot got out 84 ms after the lock): between the tick that
-    // sees the count and the sim seeing the trigger let go there is room for one more shot at the
-    // AR's rate, so while shots are landing at that pace the lock goes on one round early. The
-    // worst case then ends on one, never zero. The key must be 500 ms old: the counter reads junk
-    // for a few ticks around a weapon swap.
-    const long long nowt_c = now_ticks();
-    const bool firing_fast = nowt_c - s_shot_at < ms_to_ticks(250);
-    const int stop_at = g_cfg.coop_stop_at + (firing_fast ? 1 : 0);
-    // A REAL last shot only: exactly one round going to zero on a weapon held two seconds. A
-    // weapon's counter reads 0 while it initialises and on a swap to a plasma weapon (60 -> 0 in
-    // the log), and the first build fired the dry trigger in the mission's first second and froze
-    // the pose under a live gun (the climbing pitch, 2026-09-07).
-    if (reload_manual_available() && hidden && !s_true_empty && s_prev == 1 && cur == 0 && nowt_c - s_key_at > ms_to_ticks(2000)
+    // Tracked: the tracker's datum and the actor the count is read through must be the same weapon,
+    // or this tick would judge -- or clear -- one weapon's flags on another gun's count.
+    if (tracked && s_rs_cur_datum != -1 && g_wpn_obj_index.load(std::memory_order_relaxed) != s_rs_cur_datum) { s_prev = -1; return; }
+    MagazineRead mag;
+    if (!am_mag_this_tick(&mag) && !magazine_held(&mag)) { s_prev = -1; return; }
+    if (!mag.magazine) { s_prev = -1; return; }
+    const int cur = mag.loaded;
+    const long long nowt = now_ticks();
+    // A REAL last shot only: the count falling to zero by a shot or a burst (a full-auto burst can
+    // go from 2 or 3 straight to 0 between two ticks) on a weapon held two seconds. A weapon's count
+    // reads 0 while it initialises, and the first build fired the dry trigger in the mission's first
+    // second and froze the pose under a live gun (the climbing pitch, 2026-09-07).
+    if (hidden && !s_true_empty && s_prev > 0 && s_prev <= 6 && cur == 0 && nowt - s_key_at > ms_to_ticks(2000)
         && s_reload == ReloadState::Idle && !s_sl_reload_due && !s_sl_pressed_early && !weapon_in_list(g_cfg.reload_skip_weapons)) {
-        // The last round went out and the game is reloading: freeze the pose, mute it, show empty,
-        // dead trigger. Nothing clears this but our own reload (reload_press_now) or a swap.
-        s_true_empty = true; s_hide_display = true; s_coop_lock_rounds = 0x7FFF;
+        // The last round went out and the game reloads underneath: freeze the pose, mute it, show
+        // empty, dead trigger. Nothing clears this but our own reload (reload_press_now) or a swap.
+        s_true_empty = true; s_hide_display = true;
         ak_mute_begin();
         reload_state_hold_begin();
         reload_anim_rate_begin();
         if (g_cfg.coop_mask_ms > 0) reload_pose_hold(g_cfg.coop_mask_ms);   // the hands too, until our gesture
-        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] DRY (%s): last round fired, the game reloads underneath; pose frozen, muted, locked until our reload", coop ? "coop" : "solo");
+        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] DRY (%s): last round fired, the game reloads underneath; pose frozen, muted, locked until our reload", net_is_coop() ? "coop" : "solo");
         s_prev = cur;
-        if (obj_ok) { memcpy(s_snap, reinterpret_cast<const void*>(obj), sizeof(s_snap)); s_have_snap = true; }
         return;
     }
-    if (reload_manual_available() && coop && !g_cfg.coop_hide && !s_true_empty && cur >= 1 && cur <= stop_at && !reserve_empty && nowt_c - s_key_at > ms_to_ticks(500)
-        && s_reload == ReloadState::Idle && !s_sl_reload_due && !s_sl_pressed_early
-        && !weapon_in_list(g_cfg.reload_skip_weapons)) {   // every weapon with a magazine, rack or not (the SMG has no rack part)
-        // The dry stop: no write, the last round stays in the counter and the trigger is dead.
-        s_true_empty = true; s_coop_lock_rounds = cur;
-        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] COOP dry stop: %d round(s) left, trigger locked and slide back until our reload", cur);
-        s_prev = cur;
-        if (obj_ok) { memcpy(s_snap, reinterpret_cast<const void*>(obj), sizeof(s_snap)); s_have_snap = true; }
-        return;
-    }
-    if (reload_manual_available() && !coop && !hidden && !s_true_empty && s_prev == 1 && cur == 0 && slide_weapon_ok() && slide_chamber_ok() && slide_rack_available() && g_cfg.slide_phantom > 0) {
-        *r = 1;
-        s_true_empty = true;
-        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] PHANTOM: magazine empty; one phantom round held so the game does not auto-reload (trigger dead, slide back)");
-        s_prev = 1;
-        if (obj_ok) { memcpy(s_snap, reinterpret_cast<const void*>(obj), sizeof(s_snap)); s_have_snap = true; }
-        return;
-    }
+    // Locked empty: the game's count may already be full again, and only our reload or a swap ends
+    // the lock. The ammunition pose stays at empty (slide back) against the game's refill.
     if (s_true_empty) {
-        if (cur > ((coop || hidden) ? s_coop_lock_rounds : 1) || (coop && reserve_empty)) {
-            s_true_empty = false;
-            if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] PHANTOM: rounds now %d, the gun reloaded; phantom cleared", cur);
-        } else {
-            if (!coop && !hidden && g_cfg.slide_phantom == 2 && cur == 0) *r = 1;   // re-asserted: the sim never sees 0
-            if (auto* animbp = reload_weapon_anim_instance()) {
-                if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame")) if (!IsBadWritePtr(p, sizeof(int32_t))) *p = 0;
-            }
+        if (auto* animbp = reload_weapon_anim_instance()) {
+            if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame")) if (!IsBadWritePtr(p, sizeof(int32_t))) *p = 0;
         }
     }
     // A PUMP BETWEEN SHOTS (@everyshot): a shot fired outside our reload locks the gun until the
@@ -1114,32 +1044,25 @@ void slide_phantom_tick() {
         s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false;
         if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE shot fired on a pump weapon: locked until the rack");
     }
-    {
-        const int fin = (int)*r;
-        if (s_prev >= 0 && fin > s_prev + 1) g_last_refill_at = now_ticks();
-        if (s_prev >= 0 && fin < s_prev && s_prev - fin <= 3) s_shot_at = now_ticks();
-        if (g_cfg.reload_vr_log && s_prev >= 0 && fin != s_prev) {
-            int reserve = -1;
-            if (obj_ok && s_reserve >= 0 && s_reserve < 0x7FE) { const auto* rs = reinterpret_cast<const uint16_t*>(obj + (uintptr_t)s_reserve); if (!IsBadReadPtr(rs, 2)) reserve = (int)*rs; }
-            API::get()->log_info("[Halo-CampE-UEVR] AMMO rounds %d -> %d (reserve %d)%s", s_prev, fin, reserve, fin > s_prev ? "  <-- REFILL" : "");
-        }
-        s_prev = fin;
-    }
-    if (obj_ok) { memcpy(s_snap, reinterpret_cast<const void*>(obj), sizeof(s_snap)); s_have_snap = true; }
-    s_ph_reserve_seen = s_reserve;
+    if (s_prev >= 0 && cur > s_prev + 1) g_last_refill_at = nowt;
+    if (g_cfg.reload_vr_log && s_prev >= 0 && cur != s_prev)
+        API::get()->log_info("[Halo-CampE-UEVR] AMMO rounds %d -> %d (reserve %d, reloading %d)%s", s_prev, cur, mag.reserve, (int)mag.reloading, cur > s_prev ? "  <-- REFILL" : "");
+    s_prev = cur;
 }
 
-// The game's reload press with everything that rides it: the honest 0 first so the refill
-// accounts from empty, the hold, the animation clamp, the sound mute.
-void reload_press_now(const char* why) {
+// The game's reload press with everything that rides it: the hold, the animation clamp, the sound
+// mute. It also ends the hidden reload's empty lock: the press is our reload.
+bool reload_press_now(const char* why) {
     const long long nowt = now_ticks();
     ++s_rt_presses;
     if (s_true_empty) {
-        s_true_empty = false;   // stop the every-tick re-assert BEFORE the 0 goes back, or the refill counts from 1
-        if (!(g_cfg.coop_auto && net_is_coop()) && !reload_hidden_mode()) { if (auto* r = rounds_field()) { if (*r == 1) *r = 0; } }   // coop / hidden: the counter is never written
-        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] PHANTOM: rounds set back to 0 for the reload (%s)", why);
+        s_true_empty = false;
+        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the empty lock ends with our reload (%s)", why);
     }
-    g_reload_hold_until.store(nowt + ms_to_ticks(net_is_coop() ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms), std::memory_order_relaxed);
+    if (!am_press_wanted(why)) return false;
+    am_note_press();
+    const bool coop = net_is_coop();
+    g_reload_hold_until.store(nowt + ms_to_ticks(coop ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms), std::memory_order_relaxed);
     s_sl_press_at = nowt;
     reload_hold_note_seat();   // any reload press the game receives starts armdriver 2's gun hold (reloadgunhold)
     if (reload_hidden_mode()) reload_pose_hold(g_cfg.reload_mask_ms);   // the hidden reload's hand hold ends here (0 releases)
@@ -1147,13 +1070,17 @@ void reload_press_now(const char* why) {
     reload_anim_rate_begin();
     reload_state_hold_begin();
     ak_mute_begin();
-    if (g_cfg.reload_vr_log || g_cfg.slide_log) { const auto* r = rounds_field(); API::get()->log_info("[Halo-CampE-UEVR] RELOAD pressed (%s): %d ms, rounds %d", why, net_is_coop() ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms, r ? (int)*r : -1); }
+    if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD pressed (%s): %d ms, rounds %d", why, coop ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms, held_rounds());
+    return true;
 }
 bool reload_gestures_busy() { return s_reload != ReloadState::Idle || s_sl_lock_pending || s_sl_reload_due; }
+// ---- SLIDECHAMBER: the reload a seated mag is waiting for fires once the rack has completed and
+// the fire-state slide has snapped home (so the game's reload animation, which the state hold
+// then suppresses, never overlaps the rack's own motion).
 void slide_chamber_tick() {
     if (s_sl_press_due_at != 0 && now_ticks() >= s_sl_press_due_at) {
         s_sl_press_due_at = 0;
-        if (s_reload != ReloadState::Idle) { s_sl_pressed_early = true; reload_press_now("chambered round fired"); }
+        if (s_reload != ReloadState::Idle) s_sl_pressed_early = reload_press_now("chambered round fired");
     }
     if (!s_sl_reload_due) return;
     if (s_reload != ReloadState::Idle || !slide_weapon_ok() || !slide_chamber_ok()) { s_sl_reload_due = false; return; }
@@ -1544,6 +1471,7 @@ bool sc_spawn(API::UObject* actor, API::UObject* src) {
     return true;
 }
 void sc_dump_asset_users(API::UObject* asset) {
+#if HALO_VR_DEV
     if (asset == nullptr) return;
     auto* arr = API::get()->get_uobject_array();
     if (arr == nullptr) return;
@@ -1582,6 +1510,7 @@ void sc_dump_asset_users(API::UObject* asset) {
                              scl[0], scl[1], scl[2]);
     }
     API::get()->log_info("[Halo-CampE-UEVR] SLIDECOPY: %d component(s) use this asset", n);
+#endif
 }
 // Double-precision transform helpers for the alignment (UE5 FTransform is doubles).
 struct QD { double x, y, z, w; };
@@ -2098,7 +2027,7 @@ API::UObject* sp_find_static_mesh(const std::wstring& shortname_in) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"StaticMesh") continue;
+        if (!walk_is(o, s_wc_static_mesh)) continue;
         const auto* fn = o->get_fname(); if (fn == nullptr) continue;
         std::wstring nm = fn->to_string(); for (auto& ch : nm) ch = (wchar_t)towlower(ch);
         if (nm == shortname) return o;
@@ -2169,7 +2098,7 @@ void sp_collect_weapon_meshes(const std::wstring& stem, std::vector<std::pair<st
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"StaticMesh") continue;
+        if (!walk_is(o, s_wc_static_mesh)) continue;
         const auto* fn = o->get_fname(); if (fn == nullptr) continue;
         std::wstring nm = fn->to_string(); for (auto& ch : nm) ch = (wchar_t)towlower(ch);
         if (nm.rfind(prefix, 0) != 0) continue;

@@ -6,6 +6,7 @@
 // names the counter (and possibly a mirror or two); a game reload shows it jump back up.
 // The rack's live-round eject is one write to that field.
 void wpn_ammo_dump_tick() {
+#if HALO_VR_DEV
     if (!g_cfg.wpn_ammo_dump) return;
     // SMALL INTEGERS, AT THE SHOT. The first pass flagged 16246 -> 16245: the high halves of
     // floats ticking, not a round count. A magazine counter is a small number that drops by one
@@ -51,6 +52,7 @@ void wpn_ammo_dump_tick() {
     }
     memcpy(s_prev, cur, sizeof(s_prev));
     s_have = true;
+#endif
 }
 
 // ---- THE DROPPED MAGAZINE (magdrop). On the reload press the gun's own magazine is hidden;
