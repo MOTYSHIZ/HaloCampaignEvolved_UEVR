@@ -689,42 +689,13 @@
     // rack does. Seat the mag (slide stays locked back, trigger dead), rack once, and the
     // release fires the reload as the slide snaps home. A chambered-round reload is unchanged.
     bool  slide_chamber = true;
-    // SLIDEPHANTOM (2026-09-03): the sim auto-reloads 375 ms after the last round leaves (measured:
-    // no input, state 19 -> 5, refill 1.1 s later). To keep the manual loop, the rounds counter is
-    // never allowed to read 0 at a shot: 1 -> 0 is written back to 1, the gun is remembered as
-    // truly empty (trigger dead, slide held back), and the rack-fired reload puts the 0 back
-    // first so the refill accounts correctly. Any failure leaves 0 in place and the game's own
-    // auto-reload is the fallback. rounds_off is the u16 rounds-loaded field in the weapon
-    // object (pistol: +0x2BE, read 12 -> 11 at a shot and 0 -> 12 at the refill).
-    // THREE WAYS TO STOP THE AUTO-RELOAD (2026-09-04, the AR reloaded 1.2 s after a phantom):
-    //   slide_phantom 1 = the 1 is written once at the 1 -> 0; 2 = re-asserted every tick while
-    //   the gun is truly empty (the sim never sees 0);
-    //   slide_undo_reload = a refill the player did not ask for is undone: rounds back to 0 and
-    //   the refill returned to the reserve counter (found at that moment: the u16 that dropped by
-    //   the refill amount, logged; reserve_off overrides), with the reload animation held idle.
-    int   slide_phantom = 2;
-    // COOP (2026-09-06, the log: "undid a game auto-reload" every second in a networked game and
-    // the gun stayed empty): the host owns the ammo, so the phantom round and the auto-reload
-    // undo only fight the replicated refill. When the session is not standalone
-    // (KismetSystemLibrary.IsStandalone, checked every 2 s) both stand down; the manual reload
-    // gestures and the trigger gate stay. 0 = never stand down.
-    bool  coop_auto = true;
-    // THE COOP DRY STOP (from the headset, 2026-09-06: "keep a record of ammo, stop before the last round
-    // is spent, force our reload"): in a networked session the counter is never written; when it
-    // is down to coopstopat rounds on a rack weapon the trigger locks and the slide goes back, so
-    // the game never sees 0 and never auto-reloads. Our reload presses the game's from that last
-    // round, the host refills, the lock clears when the count comes back up. 0 = off.
-    int   coop_stop_at = 1;
-    // THE HIDDEN RELOAD (from the headset, 2026-09-06: "capture the animation and freeze the pose"): in
-    // coop the last round is fired and the host reloads underneath, but the moment the count hits
-    // 0 the pose freezes, the reload sounds are muted, the counter display and slide sit at empty,
-    // and the trigger is dead until OUR reload gesture, which is what gives the gun back. Nothing
-    // is written and nothing fights the host. When on, the stop-at-one lock is not used.
-    bool  coop_hide = true;
-    // The hidden reload in SOLO as well (from the headset, 2026-09-07): the real last round is fired, the
-    // game reloads, and it is hidden the same way until our gesture. Replaces the phantom round
-    // (which stays for reloadhidesolo=0).
-    bool  hide_solo = true;
+    // THE HIDDEN RELOAD (the only mode since the presented-ammo rework): the game reloads by itself
+    // ~375 ms after the last round leaves and nothing at the input level stops it, so the manual reload
+    // lets it run and hides it -- the pose freezes, the reload sounds are muted, the displays and the
+    // slide sit at empty and the trigger is dead until OUR reload gesture gives the gun back. Nothing is
+    // written to the game, solo or co-op. (Retired with it, all writes to the game's ammo or tricks that
+    // cost rounds: slidephantom, slideundoreload, reserveoff, roundsoff, coopauto, coopstopat,
+    // reloadcoophide, reloadhidesolo.)
     // The hands under the hidden reload: the first-person pose can be held (blam_palette_hold_pose)
     // from the last shot until our gesture takes over. OFF by default: the whole-palette hold
     // wrecked the weapon rotation under the live placement (from the headset, 2026-09-07); a hands-only
@@ -743,8 +714,6 @@
     // press, and 110 ms reloaded with no pickup (no weapon change, host refill 55 -> 60 rounds).
     int   reload_press_ms = 110;
     int   reload_press_ms_coop = 110;
-    bool  slide_undo_reload = true;
-    int   reserve_off = -1;
     // SLIDECOPY (2026-09-03): the rack is rendered on OUR OWN copy of the weapon mesh. The real
     // first-person weapon's slide is a bone posed only by its Animation Blueprint (no Slot node,
     // a fire state the game re-asserts every 300 ms, a one-frame slide travel), so a
@@ -901,10 +870,6 @@
     // launcher's clamp is part of the reload).
     char  slide_always_weapons[96] = "RocketLauncher,Shotgun";   // the shotgun: every shell wants the pump (2026-09-06)
     char  slide_copy_root[32] = "Root_M";
-    // ADDR-HYGIENE: UNGUARDED -- the weapon object's u16 rounds-loaded field, measured on the Steam
-    // binary (pistol: 12 -> 11 at a shot) and WRITTEN by the slide phantom with only IsBadWritePtr and
-    // a range check in front of it. Behind slidevr, which is Experimental and off by default.
-    int   rounds_off = 0x2BE;
     // SLIDEHOOK: apply the pull inside a pre-hook on the sim's object-node render capture, right
     // before it copies the weapon's node block for the renderer (found 2026-09-03). Prologue-
     // gated; 0 falls back to the sim-hook and game-thread writes, which do not render.

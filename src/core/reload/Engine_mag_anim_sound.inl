@@ -588,7 +588,7 @@ void anim_vars_tick() {
 TrackedObject s_sh_inst;
 long long     s_sh_until = 0;
 long long     s_sh_press_at = 0;      // when this hold began
-long long     g_last_refill_at = 0;   // the rounds counter last jumped up (slide_phantom_tick)
+long long     g_last_refill_at = 0;   // the rounds counter last jumped up (hidden_reload_tick)
 bool net_is_coop();
 uint8_t       s_sh_idle = 0;
 int           s_sh_reasserts = 0, s_sh_ticks = 0;
@@ -707,7 +707,7 @@ void reload_state_hold_begin() {
     s_sh_idle = *p;
     s_sh_inst.set(animbp);
     s_sh_press_at = now_ticks();
-    s_sh_until = s_sh_press_at + ms_to_ticks((g_cfg.coop_auto && net_is_coop()) ? g_cfg.reload_anim_ms_coop : g_cfg.reload_anim_ms);
+    s_sh_until = s_sh_press_at + ms_to_ticks(net_is_coop() ? g_cfg.reload_anim_ms_coop : g_cfg.reload_anim_ms);
     s_sh_reasserts = 0; s_sh_ticks = 0;
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: begins, FirstPersonState held at %d on %ls", (int)s_sh_idle, class_name_of(animbp).c_str());
 }
@@ -719,7 +719,7 @@ void reload_state_hold_tick() {
     // shell-by-shell animation ran on past 1.2 s and showed, 2026-09-06), capped at +6 s.
     const long long nowt = now_ticks();
     // Coop: the refill is the proof the game's reload ran; until it lands the hold stays (capped).
-    const bool coop_wait = g_cfg.coop_auto && net_is_coop() && g_last_refill_at < s_sh_press_at && nowt < s_sh_until + ms_to_ticks(4000);
+    const bool coop_wait = net_is_coop() && g_last_refill_at < s_sh_press_at && nowt < s_sh_until + ms_to_ticks(4000);
     const bool over = nowt >= s_sh_until && !coop_wait && (!reload_gestures_busy() || nowt >= s_sh_until + ms_to_ticks(6000));
     if (animbp == nullptr || over) {
         if (g_cfg.reload_vr_log)

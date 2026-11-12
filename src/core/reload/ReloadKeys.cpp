@@ -120,15 +120,8 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "slidechamber")   == 0) { g_cfg.slide_chamber = (v != 0.0); return true; }
     if (_stricmp(key, "reloadpressms")  == 0) { g_cfg.reload_press_ms = (int)clampf((float)v, 30.0f, 2000.0f); return true; }
     if (_stricmp(key, "reloadpressmscoop") == 0) { g_cfg.reload_press_ms_coop = (int)clampf((float)v, 30.0f, 2000.0f); return true; }
-    if (_stricmp(key, "coopauto")       == 0) { g_cfg.coop_auto = (v != 0.0); return true; }
-    if (_stricmp(key, "coopstopat")     == 0) { g_cfg.coop_stop_at = (int)clampf((float)v, 0.0f, 10.0f); return true; }
-    if (_stricmp(key, "reloadcoophide")       == 0) { g_cfg.coop_hide = (v != 0.0); return true; }
-    if (_stricmp(key, "reloadhidesolo")       == 0) { g_cfg.hide_solo = (v != 0.0); return true; }
     if (_stricmp(key, "coopmaskms")     == 0) { g_cfg.coop_mask_ms = (int)clampf((float)v, 0.0f, 20000.0f); return true; }
     if (_stricmp(key, "reloadanimmscoop") == 0) { g_cfg.reload_anim_ms_coop = (int)clampf((float)v, 0.0f, 8000.0f); return true; }
-    if (_stricmp(key, "slidephantom")   == 0) { g_cfg.slide_phantom = (int)clampf((float)v, 0.0f, 2.0f); return true; }
-    if (_stricmp(key, "slideundoreload") == 0) { g_cfg.slide_undo_reload = (v != 0.0); return true; }
-    if (_stricmp(key, "reserveoff")     == 0) { g_cfg.reserve_off = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "slidecopy")      == 0) { g_cfg.slide_copy = (v != 0.0); return true; }
     if (_stricmp(key, "slidecopybone")  == 0) { strncpy_s(g_cfg.slide_copy_bone, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slidecopyaxis")  == 0) { g_cfg.slide_copy_axis = (int)clampf((float)v, 0.0f, 2.0f); return true; }
@@ -182,7 +175,6 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "slidehidesection") == 0) { g_cfg.slide_hide_section = (int)clampf((float)v, -1.0f, 31.0f); return true; }
     if (_stricmp(key, "slidecopyplay")  == 0) { g_cfg.slide_copy_play = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "slidecopyroot")  == 0) { strncpy_s(g_cfg.slide_copy_root, val, _TRUNCATE); return true; }
-    if (_stricmp(key, "roundsoff")      == 0) { g_cfg.rounds_off = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "slidemontage")   == 0) { g_cfg.slide_montage = (v != 0.0); return true; }
     if (_stricmp(key, "slideseq")       == 0) { strncpy_s(g_cfg.slide_seq, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slideslot")      == 0) { strncpy_s(g_cfg.slide_slot, val, _TRUNCATE); return true; }

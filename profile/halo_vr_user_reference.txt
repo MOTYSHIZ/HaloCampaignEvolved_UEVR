@@ -400,10 +400,6 @@
 #reloadakmute=4
 # Manual reload: how the reload step sounds are played (7 is the default method, 0 is off).
 #reloadakmimic=7
-# Manual reload: in co-op the gun stays empty until you reload it yourself.
-#reloadcoophide=1
-# Manual reload: the same when playing alone.
-#reloadhidesolo=1
 # Magazine seating distance. How close your fetch hand must come to your weapon hand before the
 # magazine goes in, in metres. Hand to hand, not hand to weapon: the gun is a separate actor whose
 # grip point moves per weapon, while both controllers are always known.

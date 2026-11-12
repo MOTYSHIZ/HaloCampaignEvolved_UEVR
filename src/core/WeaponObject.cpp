@@ -106,15 +106,14 @@ void weapon_object_nodes_probe() {
     // The palette-node slide (superseded by the native parts, slideparthide 7) is the only thing
     // this per-frame memory walk served; with native parts it only froze the game every second
     // with its readback (2026-09-06). It runs for its own debug keys, or for a non-native slide.
-    // The weapon OBJECT is resolved whatever the slide does: rounds_field reads it for the phantom,
-    // the dry stop and the hidden reload, and returning here left the last weapon's pointer
-    // published for as long as slidevr stayed off.
+    // The weapon OBJECT is resolved whatever the slide does: returning here left the last weapon's
+    // pointer published for as long as slidevr stayed off.
     const bool rack = service_active(SVC_RACK_AVAILABLE);   // a feature publishes the rack as available
     const bool slide_work = g_cfg.wpn_node_dump || g_cfg.wpn_node_poke >= 0 || rack;
     if (!slide_work) g_slide_node_valid.store(false, std::memory_order_relaxed);
-    // Native slide mode still needs the weapon OBJECT (rounds_field reads it) and the legacy
-    // valid flag the slide tick gates on; only the node scan and the per-second readback are
-    // skipped (the gate that skipped everything killed the racks, 2026-09-06).
+    // Native slide mode still needs the weapon OBJECT and the legacy valid flag the slide tick
+    // gates on; only the node scan and the per-second readback are skipped (the gate that skipped
+    // everything killed the racks, 2026-09-06).
     const bool node_work = g_cfg.wpn_node_dump || g_cfg.wpn_node_poke >= 0 || (rack && g_cfg.slide_part_hide != 7);
     // A Blam datum is salt:index in one dword and reads NEGATIVE as int32 (measured 0xE27C000D
     // for the held pistol); only the all-ones NONE value means "no object".

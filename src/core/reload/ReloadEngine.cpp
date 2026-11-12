@@ -1,4 +1,5 @@
 #include "core/reload/ReloadEngine.hpp"
+#include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
 #include "core/config/CfgRead.hpp"
 #include "core/PalettePose.hpp"   // placement_aim_fix
 
@@ -202,17 +203,11 @@ void reload_engine_tick_begin(float dt, bool active) {
     wpn_ammo_dump_tick();
     ammo_seq_tick();
     mag_drop_tick();
-    // The held weapon's Blam object index, EVERY TICK, unconditionally.
-    //
-    // It used to publish every 30 ticks unless the reload state tracker was running, and that
-    // gate is now wrong: this branch retired the roundsguard switch and made the guard permanent,
-    // so rounds_field() compares the published datum against the pointer's own datum on every
-    // read (Engine_rack.inl, rounds_field). A datum that is up to 30 ticks (~1 s) stale after a
-    // weapon swap makes that comparison fail on a perfectly good pointer, and the guard then
-    // returns null for that whole second: the phantom round, the dry stop, the everyshot lock and
-    // the empty judge all go blind on the gun the player just drew. reloadstate is a different
-    // feature and has no business deciding it. One property read a tick is what the permanent
-    // guard costs, and it is what the play build pays with roundsguard at its own default.
+    // The held weapon's Blam object index, EVERY TICK, unconditionally. The per-weapon reload state
+    // tracker (reloadstate) keys its records on the datum, and the hidden reload's tick refuses to judge
+    // a weapon's flags on a count read through a different weapon than the tracker loaded them for:
+    // both must come from the same actor in the same tick, so this publishes every tick whatever
+    // reloadstate is set to. One property read a tick.
     {
         int32_t idx = -1;
         if (auto* wpn = fp_weapon_actor()) {
@@ -677,13 +672,7 @@ void reload_trace_tick() {
     RtSnap n;
     n.key = weapon_key();
     n.state = (int)s_reload;
-    if (auto* r = rounds_field()) n.rounds = (int)*r;
-    {
-        const uintptr_t obj = g_wpn_obj_ptr.load(std::memory_order_relaxed);
-        const int off = s_ph_reserve_seen;
-        if (obj != 0 && off >= 0 && off < 0x7FE && !IsBadReadPtr((const void*)(obj + (uintptr_t)off), 2))
-            n.reserve = (int)*reinterpret_cast<const uint16_t*>(obj + (uintptr_t)off);
-    }
+    { MagazineRead m; if (magazine_held(&m) && m.magazine) { n.rounds = m.loaded; n.reserve = m.reserve; } }
     if (auto* animbp = reload_weapon_anim_instance()) {
         if (auto* p = animbp->get_property_data<uint8_t>(L"FirstPersonState")) if (!IsBadReadPtr(p, 1)) n.fps = (int)*p;
         if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame")) if (!IsBadReadPtr(p, sizeof(int32_t))) n.frame = *p;
@@ -699,14 +688,14 @@ void reload_trace_tick() {
     n.statehold = (s_sh_until != 0); n.akwin = (s_akm_until != 0);
     n.everyshot = g_sl_zone_every_shot.load(std::memory_order_relaxed); n.pump = g_sl_zone_pump.load(std::memory_order_relaxed);
     n.reloadonly = g_sl_zone_reload_only.load(std::memory_order_relaxed); n.rack = g_slide_rack_found;
-    n.hidden = reload_hidden_mode(); n.coop = (g_cfg.coop_auto && net_is_coop());
+    n.hidden = reload_hidden_mode(); n.coop = net_is_coop();
     n.taps = s_rt_taps; n.presses = s_rt_presses;
     for (auto& m : s_wpn_mem) if (!m.key.empty()) ++n.mem;
-    // The object guard refusing a stale pointer, the empty judge the drop would use now, the trigger
-    // verdict and the manual reload switch.
+    // The datum guard (the tracker's weapon is not the one the count is read through), the empty
+    // judge the drop would use now, the trigger verdict and the manual reload switch.
     const int32_t sg_idx = g_wpn_obj_index.load(std::memory_order_relaxed);
-    const int32_t sg_ptr = g_wpn_obj_ptr_datum.load(std::memory_order_relaxed);
-    n.guard = (sg_idx != -1 && sg_ptr != sg_idx) ? 1 : 0;
+    const int32_t sg_ptr = s_rs_cur_datum;
+    n.guard = (sg_ptr != -1 && sg_ptr != sg_idx) ? 1 : 0;
     n.emptynow = (int)weapon_empty_now();
     n.nofire = reload_engine_fire_suppressed();
     n.reloadvr = g_cfg.reload_vr;
@@ -741,7 +730,7 @@ void reload_trace_tick() {
         API::get()->log_info("[Halo-CampE-UEVR] SGLOG %s [%s] state=%s rounds=%d reserve=%d fps=%d frame=%d | lock=%d lockedback=%d due=%d early=%d presspend=%d pressdue=%d "
                              "chamber=%d emptyatdrop=%d trueempty=%d hidedisp=%d | held=%d racked=%d pull=%dmm hot=%d | press=%d since=%lldms pressms=%d taps=%d presses=%d "
                              "inserts=%d shots=%d | statehold=%d akwin=%d | everyshot=%d pump=%d reloadonly=%d rack=%d always=%d chamberok=%d | hidden=%d coop=%d wpnmem=%d "
-                             "| guard=%d idx=0x%08X ptrdatum=0x%08X emptynow=%d nofire=%d reloadvr=%d",
+                             "| guard=%d idx=0x%08X rsdatum=0x%08X emptynow=%d nofire=%d reloadvr=%d",
                              n.key.c_str(), ch.c_str(), state_name(s_reload), n.rounds, n.reserve, n.fps, n.frame, n.lock, n.lockedback, n.due, n.early, n.presspend, n.pressdue,
                              n.chamber, n.emptydrop, n.trueempty, n.hidedisp, n.held, n.racked, n.pullmm, n.hot, n.pressact, since,
                              n.coop ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms, n.taps, n.presses, s_rt_inserts, s_rt_shots, n.statehold, n.akwin,
@@ -776,7 +765,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
         slide_montage_tick();
         anim_state_probe_tick();
         slide_fire_tick();
-        slide_phantom_tick();
+        hidden_reload_tick();
         slide_chamber_tick();
         slide_copy_tick();
         slide_part_tick();
@@ -1027,7 +1016,7 @@ void reload_hold_window_publish() {
     // progress (the magazine is out, the seat is pending, or the lock waits for the rack), capped at
     // +6 s. A press sent at the drop or on the chambered shot therefore stays covered through the
     // fetch, and the seat restarts it for the tail.
-    // THE DRY SHOT (hidden reload, reloadhidesolo / coop): the last round is fired and the game reloads
+    // THE DRY SHOT (the hidden reload): the last round is fired and the game reloads
     // underneath with NO press from us, and it stays hidden "until our gesture". The play build hides
     // it with reload_pose_hold (coop_mask_ms), a palette node hold only the fork's own placement driver
     // reads; under the base mod's arm driver nothing covered it and the whole auto-reload showed

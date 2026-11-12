@@ -59,8 +59,7 @@ void wd_field_write0(API::UObject* c, const WdField& f) {
 // Which field or primitive float carries the count: the ones equal to the live rounds (>= 2).
 void wd_match(API::UObject* c) {
     if (s_wd.matched) return;
-    const auto* r = rounds_field(); if (r == nullptr) return;
-    const int rounds = (int)*r; if (rounds < 2) return;
+    const int rounds = held_rounds(); if (rounds < 2) return;
     std::wstring line;
     for (const auto& f : s_wd.fields) { const double v = wd_field_read(c, f); if (std::fabs(v - rounds) < 0.01) { s_wd.hits.push_back(f); wchar_t b[48]; swprintf_s(b, L" field@0x%X", (unsigned)f.off); line += b; } }
     if (auto* pcpd = c->get_class()->find_property(L"CustomPrimitiveData")) {
@@ -249,8 +248,7 @@ void mpc_probe(API::UObject* ctx, int rounds);
 void ad_reset_if_new(API::UObject* animbp) { if (animbp != s_ad_ai) { s_ad_ai = animbp; s_ad_hits.clear(); s_ad_matched = false; } }
 void ad_match(API::UObject* animbp) {
     if (s_ad_matched) return;
-    const auto* r = rounds_field(); if (r == nullptr) return;
-    const int rounds = (int)*r; if (rounds < 2) return;
+    const int rounds = held_rounds(); if (rounds < 2) return;
     std::vector<AnimVar> vars; av_collect(animbp, vars);
     std::wstring line, named;
     for (const auto& v : vars) {

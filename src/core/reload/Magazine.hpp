@@ -1,0 +1,50 @@
+#pragma once
+
+// THE GAME'S OWN MAGAZINE COUNT, READ THROUGH THE GAME'S OWN FUNCTION.
+//
+// UBlamWeaponComponent::GetMagazine returns FBlamWeaponMagazine: the rounds loaded and their
+// maximum, the reserve and its maximum, the reload timer and the reloading / can-fire flags. The HUD
+// cradle, the reticle readout and the Battle Rifle's on-gun counter all draw what this function
+// returns, so it is the same number the player sees -- and the call, its parameter block and every
+// field inside the returned struct are resolved by reflection by NAME. No address and no struct
+// offset is written down here, so a game patch or the other store's binary can move them freely.
+//
+// It replaced a raw u16 read at a fixed offset into the Blam weapon object (the old `roundsoff`
+// key), whose pointer was resolved on the sim thread from a published datum and could lag a weapon
+// swap by a tick.
+//
+// GAME THREAD ONLY: the read is a ProcessEvent call. Measured at ~1 us a call (max ~54 us).
+//
+// FAILS CLOSED. If the function or one of the two count fields cannot be resolved, every read
+// returns false, says so once in the log, and the reload code treats the count as unknown (the
+// paths that used to need it stand down, as they did when the old offset read failed).
+
+#include "uevr/API.hpp"
+
+namespace halo {
+
+struct MagazineRead {
+    bool  ok = false;          // the call was made and the counts are sane
+    bool  magazine = false;    // the weapon has a magazine at all (plasma weapons do not: max 0)
+    int   loaded = 0;          // RoundsLoaded
+    int   loaded_max = 0;      // RoundsLoadedMaximum
+    int   reserve = 0;         // RoundsInventory: the rounds not loaded
+    int   reserve_max = 0;     // RoundsInventoryMaximum
+    float reload_timer = 0.0f; // ReloadTimer: seconds until the reload credits the rounds (counts down)
+    bool  reloading = false;   // bReloading
+    bool  can_fire = false;    // bCanFire: false for the whole of a reload
+    int   result = -1;         // the GetResult out-parameter, as read (logged, not trusted)
+};
+
+// The weapon in the player's hands: the first-person weapon actor's own BlamWeapon component.
+// nullptr when nothing is held or the rig has not reached the weapon actor.
+uevr::API::UObject* magazine_held_component();
+
+// One GetMagazine call on the held weapon's primary magazine. false = no weapon, no function, or a
+// result that is not a magazine count (the out struct is then left at its defaults).
+bool magazine_held(MagazineRead* out);
+
+// The same read on any UBlamWeaponComponent.
+bool magazine_read(uevr::API::UObject* blam_weapon_component, MagazineRead* out);
+
+} // namespace halo

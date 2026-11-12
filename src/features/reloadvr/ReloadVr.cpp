@@ -48,7 +48,9 @@ constinit const FeatureHooks kReloadVrHooks{
     .pa_aim_wrist_note = &reload_hold_pa_aim_wrist_note,
     .pa_aim_wrist_keep = &reload_hold_pa_aim_wrist_keep,
     .enabled  = &reload_vr_enabled,
-    .services = SVC_FIRE_INPUT | SVC_MARKER_ANCHOR | SVC_HIDDEN_RELOAD | SVC_WEAPON_OBJECT | SVC_MANUAL_RELOAD_AVAILABLE,
+    // No SVC_WEAPON_OBJECT: the reload reads the round count through the game's own GetMagazine
+    // (core/reload/Magazine.hpp), not through the Blam weapon object the sim thread resolves.
+    .services = SVC_FIRE_INPUT | SVC_MARKER_ANCHOR | SVC_HIDDEN_RELOAD | SVC_MANUAL_RELOAD_AVAILABLE,
 };
 
 } // namespace halo

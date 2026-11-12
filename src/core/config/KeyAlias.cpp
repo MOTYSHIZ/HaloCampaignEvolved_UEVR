@@ -67,8 +67,6 @@ const KeyAliasRow kAliases[] = {
     { "vehsteersign",         "vehwheelsteersign" },
     // reloadvr -- stem "reload".
     { "roomanchor",           "reloadroomanchor" },
-    { "coophide",             "reloadcoophide" },
-    { "hidesolo",             "reloadhidesolo" },
     { "akmimic",              "reloadakmimic" },
     { "shotgunlog",           "reloadshotgunlog" },
 };
