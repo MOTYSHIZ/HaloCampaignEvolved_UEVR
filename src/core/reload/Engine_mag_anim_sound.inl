@@ -259,6 +259,7 @@ void reload_slide_reset() {
 
 // MAGDUMP: the held weapon's component roster, one-shot on value change.
 void mag_dump_probe() {
+#if HALO_VR_DEV
     static int s_armed_as = 0;
     if (g_cfg.mag_dump == s_armed_as) return;
     s_armed_as = g_cfg.mag_dump;
@@ -278,6 +279,7 @@ void mag_dump_probe() {
         return ++n < 64;
     });
     API::get()->log_info("[Halo-CampE-UEVR] MAGDUMP %d done: %d components", s_armed_as, n);
+#endif
 }
 
 // ANIMDUMP: where does the reload animation come from? The palette hold wrote 89 frames over
@@ -287,6 +289,7 @@ void mag_dump_probe() {
 // montage name appearing here IS the answer, and the fix follows from it.
 long long s_anim_dump_until = 0;
 void anim_dump_tick() {
+#if HALO_VR_DEV
     if (s_anim_dump_until == 0) return;
     const long long nowt = now_ticks();
     if (nowt > s_anim_dump_until) {
@@ -335,6 +338,7 @@ void anim_dump_tick() {
     };
     weapon_components([&](API::UObject* c) { report(c, "weapon"); return true; });
     report(rig_tracked_component(), "arms");
+#endif
 }
 
 // ---- FAST-FORWARD THE GAME'S RELOAD ANIMATION. ANIMDUMP (2026-09-02) settled where it lives:
@@ -504,6 +508,7 @@ void anim_objs_dump(API::UObject* o, const char* who) {
 
 void audio_dump_fields(API::UObject* c);   // defined below; the bridge dump borrows its lister
 void anim_vars_begin() {
+#if HALO_VR_DEV
     API::UObject* wcomp = nullptr;
     weapon_components([&](API::UObject* c) {
         const auto* fn = c->get_fname();
@@ -552,8 +557,10 @@ void anim_vars_begin() {
     }
     s_av_at = now_ticks();
     s_av_phase = 1;
+#endif
 }
 void anim_vars_tick() {
+#if HALO_VR_DEV
     if (s_av_phase == 0) return;
     const long long since = now_ticks() - s_av_at;
     const int want_ms = (s_av_phase == 1) ? 350 : 900;
@@ -576,6 +583,7 @@ void anim_vars_tick() {
         API::get()->log_info("[Halo-CampE-UEVR] ANIMVARS %s +%dms: %d of %zu changed", s_av_who[i], want_ms, changed, now.size());
     }
     s_av_phase = (s_av_phase == 1) ? 2 : 0;
+#endif
 }
 
 // ---- HOLD THE RELOAD STATE. ANIMVARS (2026-09-02, assault rifle): the weapon's AnimBP carries
@@ -650,6 +658,7 @@ void anim_seq_release(API::UObject* comp) {
     s_as_active = false; s_as_last.clear(); s_as_seq = TrackedObject{};
 }
 void anim_seq_set_tick() {
+#if HALO_VR_DEV
     const std::string spec = g_cfg.anim_seq_set;
     auto* comp = reload_weapon_default_comp();
     if (spec.empty()) { if (s_as_active) { anim_seq_release(comp); API::get()->log_info("[Halo-CampE-UEVR] ANIMSEQSET: released to AnimBP"); } return; }
@@ -676,6 +685,7 @@ void anim_seq_set_tick() {
     *reinterpret_cast<float*>(p) = time;
     p[4] = 0;   // bFireNotifies = false
     comp->call_function(L"SetPosition", p);
+#endif
 }
 void reload_state_hold_begin() {
     // EVERY EXIT SAYS WHY (2026-09-24). Under the base mod's arm driver the reload animation showed
@@ -812,6 +822,7 @@ void ak_dump_function(const wchar_t* path) {
     API::get()->log_info("[Halo-CampE-UEVR] WWISE fn %ls (params 0x%X):%ls", path, (unsigned)fn->get_properties_size(), sig.c_str());
 }
 void ak_dump(const char* when) {
+#if HALO_VR_DEV
     if (!g_cfg.reload_wwise_dump) return;
     static int s_dumps = 0;
     if (s_dumps >= 2) return;
@@ -857,6 +868,7 @@ void ak_dump(const char* when) {
         }
     }
     API::get()->log_info("[Halo-CampE-UEVR] WWISE dump at %s: %d Ak objects, %d events, %d components, stem '%ls'; classes:%ls", when, n_ak, n_ev, n_comp, stem.c_str(), classes.c_str());
+#endif
 }
 // The AkAudioEvent's Wwise id property (ShortId in the 2022+ integration; a few names tried).
 // The 2023 integration keeps the id in FWwiseEventCookedData (a StructProperty, no reflected
@@ -935,6 +947,7 @@ void ak_dump_after_press() {
     s_akd_at = now_ticks() + ms_to_ticks(900);
 }
 void ak_dump_after_press_tick() {
+#if HALO_VR_DEV
     if (s_akd_at == 0 || now_ticks() < s_akd_at) return;
     s_akd_at = 0; ++s_akd_count;
     static bool s_rosters = false;
@@ -972,6 +985,7 @@ void ak_dump_after_press_tick() {
         }
         API::get()->log_info("[Halo-CampE-UEVR] WWISE groups%ls (%d total)", line.c_str(), k);
     }
+#endif
 }
 // ---- THE ENGINE HOOK (see Config.hpp ak_post_rva). --------------------------------------------
 using AkPostFn = uint32_t (*)(uint32_t id, uint64_t go, uint32_t flags, void* cb, void* cookie, uint32_t next, void* pext, uint32_t playing);
@@ -1373,6 +1387,7 @@ void ak_bus_volume(float vol) {
 }
 // AKVTDUMP: the engine interface's vtable, once (see Config.hpp ak_vt_dump).
 void ak_vt_dump() {
+#if HALO_VR_DEV
     static bool s_done = false;
     if (!g_cfg.ak_vt_dump || s_done) return;
     s_done = true;
@@ -1395,6 +1410,7 @@ void ak_vt_dump() {
         if (line.size() > 900) { API::get()->log_info("[Halo-CampE-UEVR] AKVT slots%s", line.c_str()); line.clear(); }
     }
     if (!line.empty()) API::get()->log_info("[Halo-CampE-UEVR] AKVT slots%s", line.c_str());
+#endif
 }
 void ak_mute_begin() {
     ak_vt_dump();
@@ -1722,6 +1738,7 @@ void ak_step_sound(const char* step) {
 }
 
 void audio_dump_begin() {
+#if HALO_VR_DEV
     if (!g_cfg.reload_audio_dump) return;
     s_ad_at = now_ticks();
     s_ad_phase = 1;
@@ -1729,8 +1746,10 @@ void audio_dump_begin() {
         if (class_name_of(c).find(L"Audio") != std::wstring::npos) { audio_dump_fields(c); return false; }
         return true;
     });
+#endif
 }
 void audio_dump_tick() {
+#if HALO_VR_DEV
     if (s_ad_phase == 0) return;
     const long long since = now_ticks() - s_ad_at;
     const int want_ms = (s_ad_phase == 1) ? 120 : 400;
@@ -1765,6 +1784,7 @@ void audio_dump_tick() {
     }
     API::get()->log_info("[Halo-CampE-UEVR] AUDIODUMP +%dms: %d audio components, %d playing", want_ms, found, playing);
     s_ad_phase = (s_ad_phase == 1) ? 2 : 0;
+#endif
 }
 
 // ---- ANIMVARSET (dev): write one named variable on the weapon's anim instance every tick while
@@ -1772,6 +1792,7 @@ void audio_dump_tick() {
 // weapon's parts are UE bones the AnimBP drives, so its variables are the only handle on the
 // slide; this is how a candidate is tried in the headset without a build per guess.
 void anim_var_set_tick() {
+#if HALO_VR_DEV
     if (g_cfg.anim_var_set[0] == 0) return;
     static std::string s_last;
     const std::string spec = g_cfg.anim_var_set;
@@ -1801,6 +1822,7 @@ void anim_var_set_tick() {
         s_last = spec;
         API::get()->log_info("[Halo-CampE-UEVR] ANIMVARSET: %s (%ls) = %.3f on %ls, every tick", name.c_str(), pcls.c_str(), value, class_name_of(animbp).c_str());
     }
+#endif
 }
 
 // ---- AMMOSEQ / AMMOSCRUB (dev, 2026-09-03). The weapon AnimBP layers an "ammunition" pose onto
@@ -1816,6 +1838,7 @@ std::string   s_aq_last;
 int32_t       s_aq_off = -1;
 int           s_aq_frames = 0;
 void ammo_seq_tick() {
+#if HALO_VR_DEV
     auto* animbp = reload_weapon_anim_instance();
     std::string spec = g_cfg.ammo_seq;
     // String values arrive with the file's line end still attached (2026-09-03: the name carried
@@ -1914,4 +1937,5 @@ void ammo_seq_tick() {
             }
         }
     }
+#endif
 }

@@ -63,8 +63,10 @@ void reload_haptic_raw(int hand, float seconds, float amp);                     
 void reload_haptic_step(const char* step, int hands, float seconds, float amp); // hands: bit 1 left, bit 2 right; reloadhaptic*
 void reload_rumble_tick();                                            // game thread, once a tick, after reload_hold_window_publish
 void reload_rumble_set_state(uint32_t user_index, void* vibration);   // the XInputSetState callback, after UEVR's own pulse
-// Render path (once per frame, from the stereo callback): the on-weapon ammo display is written
-// to 0 while the hidden reload is pending, after the game's own tick has set it.
+// Render path (once per frame, from the stereo callback -- which runs on the GAME thread, measured
+// 2026-11-11: same thread id as the engine tick): the weapon's ammunition frame is written to 0 while
+// the hidden reload is pending, after the game's own tick has set it. A property write, no UFunction
+// call (the dev build's display hunt adds some).
 void gesture_render_tick();
 
 // ---- HOOK IMPLEMENTATIONS (dispatched by src/features/FeatureList.cpp). Game thread unless noted.

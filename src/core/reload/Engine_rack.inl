@@ -1454,6 +1454,7 @@ bool sc_spawn(API::UObject* actor, API::UObject* src) {
     return true;
 }
 void sc_dump_asset_users(API::UObject* asset) {
+#if HALO_VR_DEV
     if (asset == nullptr) return;
     auto* arr = API::get()->get_uobject_array();
     if (arr == nullptr) return;
@@ -1492,6 +1493,7 @@ void sc_dump_asset_users(API::UObject* asset) {
                              scl[0], scl[1], scl[2]);
     }
     API::get()->log_info("[Halo-CampE-UEVR] SLIDECOPY: %d component(s) use this asset", n);
+#endif
 }
 // Double-precision transform helpers for the alignment (UE5 FTransform is doubles).
 struct QD { double x, y, z, w; };

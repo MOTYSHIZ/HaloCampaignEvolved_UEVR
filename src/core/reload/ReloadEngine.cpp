@@ -1,5 +1,6 @@
 #include "core/reload/ReloadEngine.hpp"
 #include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
+#include "DevTools.hpp"                 // HALO_VR_DEV: the probes and dumps below compile out of player builds
 #include "core/config/CfgRead.hpp"
 #include "core/PalettePose.hpp"   // placement_aim_fix
 
