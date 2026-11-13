@@ -1502,8 +1502,8 @@ static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, co
             s_fl_at = now_ticks();
             const double mm[3] = {item_w.x - carried_w.x, item_w.y - carried_w.y, item_w.z - carried_w.z};
             const QD mq = qd_mul(qd_conj(QD{carried_q.x, carried_q.y, carried_q.z, carried_q.w}), QD{item_q.x, item_q.y, item_q.z, item_q.w});
-            const double mang = 2.0 * std::acos(std::min(1.0, std::fabs(mq.w))) * 57.29578;
-            const double hang = 2.0 * std::acos(std::min(1.0, std::fabs(dq.w))) * 57.29578;
+            const double mang = 2.0 * std::acos((std::min)(1.0, std::fabs(mq.w))) * 57.29578;
+            const double hang = 2.0 * std::acos((std::min)(1.0, std::fabs(dq.w))) * 57.29578;
             API::get()->log_info("[Halo-CampE-UEVR] RELOAD hand follow: magazine moved %.1f cm and turned %.0f deg; hand moved %.1f cm and "
                                  "turned %.0f deg (hold lever %.1f cm, wrist scale %.2f)",
                                  std::sqrt(mm[0] * mm[0] + mm[1] * mm[1] + mm[2] * mm[2]), mang,
