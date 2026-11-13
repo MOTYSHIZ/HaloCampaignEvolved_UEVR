@@ -57,6 +57,10 @@ bool features_holster_mag_resurvey(int rank);
 // holster_update, the magazine marker block: the belt shows (and the grab zone tests) the weapon's pouch
 // while the gesture is IDLE, because a weapon loaded by the shell has no magazine to drop first.
 bool features_holster_pouch_open();
+// A reload calibration owns the off hand's grip (game thread): nothing else may act on it.
+bool features_off_grip_owned();
+// Which reload calibration runs: 0 none, 1 the magazine in the hand (drawn as held), 2 the belt spot (drawn).
+int  features_reload_cal_mode();
 // holster_update, the last statement of the magazine marker block: nothing but the weapon in hand's own
 // magazine may be visible on it.
 void features_holster_mag_drawn(uevr::API::UObject* m, bool wanted);

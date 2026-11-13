@@ -104,8 +104,23 @@ struct ReloadHandNow {
     bool  on_rack = false;   // it works the rack part now (the grab, or the shotgun's support grip on the pump)
     float pull_u = 0.0f;     // how far the rack is drawn back, palette units along the barrel
     bool  no_action = false; // the game's own reload, or the pump inside a held-still weapon's shot, is playing
+    int   shape = 0;         // how the fingers hold it (halo_vr_reloads.json handShape, auto resolved): 1 magazine, 2 pinch, 3 fist
+    float push_u = 0.0f;     // a pinched shell going home: 0 the pinch .. 1 pushed in (eases on to 1 as it loads)
 };
 ReloadHandNow reload_engine_hand_now();
+
+// THE MAGAZINE-HOLD AND BELT-SPOT CALIBRATIONS (core/reload/Engine_calib.inl), armed from the settings menu:
+// "reloadcal:hold" (the magazine in the hand, for the weapon in hand), "reloadcal:belt" (where the belt
+// magazine hangs, for every weapon), "reloadcal:off". The status line is "reloadcal=<0 off, 1 hold, 2 belt>".
+bool reload_engine_menu_command(const std::string& line);
+std::string reload_engine_menu_status_line();
+int  reload_engine_cal_mode();                 // any thread
+// A calibration runs: the off hand's grip is its own, so nothing else may take it (game thread).
+bool reload_engine_off_grip_owned();
+// The support hand is busy with ammunition or a calibration: no two-handed hold may start (game thread).
+bool reload_engine_support_hand_busy();
+// The XInput hook's sample of the off hand's trigger and stick left/right, while a calibration runs.
+void reload_engine_cal_input(bool trigger, float stick_x);
 // DEV BUILDS ONLY (an empty stub otherwise): drive the reload without hands, for headless tests.
 // "drop" (the reload tap), "grab" (the fresh magazine taken, grip held), "seat" (the seat completes),
 // "cancel" (the same magazine back in), "rack". Game thread.

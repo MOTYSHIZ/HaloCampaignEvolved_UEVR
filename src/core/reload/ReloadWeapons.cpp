@@ -74,6 +74,15 @@ std::string str_list(const std::vector<std::string>& v) {
     return o + "]";
 }
 
+// A hold: null, or 7 numbers (cm, then a quaternion).
+std::string hold_json(const char* key, bool have, const float h[7]) {
+    std::string o = std::string("      \"") + key + "\": ";
+    if (!have) return o + "null,\n";
+    o += "[";
+    for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(h[i]);
+    return o + "],\n";
+}
+
 // One entry, every field written, so the file is the whole table and nothing in it is hidden.
 std::string weapon_json(const Weapon& w, bool fallback) {
     std::string o = "{\n";
@@ -82,13 +91,10 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("      \"reloadButton\": ") + (w.reload_button ? "true" : "false") + ",\n";
     o += "      \"pouchPart\": \"" + esc(w.pouch_part) + "\",\n";
     o += "      \"magInsert\": " + (w.mag_insert < 0.0f ? std::string("null") : num(w.mag_insert)) + ",\n";
-    if (w.have_hold) {
-        o += "      \"handHold\": [";
-        for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(w.hold[i]);
-        o += "],\n";
-    } else {
-        o += "      \"handHold\": null,\n";
-    }
+    o += hold_json("handHold", w.have_hold, w.hold);
+    o += hold_json("handHoldInsert", w.have_hold_insert, w.hold_insert);
+    o += hold_json("controllerHold", w.have_ctrl_hold, w.ctrl_hold);
+    o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
     const Rack& r = w.rack;
     o += "      \"rack\": {\n";
     o += "        \"part\": " + (r.parts.empty() ? std::string("\"\"") : str_list(r.parts)) + ",\n";
@@ -192,6 +198,23 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
     return true;
 }
 
+// A hold: null (unset), or 7 numbers -- x, y, z in cm, then a quaternion, normalised here (all zero refused).
+bool read_hold(Ctx& c, const Value& e, const std::string& where, bool& have, float out[7]) {
+    if (e.is_null()) { have = false; return true; }
+    if (!e.is_arr() || e.items.size() != 7) return c.fail(e, where + " must be null or 7 numbers: x, y, z (cm), then a quaternion x, y, z, w");
+    float h[7];
+    for (std::size_t j = 0; j < 7; ++j) {
+        if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], where + " must hold numbers");
+        h[j] = static_cast<float>(e.items[j].n);
+    }
+    const float qn = std::sqrt(h[3] * h[3] + h[4] * h[4] + h[5] * h[5] + h[6] * h[6]);
+    if (!(qn > 1e-4f)) return c.fail(e, where + ": the rotation must not be all zero");
+    for (int j = 3; j < 7; ++j) h[j] /= qn;
+    for (int j = 0; j < 7; ++j) out[j] = h[j];
+    have = true;
+    return true;
+}
+
 bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
     if (!v.is_obj()) return c.fail(v, name + " must be an object");
     for (std::size_t i = 0; i < v.keys.size(); ++i) {
@@ -215,19 +238,18 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             w.pouch_part = e.s;
         }
         else if (k == "magInsert") { if (!read_num(c, e, where, w.mag_insert, true, -1.0f)) return false; }
-        else if (k == "handHold") {
-            if (e.is_null()) { w.have_hold = false; continue; }
-            if (!e.is_arr() || e.items.size() != 7) return c.fail(e, where + " must be null or 7 numbers: x, y, z (cm), then a quaternion x, y, z, w");
-            float h[7];
-            for (std::size_t j = 0; j < 7; ++j) {
-                if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], where + " must hold numbers");
-                h[j] = static_cast<float>(e.items[j].n);
-            }
-            const float qn = std::sqrt(h[3] * h[3] + h[4] * h[4] + h[5] * h[5] + h[6] * h[6]);
-            if (!(qn > 1e-4f)) return c.fail(e, where + ": the rotation must not be all zero");
-            for (int j = 3; j < 7; ++j) h[j] /= qn;
-            for (int j = 0; j < 7; ++j) w.hold[j] = h[j];
-            w.have_hold = true;
+        else if (k == "handHold") { if (!read_hold(c, e, where, w.have_hold, w.hold)) return false; }
+        else if (k == "handHoldInsert") { if (!read_hold(c, e, where, w.have_hold_insert, w.hold_insert)) return false; }
+        else if (k == "controllerHold") { if (!read_hold(c, e, where, w.have_ctrl_hold, w.ctrl_hold)) return false; }
+        else if (k == "handShape") {
+            if (e.is_null()) { w.shape = HandShape::Auto; continue; }
+            if (!e.is_str()) return c.fail(e, where + " must be \"auto\", \"magazine\", \"pinch\" or \"fist\"");
+            const std::string h = lower(e.s);
+            if (h == "auto") w.shape = HandShape::Auto;
+            else if (h == "magazine") w.shape = HandShape::Magazine;
+            else if (h == "pinch") w.shape = HandShape::Pinch;
+            else if (h == "fist") w.shape = HandShape::Fist;
+            else return c.fail(e, where + " must be \"auto\", \"magazine\", \"pinch\" or \"fist\"");
         }
         else if (k == "rack") { if (!read_rack(c, e, where, w.rack)) return false; }
         else c.ignored.push_back(where);
@@ -244,6 +266,15 @@ const char* hand_name(Hand h) {
         case Hand::Pump: return "pump";
         case Hand::Handle: return "handle";
         default: return "free";
+    }
+}
+
+const char* shape_name(HandShape s) {
+    switch (s) {
+        case HandShape::Magazine: return "magazine";
+        case HandShape::Pinch: return "pinch";
+        case HandShape::Fist: return "fist";
+        default: return "auto";
     }
 }
 
@@ -282,9 +313,12 @@ Table default_table() {
     shotgun.rack.support_grip_racks = true;
     shotgun.rack.hold_still = true;  // its shot plays a pump; the hand does the pump (user 2026-11-12: two pumps a shot)
     shotgun.rack.hand = Hand::Pump;
-    // The shell in the game's own reload, half way into the port (three loads, within 2 cm of each other).
+    // The shell PINCHED between thumb and fingers on its way up (the recording's tightest pinch, six frames
+    // before the push), then where it sits half way into the port (three loads, within 2 cm of each other).
     shotgun.have_hold = true;
-    { const float h[7] = {6.97f, 11.57f, -7.92f, -0.0877f, -0.4865f, 0.1247f, 0.8603f}; for (int i = 0; i < 7; ++i) shotgun.hold[i] = h[i]; }
+    { const float h[7] = {10.80f, 12.60f, -5.97f, 0.0114f, -0.7922f, -0.0668f, 0.6065f}; for (int i = 0; i < 7; ++i) shotgun.hold[i] = h[i]; }
+    shotgun.have_hold_insert = true;
+    { const float h[7] = {6.97f, 11.57f, -7.92f, -0.0877f, -0.4865f, 0.1247f, 0.8603f}; for (int i = 0; i < 7; ++i) shotgun.hold_insert[i] = h[i]; }
     t.weapons.push_back(shotgun);
 
     t.weapons.push_back(weapon("BattleRifle", "Ophandle_M"));
@@ -327,7 +361,11 @@ std::string table_to_json(const Table& t, bool stamp) {
          "rack.hand: where your drawn hand goes while it works the rack: free (stays where your hand is), pump "
          "(rides the foregrip) or handle (the game's own charging-handle grip). handHold: where the magazine or "
          "shell sits in your drawn hand, from the game's own reload (cm along the wrist bone, then a quaternion); "
-         "null = placed from the controller. rack.zoneBack/Up/Right: metres from the part to where you grip it. "
+         "null = placed from the controller. handHoldInsert: where it sits as your hand pushes it home (null = it "
+         "does not move in the hand). controllerHold: the same on the controller, for when the arms are not drawn "
+         "(null = the settings reloadhandoff / reloadhandrot). handShape: how the fingers hold it: auto (magazine "
+         "or pinch by the feed), magazine, pinch or fist. The menu's Calibrate magazine hold writes handHold, "
+         "controllerHold and handShape for the weapon in your hand. rack.zoneBack/Up/Right: metres from the part to where you grip it. "
          "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
     for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";
@@ -410,6 +448,21 @@ const Weapon& match_weapon(const Table& t, const std::string& key, const std::st
         }
     }
     return best != nullptr ? *best : t.fallback;
+}
+
+Weapon& entry_for_weapon(Table& t, const std::string& key, const std::string& stem) {
+    const Weapon& m = match_weapon(t, key, stem);
+    if (&m != &t.fallback) {
+        for (Weapon& w : t.weapons) if (&w == &m) return w;
+    }
+    // Only the default reaches it: a new entry for this weapon, matched by its own key.
+    std::string name = key.empty() ? stem : key;
+    if (name.rfind("FP_", 0) == 0) name.erase(0, 3);
+    Weapon w = t.fallback;
+    w.name = name;
+    w.match = {name};
+    t.weapons.push_back(w);
+    return t.weapons.back();
 }
 
 std::string rack_spec(const Weapon& w) {

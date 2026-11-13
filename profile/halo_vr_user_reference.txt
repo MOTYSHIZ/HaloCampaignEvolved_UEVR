@@ -469,7 +469,11 @@
 # 0 is the old behaviour, which could put an ammo crate in your hand.
 #reloadmagpick=2
 # Belt magazine spot. Where your spare magazine hangs on your belt, in metres from your body (right,
-# up, back). A weapon listed in the per-weapon table below uses that entry instead.
+# up, back). A weapon listed in the per-weapon table below uses that entry instead. It moves with your
+# body like a chest rig: it follows where your head is, turns when your body turns (a glance does not
+# turn it), and stays put when you tilt your head up or down. The menu's Calibrate belt magazine spot
+# button sets it in the headset: grip the magazine, carry it where you want it, let go, then press the
+# trigger to save (that also clears the per-weapon spots below, so every weapon uses your spot).
 #reloadmagbelt=-0.22,-0.65,0.00
 # Magazine lift. How far the magazine must rise above where you took it from your belt before it can
 # go in, in metres.
@@ -481,7 +485,11 @@
 # Weapon:x/y/z in metres, entries separated by commas; a weapon not listed uses the standard spot.
 #reloadmagoffw=Magnum:-0.22/-0.50/0.00
 # Magazine position in your hand. Offset of the held magazine from your hand, in metres (right, up,
-# forward).
+# forward). Used when your arms are not drawn and the weapon has no hold of its own. To set where the
+# magazine sits for one weapon, use the menu's Calibrate magazine hold button instead: a practice
+# magazine goes in your hand, hold the grip to keep it still while you move your hand, let go, push the
+# stick left or right to change how your fingers hold it, and press the trigger to save. It is saved
+# for that weapon in halo_vr_reloads.json.
 #reloadhandoff=0.03,-0.03,0.03
 # Magazine angle in your hand. Rotation of the held magazine, in degrees (pitch, yaw, roll).
 #reloadhandrot=-90,0,0
@@ -840,6 +848,13 @@
 # ON BY DEFAULT. It is safe to switch off and on mid-session -- the config reloads about
 # every two seconds -- so it is easy to A/B against one-handed.
 #twohand=1
+
+# Two-handed grab window, in milliseconds. The grip takes the gun only if you squeezed it at
+# most this long before your hand reached the grab spot (or with your hand already there). A
+# grip you were already holding -- carrying a magazine up to the gun, say -- never grabs the gun
+# just by coming near it. -1 grabs whenever the held grip reaches the spot (the old behaviour).
+# While your other hand holds a magazine or a shell it never grabs the gun at all.
+#twohandgrabms=200
 
 # Weapons that never two-hand, as a comma-separated list matched against the weapon's
 # internal name. A one-handed weapon has no barrel to grab, so a second hand there is
