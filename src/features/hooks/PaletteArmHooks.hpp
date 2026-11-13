@@ -63,7 +63,7 @@ void features_pa_aim_wrist_keep(bool is_aim, bool is_capture_bank, palettearm::V
 // toward the answer; a slot that wants nothing leaves `ask` as it came (nothing asked).
 void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& ask);
 // drive_palette, the recoil pass: how much of the game's shot motion the drawn gun takes (1 = all of it). The
-// manual reload's shot trim (shottrimms) takes it to 0 once a held-still weapon's recoil is over.
+// manual reload's shot trim (halo_vr_reloads.json shotAnimTrimMs) takes it to 0 once the weapon's recoil is over.
 float features_pa_shot_recoil_gain();
 
 // drive_palette, the end of a successful LIVE solve: the frame the build maps controller poses

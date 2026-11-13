@@ -80,7 +80,6 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadmutems")    == 0) { g_cfg.reload_mute_ms = (int)clampf((float)v, 0.0f, 10000.0f); return true; }
     if (_stricmp(key, "reloadstepvia")   == 0) { g_cfg.reload_step_via = (int)clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "reloadstepvariant") == 0) { g_cfg.reload_step_variant = (int)clampf((float)v, 0.0f, 1.0f); return true; }
-    if (_stricmp(key, "shottrimms")     == 0) { g_cfg.shot_trim_ms = (int)clampf((float)v, 0.0f, 2000.0f); return true; }
     if (_stricmp(key, "shotpumpwait")   == 0) { g_cfg.shot_pump_wait = v != 0.0; return true; }
     if (_stricmp(key, "reloadlift")     == 0) { g_cfg.reload_lift = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "reloadwellfwd")  == 0) { g_cfg.reload_well_fwd = clampf((float)v, 0.0f, 0.6f); return true; }

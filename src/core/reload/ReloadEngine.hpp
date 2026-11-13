@@ -112,7 +112,7 @@ struct ReloadHandNow {
     float anchor[3] = {0.0f, 0.0f, 0.0f};
 };
 ReloadHandNow reload_engine_hand_now();
-// THE SHOT TRIMMED TO ITS RECOIL (shottrimms): how much of the game's shot motion the drawn gun still takes, 1 = all
+// THE SHOT TRIMMED TO ITS RECOIL (halo_vr_reloads.json shotAnimTrimMs): how much of the game's shot motion the drawn gun still takes, 1 = all
 // of it, 0 = none (after the recoil, on a weapon whose rack the hand owns). Any thread.
 float reload_engine_shot_recoil_gain();
 

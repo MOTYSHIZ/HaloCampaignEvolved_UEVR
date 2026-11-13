@@ -5,7 +5,7 @@
 // at a time through a port under the gun. One entry per weapon says which.
 //
 //   { "version": 1,
-//     "weapons": {   (version 2: version-1 files are read and given what version 2 added)
+//     "weapons": {   (version 3: older files are read and given what the later versions added)
 //       "Shotgun": { "match": ["Shotgun"], "feed": "shell", "reloadButton": false, "pouchPart": "ShellJnt_M",
 //                    "rack": { "part": "PumpJnt_M", "motion": "pump", "afterEveryShot": true,
 //                              "onlyWhenNeeded": true, "supportGripRacks": true } },
@@ -98,6 +98,9 @@ struct Weapon {
     // cm), and its rotation at the mouth (a quaternion; home is the part's own rest, unrotated). Unset = the well.
     bool  have_port = false;
     float port[10] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    // THE SHOT ANIMATION, TRIMMED: ms of the game's shot animation that play before it goes back to idle, for a
+    // weapon whose shot carries an action the hand now does itself (the shotgun's pump). < 0 = the whole animation.
+    int   shot_anim_trim_ms = -1;
     Rack  rack;
 };
 

@@ -95,6 +95,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += hold_json("handHoldInsert", w.have_hold_insert, w.hold_insert);
     o += hold_json("controllerHold", w.have_ctrl_hold, w.ctrl_hold);
     o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
+    o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
     o += "      \"loadPort\": ";
     if (!w.have_port) o += "null,\n";
     else { o += "["; for (int i = 0; i < 10; ++i) o += (i ? ", " : "") + num(w.port[i]); o += "],\n"; }
@@ -256,6 +257,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             else if (h == "fist") w.shape = HandShape::Fist;
             else return c.fail(e, where + " must be \"auto\", \"magazine\", \"pinch\" or \"fist\"");
         }
+        else if (k == "shotAnimTrimMs") {
+            if (e.is_null()) { w.shot_anim_trim_ms = -1; continue; }
+            if (!e.is_num() || !std::isfinite(e.n) || e.n > 5000.0) return c.fail(e, where + " must be null or a number of milliseconds");
+            w.shot_anim_trim_ms = e.n < 0.0 ? -1 : static_cast<int>(e.n + 0.5);
+        }
         else if (k == "loadPort") {
             if (e.is_null()) { w.have_port = false; continue; }
             if (!e.is_arr() || e.items.size() != 10)
@@ -348,6 +354,9 @@ Table default_table() {
     // The shell door on TOP of the gun (user 2026-11-12: "the shell sits lower than it ought to"): where the game's
     // own load takes the shell -- in at the door 3.8 cm along the barrel, nose down 14 deg, pushed forward to its
     // rest 19.4 cm along (the part recorder, three loads within 2 cm of each other).
+    // Its shot animation carries the pump the hand now does: only the recoil plays (user 2026-11-12: "the shotgun
+    // rides up with the pump that is no longer visible, and a shell is thrown out after the shot").
+    shotgun.shot_anim_trim_ms = 300;
     shotgun.have_port = true;
     { const float p[10] = {3.81f, -0.26f, 20.42f, 19.40f, 0.0f, 17.53f, -0.0036f, 0.1262f, 0.0131f, 0.9919f}; for (int i = 0; i < 10; ++i) shotgun.port[i] = p[i]; }
     t.weapons.push_back(shotgun);
@@ -379,7 +388,7 @@ Table default_table() {
 
 std::string table_to_json(const Table& t, bool stamp) {
     std::string o = "{\n";
-    o += "  \"version\": 2,\n";
+    o += "  \"version\": 3,\n";
     o += "  \"_about\": \"How each weapon reloads by hand. A weapon takes the entry with the longest 'match' found in its "
          "name; 'default' takes the rest, and a field an entry leaves out comes from 'default'. feed: magazine or shell "
          "(one at a time, no magazine). reloadButton: the reload button drops the magazine. pouchPart: the part you take "
@@ -398,8 +407,10 @@ std::string table_to_json(const Table& t, bool stamp) {
          "or pinch by the feed), magazine, pinch or fist. loadPort: a port the item is pushed along instead of a "
          "well (the shotgun's shell door): mouth x, y, z and home x, y, z in cm in the gun's frame, then the item's "
          "rotation at the mouth; null = the well. rack.lockedPull: metres the part may still be pulled once it "
-         "shows locked back (the Magnum's slide release); null = the whole travel. A version-1 file is read with "
-         "loadPort and lockedPull from the built-in entry of the same name. The menu's Calibrate magazine hold writes handHold, "
+         "shows locked back (the Magnum's slide release); null = the whole travel. shotAnimTrimMs: milliseconds of "
+         "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
+         "does now (the shotgun's pump); null = the whole animation. An older file is read with the fields it lacks "
+         "from the built-in entry of the same name. The menu's Calibrate magazine hold writes handHold, "
          "controllerHold and handShape for the weapon in your hand. rack.zoneBack/Up/Right: metres from the part to where you grip it. "
          "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
@@ -436,8 +447,9 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     Ctx c{text, {}, {}};
     if (!root.is_obj()) { c.fail(root, "the file must be one object"); res.error = c.err; return res; }
     const Value* ver = root.get("version");
-    if (ver != nullptr && !(ver->is_num() && (ver->n == 1.0 || ver->n == 2.0))) { c.fail(*ver, "version must be 1 or 2"); res.error = c.err; return res; }
+    if (ver != nullptr && !(ver->is_num() && (ver->n == 1.0 || ver->n == 2.0 || ver->n == 3.0))) { c.fail(*ver, "version must be 1, 2 or 3"); res.error = c.err; return res; }
     const bool v1 = ver != nullptr && ver->n == 1.0;
+    const bool before_v3 = ver != nullptr && ver->n < 3.0;
     for (std::size_t i = 0; i < root.keys.size(); ++i) {
         const std::string& k = root.keys[i];
         if (k == "version" || k == "weapons" || (!k.empty() && k[0] == '_')) continue;
@@ -471,6 +483,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
             for (int j = 0; j < 10; ++j) w.port[j] = b->port[j];
             w.rack.locked_pull = b->rack.locked_pull;
         }
+        if (before_v3 && b != nullptr) w.shot_anim_trim_ms = b->shot_anim_trim_ms;
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);

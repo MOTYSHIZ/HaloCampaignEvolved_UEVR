@@ -564,8 +564,9 @@ void slide_update(const Vec3& head) {
     // shotpumpwait: the pump stays shut until the shot's recoil is over (off by default: it can be worked at once).
     const long long last_shot = am_last_shot_at();
     const long long since_fire = now_ticks() - last_shot;
-    const bool pump_waits = g_cfg.shot_pump_wait && g_cfg.shot_trim_ms > 0 && rw_held().rack.hold_still && last_shot != 0 &&
-                            since_fire >= 0 && since_fire < ms_to_ticks(g_cfg.shot_trim_ms);
+    const int trim_ms = rw_held().shot_anim_trim_ms;
+    const bool pump_waits = g_cfg.shot_pump_wait && trim_ms > 0 && last_shot != 0 &&
+                            since_fire >= 0 && since_fire < ms_to_ticks(trim_ms);
     if (!s_sl_held && grip && rack_live && !pump_waits && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= g_cfg.slide_radius * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
         s_sl_held = true; s_sl_th = true; s_sl_racked = false; s_sl_grab_ue = hp; s_sl_release_at = 0;
         slide_haptic(0.04f, 0.5f);
@@ -927,7 +928,7 @@ void anim_state_probe_tick() {
     }
 }
 
-// ---- THE SHOT, TRIMMED TO ITS RECOIL (shottrimms, user 2026-11-12). The shotgun's shot animation carries the
+// ---- THE SHOT, TRIMMED TO ITS RECOIL (halo_vr_reloads.json shotAnimTrimMs, user 2026-11-12). The shotgun's shot animation carries the
 // pump: the pump part is held still now (holdStill) and the hand does the pump, but the rest of the shot still
 // played -- the drawn gun rode up with the pump that was no longer visible, and a second shell was thrown out on
 // the way. So once the recoil is over the weapon's animation is put back to idle (FirstPersonState from the fire
@@ -938,16 +939,19 @@ std::atomic<long long> g_shot_cut_at{0};    // when the trim begins (0 = none)
 std::atomic<long long> g_shot_cut_until{0}; // when it ends
 long long s_st_seen_fire = 0;
 int       s_st_cuts = 0;                     // ticks the fire state was put back (the evidence line)
+int       s_st_trim_ms = 0;                  // the trim this shot was given
 bool      s_st_said = false;
 void shot_trim_tick() {
     // The SHOT, as the game's count falling (am_tick) -- the trigger's own stamp moves every poll it is held.
     const long long fire_at = am_last_shot_at();
     const long long nowt = now_ticks();
-    const bool on = g_cfg.shot_trim_ms > 0 && reload_rack_available() && rw_held().rack.hold_still && s_reload == ReloadState::Idle;
+    const int trim_ms = rw_held().shot_anim_trim_ms;
+    const bool on = trim_ms >= 0 && reload_rack_available() && s_reload == ReloadState::Idle;
     if (fire_at != s_st_seen_fire) {
         s_st_seen_fire = fire_at;
         if (on && fire_at != 0) {
-            g_shot_cut_at.store(fire_at + ms_to_ticks(g_cfg.shot_trim_ms), std::memory_order_relaxed);
+            g_shot_cut_at.store(fire_at + ms_to_ticks(trim_ms), std::memory_order_relaxed);
+            s_st_trim_ms = trim_ms;
             g_shot_cut_until.store(fire_at + ms_to_ticks(1500), std::memory_order_relaxed);
             s_st_cuts = 0; s_st_said = false;
         }
@@ -957,7 +961,7 @@ void shot_trim_tick() {
     if (cut == 0) return;
     if (!on || nowt >= until) {
         if (g_cfg.reload_vr_log && !s_st_said)
-            API::get()->log_info("[Halo-CampE-UEVR] SHOTTRIM: the shot animation was put back to idle on %d tick(s) after %d ms", s_st_cuts, g_cfg.shot_trim_ms);
+            API::get()->log_info("[Halo-CampE-UEVR] SHOTTRIM: the shot animation was put back to idle on %d tick(s) after %d ms", s_st_cuts, s_st_trim_ms);
         s_st_said = true;
         g_shot_cut_at.store(0, std::memory_order_relaxed);
         return;
