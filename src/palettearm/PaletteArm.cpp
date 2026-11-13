@@ -616,6 +616,79 @@ float s_rh_push = 0.0f;                         // a pinched shell going home: 0
 float s_rh_path = 0.0f;                         // place 3: the shell's way along the port
 bool  s_rh_anchor_ok = false;                   // place 2: the gripped point of the weapon's own rack part
 pa::Vec3 s_rh_anchor{};
+pa::Vec3 s_rh_rel_pos{};                        // place 4: the wrist on the magazine going into the well
+pa::Mat3 s_rh_rel_basis{};
+pa::SupportHandAsk s_rh_ask{};                  // this build's ask, for the hold offset and the freeze below
+float    s_rh_hoff_w = 0.0f;                    // the hold offset's eased weight, and the last offset (kept while it fades)
+pa::Vec3 s_rh_hoff_pos{};
+pa::Mat3 s_rh_hoff_basis{};
+int      s_rh_prev_place = 0;                   // the place being crossfaded out as a new one takes the hand
+float    s_rh_prev_w = 0.0f;
+long long s_rh_path_t0 = 0;                     // place 3: the push's start (steady clock), its length and its share onto the door
+float    s_rh_path_ms = 0.0f, s_rh_path_onto = 0.0f;
+#if HALO_VR_DEV
+// ---- THE SUPPORT HAND'S DRIFT PROBE (dev builds; user 2026-11-12: "the support hand sometimes drifts away from
+// its configured offset from the controller"). Every live build the support wrist is measured at four stages, in
+// the CONTROLLER's own frame (cm): BASE, the controller-driven target with its configured offset; the TARGET after
+// every takeover (hold offset, gun, rack, animations); and SOLVED, where the arm actually put it. Which stage moved
+// says which part of the build pulled the hand: base itself moving is the configured offset changing (the learned
+// aim relation, the stage offset); target - base is a takeover; solved - target is the arm not reaching. A sample
+// every 0.25 s goes into a 20 s ring; ONSET / RECOVERED lines when solved - base passes 4 cm for half a second (and
+// back under 2 cm); the settings menu's "Mark: the hand drifted" dumps the ring and the build's state now.
+struct DriftSample {
+    float t;                       // seconds since the probe started
+    float base[3], tgt[3], sol[3]; // controller frame, cm
+    float grab_w, place_w, rack_w, noact_w, act_w, join_w, off_w, hold_w, th_w;
+    int   place;
+    bool  mirror, relation, hoff, freeze;
+};
+DriftSample s_drift_ring[80];
+int  s_drift_n = 0, s_drift_at = 0;
+std::chrono::steady_clock::time_point s_drift_t0{}, s_drift_last{};
+bool s_drift_t0_set = false, s_drift_on = false;
+float s_drift_over_s = 0.0f;
+void drift_log_sample(const char* tag, const DriftSample& d) {
+    uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT %s t=%.2f base=(%.1f %.1f %.1f) target-base=(%.1f %.1f %.1f) solved-target=(%.1f %.1f %.1f) "
+                               "| place=%d w=%.2f grab=%.2f rack=%.2f noact=%.2f action=%.2f join=%.2f off=%.2f hold=%.2f twohand=%.2f mirror=%d rel=%d hoff=%d freeze=%d",
+                               tag, d.t, d.base[0], d.base[1], d.base[2],
+                               d.tgt[0] - d.base[0], d.tgt[1] - d.base[1], d.tgt[2] - d.base[2],
+                               d.sol[0] - d.tgt[0], d.sol[1] - d.tgt[1], d.sol[2] - d.tgt[2],
+                               d.place, d.place_w, d.grab_w, d.rack_w, d.noact_w, d.act_w, d.join_w, d.off_w, d.hold_w, d.th_w,
+                               (int)d.mirror, (int)d.relation, (int)d.hoff, (int)d.freeze);
+}
+void drift_probe(const DriftSample& d_in) {
+    const auto now = std::chrono::steady_clock::now();
+    if (!s_drift_t0_set) { s_drift_t0 = now; s_drift_last = now; s_drift_t0_set = true; }
+    DriftSample d = d_in;
+    d.t = std::chrono::duration<float>(now - s_drift_t0).count();
+    const float dt = std::clamp(std::chrono::duration<float>(now - s_drift_last).count(), 0.0f, 0.1f);
+    // ONSET / RECOVERED: the solved wrist away from the base by more than 4 cm for half a second, then back under 2.
+    const float ex = d.sol[0] - d.base[0], ey = d.sol[1] - d.base[1], ez = d.sol[2] - d.base[2];
+    const float off_cm = std::sqrt(ex * ex + ey * ey + ez * ez);
+    s_drift_over_s = off_cm > 4.0f ? s_drift_over_s + dt : 0.0f;
+    if (!s_drift_on && s_drift_over_s >= 0.5f) { s_drift_on = true; drift_log_sample("ONSET (the hand is off its controller offset)", d); }
+    else if (s_drift_on && off_cm < 2.0f) { s_drift_on = false; drift_log_sample("RECOVERED", d); }
+    // The ring, every 0.25 s.
+    static float s_ring_acc = 0.0f;
+    s_ring_acc += std::chrono::duration<float>(now - s_drift_last).count();
+    s_drift_last = now;
+    if (s_ring_acc >= 0.25f) {
+        s_ring_acc = 0.0f;
+        s_drift_ring[s_drift_at] = d;
+        s_drift_at = (s_drift_at + 1) % 80;
+        if (s_drift_n < 80) ++s_drift_n;
+    }
+    if (::halo::features_pa_drift_mark_take()) {
+        uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT MARK: the player saw the support hand drift. The last %.0f s, oldest first, then now:", s_drift_n * 0.25f);
+        const int first = (s_drift_at - s_drift_n + 80) % 80;
+        for (int i = 0; i < s_drift_n; ++i) drift_log_sample("ring", s_drift_ring[(first + i) % 80]);
+        drift_log_sample("NOW", d);
+    }
+}
+#endif
+bool     s_rh_frz_have = false;                 // the calibration's freeze: the wrist held where it was
+pa::Vec3 s_rh_frz_pos{};
+pa::Mat3 s_rh_frz_basis{};
 float             s_aim_gesture_w = 0.0f;       // eased 0..1: how much of the aim hand is the gesture's
 // THE POSE TABLE, from halo_vr_handposes.json (palettearm_hand_poses_poll). Double-buffered: the poll
 // fills the back copy and flips the index, the drive copies the front one -- a reload never hands the
@@ -1591,6 +1664,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
     {
         pa::SupportHandAsk ask{};
         ::halo::features_pa_support_hand(access.is_capture_bank, ask);
+        s_rh_ask = ask;
         if (!access.is_capture_bank) {
             static std::chrono::steady_clock::time_point s_rh_t{};
             const auto now = std::chrono::steady_clock::now();
@@ -1606,19 +1680,29 @@ bool drive_palette(const pa::PaletteAccess& access) {
             }
             ease(s_rh_shape_w, ask.shape != pa::HeldShape::None ? 1.0f : 0.0f);
             if (s_rh_shape_w <= 0.0f) s_rh_shape = pa::HeldShape::None;
-            // A new place takes over at once, except from the shell port: that hand is fully on the gun, and
-            // swapping straight to the pump's place (whose weight is near nothing unless two-handing) snapped it
-            // back to the controller -- it fades off the port first.
-            if (ask.place != 0 && ask.place != s_rh_place && !(s_rh_place == 3 && s_rh_place_w > 0.02f)) {
+            // A NEW PLACE CROSSFADES with the old one: the old keeps its relation and fades out while the new eases
+            // in. Swapping straight to the shotgun pump's place (near nothing unless two-handing) snapped the hand off
+            // the shell door back to the controller; making the old fade out FIRST delayed a slide grabbed just after
+            // a seat by a third of a second (review 2026-11-13).
+            if (ask.place != 0 && ask.place != s_rh_place) {
+                if (s_rh_place != 0 && s_rh_place_w > 0.02f) { s_rh_prev_place = s_rh_place; s_rh_prev_w = s_rh_place_w; }
                 s_rh_place = ask.place; s_rh_place_w = 0.0f;
             }
-            ease(s_rh_place_w, (ask.place != 0 && ask.place == s_rh_place) ? 1.0f : 0.0f);
+            ease(s_rh_place_w, ask.place != 0 ? 1.0f : 0.0f);
             if (s_rh_place_w <= 0.0f) s_rh_place = 0;
+            ease(s_rh_prev_w, 0.0f);
+            if (s_rh_prev_w <= 0.0f) s_rh_prev_place = 0;
+            if (ask.hoff_apply && pa::finite(ask.hoff_pos) && pa::valid_basis(ask.hoff_basis)) { s_rh_hoff_pos = ask.hoff_pos; s_rh_hoff_basis = ask.hoff_basis; }
+            ease(s_rh_hoff_w, ask.hoff_apply ? 1.0f : 0.0f);
             ease(s_rh_rack_w, ask.on_rack ? 1.0f : 0.0f);
             ease(s_rh_noact_w, ask.no_action ? 1.0f : 0.0f);
             if (ask.place != 0) s_rh_pull = std::isfinite(ask.pull_u) ? ask.pull_u : 0.0f;
-            if (ask.place == 3) s_rh_path = std::isfinite(ask.path_u) ? std::clamp(ask.path_u, 0.0f, 1.0f) : 0.0f;
+            if (ask.place == 3) {
+                s_rh_path = std::isfinite(ask.path_u) ? std::clamp(ask.path_u, 0.0f, 1.0f) : 0.0f;
+                s_rh_path_t0 = ask.path_t0; s_rh_path_ms = ask.path_ms; s_rh_path_onto = ask.path_onto;
+            }
             if (ask.place == 2) { s_rh_anchor_ok = ask.anchor_ok && pa::finite(ask.anchor); if (s_rh_anchor_ok) s_rh_anchor = ask.anchor; }
+            if (ask.place == 4 && pa::finite(ask.rel_pos) && pa::valid_basis(ask.rel_basis)) { s_rh_rel_pos = ask.rel_pos; s_rh_rel_basis = ask.rel_basis; }
             // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
             s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
                             ? std::clamp(ask.push_u, 0.0f, 1.0f) : (ask.shape == pa::HeldShape::None ? s_rh_push : 0.0f);
@@ -2472,6 +2556,41 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 : (root_position + pa::transform_vector(root_basis, delta_blam) +
                    pa::transform_vector(pa::multiply(root_basis, controller), wrist_local));
 
+#if HALO_VR_DEV
+        const pa::Vec3 drift_base_target = wrist_target;
+#endif
+        // ---- THE HAND WHILE IT HOLDS A MAGAZINE OR A SHELL (features_pa_support_hand; user 2026-11-12: "calibrate
+        // the motion controller/mesh offset -- the feeling of holding the item; the hand pose stays derived from
+        // the animation"). The item sits in the drawn hand as the game's own reload holds it; what the calibration
+        // moves is where that hand sits on the CONTROLLER: hoff_pos / hoff_basis, in the controller's own palette
+        // axes. While the calibration's grip is held, the hand stays where it was (in palette space) and the
+        // controller moves; what letting go would give is sent back every frame (features_pa_hand_offset_note).
+        if (!plan.is_aim && aim_is_right && g_cfg.pa_target_frame >= 1) {
+            const pa::Vec3 c_pos   = root_position + pa::transform_vector(stage_basis, stage_off);
+            const pa::Mat3 c_basis = pa::multiply(stage_basis, controller_raw);
+            if (s_rh_hoff_w > 0.001f && pa::valid_basis(c_basis) && pa::valid_basis(s_rh_hoff_basis)) {
+                const pa::Vec3 hp = c_pos + pa::transform_vector(c_basis, s_rh_hoff_pos);
+                wrist_target  = wrist_target + (hp - wrist_target) * s_rh_hoff_w;
+                desired_wrist = pa::slerp_basis(desired_wrist, pa::multiply(c_basis, s_rh_hoff_basis), s_rh_hoff_w);
+            }
+            if (s_rh_ask.hoff_freeze) {
+                if (!access.is_capture_bank && !s_rh_frz_have) { s_rh_frz_pos = wrist_target; s_rh_frz_basis = desired_wrist; s_rh_frz_have = true; }
+                if (s_rh_frz_have) {
+                    wrist_target = s_rh_frz_pos; desired_wrist = s_rh_frz_basis;
+                    if (!access.is_capture_bank && pa::valid_basis(c_basis)) {
+                        const pa::Mat3 ci = pa::transpose(c_basis);
+                        const pa::Vec3 op = pa::transform_vector(ci, s_rh_frz_pos - c_pos);
+                        const pa::Mat3 ob = pa::multiply(ci, s_rh_frz_basis);
+                        const float note[12] = {op.x, op.y, op.z, ob.forward.x, ob.forward.y, ob.forward.z,
+                                                ob.left.x, ob.left.y, ob.left.z, ob.up.x, ob.up.y, ob.up.z};
+                        ::halo::features_pa_hand_offset_note(note);
+                    }
+                }
+            } else if (!access.is_capture_bank) {
+                s_rh_frz_have = false;
+            }
+        }
+
         if (chest_route) {
             // pancreations' armRoot o unmod: the authored rest arm, re-expressed in the torso
             // frame, pivoting on the chest. One rigid rotation places the shoulder where the UE
@@ -2727,26 +2846,43 @@ bool drive_palette(const pa::PaletteAccess& access) {
         // the pull. The HANDLE (place 2): the game's own charging-handle grip (the assault rifle's empty
         // reload), carried back the same way, while the hand works the handle. The barrel is the marker's
         // LEFT axis, muzzle-ward, so a pull takes it off the relation's y.
-        if (aim_is_right && !plan.is_aim && wpn_delta_valid && s_rh_place_w > 0.001f &&
+        if (aim_is_right && !plan.is_aim && wpn_delta_valid && (s_rh_place_w > 0.001f || s_rh_prev_w > 0.001f) &&
             !s_hfreeze_active.load(std::memory_order_acquire)) {
+          for (int pass = 0; pass < 2; ++pass) {
+            const int   place = pass == 0 ? s_rh_prev_place : s_rh_place;
+            const float pw    = pass == 0 ? s_rh_prev_w : s_rh_place_w;
+            if (place == 0 || pw <= 0.001f) continue;
             pa::Vec3 rel_pos{};
             pa::Mat3 rel_basis{};
             float gate = 0.0f;
-            if (s_rh_place == 1 && s_action.hand.have) {
+            if (place == 1 && s_action.hand.have) {
                 rel_pos = s_action.hand.pos; rel_basis = s_action.hand.basis;
                 gate = (std::max)(::halo::two_hand_hold_weight(), s_rh_rack_w);
-            } else if (s_rh_place == 2) {
+            } else if (place == 2) {
                 // On the weapon's own rack part where it is known (the Magnum's slide), else the rifle's handle.
                 if (s_rh_anchor_ok) { pa::Vec3 off{}; pa::rack_handle_offset(off, rel_basis); rel_pos = s_rh_anchor + off; }
                 else pa::rack_handle_relation(rel_pos, rel_basis);
                 gate = 1.0f;
-            } else if (s_rh_place == 3) {
+            } else if (place == 4) {
+                // THE MAGAZINE INTO THE WELL (user 2026-11-12: "the arm should follow the magazine as it slides in,
+                // keeping the hold"): the wrist where it holds the magazine as drawn, in the marker's frame.
+                rel_pos = s_rh_rel_pos; rel_basis = s_rh_rel_basis;
+                gate = 1.0f;
+            } else if (place == 3) {
                 // THE SHELL INTO THE PORT (user 2026-11-12: "when we insert the shell, force that to happen in the
-                // right position"): the hand is the game's own load, on the gun, from the door to home.
-                pa::shell_port_relation(s_rh_path, rel_pos, rel_basis);
+                // right position"): the hand is the game's own load, on the gun, from the door to home. Worked out
+                // at build rate from the push's start: the game tick steps it a quarter of the port at a time.
+                float u = s_rh_path;
+                if (s_rh_path_t0 != 0 && s_rh_path_ms > 1.0f) {
+                    const long long nowns = std::chrono::steady_clock::now().time_since_epoch().count();
+                    const float t = (float)((double)(nowns - s_rh_path_t0) / 1.0e6) / s_rh_path_ms;
+                    u = s_rh_path_onto < 1.0f ? (t - s_rh_path_onto) / (1.0f - s_rh_path_onto) : 1.0f;
+                    u = std::clamp(u, 0.0f, 1.0f);
+                }
+                pa::shell_port_relation(u, rel_pos, rel_basis);
                 gate = 1.0f;
             }
-            const float rw = s_rh_place_w * (std::min)(1.0f, gate);
+            const float rw = pw * (std::min)(1.0f, gate);
             if (rw > 0.001f) {
                 rel_pos.y -= s_rh_pull;
                 const pa::Vec3 rp = gun_eff_pos + pa::transform_vector(gun_eff_basis, rel_pos);
@@ -2757,9 +2893,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     wrist_target  = wrist_target + (on_pos - wrist_target) * rw;
                     desired_wrist = pa::slerp_basis(desired_wrist, on_basis, rw);
                     // The fingers: the pump keeps the gun's own grip, so it counts as on the gun.
-                    if (s_rh_place == 1) s_dbg_grab_w = (std::max)(s_dbg_grab_w.load(std::memory_order_relaxed), rw);
+                    if (place == 1) s_dbg_grab_w = (std::max)(s_dbg_grab_w.load(std::memory_order_relaxed), rw);
                 }
             }
+          }
         }
 
         // The body-anchored pole direction: torso up (the port's original) or pancreations'
@@ -2778,6 +2915,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
         // for that hand only; the aim arm and every un-joined frame keep pastretch.
         pa::ArmTuning tune_this = tuning_w;
         if (!plan.is_aim && g_cfg.pa_join_stretch == 0 && join_w > 0.001f) tune_this.stretch_max = 1.0f;
+#if HALO_VR_DEV
+        const pa::Vec3 drift_final_target = wrist_target;
+#endif
         if (!pa::solve_arm_for_tracked_wrist(access.palette, *plan.arm, wrist_target,
                                              desired_wrist, pole_dir, tune_this)) {
             HALO_VR_DEV_ONLY(if (!plan.is_aim) ++s_bail[5];);
@@ -2785,6 +2925,31 @@ bool drive_palette(const pa::PaletteAccess& access) {
         }
         any_posed = true;
         if (!plan.is_aim) support_posed = true;
+#if HALO_VR_DEV
+        if (!plan.is_aim && !access.is_capture_bank && g_cfg.pa_target_frame >= 1) {
+            const pa::Vec3 c_pos   = root_position + pa::transform_vector(stage_basis, stage_off);
+            const pa::Mat3 c_basis = pa::multiply(stage_basis, controller_raw);
+            if (pa::valid_basis(c_basis)) {
+                const pa::Mat3 ci = pa::transpose(c_basis);
+                const float cm = 304.8f;
+                auto local = [&](const pa::Vec3& p, float out[3]) {
+                    const pa::Vec3 l = pa::transform_vector(ci, p - c_pos);
+                    out[0] = l.x * cm; out[1] = l.y * cm; out[2] = l.z * cm;
+                };
+                DriftSample d{};
+                local(drift_base_target, d.base);
+                local(drift_final_target, d.tgt);
+                local(access.palette[plan.arm->wrist].position, d.sol);
+                d.grab_w = s_dbg_grab_w.load(std::memory_order_relaxed);
+                d.place = s_rh_place; d.place_w = s_rh_place_w; d.rack_w = s_rh_rack_w; d.noact_w = s_rh_noact_w;
+                d.act_w = s_action.weight; d.join_w = join_w; d.off_w = off_w; d.hold_w = hold_w;
+                d.th_w = ::halo::two_hand_hold_weight();
+                d.mirror = mirror_free; d.relation = s_aim_relation.have;
+                d.hoff = s_rh_ask.hoff_apply; d.freeze = s_rh_ask.hoff_freeze;
+                drift_probe(d);
+            }
+        }
+#endif
 
         // ---- THE FOREARM TAKES ITS SHARE OF THE ROLL (paforearmroll; see Config.hpp). After the
         // solve and the exact wrist placement, because it reads the hand the player will see. The

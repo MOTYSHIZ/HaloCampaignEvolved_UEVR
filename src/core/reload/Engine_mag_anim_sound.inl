@@ -761,7 +761,9 @@ void reload_state_hold_tick() {
     // put its reload state (5 from empty, 6 with rounds left; measured) back on the weapon. The
     // window used to close at reloadanimms whatever the game was doing, and the tail of an
     // auto-reload showed (the Battle Rifle's runs ~3 s). Capped at +4 s.
-    const bool game_busy = (am_game_reloading() || nowt - s_sh_game_reload_seen < ms_to_ticks(400)) && nowt < s_sh_until + ms_to_ticks(4000);
+    // Capped at +10 s: the shotgun loads shell by shell (~1 s, then 0.52 s a shell), and at +4 s the tail of a
+    // ten-shell reload showed -- the last shell going into the door (field report 2026-11-12).
+    const bool game_busy = (am_game_reloading() || nowt - s_sh_game_reload_seen < ms_to_ticks(400)) && nowt < s_sh_until + ms_to_ticks(10000);
     const bool over = nowt >= s_sh_until && !coop_wait && !game_busy && (!reload_gestures_busy() || nowt >= s_sh_until + ms_to_ticks(6000));
     if (animbp == nullptr || over) {
         if (g_cfg.reload_vr_log)
@@ -1460,6 +1462,14 @@ void ak_vt_dump() {
     }
     if (!line.empty()) API::get()->log_info("[Halo-CampE-UEVR] AKVT slots%s", line.c_str());
 #endif
+}
+// THE MUTE KEPT OPEN while the game's own reload runs hidden (am_tick): the window opens for reloadmutems, and the
+// shotgun's shell-by-shell reload runs on for seconds past it -- its sounds were heard (user 2026-11-12). Extends an
+// open window only: opening one can walk the object array, and every hidden reload already opens its own.
+void ak_mute_keep(int ms) {
+    if (g_cfg.reload_ak_mute == 0 || g_cfg.reload_mute_ms <= 0 || s_akm_until == 0) return;
+    const long long until = now_ticks() + ms_to_ticks(ms);
+    if (until > s_akm_until) { s_akm_until = until; g_ak_win_until.store(until, std::memory_order_relaxed); }
 }
 void ak_mute_begin() {
     ak_vt_dump();

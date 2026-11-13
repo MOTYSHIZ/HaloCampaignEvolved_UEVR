@@ -77,6 +77,7 @@ void hidden_lock_end(const char* why) {
     if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the empty lock ends with our reload (%s)", why);
 }
 bool am_counting();   // Engine_ammo_model.inl: the player's own count is running for the held weapon
+void ak_mute_keep(int ms);   // Engine_mag_anim_sound.inl: keep the reload sound mute open
 long long am_last_shot_at();   // Engine_ammo_model.inl: when the game's count last fell (a real shot), 0 = none
 // The chambered round left the gun with the magazine out (the game's count fell, or with no count, the trigger).
 void slide_chamber_spent(const char* why) {
@@ -281,6 +282,7 @@ bool slide_weapon_ok() { return weapon_in_list(g_cfg.slide_weapons); }
 // weapon whose rack part is missing must never be locked back or phantomed: nothing could
 // finish its reload.
 bool g_slide_rack_found = false;
+std::atomic<bool> g_slide_rack_work{false};   // the rack has work now (slide_update); read by the two-hand gate
 bool slide_rack_available() { return g_slide_rack_found; }
 // The pistol rules (lock-back, phantom round, rack-fired reload) apply only to these.
 bool slide_chamber_ok() { return weapon_in_list(g_cfg.slide_chamber_weapons); }
@@ -504,7 +506,10 @@ void slide_update(const Vec3& head) {
         const float up = g_sl_zone_up.load(std::memory_order_relaxed), right = g_sl_zone_right.load(std::memory_order_relaxed);
         zone = Vec3{pr.x - f.x * back + u.x * up + r.x * right, pr.y - f.y * back + u.y * up + r.y * right, pr.z - f.z * back + u.z * up + r.z * right};
     }
-    // The zone dot (slidemarker): where the grab is, so slideoff can be set by eye.
+    // THE REACH (halo_vr_reloads.json rack.zoneRadius, else slideradius).
+    const float zone_r = rw_held().rack.zone_radius > 0.0f ? rw_held().rack.zone_radius : g_cfg.slide_radius;
+    // The zone (slidemarker): a sphere the size of the reach, red, green while the hand is in it -- so the zone
+    // can be seen and set by eye (halo_vr_reloads.json zoneBack/Up/Right/Radius).
     {
         static TrackedObject s_dot;
         static long long s_dot_try = 0;
@@ -523,7 +528,16 @@ void slide_update(const Vec3& head) {
             // registered for the render pass, and its tick placement pushed through the same
             // transform the test's own distance was measured in (reload_hand_world, the snapshot's
             // camera) rather than the rendered-frame one.
-            if (d != nullptr) { holster_marker_place(d, reload_hand_world(zone, hd)); holster_marker_show(d, true); marker_render_anchor(d, zone); }
+            if (d != nullptr) {
+                holster_marker_place(d, reload_hand_world(zone, hd)); holster_marker_show(d, true); marker_render_anchor(d, zone);
+                // The sphere mesh is a metre across at scale 1, and the reach is in real metres: world scale in.
+                static float s_dot_scale = -1.0f;
+                const float sc = 2.0f * zone_r * uevr_world_scale();
+                if (std::fabs(sc - s_dot_scale) > 1e-4f) { s_dot_scale = sc; holster_marker_scale(d, (double)sc); }
+                static int s_dot_hot = -1;
+                const int hot = g_slide_zone_hot.load(std::memory_order_relaxed) ? 1 : 0;
+                if (hot != s_dot_hot) { s_dot_hot = hot; marker_tint(d, hot ? "0.15,1,0.25" : g_cfg.slide_marker_color); }
+            }
         } else if (d != nullptr) {
             holster_marker_show(d, false);
             marker_render_drop(d);
@@ -532,6 +546,12 @@ void slide_update(const Vec3& head) {
     const bool grip = holster_grip_held(g_cfg.aim_left_hand);
     const bool pressed = grip && !s_sl_grip_prev;
     s_sl_grip_prev = grip;
+    // A GRIP CARRIED IN from a reload (the shell just pushed home, a magazine just seated) is still the hand that
+    // held it: the pump zone took it, and the hand coming back from the door pumped the gun by itself (field log
+    // 2026-11-12 23:00:21: shell in, racked 200 ms later). Only a grip closed again counts.
+    static bool s_grip_carried = false;
+    if (!grip) s_grip_carried = false;
+    else if (s_reload != ReloadState::Idle) s_grip_carried = true;
     const float dx = hp.x - zone.x, dy = hp.y - zone.y, dz = hp.z - zone.z;
     const float dist_m = std::sqrt(dx * dx + dy * dy + dz * dz);
     // The rack is LIVE when the weapon has a part and, for a @reloadonly weapon, only in the
@@ -542,7 +562,13 @@ void slide_update(const Vec3& head) {
     // part-shaped zone with the rack judged dead over it.
     const bool rack_live = (g_slide_rack_found || part_ok)
                         && (!g_sl_zone_reload_only.load(std::memory_order_relaxed) || s_sl_lock_pending || s_reload != ReloadState::Idle || s_true_empty || s_sl_locked_back);
-    g_slide_zone_hot.store(rack_live && dist_m <= g_cfg.slide_radius + reload_gate_pad_m(), std::memory_order_relaxed);
+    g_slide_zone_hot.store(rack_live && dist_m <= zone_r + reload_gate_pad_m(), std::memory_order_relaxed);
+    // WHETHER THE RACK HAS WORK: a lock waiting, a slide locked back, an empty gun, a reload under way, or nothing
+    // chambered. With none, the two-handed grip goes first: on the Magnum and the SMG the rack zone reached the
+    // spot the support hand cups the grip, and two-handing took the slide instead (user 2026-11-12).
+    const bool rack_work = s_sl_lock_pending || s_sl_locked_back || s_true_empty || s_reload != ReloadState::Idle ||
+                           (am_counting() && am_chamber() == 0);
+    g_slide_rack_work.store(rack_work, std::memory_order_relaxed);
     if (g_cfg.slide_log) {
         static uint32_t s_n = 0;
         if ((s_n++ % 30u) == 0u)
@@ -567,13 +593,13 @@ void slide_update(const Vec3& head) {
     const int trim_ms = rw_held().shot_anim_trim_ms;
     const bool pump_waits = g_cfg.shot_pump_wait && trim_ms > 0 && last_shot != 0 &&
                             since_fire >= 0 && since_fire < ms_to_ticks(trim_ms);
-    if (!s_sl_held && grip && rack_live && !pump_waits && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= g_cfg.slide_radius * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
+    if (!s_sl_held && grip && !s_grip_carried && rack_live && !pump_waits && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= zone_r * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
         s_sl_held = true; s_sl_th = true; s_sl_racked = false; s_sl_grab_ue = hp; s_sl_release_at = 0;
         slide_haptic(0.04f, 0.5f);
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE grabbed by the support hand (two-hand hold) at %.0fcm", dist_m * 100.0f);
     }
     if (!s_sl_held) {
-        if (pressed && dist_m <= g_cfg.slide_radius && rack_live) {
+        if (pressed && dist_m <= zone_r && rack_live && (rack_work || !two_hand_support_in_zone())) {
             const bool th   = two_hand_latched();
             const bool busy = holster_offhand_busy();
             if (s_reload == ReloadState::Idle && !th && !busy && !pump_waits) {

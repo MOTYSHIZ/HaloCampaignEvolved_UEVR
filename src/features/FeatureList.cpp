@@ -266,7 +266,16 @@ void features_sim_unit_state_end(uintptr_t obj) {
         if (f->sim_unit_state_end != nullptr) { SlotTimer st_(f, PROBE_LANE_SIM); f->sim_unit_state_end(obj); }
 }
 
+// The settings menu's "Mark: the hand drifted" (padrift:mark): taken once by the Player IK build's drift probe.
+std::atomic<bool> s_padrift_mark{false};
+bool features_pa_drift_mark_take() { return s_padrift_mark.exchange(false, std::memory_order_relaxed); }
+
 bool features_menu_command(const std::string& line) {
+    if (line == "padrift:mark") {
+        s_padrift_mark.store(true, std::memory_order_relaxed);
+        uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT mark asked from the settings menu");
+        return true;
+    }
     for (const FeatureHooks* f : kFeatureList)
         if (f->menu_command != nullptr && f->menu_command(line)) return true;
     return false;
@@ -483,7 +492,8 @@ void features_gesture_reset() {
 }
 void features_reload_ticks(bool poses_ok, const Vec3& hpos) { if (reload_engine_active()) reload_engine_ticks(poses_ok, hpos); }
 bool features_two_hand_support_blocked() {
-    return reload_engine_active() && (g_slide_zone_hot.load(std::memory_order_relaxed) || reload_engine_support_hand_busy());
+    return reload_engine_active() && ((g_slide_zone_hot.load(std::memory_order_relaxed) && reload_engine_rack_has_work()) ||
+                                      reload_engine_support_hand_busy());
 }
 bool features_off_grip_owned() { return reload_engine_active() && reload_engine_off_grip_owned(); }
 int  features_reload_cal_mode() { return reload_engine_active() ? reload_engine_cal_mode() : 0; }
@@ -801,6 +811,7 @@ void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& 
             f->pa_support_hand(is_capture_bank, ask);
 }
 float features_pa_shot_recoil_gain() { return reload_engine_active() ? reload_engine_shot_recoil_gain() : 1.0f; }
+void features_pa_hand_offset_note(const float note[12]) { if (reload_engine_active()) reload_engine_cal_hand_offset_note(note); }
 void features_pa_drive_done(const PaDriveDone& done) { render_time_note_build(done); }
 void features_pa_bank_mirrored(palettearm::BlamMatrix4x3* bank, std::uint32_t node_count,
                                std::int32_t model_tag, std::int32_t weapon_slot, std::uint8_t bank_index) {

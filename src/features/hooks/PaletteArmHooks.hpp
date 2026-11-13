@@ -65,6 +65,12 @@ void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& 
 // drive_palette, the recoil pass: how much of the game's shot motion the drawn gun takes (1 = all of it). The
 // manual reload's shot trim (halo_vr_reloads.json shotAnimTrimMs) takes it to 0 once the weapon's recoil is over.
 float features_pa_shot_recoil_gain();
+// drive_palette, while a reload calibration holds the support hand still: where the wrist sits on the controller
+// now (palette units and axes, the controller's own frame): position, then the forward, left and up axes.
+void features_pa_hand_offset_note(const float note[12]);
+// drive_palette, the support-hand drift probe (dev builds): true once after the settings menu's "Mark: the hand
+// drifted" -- the probe dumps what it has.
+bool features_pa_drift_mark_take();
 
 // drive_palette, the end of a successful LIVE solve: the frame the build maps controller poses
 // through, and the pose each group was placed with. Read only.

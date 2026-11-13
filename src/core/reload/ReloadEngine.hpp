@@ -108,10 +108,21 @@ struct ReloadHandNow {
     int   shape = 0;         // how the fingers hold it (halo_vr_reloads.json handShape, auto resolved): 1 magazine, 2 pinch, 3 fist
     float push_u = 0.0f;     // a pinched shell going home: 0 the pinch .. 1 pushed in (eases on to 1 as it loads)
     float path_u = 0.0f;     // place 3: along the port, 0 at the door .. 1 home
+    long long path_t0 = 0;   // place 3: the push's start (steady clock count, 0 = none), its length (ms), the share onto the door
+    float path_ms = 0.0f, path_onto = 0.0f;
     bool  anchor_ok = false; // place 2: the gripped point of the weapon's own rack part, weapon marker frame, palette units
     float anchor[3] = {0.0f, 0.0f, 0.0f};
+    float follow[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};   // place 4: the wrist, marker frame
+    bool  hoff_apply = false;   // the held item's hand offset on the controller (handOffset), palette units and axes
+    float hoff[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    bool  hoff_freeze = false;  // the hold calibration's grip: the hand stays where it is
 };
 ReloadHandNow reload_engine_hand_now();
+// The rack has work now (a lock waiting, a slide locked back, an empty gun, a reload, nothing chambered). Any thread.
+bool reload_engine_rack_has_work();
+// The hold calibration's freeze, from the Player IK build: where the frozen wrist sits on the controller now
+// (palette units and axes): position, then forward, left, up. Any thread.
+void reload_engine_cal_hand_offset_note(const float note[12]);
 // THE SHOT TRIMMED TO ITS RECOIL (halo_vr_reloads.json shotAnimTrimMs): how much of the game's shot motion the drawn gun still takes, 1 = all
 // of it, 0 = none (after the recoil, on a weapon whose rack the hand owns). Any thread.
 float reload_engine_shot_recoil_gain();

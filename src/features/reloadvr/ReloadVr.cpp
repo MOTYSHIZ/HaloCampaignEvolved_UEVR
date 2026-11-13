@@ -56,12 +56,27 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     }
     else if (n.on_rack && n.place != 1) a.shape = palettearm::HeldShape::Handle;   // a pump keeps the gun's own grip
     a.on_rack = n.on_rack;
-    if (n.place == 3) { a.place = 3; a.path_u = n.path_u; }
+    if (n.place == 4) {
+        a.place = 4;
+        a.rel_pos = palettearm::Vec3{n.follow[0], n.follow[1], n.follow[2]};
+        a.rel_basis.forward = palettearm::Vec3{n.follow[3], n.follow[4], n.follow[5]};
+        a.rel_basis.left    = palettearm::Vec3{n.follow[6], n.follow[7], n.follow[8]};
+        a.rel_basis.up      = palettearm::Vec3{n.follow[9], n.follow[10], n.follow[11]};
+    }
+    else if (n.place == 3) { a.place = 3; a.path_u = n.path_u; a.path_t0 = n.path_t0; a.path_ms = n.path_ms; a.path_onto = n.path_onto; }
     else if (n.place == 1) { a.place = 1; a.pull_u = n.on_rack ? n.pull_u : 0.0f; }
     else if (n.place == 2 && n.on_rack) {
         a.place = 2; a.pull_u = n.pull_u;
         a.anchor_ok = n.anchor_ok;
         if (n.anchor_ok) a.anchor = palettearm::Vec3{n.anchor[0], n.anchor[1], n.anchor[2]};
+    }
+    a.hoff_apply = n.hoff_apply;
+    a.hoff_freeze = n.hoff_freeze;
+    if (n.hoff_apply) {
+        a.hoff_pos = palettearm::Vec3{n.hoff[0], n.hoff[1], n.hoff[2]};
+        a.hoff_basis.forward = palettearm::Vec3{n.hoff[3], n.hoff[4], n.hoff[5]};
+        a.hoff_basis.left    = palettearm::Vec3{n.hoff[6], n.hoff[7], n.hoff[8]};
+        a.hoff_basis.up      = palettearm::Vec3{n.hoff[9], n.hoff[10], n.hoff[11]};
     }
     s_last = a;
     ask = a;
