@@ -1218,6 +1218,13 @@ void ad_write_zero(bool render_path);   // the anim-variable readout (defined wi
 // them. The displays read 0 from the dry shot until the mag is SEATED (not the drop, where the press
 // clears the lock): s_hide_display outlives s_true_empty through the gesture.
 bool    s_hide_display = false;
+// THE HIDDEN RELOAD'S TAIL. A shell-fed weapon's empty lock ends at the first shell the hand loads, but the game's
+// own reload goes on loading its shells for seconds after that; the gun hold and the rumble mute rode the lock, so
+// the rest of that reload showed -- the gun turning on its side for the load, its rumble in the hands (user
+// 2026-11-13). The tail keeps them on until the game stops reloading, a shot is fired, or the weapon changes.
+bool      s_dry_tail = false;
+long long s_dry_tail_at = 0;     // the dry shot
+long long s_dry_tail_seen = 0;   // the lock was on or the game said it was reloading, last
 int     s_rt_taps = 0, s_rt_presses = 0;   // taps the engine saw and presses it sent (reloadshotgunlog)
 bool    s_ph_rebase = false;      // the weapon in hand changed identity: re-seed the counter cache
 int32_t s_rs_cur_datum = -1;      // the held weapon's datum read this tick by the reload state tracker
@@ -1244,6 +1251,18 @@ void hidden_reload_tick() {
         s_key = key; s_key_at = now_ticks(); s_prev = -1;
         if (!tracked) { s_true_empty = false; s_hide_display = false; }
         s_ph_rebase = false;
+        s_dry_tail = false;   // a swap ends the game's reload too
+    }
+    if (s_dry_tail) {
+        const long long nowt = now_ticks();
+        if (s_true_empty || am_game_reloading()) s_dry_tail_seen = nowt;
+        // A shot after the dry one ends it at once: the game's reload is cut short by the shot, and the shot's own
+        // kick and rumble are the player's. (The dry shot's own stamp can land in the same tick: hence the margin.)
+        const bool shot = am_last_shot_at() > s_dry_tail_at + ms_to_ticks(50);
+        if (!hidden || shot || nowt - s_dry_tail_seen > ms_to_ticks(400) || nowt - s_dry_tail_at > ms_to_ticks(15000)) {
+            s_dry_tail = false;
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the game's own reload is over (%s)", shot ? "a shot" : "it stopped reloading");
+        }
     }
     // Tracked: the tracker's datum and the actor the count is read through must be the same weapon,
     // or this tick would judge -- or clear -- one weapon's flags on another gun's count.
@@ -1262,6 +1281,7 @@ void hidden_reload_tick() {
         // The last round went out and the game reloads underneath: freeze the pose, mute it, show
         // empty, dead trigger. Nothing clears this but our own reload (reload_press_now) or a swap.
         s_true_empty = true; s_hide_display = true;
+        s_dry_tail = true; s_dry_tail_at = nowt; s_dry_tail_seen = nowt;
         ak_mute_begin();
         reload_state_hold_begin();
         reload_anim_rate_begin();
