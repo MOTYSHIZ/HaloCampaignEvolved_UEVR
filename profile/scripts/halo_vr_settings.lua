@@ -948,16 +948,16 @@ local function draw_reload_calibration()
         "Press it, close this menu: a practice magazine is put in your hand, held the way the game holds it.\n" ..
         "Hold the grip: your hand and the magazine stay put while you move the controller. Let go: they\n" ..
         "follow the controller from there.\n" ..
-        "Stick left/right scrubs your hand through the game's own reload, fingers and magazine\n" ..
+        "Stick left/right scrubs your hand through the game's own animation, fingers and magazine\n" ..
         "together: a slight tilt creeps, a full tilt sweeps. Stop where it looks right.\n" ..
-        "All the way back is the built-in hold.\n" ..
+        "Stick up/down picks another animation: the built-in hold, this weapon's own, then the others.\n" ..
         "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
     one(3, "Calibrate slide grab (weapon in hand)", "Cancel slide grab calibration",
         "How your off hand grips this weapon's slide or charging handle.\n" ..
-        "Press it, close this menu. Stick left/right scrubs through the game's own charging-handle\n" ..
-        "pulls, played on your arms and the gun (a slight tilt creeps, a full tilt sweeps): stop where\n" ..
-        "it looks right. Back past the built-in grip is \"your own hand\": put your hand where it\n" ..
-        "grabs the part (for the Magnum's slide, which no animation of the game works).\n" ..
+        "Press it, close this menu. Stick left/right scrubs through the game's animation, played on\n" ..
+        "your arms and the gun (a slight tilt creeps, a full tilt sweeps): stop where it looks right.\n" ..
+        "Stick up/down picks another animation (this weapon's own first, such as the Magnum's draw),\n" ..
+        "the built-in grip, or \"your own hand\": put your hand where it grabs the part.\n" ..
         "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..

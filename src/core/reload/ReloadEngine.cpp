@@ -1102,7 +1102,9 @@ std::atomic<float> s_hn_hgrip[12];
 // The rack part's grip point now, in the weapon marker's frame (palette units): its socket in the gun mesh's frame
 // (where the part is drawn, locked back or not, before the hand's own pull), the part's offset on it, and the
 // entry's grip zone. The gun mesh's frame is the marker's with x and y swapped (handrec README).
-bool rack_grip_anchor(const reloadweapons::Weapon& w, float out[3]) {
+// with_zone false: the part itself. A grip recorded from the game's animation is the wrist from the PART (the part
+// recorder, or the part's rest for a clip it never saw); adding the zone moved it by the zone (3 cm on the Magnum).
+bool rack_grip_anchor(const reloadweapons::Weapon& w, float out[3], bool with_zone = true) {
     if (!s_np_have || s_np_count <= 0) return false;
     auto* src = s_np_src.get();
     if (src == nullptr) return false;
@@ -1112,7 +1114,7 @@ bool rack_grip_anchor(const reloadweapons::Weapon& w, float out[3]) {
     double o[3];
     qd_rot(q, s_np_parts[0].orig, o);
     double p[3] = {x.tx + o[0], x.ty + o[1], x.tz + o[2]};
-    p[0] -= (double)w.rack.zone_back * 100.0; p[1] += (double)w.rack.zone_right * 100.0; p[2] += (double)w.rack.zone_up * 100.0;
+    if (with_zone) { p[0] -= (double)w.rack.zone_back * 100.0; p[1] += (double)w.rack.zone_right * 100.0; p[2] += (double)w.rack.zone_up * 100.0; }
     if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return false;
     out[0] = (float)(p[1] / 304.8); out[1] = (float)(p[0] / 304.8); out[2] = (float)(p[2] / 304.8);
     return true;
@@ -1190,7 +1192,7 @@ void reload_hand_publish() {
     // the Magnum's slide (locked back or not) rather than where the rifle's handle would be.
     bool aok = false; float anc[3] = {0.0f, 0.0f, 0.0f};
     if (place == 2 && on_rack) {
-        aok = rack_grip_anchor(w, anc);
+        aok = rack_grip_anchor(w, anc, palettearm::pose_at(grip_pose_now(w)) == nullptr);   // a recorded grip: from the part
         if (!aok) place = 0;   // the part cannot be found: the hand stays on the controller, closed on it
         static std::string s_anc_said;
         if (aok && g_cfg.reload_vr_log && s_anc_said != w.name) {

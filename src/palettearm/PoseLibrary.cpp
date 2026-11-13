@@ -67,6 +67,36 @@ const float* pose_palette(int i, unsigned node_count) {
 
 bool pose_has_palette(int i) { return palette_of(i) != nullptr; }
 
+int pose_clip_count() { return static_cast<int>(sizeof(kPoseClips) / sizeof(kPoseClips[0])); }
+
+int pose_clip_of(int i) {
+    const PoseFrame* f = pose_at(i);
+    if (f == nullptr) return -1;
+    for (int c = 0; c < pose_clip_count(); ++c) if (std::strcmp(kPoseClips[c].id, f->clip) == 0) return c;
+    return -1;
+}
+
+int pose_clip_first(int clip) {
+    if (clip < 0 || clip >= pose_clip_count()) return -1;
+    for (int i = 0; i < kCount; ++i) if (std::strcmp(kPoseFrames[i].clip, kPoseClips[clip].id) == 0) return i;
+    return -1;
+}
+
+PoseKind pose_clip_kind(int clip) {
+    const PoseFrame* f = pose_at(pose_clip_first(clip));
+    return f != nullptr ? f->kind : PoseKind::Held;
+}
+
+const char* pose_clip_weapon(int clip) { return (clip >= 0 && clip < pose_clip_count()) ? kPoseClips[clip].weapon : ""; }
+
+int pose_step_in_clip(int i, int dir) {
+    const PoseFrame* f = pose_at(i);
+    if (f == nullptr || dir == 0) return i;
+    const int j = i + (dir > 0 ? 1 : -1);
+    const PoseFrame* g = pose_at(j);
+    return (g != nullptr && std::strcmp(g->clip, f->clip) == 0) ? j : i;
+}
+
 int pose_clip_place(int i, int* clip_len) {
     const PoseFrame* f = pose_at(i);
     if (f == nullptr) { if (clip_len != nullptr) *clip_len = 0; return 0; }

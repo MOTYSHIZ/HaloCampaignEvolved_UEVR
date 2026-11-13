@@ -152,7 +152,7 @@ bool reload_engine_off_grip_owned();
 // The support hand is busy with ammunition or a calibration: no two-handed hold may start (game thread).
 bool reload_engine_support_hand_busy();
 // The XInput hook's sample of the off hand's trigger and stick left/right, while a calibration runs.
-void reload_engine_cal_input(bool trigger, float stick_x);
+void reload_engine_cal_input(bool trigger, float stick_x, float stick_y);
 // DEV BUILDS ONLY (an empty stub otherwise): drive the reload without hands, for headless tests.
 // "drop" (the reload tap), "grab" (the fresh magazine taken, grip held), "seat" (the seat completes),
 // "cancel" (the same magazine back in), "rack". Game thread.
