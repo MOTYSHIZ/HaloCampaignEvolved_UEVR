@@ -76,6 +76,12 @@ struct Rack {
     // fingers and where the hand sits on the part while it works it. Empty = the built-in charging-handle grip.
     // Set by the menu's Calibrate slide grab.
     std::string hand_pose;
+    // THE GRIP FROM THE PLAYER'S OWN HAND (Calibrate slide grab, "your own hand"): the wrist from the part's grip point
+    // in the weapon marker's frame, cm, then its rotation in that frame (x, y, z, w). Used when hand_pose is empty; the
+    // fingers are the built-in charging-handle grip. For a part the game's own reloads never touch -- the Magnum's slide,
+    // which no frame of an animation can match (user 2026-11-13).
+    bool  have_hand_grip = false;
+    float hand_grip[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 struct Weapon {

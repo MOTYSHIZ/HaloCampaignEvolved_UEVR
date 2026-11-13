@@ -121,6 +121,11 @@ struct ReloadHandNow {
     int   finger_pose = -1;
     int   grip_pose = -1;
     int   replay_pose = -1;     // the slide-grab calibration: the grip frame played whole on the arms (-1 = none)
+    // The grip from the player's own hand (rack.handGrip): the wrist from the part's grip point, marker frame, palette
+    // units, then its forward / left / up. And the slide-grab calibration's "your own hand": send the hand on the gun back.
+    bool  hand_grip_ok = false;
+    float hand_grip[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    bool  grip_note = false;
 };
 ReloadHandNow reload_engine_hand_now();
 // The rack has work now (a lock waiting, a slide locked back, an empty gun, a reload, nothing chambered). Any thread.
@@ -128,6 +133,9 @@ bool reload_engine_rack_has_work();
 // The hold calibration's freeze, from the Player IK build: where the frozen wrist sits on the controller now
 // (palette units and axes): position, then forward, left, up. Any thread.
 void reload_engine_cal_hand_offset_note(const float note[12]);
+// The slide-grab calibration's "your own hand": the free support wrist on the gun now, in the weapon marker's frame
+// (palette units, then forward / left / up). Any thread.
+void reload_engine_cal_grip_note(const float note[12]);
 // THE SHOT TRIMMED TO ITS RECOIL (halo_vr_reloads.json shotAnimTrimMs): how much of the game's shot motion the drawn gun still takes, 1 = all
 // of it, 0 = none (after the recoil, on a weapon whose rack the hand owns). Any thread.
 float reload_engine_shot_recoil_gain();

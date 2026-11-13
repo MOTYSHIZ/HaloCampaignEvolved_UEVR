@@ -119,6 +119,9 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"zoneRight\": " + num(r.zone_right) + ",\n";
     o += "        \"lockedPull\": " + (r.locked_pull < 0.0f ? std::string("null") : num(r.locked_pull)) + ",\n";
     o += "        \"zoneRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius)) + ",\n";
+    o += "        \"handGrip\": ";
+    if (!r.have_hand_grip) o += "null,\n";
+    else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
     o += "        \"handPose\": " + (r.hand_pose.empty() ? std::string("null") : "\"" + esc(r.hand_pose) + "\"") + "\n";
     o += "      }\n    }";
     return o;
@@ -184,6 +187,7 @@ bool read_pose(Ctx& c, const Value& e, const std::string& where, std::string& ou
     return true;
 }
 
+bool read_hold(Ctx& c, const Value& e, const std::string& where, bool& have, float out[7]);
 bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
     if (v.is_null()) return true;
     if (!v.is_obj()) return c.fail(v, where + " must be an object");
@@ -222,6 +226,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "lockedPull") { if (!read_num(c, e, w, r.locked_pull, true, -1.0f)) return false; }
         else if (k == "zoneRadius") { if (!read_num(c, e, w, r.zone_radius, true, -1.0f)) return false; }
         else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
+        else if (k == "handGrip") { if (!read_hold(c, e, w, r.have_hand_grip, r.hand_grip)) return false; }
         else c.ignored.push_back(w);
     }
     return true;
@@ -487,6 +492,8 @@ std::string table_to_json(const Table& t, bool stamp) {
          "from the built-in entry of the same name. handPose: a moment of the game's own reload your drawn hand holds "
          "the magazine or shell as ('<clip>:<frame>', e.g. 'rifle-empty:732'), in place of handHold and handShape; null = those. "
          "rack.handPose: the same for your hand on the rack part (e.g. 'rifle-handle:792'); null = the built-in grip. "
+         "rack.handGrip: where your own hand grips the rack part, from Calibrate slide grab's 'your own hand' (cm from the "
+         "part's grip point in the gun's marker frame, then a quaternion); used when rack.handPose is null. "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
          "hand, its stick scrubbing through the reload; Calibrate slide grab writes rack.handPose. "
          "rack.zoneBack/Up/Right: metres from the part to where you grip it. "
