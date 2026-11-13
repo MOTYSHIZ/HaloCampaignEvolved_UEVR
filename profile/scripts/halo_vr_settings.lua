@@ -933,7 +933,7 @@ local function draw_reload_calibration()
         local armed = (reload_cal == mode)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then
-            local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip"})[mode]
+            local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip", [5] = "reloadcal:capture"})[mode]
             fire(armed and "reloadcal:off" or arm)
         end
         if armed then imgui.pop_style_color(1) end
@@ -960,6 +960,12 @@ local function draw_reload_calibration()
         "the built-in grip, or \"your own hand\": put your hand where it grabs the part.\n" ..
         "Hold the grip and move your hand to nudge it from where the animation puts it; let go to keep it.\n" ..
         "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
+    one(5, "Capture a hand pose", "Cancel hand pose capture",
+        "Save the fingers of a moment of the game's own animations as a hand pose of your own.\n" ..
+        "Press it, close this menu: your off hand shows the animation's fingers. Stick left/right\n" ..
+        "scrubs, up/down picks another animation (this weapon's first). The trigger adds the pose to\n" ..
+        "halo_vr_handposes.json, named after the frame: rename and edit it there, then name it as a\n" ..
+        "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
         "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..

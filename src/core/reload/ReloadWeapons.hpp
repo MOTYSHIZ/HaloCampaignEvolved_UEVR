@@ -87,6 +87,9 @@ struct Rack {
     // as they could be when observed up close"). Set by Calibrate slide grab, holding the grip.
     bool  have_hand_pose_off = false;
     float hand_pose_off[3] = {0.0f, 0.0f, 0.0f};
+    // THE POSE OVERRIDE on the hand working the part: a pose by name from halo_vr_handposes.json over the grip's fingers
+    // (where the hand sits stays the grip's). Empty = the grip's own fingers.
+    std::string hand_pose_override;
 };
 
 struct Weapon {
@@ -114,6 +117,9 @@ struct Weapon {
     // fingers and where the item sits in them, in place of handHold and handShape. Empty = those. Set by the menu's
     // Calibrate magazine hold.
     std::string hand_pose;
+    // THE POSE OVERRIDE on the hand holding the magazine or shell: a pose by name from halo_vr_handposes.json over the
+    // fingers (where the item sits stays the hold's). Empty = handPose's fingers, or the shape's.
+    std::string hand_pose_override;
     // WHERE THE HAND SITS ON THE CONTROLLER while it holds this weapon's magazine or shell, under Player IK: cm along
     // the controller's own forward, left and up, then a rotation (quaternion). Set by the hold calibration. Unset =
     // the hand where the controller puts it, as for an empty hand.

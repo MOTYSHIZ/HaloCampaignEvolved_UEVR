@@ -77,6 +77,10 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     a.replay_pose = n.replay_pose;
     a.grip_note = n.grip_note;
     a.grip_off = palettearm::Vec3{n.grip_off[0], n.grip_off[1], n.grip_off[2]};
+    // The pose override's fingers need a shape weight to ride on: a hand with none (the slide-grab calibration's playback)
+    // takes the handle's.
+    strncpy_s(a.pose_override, sizeof(a.pose_override), n.pose_override, _TRUNCATE);
+    if (a.pose_override[0] != 0 && a.shape == palettearm::HeldShape::None) a.shape = palettearm::HeldShape::Handle;
     a.hand_grip_ok = n.hand_grip_ok;
     if (n.hand_grip_ok) {
         a.hand_grip_pos = palettearm::Vec3{n.hand_grip[0], n.hand_grip[1], n.hand_grip[2]};

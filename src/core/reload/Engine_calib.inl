@@ -20,6 +20,12 @@
 // closed as on a handle, and the trigger saves where it sits on the part (rack.handGrip) -- for a part no animation of
 // the game's works, the Magnum's slide (user 2026-11-13).
 //
+// HAND POSE CAPTURE (mode 5; user 2026-11-13: "it just lets you scrub animations for the hand, and then when you press
+// trigger, it saves the pose in the hand poses json"): the off hand shows the fingers of a frame of any of the game's
+// animations in the pose library (stick left / right within a clip, up / down every clip, the held weapon's first), and
+// the trigger adds them to halo_vr_handposes.json as a pose of the player's own, named after the frame, to edit there and
+// use as a hold's handPoseOverride / rack.handPoseOverride in halo_vr_reloads.json.
+//
 // THE BELT SPOT (mode 2, decision D3): the belt magazine shows where it hangs now. Grip it, carry it, let go
 // where it should hang; the trigger saves it (reloadmagbelt in halo_vr_user.cfg) for every weapon's
 // magazines and the shotgun's shells alike.
@@ -91,6 +97,26 @@ int cal_clip_push() {
     s_clip_next = now + ms_to_ticks(s_clip_next == 0 ? 450 : 350);
     return y > 0.0f ? -1 : 1;   // up = the previous choice, down = the next (a list read top to bottom)
 }
+// Hand Pose Capture's up / down: every clip of either kind, the held weapon's own first.
+int cal_cycle_any_clip(int frame, int dir) {
+    std::vector<int> choice;
+    const std::string& wname = rw_held().name;
+    for (int pass = 0; pass < 2; ++pass)
+        for (int c = 0; c < palettearm::pose_clip_count(); ++c) {
+            if (palettearm::pose_clip_first(c) < 0) continue;
+            const bool own = _stricmp(palettearm::pose_clip_weapon(c), wname.c_str()) == 0;
+            if (own == (pass == 0)) choice.push_back(palettearm::pose_clip_first(c));
+        }
+    if (choice.empty()) return frame;
+    const int clip = palettearm::pose_clip_of(frame);
+    int at = -1;
+    for (int k = 0; k < (int)choice.size(); ++k) if (palettearm::pose_clip_of(choice[k]) == clip) { at = k; break; }
+    const int n = (int)choice.size();
+    if (at < 0) return choice[0];
+    return choice[((at + dir) % n + n) % n];
+}
+std::string s_cal_cap_saved;              // mode 5: the name the last capture was saved under
+
 int cal_cycle_clip(int frame, palettearm::PoseKind kind, bool own_hand, bool others, int dir) {
     std::vector<int> choice;   // -2 own hand, -1 built-in, else a clip's first frame
     if (own_hand) choice.push_back(-2);
@@ -195,6 +221,12 @@ void cal_panel_now() {
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
         md += "\n*Every weapon's magazines and the shotgun's shells come from this spot. Cancel from the settings menu.*\n";
         cal_panel(md, false);
+    } else if (s_cal_mode == 5) {
+        std::string md = "# Hand pose capture\n## " + cal_pose_label(s_cal_cap_pose, "no animation") + "\n";
+        md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub the animation; **up / down**: another one\n";
+        md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save these fingers as a new pose in halo_vr_handposes.json\n";
+        md += "\n*Then use it as a hold's handPoseOverride or rack.handPoseOverride in halo_vr_reloads.json. Cancel from the settings menu.*\n";
+        cal_panel(md, false);
     } else if (s_cal_mode == 3) {
         std::string md = "# Slide grab: " + cal_weapon_name(s_cal_weapon) + "\n";
         md += s_cal_grip_pose == -2 ? "## Put your " + side + " hand where it grabs the part, then save\n"
@@ -228,9 +260,11 @@ void cal_end(bool saved, const char* why) {
     s_cal_mode_pub.store(0, std::memory_order_relaxed);
     s_cal_frozen = false; s_cal_belt_held = false;
     s_cal_last_ok = false; s_cal_pend_hold_ok = false; s_cal_pend_ctrl_ok = false;
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s %s (%s)", was == 2 ? "belt spot" : (was == 3 ? "slide grab" : "magazine hold"),
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s %s (%s)", was == 5 ? "hand pose capture" : was == 2 ? "belt spot" : (was == 3 ? "slide grab" : "magazine hold"),
                          saved ? "saved" : "ended", why);
-    if (saved) cal_panel(was == 2 ? std::string("# Belt spot saved\n*Your magazines and shells hang here now.*\n")
+    if (saved && was == 5) cal_panel("# Hand pose saved\n## " + s_cal_cap_saved + "\n*It is in halo_vr_handposes.json: rename or edit it there, and name it as a "
+                                     "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.*\n", true);
+    else if (saved) cal_panel(was == 2 ? std::string("# Belt spot saved\n*Your magazines and shells hang here now.*\n")
                                   : std::string(was == 3 ? "# Slide grab saved\n## " : "# Magazine hold saved\n## ") + cal_weapon_name(s_cal_weapon) + "\n", true);
     else       cal_panel(std::string("# Calibration ended\n*") + why + "*\n", true);
 }
@@ -295,6 +329,15 @@ bool cal_arm(int mode) {
             quat_to_basis(w.hand_off + 3, s_cal_hoff + 3);
         }
         s_cal_note_seen = s_cal_note_seq.load(std::memory_order_relaxed);
+    } else if (mode == 5) {
+        // Start on the held weapon's own first clip, else the first frame there is.
+        s_cal_cap_pose = palettearm::pose_count() > 0 ? 0 : -1;
+        for (int c = 0; c < palettearm::pose_clip_count(); ++c)
+            if (_stricmp(palettearm::pose_clip_weapon(c), rw_held().name.c_str()) == 0 && palettearm::pose_clip_first(c) >= 0) { s_cal_cap_pose = palettearm::pose_clip_first(c); break; }
+        if (s_cal_cap_pose < 0) {
+            cal_panel("# No animations to capture from\n", true);
+            return false;
+        }
     } else if (mode == 2) {
         s_cal_belt = mag_belt_point();
         s_cal_belt_q = mag_belt_quat();
@@ -309,8 +352,8 @@ bool cal_arm(int mode) {
     s_scrub_next = 0; s_scrub_dir = 0;
     s_cal_mode = mode;
     s_cal_mode_pub.store(mode, std::memory_order_relaxed);
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s%s%s", mode == 2 ? "belt spot" : (mode == 3 ? "slide grab for " : "magazine hold for "),
-                         mode == 2 ? "" : s_cal_weapon.c_str(), mode == 1 ? (s_cal_have_hold ? " (drawn hand)" : " (controller)") : "");
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s%s%s", mode == 5 ? "hand pose capture" : mode == 2 ? "belt spot" : (mode == 3 ? "slide grab for " : "magazine hold for "),
+                         (mode == 2 || mode == 5) ? "" : s_cal_weapon.c_str(), mode == 1 ? (s_cal_have_hold ? " (drawn hand)" : " (controller)") : "");
     cal_panel_now();
     return true;
 }
@@ -572,6 +615,31 @@ void cal_tick() {
             s_cal_g3_prev = g;
         }
         if (tpress) cal_save_grip();
+    } else if (s_cal_mode == 5) {
+        const int step = cal_scrub_step(), push = cal_clip_push();
+        if (step != 0 || push != 0) {
+            const int was = s_cal_cap_pose;
+            if (push != 0) s_cal_cap_pose = cal_cycle_any_clip(s_cal_cap_pose, push);
+            else for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_cap_pose = palettearm::pose_step_in_clip(s_cal_cap_pose, step < 0 ? -1 : 1);
+            if (s_cal_cap_pose != was) {
+                if (g_cfg.reload_vr_log) {
+                    char pname[48] = {0};
+                    palettearm::pose_name(s_cal_cap_pose, pname, (int)sizeof(pname));
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL capture frame: %s", pname);
+                }
+                cal_panel_soon();
+            }
+        }
+        if (tpress) {
+            char name[48] = {0}, why[200] = {0};
+            if (palettearm_hand_pose_capture(s_cal_cap_pose, name, (int)sizeof(name), why, (int)sizeof(why))) {
+                s_cal_cap_saved = name;
+                cal_end(true, "trigger");
+                return;
+            }
+            API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL capture not saved: %s", why);
+            cal_panel(std::string("# Could not save\n*") + why + ". Still capturing.*\n", false);
+        }
     }
     if (s_cal_mode != 0 && s_cal_panel_owed && now_ticks() - s_cal_panel_at >= ms_to_ticks(150)) cal_panel_now();
 }
@@ -630,6 +698,7 @@ bool reload_engine_menu_command(const std::string& line) {
     if (line == "reloadcal:hold") { if (s_cal_mode != 1) cal_arm(1); return true; }
     if (line == "reloadcal:belt") { if (s_cal_mode != 2) cal_arm(2); return true; }
     if (line == "reloadcal:grip") { if (s_cal_mode != 3) cal_arm(3); return true; }
+    if (line == "reloadcal:capture") { if (s_cal_mode != 5) cal_arm(5); return true; }
     if (line == "reloadcal:off")  { if (s_cal_mode != 0) cal_end(false, "cancelled from the menu"); return true; }
     return false;
 }

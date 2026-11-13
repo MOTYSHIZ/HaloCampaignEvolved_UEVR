@@ -253,6 +253,21 @@ HandPose blend_hand_poses(const HandPose* table, const HandPoseBlend& blend);
 // Rotations only: the knuckles stay where the palm puts them. Call AFTER the wrist is placed.
 bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose& pose, float authored);
 
+// A POSE OF THE PLAYER'S OWN (halo_vr_handposes.json, any name but the seven above; user 2026-11-13: "save the pose,
+// modify it through the json, and choose it as a pose override for mag/shell/slide holds"). Optionally a BASE -- every
+// joint's parent-relative rotation in the kHandPose layout, as Hand Pose Capture takes it from a frame of the game's own
+// animation -- under the same trims the tuned poses have: curl (plus seg) moves each joint along the rest-to-fist arc
+// FROM the base (negative toward the open hand), rot turns a segment about its own axes. With no base the trims work from
+// the relaxed hand, as a tuned pose's do (no thumb extras).
+struct CustomHandPose {
+    char     name[48]{};
+    bool     has_base{false};
+    float    base[kHandFingers][4][4]{};
+    HandPose trim{};
+};
+// Its joint rotations in the kHandPose layout, for apply_finger_rotations.
+void custom_hand_pose_joints(const CustomHandPose& pose, float out[kHandFingers][4][4]);
+
 // ---- THE MANUAL RELOAD'S HOLDS, taken whole from frames of the game's own animation (2026-11-12): the
 // closed grip that pulls a magazine out of the assault rifle in its empty reload, the fingers round a
 // shotgun shell on its way into the port, and the hook on the rifle's charging handle. Parent-relative
@@ -307,6 +322,9 @@ struct SupportHandAsk {
     // THE NUDGE on a grip from an animation (rack.handPoseOffset, or the slide-grab calibration's): marker frame,
     // palette units, added to where the grip -- or the calibration's playback -- puts the wrist.
     Vec3  grip_off{};
+    // THE POSE OVERRIDE: a pose by name from halo_vr_handposes.json over the fingers of the held item or the rack grip
+    // (handPoseOverride / rack.handPoseOverride). Empty = none.
+    char  pose_override[48]{};
 };
 // The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
 // off the assault rifle's empty reload as the hand closes on the handle.
