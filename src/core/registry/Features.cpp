@@ -216,7 +216,7 @@ const FeatureRow kFeatures[] = {
       "slidecopybone,slidecopyclass,slidecopyfollower,slidecopyfp,slidecopyhide,slidecopyleader,"
       "slidecopymode,slidecopynonanite,slidecopyplay,slidecopyrel,slidecopyroot,slidecopyseq,slidecopysign,"
       "slidecopysweep,slidecopytest,slidefararray,slidefarcm,slidefirefwd,slidefirestate,slidehidemat,"
-      "slidehidematslot,slidehidepbo,slidehidesection,slidelockreload,slidelog,slidemarker,slidemarkercolor,"
+      "slidehidematslot,slidehidepbo,slidehidesection,slidelockreload,slidelog,slidemarker,slidemarkeralpha,slidemarkercolor,"
       "slidemarkersize,slidemontage,slidemorph,slidepart,slidepartaxis,slidepartbind,slidepartbone,"
       "slidepartdropmode,slidepartframe,slideparthide,slidepartkids,slidepartmagdrop,slidepartmaghide,"
       "slidepartmat,slidepartopendeg,slidepartorphans,slidepartpivot,slidepartrotdeg,slidepartshadow,"

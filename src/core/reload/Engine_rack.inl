@@ -571,8 +571,15 @@ void slide_update(const Vec3& head) {
                 const float sc = 2.0f * zone_r * uevr_world_scale();
                 if (std::fabs(sc - s_dot_scale) > 1e-4f) { s_dot_scale = sc; holster_marker_scale(d, (double)sc); }
                 const int hot = g_slide_zone_hot.load(std::memory_order_relaxed) ? 1 : 0;
-                if (hot != s_dot_hot) {
+                // Re-coloured when the hand goes in or out, and when slidemarkeralpha or slidemarkercolor change (live
+                // tuning, picked up on the settings poll) -- only then, never every tick.
+                static float s_dot_alpha = -1.0f;
+                static char  s_dot_rgb[32] = {0};
+                const bool look_changed = s_dot_alpha != g_cfg.slide_marker_alpha || std::strcmp(s_dot_rgb, g_cfg.slide_marker_color) != 0;
+                if (hot != s_dot_hot || look_changed) {
                     s_dot_hot = hot;
+                    s_dot_alpha = g_cfg.slide_marker_alpha;
+                    strncpy_s(s_dot_rgb, g_cfg.slide_marker_color, _TRUNCATE);
                     const char* rgb = hot ? "0.15,1,0.25" : g_cfg.slide_marker_color;
                     if (auto* mid = s_dot_mid.get()) {
                         float r = 1.0f, g = 0.2f, b = 0.2f;
@@ -585,7 +592,7 @@ void slide_update(const Vec3& head) {
                         API::FName param = make_fname(L"TintColorAndOpacity");
                         memcpy(q, &param, sizeof(int32_t) * 2);
                         auto* t = reinterpret_cast<float*>(q + 8);
-                        t[0] = r * kGain; t[1] = g * kGain; t[2] = b * kGain; t[3] = 0.35f;
+                        t[0] = r * kGain; t[1] = g * kGain; t[2] = b * kGain; t[3] = g_cfg.slide_marker_alpha;
                         mid->call_function(L"SetVectorParameterValue", q);
                     } else {
                         marker_tint(d, rgb);

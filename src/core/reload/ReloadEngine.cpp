@@ -40,6 +40,7 @@
 #include <cmath>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <cwctype>
 
 using uevr::API;
