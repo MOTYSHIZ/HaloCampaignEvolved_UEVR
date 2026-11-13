@@ -121,6 +121,8 @@ struct Weapon {
     // THE SHOT ANIMATION, TRIMMED: ms of the game's shot animation that play before it goes back to idle, for a
     // weapon whose shot carries an action the hand now does itself (the shotgun's pump). < 0 = the whole animation.
     int   shot_anim_trim_ms = -1;
+    // ...and ms the gun takes to ease, linearly, from where the trimmed shot left it back to its rest pose. < 0 = 60.
+    int   shot_anim_return_ms = -1;
     Rack  rack;
 };
 

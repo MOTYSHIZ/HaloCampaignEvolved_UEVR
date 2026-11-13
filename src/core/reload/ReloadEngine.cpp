@@ -1710,7 +1710,9 @@ float reload_engine_shot_recoil_gain() {
     const long long nowt = now_ticks();
     if (nowt < cut || nowt >= g_shot_cut_until.load(std::memory_order_relaxed)) return 1.0f;
     const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - cut)).count();
-    return ms >= 60.0f ? 0.0f : 1.0f - ms / 60.0f;   // eased out over 60 ms: the gun slides back rather than snaps
+    // Eased out over the weapon's shotAnimReturnMs (60 by default): the gun slides back rather than snaps.
+    const float ret = (float)(std::max)(1, g_shot_return_ms.load(std::memory_order_relaxed));
+    return ms >= ret ? 0.0f : 1.0f - ms / ret;
 }
 
 // ---- RELOADHOLD'S WINDOW (doctrine at the Config key; the hold itself is features/reloadvr).
