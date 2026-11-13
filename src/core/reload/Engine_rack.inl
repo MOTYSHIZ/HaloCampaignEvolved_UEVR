@@ -1024,6 +1024,7 @@ void anim_state_probe_tick() {
 // the game's own and stays.
 std::atomic<long long> g_shot_cut_at{0};    // when the trim begins (0 = none)
 std::atomic<long long> g_shot_cut_until{0}; // when it ends
+std::atomic<int>       g_shot_return_ms{60}; // how long the gun eases back to rest from the cut (shotAnimReturnMs)
 long long s_st_seen_fire = 0;
 int       s_st_cuts = 0;                     // ticks the fire state was put back (the evidence line)
 int       s_st_trim_ms = 0;                  // the trim this shot was given
@@ -1037,9 +1038,11 @@ void shot_trim_tick() {
     if (fire_at != s_st_seen_fire) {
         s_st_seen_fire = fire_at;
         if (on && fire_at != 0) {
+            const int ret_ms = rw_held().shot_anim_return_ms < 0 ? 60 : (std::max)(1, rw_held().shot_anim_return_ms);
+            g_shot_return_ms.store(ret_ms, std::memory_order_relaxed);
             g_shot_cut_at.store(fire_at + ms_to_ticks(trim_ms), std::memory_order_relaxed);
             s_st_trim_ms = trim_ms;
-            g_shot_cut_until.store(fire_at + ms_to_ticks(1500), std::memory_order_relaxed);
+            g_shot_cut_until.store(fire_at + ms_to_ticks((std::max)(1500, trim_ms + ret_ms + 100)), std::memory_order_relaxed);
             s_st_cuts = 0; s_st_said = false;
         }
     }

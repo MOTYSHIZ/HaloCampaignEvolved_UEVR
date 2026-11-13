@@ -1168,6 +1168,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
         s_drive_stage = "no tracking snapshot"; return false;
     }
     TrackingSnapshot tracking = s_tracking;
+    // The aim hand on its grip with the gun at rest, this build: the only state the support hand's mirror relation
+    // may learn in (s_aim_relation, below).
+    bool aim_on_grip = false;
     if (s_fresh_poses && !access.is_capture_bank) {
         TrackingSnapshot fresh{};
         if (capture_tracking_into(fresh)) tracking = fresh;
@@ -1941,7 +1944,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                      pa::multiply(minv, pa::orthonormal_basis(awn)));
                     // ...both hands' rest SHAPES, refreshed whenever the gun and that hand are at rest
                     // (a shape captured mid-animation would be held instead of the grip)...
-                    if (teach && s_aim_rest.have && s_aim_rest.dev_m < 0.005f && s_aim_rest.stable >= 20)
+                    aim_on_grip = teach && s_aim_rest.have && s_aim_rest.dev_m < 0.005f && s_aim_rest.stable >= 20;
+                    if (aim_on_grip)
                         s_aim_fingers_have = pa::capture_hand_rest(access.palette, aim_arm, s_aim_fingers, pa::kMaxPaletteNodes) || s_aim_fingers_have;
                     if (teach && s_action.hand.have && s_action.hand.dev_m < 0.005f && s_action.hand.stable >= 20)
                         s_sup_fingers_have = pa::capture_hand_rest(access.palette, support_arm, s_sup_fingers, pa::kMaxPaletteNodes) || s_sup_fingers_have;
@@ -2756,8 +2760,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
 
                 // ...and MEASURE how that hand sits on its controller, for the other hand to mirror.
                 // Only off the rig carry (the calibrated one), never while a two-hand swing or a
-                // calibration hold has the gun somewhere the controller alone would not put it.
+                // calibration hold has the gun somewhere the controller alone would not put it, and only
+                // with the authored hand ON ITS GRIP and the gun at rest: an animation that holds the hand
+                // somewhere else for half a second (the shotgun's shell loads, its reload's end) was learned
+                // as the grip, and the free support hand, mirroring it, sat 30 cm off its controller (the
+                // drift probe's mark 2026-11-13: base (-2 7 13) -> (14 27 21) -> (30 2 30) cm, no takeover).
                 if (!access.is_capture_bank && g_cfg.pa_support_mirror && s_rigw_used.load() &&
+                    aim_on_grip && s_action.weight <= 0.0f &&
                     !s_rigw_frozen.load(std::memory_order_relaxed) &&
                     ::halo::two_hand_hold_weight() <= 0.0f) {
                     const TrackingSnapshot tk = s_tracking;          // the TICK's sample, see GripRelation

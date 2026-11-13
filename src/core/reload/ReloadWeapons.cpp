@@ -98,6 +98,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
     o += "      \"handPose\": " + (w.hand_pose.empty() ? std::string("null") : "\"" + esc(w.hand_pose) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
+    o += "      \"shotAnimReturnMs\": " + (w.shot_anim_return_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_return_ms)) + ",\n";
     o += "      \"loadPort\": ";
     if (!w.have_port) o += "null,\n";
     else { o += "["; for (int i = 0; i < 10; ++i) o += (i ? ", " : "") + num(w.port[i]); o += "],\n"; }
@@ -281,10 +282,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             else return c.fail(e, where + " must be \"auto\", \"magazine\", \"pinch\" or \"fist\"");
         }
         else if (k == "handPose") { if (!read_pose(c, e, where, w.hand_pose)) return false; }
-        else if (k == "shotAnimTrimMs") {
-            if (e.is_null()) { w.shot_anim_trim_ms = -1; continue; }
+        else if (k == "shotAnimTrimMs" || k == "shotAnimReturnMs") {
+            int& out = (k == "shotAnimTrimMs") ? w.shot_anim_trim_ms : w.shot_anim_return_ms;
+            if (e.is_null()) { out = -1; continue; }
             if (!e.is_num() || !std::isfinite(e.n) || e.n > 5000.0) return c.fail(e, where + " must be null or a number of milliseconds");
-            w.shot_anim_trim_ms = e.n < 0.0 ? -1 : static_cast<int>(e.n + 0.5);
+            out = e.n < 0.0 ? -1 : static_cast<int>(e.n + 0.5);
         }
         else if (k == "loadPort") {
             if (e.is_null()) { w.have_port = false; continue; }
@@ -365,6 +367,14 @@ Table default_table() {
     // is the assault rifle's charging-handle grip, carried onto the slide (user 2026-11-12).
     magnum.rack.hand = Hand::Handle;
     magnum.mag_insert = 0.20f;
+    // Calibrated in the headset (user 2026-11-13): the magazine in the drawn hand, on the controller for undrawn
+    // arms, the hand closed round it, and the slide gripped as the rifle's empty reload grips its handle.
+    magnum.have_hold = true;
+    { const float h[7] = {28.4216f, 14.3702f, -10.6304f, 0.3366f, 0.7348f, 0.3789f, 0.4508f}; for (int i = 0; i < 7; ++i) magnum.hold[i] = h[i]; }
+    magnum.have_ctrl_hold = true;
+    { const float h[7] = {1.3199f, 25.9681f, 2.2809f, -0.7129f, 0.2327f, 0.2054f, 0.6289f}; for (int i = 0; i < 7; ++i) magnum.ctrl_hold[i] = h[i]; }
+    magnum.shape = HandShape::Magazine;
+    magnum.rack.hand_pose = "rifle-handle:807";
     t.weapons.push_back(magnum);
 
     Weapon shotgun = weapon("Shotgun", "PumpJnt_M");
@@ -388,11 +398,15 @@ Table default_table() {
     // rest 19.4 cm along (the part recorder, three loads within 2 cm of each other).
     // Its shot animation carries the pump the hand now does: only the recoil plays (user 2026-11-12: "the shotgun
     // rides up with the pump that is no longer visible, and a shell is thrown out after the shot").
-    shotgun.shot_anim_trim_ms = 300;
+    // 600 ms keeps the kick; the gun eases back to rest over the next 200 (user 2026-11-13).
+    shotgun.shot_anim_trim_ms = 600;
+    shotgun.shot_anim_return_ms = 200;
     shotgun.have_port = true;
     { const float p[10] = {3.81f, -0.26f, 20.42f, 19.40f, 0.0f, 17.53f, -0.0036f, 0.1262f, 0.0131f, 0.9919f}; for (int i = 0; i < 10; ++i) shotgun.port[i] = p[i]; }
-    shotgun.load_push_ms = 170;   // the game's own load (the part recorder: 60 ms onto the door, 110 home)
-    shotgun.load_hold_ms = 250;   // the hand finishing its push on the door
+    // Quicker than the game's own load (170 ms, the part recorder: 60 onto the door, 110 home), and the hand
+    // leaves the door almost at once (user 2026-11-13: "the left arm lingers just a bit too long").
+    shotgun.load_push_ms = 100;
+    shotgun.load_hold_ms = 30;
     t.weapons.push_back(shotgun);
 
     t.weapons.push_back(weapon("BattleRifle", "Ophandle_M"));
@@ -408,6 +422,16 @@ Table default_table() {
     t.weapons.push_back(weapon("SniperRifle", "Ejector_L"));
     Weapon smg = weapon("SMG", "EjectorJnt_R");
     smg.rack.zone_radius = 0.08f;    // as the Magnum: the default reach took the two-handed grip
+    // Calibrated in the headset (user 2026-11-13): held as the rifle's empty reload holds its magazine, the hand
+    // where the controller puts it, and the handle gripped as the rifle's.
+    smg.have_ctrl_hold = true;
+    { const float h[7] = {1.7959f, 5.2886f, -13.8837f, -0.2128f, 0.7766f, 0.2033f, 0.557f}; for (int i = 0; i < 7; ++i) smg.ctrl_hold[i] = h[i]; }
+    smg.have_hand_off = true;
+    { const float h[7] = {-9.8314f, 2.7464f, -4.3345f, -0.6935f, 0.6121f, 0.3768f, 0.0496f}; for (int i = 0; i < 7; ++i) smg.hand_off[i] = h[i]; }
+    smg.shape = HandShape::Magazine;
+    smg.hand_pose = "rifle-empty:763";
+    smg.rack.hand = Hand::Handle;
+    smg.rack.hand_pose = "rifle-handle:807";
     t.weapons.push_back(smg);
     Weapon spiker = weapon("SpikeRifle", "Hammer_M");
     spiker.rack.parts.push_back("HammerPin_M");
@@ -449,7 +473,8 @@ std::string table_to_json(const Table& t, bool stamp) {
          "port after it is home (null = 250, 0 = let go at once). rack.lockedPull: metres the part may still be pulled once it "
          "shows locked back (the Magnum's slide release); null = the whole travel. shotAnimTrimMs: milliseconds of "
          "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
-         "does now (the shotgun's pump); null = the whole animation. rack.zoneRadius: metres your hand may be from "
+         "does now (the shotgun's pump); null = the whole animation. shotAnimReturnMs: milliseconds the gun takes to ease back to rest "
+         "once the trimmed shot stops (null = 60). rack.zoneRadius: metres your hand may be from "
          "the grip point to grab the part (null = the setting slideradius); slidemarker=1 shows it. An older file is read with the fields it lacks "
          "from the built-in entry of the same name. handPose: a moment of the game's own reload your drawn hand holds "
          "the magazine or shell as ('<clip>:<frame>', e.g. 'rifle-empty:732'), in place of handHold and handShape; null = those. "
