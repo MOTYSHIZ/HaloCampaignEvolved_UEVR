@@ -19,6 +19,8 @@
 #include "features/hooks/MarkersHooks.hpp"
 
 #include <cmath>
+#include <cwchar>
+#include <string>
 
 using uevr::API;
 
@@ -33,6 +35,8 @@ std::atomic<float> g_cam_x{0.0f}, g_cam_y{0.0f}, g_cam_z{0.0f};
 std::atomic<float> g_view_base_yaw{0.0f};
 std::atomic<float> g_view_base_pitch{0.0f};
 std::atomic<float> g_view_base_roll{0.0f};
+
+API::UObject* load_asset_by_path(const char* path);   // Reticule.cpp
 
 namespace {
 
@@ -72,6 +76,16 @@ API::UObject* spawn_marker(API::UObject* owner, const wchar_t* const* meshes, in
     const wchar_t* mesh_used = L"(NONE -- not spawning an invisible component)";
     for (int i = 0; i < nmesh && mesh == nullptr; ++i) {
         mesh = API::get()->find_uobject<API::UObject>(meshes[i]);
+        if (mesh != nullptr) mesh_used = meshes[i];
+    }
+    // NOT RESIDENT IS NOT ABSENT: /Engine/BasicShapes are in the game's paks but loaded only when
+    // something asks, so find_uobject alone missed the reload zone's Sphere for a whole session.
+    // Load the first name that loads (the loader remembers a failed path, so a retry costs nothing).
+    for (int i = 0; i < nmesh && mesh == nullptr; ++i) {
+        const wchar_t* sp = std::wcschr(meshes[i], L' ');
+        std::string bare;
+        for (const wchar_t* c = sp ? sp + 1 : meshes[i]; *c; ++c) bare.push_back((char)*c);
+        mesh = load_asset_by_path(bare.c_str());
         if (mesh != nullptr) mesh_used = meshes[i];
     }
     API::get()->log_info("[Halo-CampE-UEVR] WHEEL: marker mesh %ls", mesh_used);
