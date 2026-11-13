@@ -1766,7 +1766,8 @@ void reload_hold_window_publish() {
     // (2026-09-24: DRY at 11:52:13, the gun hold only at the mag drop 6 s later). So the window is
     // also open for as long as the gun sits truly empty under the hidden reload. Our own press clears
     // s_true_empty and starts the press window above, so the two meet.
-    const bool dry_hidden = reload_hidden_mode() && s_true_empty;
+    // ...and on through the tail of that reload: a shell weapon's lock ends at the first shell, the game's reload does not.
+    const bool dry_hidden = reload_hidden_mode() && (s_true_empty || s_dry_tail);
     const bool want = reload_manual_available()
                    && (dry_hidden
                        || (pressed != 0 && age_ms >= 0
