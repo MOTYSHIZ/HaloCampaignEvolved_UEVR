@@ -2,7 +2,8 @@
 #include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
 #include "core/reload/AmmoModel.hpp"  // the player's own count (Engine_ammo_model.inl)
 #include "core/reload/ReloadWeapons.hpp"   // how each weapon reloads by hand (Engine_weapons.inl)
-#include "palettearm/PoseLibrary.hpp"      // the frames of the game's own reloads a hold or a grip is chosen from
+#include "palettearm/PoseLibrary.hpp"
+#include "palettearm/PaletteArm.hpp"        // Hand Pose Capture writes the hand pose file (palettearm_hand_pose_capture)      // the frames of the game's own reloads a hold or a grip is chosen from
 #include "DevTools.hpp"                 // HALO_VR_DEV: the probes and dumps below compile out of player builds
 #include "XrLayer.hpp"                  // xrlayer_reload_ring: the reload ring around the reticule (D2)
 #include "XrText.hpp"                   // the calibrations tell their steps on the text panel
@@ -152,6 +153,7 @@ Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 int  s_cal_mode = 0;              // 0 off, 1 the magazine in the hand (the weapon in hand), 2 the belt spot, 3 the slide grab
 int  s_cal_pose = -1;             // mode 1: the hold being chosen from the pose library (-1 = the weapon's handHold / handShape)
 int  s_cal_grip_pose = -1;        // mode 3: the grip being chosen (-1 = the built-in charging-handle grip)
+int  s_cal_cap_pose = 0;          // mode 5 (Hand Pose Capture): the frame shown on the hand
 float s_cal_goff[3] = {0.0f, 0.0f, 0.0f};   // mode 3: the nudge on that grip (marker frame, palette units)
 int held_pose_now(const reloadweapons::Weapon& w);   // below, beside held_hold_now: the chosen frames now
 int grip_pose_now(const reloadweapons::Weapon& w);
@@ -1099,6 +1101,8 @@ std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
 std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1}, s_hn_replay{-1};
 std::atomic<bool>  s_hn_hgrip_ok{false}, s_hn_gnote{false};
 std::atomic<float> s_hn_goff[3];
+char s_hn_ovr[2][48] = {};        // the pose override's name, double-buffered for the reader on the build thread
+std::atomic<int> s_hn_ovr_i{0};
 std::atomic<float> s_hn_hgrip[12];
 
 // The rack part's grip point now, in the weapon marker's frame (palette units): its socket in the gun mesh's frame
@@ -1134,6 +1138,7 @@ void reload_hand_publish() {
     if (shell_tail) held = 2;
     rw::HandShape shp = w.shape;
     if (s_cal_mode == 1) { held = rw_shell_feed() ? 2 : 1; shp = s_cal_shape; }   // the calibration magazine
+    if (s_cal_mode == 5) { held = 1; shp = rw::HandShape::Magazine; }               // Hand Pose Capture: the frame's fingers
     if (shp == rw::HandShape::Auto) shp = (held == 2) ? rw::HandShape::Pinch : rw::HandShape::Magazine;
     float push = 0.0f;
     if (held != 0 && s_cal_mode != 1) push = shell_tail ? 1.0f : (s_reload == ReloadState::MagHeld ? s_seat_progress : 0.0f);
@@ -1145,7 +1150,7 @@ void reload_hand_publish() {
     float pull = s_sl_held ? g_slide_pull.load(std::memory_order_relaxed) * g_cfg.slide_part_sign : 0.0f;
     // THE FRAMES OF THE GAME'S OWN RELOADS the player chose (the pose library): the fingers on a held item, and the
     // hand on the rack part.
-    s_hn_fpose.store(held != 0 ? held_pose_now(w) : -1, std::memory_order_relaxed);
+    s_hn_fpose.store(s_cal_mode == 5 ? s_cal_cap_pose : (held != 0 ? held_pose_now(w) : -1), std::memory_order_relaxed);
     s_hn_gpose.store(grip_pose_now(w), std::memory_order_relaxed);
     // The game's animation must not take the free hand: its own reload is the player's hands now, and a held-
     // still weapon's shot carries a pump the hand does itself (the shotgun: 8 cm back, half a second in).
@@ -1232,6 +1237,17 @@ void reload_hand_publish() {
     if (s_cal_mode == 3) { if (s_cal_grip_pose != -2) for (int i = 0; i < 3; ++i) go[i] = s_cal_goff[i]; }
     else if (!hg && w.rack.have_hand_pose_off) for (int i = 0; i < 3; ++i) go[i] = w.rack.hand_pose_off[i] / 304.8f;
     for (int i = 0; i < 3; ++i) s_hn_goff[i].store(std::isfinite(go[i]) ? go[i] : 0.0f, std::memory_order_relaxed);
+    // THE POSE OVERRIDE: the held item's (handPoseOverride) or the rack grip's (rack.handPoseOverride), and in their
+    // calibrations too, so the hand is placed with the fingers it will have. Not while capturing (that shows the frame).
+    const char* ovr = "";
+    if (s_cal_mode != 5) {
+        if (held != 0 && !w.hand_pose_override.empty()) ovr = w.hand_pose_override.c_str();
+        else if ((on_rack || s_cal_mode == 3) && !w.rack.hand_pose_override.empty()) ovr = w.rack.hand_pose_override.c_str();
+    }
+    if (const int cur = s_hn_ovr_i.load(std::memory_order_relaxed); std::strcmp(s_hn_ovr[cur], ovr) != 0) {
+        strncpy_s(s_hn_ovr[cur ^ 1], sizeof(s_hn_ovr[0]), ovr, _TRUNCATE);
+        s_hn_ovr_i.store(cur ^ 1, std::memory_order_release);
+    }
 }
 }  // namespace
 
@@ -1259,6 +1275,7 @@ ReloadHandNow reload_engine_hand_now() {
     n.replay_pose = s_hn_replay.load(std::memory_order_relaxed);
     n.grip_note = s_hn_gnote.load(std::memory_order_relaxed);
     for (int i = 0; i < 3; ++i) n.grip_off[i] = s_hn_goff[i].load(std::memory_order_relaxed);
+    strncpy_s(n.pose_override, sizeof(n.pose_override), s_hn_ovr[s_hn_ovr_i.load(std::memory_order_acquire)], _TRUNCATE);
     n.hand_grip_ok = s_hn_hgrip_ok.load(std::memory_order_relaxed);
     if (n.hand_grip_ok) for (int i = 0; i < 12; ++i) n.hand_grip[i] = s_hn_hgrip[i].load(std::memory_order_relaxed);
     return n;

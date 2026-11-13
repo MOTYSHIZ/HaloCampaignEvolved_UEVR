@@ -36,6 +36,9 @@ bool palettearm_parse_key(const char* key, double value);
 // poll re-reads it when its write time changes -- call it on the config poll, not every tick.
 void palettearm_hand_poses_init(const char* path);
 void palettearm_hand_poses_poll();
+// HAND POSE CAPTURE (the reload calibrations' mode 5): pose-library frame `frame`'s fingers added to the hand pose file
+// as a pose of the player's own, named after the frame. False with `why` when it cannot be written. Game thread.
+bool palettearm_hand_pose_capture(int frame, char* name_out, int name_len, char* why, int why_len);
 
 // One line of status for the support diagnostics: resolution, install state, call count.
 const char* palettearm_status();

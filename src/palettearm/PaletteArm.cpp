@@ -610,6 +610,7 @@ pa::HeldShape s_rh_shape = pa::HeldShape::None;
 float s_rh_shape_w = 0.0f;                      // the held shape's weight over the fingers
 int   s_rh_finger_pose = -1;                    // the chosen frame of the game's reload for those fingers (-1 = the shape's own)
 int   s_rh_grip_pose = -1;                      // place 2: the chosen frame for the hand on the rack part (-1 = the built-in grip)
+char  s_rh_override[48] = {0};                  // the pose override's name (handPoseOverride / rack.handPoseOverride), kept as the shape fades
 bool     s_rh_hgrip_ok = false;                 // place 2 with no frame: the grip from the player's own hand (rack.handGrip)
 pa::Vec3 s_rh_grip_off{};                       // the nudge on a grip from an animation (marker frame, palette units)
 pa::Vec3 s_rh_hgrip_pos{};
@@ -757,7 +758,9 @@ float             s_aim_gesture_w = 0.0f;       // eased 0..1: how much of the a
 // THE POSE TABLE, from halo_vr_handposes.json (palettearm_hand_poses_poll). Double-buffered: the poll
 // fills the back copy and flips the index, the drive copies the front one -- a reload never hands the
 // drive a half-written table. Starts as the built-in poses, so a missing file changes nothing.
-struct PoseTable { pa::HandPose p[pa::kHandPoseCount]; };
+// ...and the poses of the player's own (any other name in the file): the reload's pose overrides, by name.
+constexpr int kMaxCustomPoses = 32;
+struct PoseTable { pa::HandPose p[pa::kHandPoseCount]; int ncustom = 0; pa::CustomHandPose custom[kMaxCustomPoses]; };
 PoseTable         s_pose_tables[2]{};
 std::atomic<int>  s_pose_front{-1};             // -1 = not loaded yet: use the built-in table
 char              s_pose_path[MAX_PATH]{};
@@ -1754,7 +1757,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
             }
             ease(s_rh_shape_w, ask.shape != pa::HeldShape::None ? 1.0f : 0.0f);
             if (s_rh_shape_w <= 0.0f) s_rh_shape = pa::HeldShape::None;
-            if (ask.shape != pa::HeldShape::None) s_rh_finger_pose = ask.finger_pose;   // kept while the shape fades out
+            if (ask.shape != pa::HeldShape::None) {
+                s_rh_finger_pose = ask.finger_pose;   // kept while the shape fades out
+                std::snprintf(s_rh_override, sizeof(s_rh_override), "%s", ask.pose_override);
+            }
             // A NEW PLACE CROSSFADES with the old one: the old keeps its relation and fades out while the new eases
             // in. Swapping straight to the shotgun pump's place (near nothing unless two-handing) snapped the hand off
             // the shell door back to the controller; making the old fade out FIRST delayed a slide grabbed just after
@@ -3328,8 +3334,32 @@ bool drive_palette(const pa::PaletteAccess& access) {
     // handle -- whole shapes from the game's own reload, over whatever the gestures gave the fingers.
     // A pinched shell eases into the push on top of the pinch: the game's own load, frame 417 into frame 424.
     if (tracking.support_valid && support_posed && s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.001f) {
-        // A frame of the game's own reload the player chose (handPose / rack.handPose) in place of the shape's own.
-        if (const pa::PoseFrame* pf = pa::pose_at(s_rh_finger_pose)) pa::apply_finger_rotations(access.palette, support_arm, pf->fingers, s_rh_shape_w);
+        // THE POSE OVERRIDE (handPoseOverride / rack.handPoseOverride; user 2026-11-13: the shotgun's own reload never holds
+        // a shell properly -- it rests on the thumb, off screen until the push): a pose by name from halo_vr_handposes.json,
+        // the player's own or a tuned one, over the fingers. Else a frame of the game's own reload the player chose
+        // (handPose / rack.handPose), else the shape's own.
+        const pa::CustomHandPose* ovr = nullptr;
+        int tuned = -1;
+        if (s_rh_override[0] != 0) {
+            const int front = s_pose_front.load(std::memory_order_acquire);
+            if (front >= 0)
+                for (int i = 0; i < s_pose_tables[front].ncustom && ovr == nullptr; ++i)
+                    if (_stricmp(s_pose_tables[front].custom[i].name, s_rh_override) == 0) ovr = &s_pose_tables[front].custom[i];
+            if (ovr == nullptr)
+                for (int p = 0; p < pa::kHandPoseCount; ++p)
+                    if (_stricmp(pa::hand_pose_name(static_cast<pa::HandPoseId>(p)), s_rh_override) == 0) tuned = p;
+        }
+        if (ovr != nullptr) {
+            float joints[pa::kHandFingers][4][4];
+            pa::custom_hand_pose_joints(*ovr, joints);
+            pa::apply_finger_rotations(access.palette, support_arm, joints, s_rh_shape_w);
+        } else if (tuned >= 0) {
+            const int front = s_pose_front.load(std::memory_order_acquire);
+            pa::HandPose def[pa::kHandPoseCount];
+            if (front < 0) pa::default_hand_poses(def);
+            pa::apply_hand_pose(access.palette, support_arm, front < 0 ? def[tuned] : s_pose_tables[front].p[tuned], 1.0f - s_rh_shape_w);
+        }
+        else if (const pa::PoseFrame* pf = pa::pose_at(s_rh_finger_pose)) pa::apply_finger_rotations(access.palette, support_arm, pf->fingers, s_rh_shape_w);
         else pa::apply_held_shape(access.palette, support_arm, s_rh_shape, s_rh_shape_w);
         if (s_rh_shape == pa::HeldShape::ShellPinch && s_rh_push > 0.001f)
             pa::apply_held_shape(access.palette, support_arm, pa::HeldShape::Shell, s_rh_shape_w * s_rh_push);
@@ -4039,9 +4069,12 @@ unsigned long long pose_file_stamp(const char* path) {
     return (static_cast<unsigned long long>(fa.ftLastWriteTime.dwHighDateTime) << 32) |
            fa.ftLastWriteTime.dwLowDateTime;
 }
-void publish_pose_table(const pa::HandPose (&t)[pa::kHandPoseCount]) {
+void publish_pose_table(const pa::HandPose (&t)[pa::kHandPoseCount], const std::vector<pa::CustomHandPose>& custom = {}) {
     const int back = (s_pose_front.load(std::memory_order_relaxed) == 0) ? 1 : 0;
     for (int p = 0; p < pa::kHandPoseCount; ++p) s_pose_tables[back].p[p] = t[p];
+    const int n = (std::min)(static_cast<int>(custom.size()), kMaxCustomPoses);
+    for (int i = 0; i < n; ++i) s_pose_tables[back].custom[i] = custom[static_cast<std::size_t>(i)];
+    s_pose_tables[back].ncustom = n;
     s_pose_front.store(back, std::memory_order_release);
 }
 } // namespace
@@ -4083,20 +4116,52 @@ void palettearm_hand_poses_poll() {
     }
     char buf[4096];
     size_t n = 0;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < (64u << 10)) text.append(buf, n);
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < (256u << 10)) text.append(buf, n);
     fclose(f);
-    const pa::HandPoseJsonResult r = pa::hand_poses_from_json(text.c_str(), text.size(), t);
+    std::vector<pa::CustomHandPose> custom;
+    const pa::HandPoseJsonResult r = pa::hand_poses_from_json(text.c_str(), text.size(), t, &custom);
     if (!r.ok) {
         // Keep what is running: a half-typed edit must not snap the hands back to the defaults.
         API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: %s NOT applied -- %s. The previous poses stay "
                              "in use until the file reads cleanly.", s_pose_path, r.error.c_str());
         return;
     }
-    publish_pose_table(t);
+    publish_pose_table(t, custom);
     std::string ign;
     for (const std::string& k : r.ignored) { if (!ign.empty()) ign += ", "; ign += k; }
-    API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: loaded %d value(s) from %s%s%s", r.values, s_pose_path,
+    API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: loaded %d value(s) and %d pose(s) of your own from %s%s%s", r.values,
+                         (std::min)(static_cast<int>(custom.size()), kMaxCustomPoses), s_pose_path,
                          ign.empty() ? "" : " -- IGNORED (no such pose/finger/field): ", ign.c_str());
+}
+
+bool palettearm_hand_pose_capture(int frame, char* name_out, int name_len, char* why, int why_len) {
+    const auto fail = [&](const char* w) { if (why != nullptr && why_len > 0) snprintf(why, (size_t)why_len, "%s", w); return false; };
+    const pa::PoseFrame* pf = pa::pose_at(frame);
+    if (pf == nullptr) return fail("no frame chosen");
+    if (s_pose_path[0] == 0) return fail("the hand pose file is not known yet");
+    std::string text;
+    if (FILE* f = nullptr; fopen_s(&f, s_pose_path, "rb") == 0 && f != nullptr) {
+        char buf[4096]; size_t n = 0;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+        fclose(f);
+    }
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) text.erase(0, 3);
+    char from[64];
+    pa::pose_name(frame, from, (int)sizeof(from));
+    std::string base_name = std::string("captured-") + pf->clip + "-" + std::to_string(pf->src);
+    std::string used, err;
+    const std::string out = pa::hand_poses_add_custom(text, base_name, from, pf->fingers, &used, &err);
+    if (out.empty()) return fail(("the file does not read: " + err).c_str());
+    // Written whole to a temporary file, then put in place: a crash mid-write never leaves half a file.
+    const std::string tmp = std::string(s_pose_path) + ".tmp";
+    FILE* f = nullptr;
+    if (fopen_s(&f, tmp.c_str(), "wb") != 0 || f == nullptr) return fail("could not write the file");
+    const bool wrote = fwrite(out.data(), 1, out.size(), f) == out.size();
+    fclose(f);
+    if (!wrote || !MoveFileExA(tmp.c_str(), s_pose_path, MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp.c_str()); return fail("could not replace the file"); }
+    if (name_out != nullptr && name_len > 0) snprintf(name_out, (size_t)name_len, "%s", used.c_str());
+    API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: captured '%s' from %s into %s", used.c_str(), from, s_pose_path);
+    return true;
 }
 const char* palettearm_status_geom() { return s_status_geom; }
 bool palettearm_stock_marker_rest_ue(float out_cm[3], float x_axis[3], float y_axis[3], float z_axis[3]) {

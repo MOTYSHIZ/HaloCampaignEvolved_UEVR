@@ -390,6 +390,30 @@ bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose
     return true;
 }
 
+void custom_hand_pose_joints(const CustomHandPose& pose, float out[kHandFingers][4][4]) {
+    for (int f = 0; f < kHandFingers; ++f) {
+        const FingerPose& fp = pose.trim.finger[f];
+        for (int j = 0; j < 4; ++j) {
+            const Quat qo{kHandPoseOpen[f][j][0], kHandPoseOpen[f][j][1], kHandPoseOpen[f][j][2], kHandPoseOpen[f][j][3]};
+            const Quat qf{kHandPoseFist[f][j][0], kHandPoseFist[f][j][1], kHandPoseFist[f][j][2], kHandPoseFist[f][j][3]};
+            const Quat qr{kHandPoseRest[f][j][0], kHandPoseRest[f][j][1], kHandPoseRest[f][j][2], kHandPoseRest[f][j][3]};
+            float c = finite_or(fp.curl, 0.0f);
+            if (j < kHandSegments) c += finite_or(fp.seg[j], 0.0f);
+            const Quat arc = (c >= 0.0f) ? slerp_short(qr, qf, c) : slerp_short(qr, qo, -c);
+            Quat q = arc;
+            if (pose.has_base) {
+                const Quat b = normalized(Quat{pose.base[f][j][0], pose.base[f][j][1], pose.base[f][j][2], pose.base[f][j][3]});
+                q = (c != 0.0f) ? normalized(b * (conjugate(qr) * arc)) : b;   // the arc's move from rest, from the base
+            }
+            if (j < kHandSegments) {
+                const float deg[3] = {finite_or(fp.rot[j][0], 0.0f), finite_or(fp.rot[j][1], 0.0f), finite_or(fp.rot[j][2], 0.0f)};
+                if (deg[0] != 0.0f || deg[1] != 0.0f || deg[2] != 0.0f) q = normalized(q * quat_from_xyz_deg(deg));
+            }
+            out[f][j][0] = q.x; out[f][j][1] = q.y; out[f][j][2] = q.z; out[f][j][3] = q.w;
+        }
+    }
+}
+
 bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape shape, float weight) {
     if (palette == nullptr) return false;
     const float (*table)[4][4] = nullptr;

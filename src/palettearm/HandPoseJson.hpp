@@ -12,6 +12,9 @@
 //       ... } }
 //
 // Pose names: rest index fist thumbsup point pointdown ok. Fingers: index middle ring pinky thumb.
+// ANY OTHER NAME is a pose of the player's own (CustomHandPose), read only when a list is passed for it: the same
+// fingers, plus "base": { "index": [[x, y, z, w] x4], ... } -- every joint's parent-relative rotation, as Hand Pose
+// Capture writes it -- which the finger trims then work from.
 // Reading OVERLAYS the file onto a table: anything the file leaves out keeps the table's value, and
 // a shorter array changes only the entries it has. Keys starting with '_' are notes and ignored.
 //
@@ -36,7 +39,15 @@ struct HandPoseJsonResult {
 };
 
 // Parse `text` and overlay it onto `table`. On any error `table` is left exactly as it was.
-HandPoseJsonResult hand_poses_from_json(const char* text, std::size_t len, HandPose table[kHandPoseCount]);
+// Poses of the player's own go to `custom` (in file order) when it is given; on an error it is left as it was.
+HandPoseJsonResult hand_poses_from_json(const char* text, std::size_t len, HandPose table[kHandPoseCount],
+                                        std::vector<CustomHandPose>* custom = nullptr);
+
+// HAND POSE CAPTURE: `text` (the file as it stands, or empty) with one pose of the player's own added -- `base` and
+// zero trims, `from` as a note -- inside its "poses", the rest of the text untouched. The name is `name`, or `name-2`,
+// `name-3` ... when taken; the one used comes back in `used`. Empty result and `err` set when the text does not read.
+std::string hand_poses_add_custom(const std::string& text, const std::string& name, const std::string& from,
+                                  const float base[kHandFingers][4][4], std::string* used, std::string* err);
 
 // The whole table as the file format, one finger per line. from_json(to_json(t)) == t.
 std::string hand_poses_to_json(const HandPose table[kHandPoseCount]);

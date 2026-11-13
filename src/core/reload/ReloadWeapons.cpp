@@ -97,6 +97,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += hold_json("handOffset", w.have_hand_off, w.hand_off);
     o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
     o += "      \"handPose\": " + (w.hand_pose.empty() ? std::string("null") : "\"" + esc(w.hand_pose) + "\"") + ",\n";
+    o += "      \"handPoseOverride\": " + (w.hand_pose_override.empty() ? std::string("null") : "\"" + esc(w.hand_pose_override) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
     o += "      \"shotAnimReturnMs\": " + (w.shot_anim_return_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_return_ms)) + ",\n";
     o += "      \"loadPort\": ";
@@ -125,6 +126,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"handPoseOffset\": ";
     if (!r.have_hand_pose_off) o += "null,\n";
     else { o += "["; for (int i = 0; i < 3; ++i) o += (i ? ", " : "") + num(r.hand_pose_off[i]); o += "],\n"; }
+    o += "        \"handPoseOverride\": " + (r.hand_pose_override.empty() ? std::string("null") : "\"" + esc(r.hand_pose_override) + "\"") + ",\n";
     o += "        \"handPose\": " + (r.hand_pose.empty() ? std::string("null") : "\"" + esc(r.hand_pose) + "\"") + "\n";
     o += "      }\n    }";
     return o;
@@ -230,6 +232,11 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "zoneRadius") { if (!read_num(c, e, w, r.zone_radius, true, -1.0f)) return false; }
         else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
         else if (k == "handGrip") { if (!read_hold(c, e, w, r.have_hand_grip, r.hand_grip)) return false; }
+        else if (k == "handPoseOverride") {
+            if (e.is_null()) { r.hand_pose_override.clear(); continue; }
+            if (!e.is_str() || e.s.empty() || e.s.size() > 47) return c.fail(e, w + " must be null or the name of a pose in halo_vr_handposes.json (1-47 characters)");
+            r.hand_pose_override = e.s;
+        }
         else if (k == "handPoseOffset") {
             if (e.is_null()) { r.have_hand_pose_off = false; continue; }
             if (!e.is_arr() || e.items.size() != 3) return c.fail(e, w + " must be null or 3 numbers: x, y, z (cm)");
@@ -299,6 +306,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             else return c.fail(e, where + " must be \"auto\", \"magazine\", \"pinch\" or \"fist\"");
         }
         else if (k == "handPose") { if (!read_pose(c, e, where, w.hand_pose)) return false; }
+        else if (k == "handPoseOverride") {
+            if (e.is_null()) { w.hand_pose_override.clear(); continue; }
+            if (!e.is_str() || e.s.empty() || e.s.size() > 47) return c.fail(e, where + " must be null or the name of a pose in halo_vr_handposes.json (1-47 characters)");
+            w.hand_pose_override = e.s;
+        }
         else if (k == "shotAnimTrimMs" || k == "shotAnimReturnMs") {
             int& out = (k == "shotAnimTrimMs") ? w.shot_anim_trim_ms : w.shot_anim_return_ms;
             if (e.is_null()) { out = -1; continue; }
@@ -507,7 +519,10 @@ std::string table_to_json(const Table& t, bool stamp) {
          "rack.handGrip: where your own hand grips the rack part, from Calibrate slide grab's 'your own hand' (cm from the "
          "part's grip point in the gun's marker frame, then a quaternion); used when rack.handPose is null. "
          "rack.handPoseOffset: cm the hand is nudged from where rack.handPose (or the built-in grip) puts it, in the gun's "
-         "marker frame; set by Calibrate slide grab while holding the grip. "
+         "marker frame; set by Calibrate slide grab while holding the grip. handPoseOverride / rack.handPoseOverride: a "
+         "pose by name from halo_vr_handposes.json (one of yours, e.g. made by Capture a hand pose, or a tuned one such as "
+         "'fist') over the fingers holding the magazine or shell / working the part; where the hand sits is unchanged; "
+         "null = none. "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
          "hand, its stick scrubbing through the reload; Calibrate slide grab writes rack.handPose. "
          "rack.zoneBack/Up/Right: metres from the part to where you grip it. "
