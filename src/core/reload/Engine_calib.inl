@@ -77,20 +77,31 @@ std::string cal_pose_label(int i, const char* builtin) {
     return b;
 }
 
-// THE SCRUB: the off stick steps through the poses a frame at a time -- one step on a push past 0.3, then (after a
-// short pause, so a tap is one frame) repeating while it is held, faster the further it is pushed: 4 to 25 frames a
-// second, at most one a game tick. Returns the step: -1, 0 or +1.
+// THE SCRUB, SENSITIVE TO HOW FAR THE STICK IS TILTED (user 2026-11-13: "small tilts scrub less than bigger
+// tilts"). Past a 0.15 dead zone the stick runs the poses at a rate on a squared curve of the tilt: about 1.5 frames
+// a second at the edge of the dead zone, 30 at full tilt, so a slight tilt creeps and a full one sweeps. The frames
+// are accumulated from the real time between game ticks, so the rate does not depend on the tick. A fresh tilt steps
+// one frame at once, so a flick is exactly one frame. Returns the signed number of frames to step this tick.
+float s_scrub_acc = 0.0f;
 int cal_scrub_step() {
     const float x = s_cal_stick.load(std::memory_order_relaxed);
     const float ax = std::fabs(x);
-    if (ax < 0.3f) { s_scrub_next = 0; s_scrub_dir = 0; return 0; }
-    const int dir = x > 0.0f ? 1 : -1;
     const long long now = now_ticks();
-    if (s_scrub_next == 0 || dir != s_scrub_dir) { s_scrub_dir = dir; s_scrub_next = now + ms_to_ticks(350); return dir; }
-    if (now < s_scrub_next) return 0;
-    const float rate = 4.0f + 21.0f * std::clamp((ax - 0.3f) / 0.6f, 0.0f, 1.0f);
-    s_scrub_next = now + ms_to_ticks((int)(1000.0f / rate));
-    return dir;
+    if (ax < 0.15f) { s_scrub_next = 0; s_scrub_dir = 0; s_scrub_acc = 0.0f; return 0; }
+    const int dir = x > 0.0f ? 1 : -1;
+    if (s_scrub_next == 0 || dir != s_scrub_dir) {          // a fresh tilt (or a reversal): one frame now
+        s_scrub_dir = dir; s_scrub_next = now; s_scrub_acc = 0.0f;
+        return dir;
+    }
+    float dt = (float)std::chrono::duration<double>(clock_t_::duration(now - s_scrub_next)).count();
+    s_scrub_next = now;
+    if (!(dt > 0.0f)) return 0;
+    if (dt > 0.1f) dt = 0.1f;                                // a hitch does not jump a run of frames
+    const float t = std::clamp((ax - 0.15f) / 0.8f, 0.0f, 1.0f);
+    s_scrub_acc += (1.5f + 28.5f * t * t) * dt;
+    const int n = (int)s_scrub_acc;
+    s_scrub_acc -= (float)n;
+    return n * dir;
 }
 
 // The hold the practice magazine is placed with as the scrub moves: the chosen frame's, else the weapon's handHold.
@@ -402,7 +413,7 @@ void cal_tick() {
         // The stick scrubs the hold through the game's reloads (fingers and magazine together).
         if (const int step = cal_scrub_step(); step != 0) {
             const int was = s_cal_pose;
-            s_cal_pose = palettearm::pose_step(s_cal_pose, palettearm::PoseKind::Held, step);
+            for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_pose = palettearm::pose_step(s_cal_pose, palettearm::PoseKind::Held, step < 0 ? -1 : 1);
             if (s_cal_pose != was) {
                 cal_hold_from_pose(rw_held());
                 s_cal_moved = true;
@@ -436,7 +447,7 @@ void cal_tick() {
         { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
         if (const int step = cal_scrub_step(); step != 0) {
             const int was = s_cal_grip_pose;
-            s_cal_grip_pose = palettearm::pose_step(s_cal_grip_pose, palettearm::PoseKind::Grip, step);
+            for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_grip_pose = palettearm::pose_step(s_cal_grip_pose, palettearm::PoseKind::Grip, step < 0 ? -1 : 1);
             if (s_cal_grip_pose != was) {
                 s_cal_moved = true;
                 if (g_cfg.reload_vr_log) {
