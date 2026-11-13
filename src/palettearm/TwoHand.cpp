@@ -14,6 +14,11 @@ void TwoHandHold::reset() {
 
 TwoHandState TwoHandHold::update(const TwoHandInput& input, const TwoHandTuning& tuning) {
     const bool was_latched = m_state.latched;
+    // The grab window: how long the grip was already held when this frame began. Counted here for every
+    // frame, gameplay or not, so a grip closed in a menu is just as old when gameplay resumes.
+    const float grip_before_s = input.support_grip_held ? m_grip_s : 0.0f;
+    m_grip_s = input.support_grip_held ? m_grip_s + std::clamp(input.delta_seconds, 0.0f, 0.25f) : 0.0f;
+    const bool fresh_grip = tuning.grab_window_s < 0.0f || grip_before_s <= tuning.grab_window_s + 1.0e-4f;
 
     bool in_zone = false;
     bool latched = false;
@@ -91,7 +96,7 @@ TwoHandState TwoHandHold::update(const TwoHandInput& input, const TwoHandTuning&
 
         // Acquisition needs the zone; retention needs the button -- and the hand still near the gun.
         latched = input.support_grip_held &&
-                  ((was_latched && !broke_away) || (in_zone && !features_two_hand_support_blocked()));
+                  ((was_latched && !broke_away) || (in_zone && fresh_grip && !features_two_hand_support_blocked()));
         if (!latched) m_far_s = 0.0f;
 
         // Remember the line while it is good, so a tracking drop mid-hold can ease out along it

@@ -290,6 +290,10 @@ bool two_hand_parse_key(const char* key, double v) {
         s_tuning.release_radius_m = (v > 0.0) ? (float)v : 0.0f;
     else if (_stricmp(key, "twohandreleasetime") == 0)
         s_tuning.release_seconds = (v > 0.0) ? (float)v : 0.0f;
+    // THE GRAB WINDOW, milliseconds (TwoHandTuning::grab_window_s): the grip must go down at most this long
+    // before the hand reaches the gun. Negative = any time while the grip is held (the old rule).
+    else if (_stricmp(key, "twohandgrabms") == 0)
+        s_tuning.grab_window_s = (v < 0.0) ? -1.0f : (float)(v / 1000.0);
     else return false;
     return true;
 }
