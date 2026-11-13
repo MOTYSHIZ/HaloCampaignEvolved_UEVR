@@ -928,6 +928,14 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
                 // Pressed early only if the press went out: a press the game had no use for (it is
                 // full) must leave the seat to press again if a shot has been fired meanwhile.
                 s_sl_pressed_early = reload_press_now(empty_now ? "mag drop" : "mag drop (round chambered)");
+                // A FULL gun has nothing to load at the drop, so that press is refused. Its chambered round can still
+                // be fired with the magazine out, and then the game has a round to load: the press waits for that
+                // shot, so the game reloads under the fetch rather than after the rack (user 2026-11-13: "I end up
+                // having to wait for it"). Never fired, it goes at the grab or the seat and is refused again, harmlessly.
+                if (!s_sl_pressed_early && !empty_now && chamber_shot) {
+                    s_sl_press_pending = true;
+                    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD the gun is full: the press waits for the chambered shot");
+                }
             } else {
                 s_sl_press_pending = true;
                 if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press waits for the %s",
