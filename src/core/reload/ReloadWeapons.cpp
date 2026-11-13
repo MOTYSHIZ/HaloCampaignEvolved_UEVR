@@ -409,7 +409,11 @@ Table default_table() {
     shotgun.load_hold_ms = 30;
     t.weapons.push_back(shotgun);
 
-    t.weapons.push_back(weapon("BattleRifle", "Ophandle_M"));
+    // Its own empty reload works the operating handle by hand (recorded 2026-11-13): the grip is that reload's.
+    Weapon br = weapon("BattleRifle", "Ophandle_M");
+    br.rack.hand = Hand::Handle;
+    br.rack.hand_pose = "br-handle:11902";
+    t.weapons.push_back(br);
     Weapon fuel = weapon("FuelRodCannon", "Slider_M");
     fuel.match = {"FuelRod"};        // BP_FP_FlakCannon renders it: the mesh stem says fuelrodcannon
     t.weapons.push_back(fuel);
@@ -419,7 +423,11 @@ Table default_table() {
     ar.have_hold = true;
     { const float h[7] = {13.21f, 10.95f, -5.67f, -0.1125f, -0.8072f, -0.3201f, -0.4831f}; for (int i = 0; i < 7; ++i) ar.hold[i] = h[i]; }
     t.weapons.push_back(ar);
-    t.weapons.push_back(weapon("SniperRifle", "Ejector_L"));
+    // As the Battle Rifle: its empty reload pulls the charging handle by hand (recorded 2026-11-13).
+    Weapon sniper = weapon("SniperRifle", "Ejector_L");
+    sniper.rack.hand = Hand::Handle;
+    sniper.rack.hand_pose = "sniper-handle:13897";
+    t.weapons.push_back(sniper);
     Weapon smg = weapon("SMG", "EjectorJnt_R");
     smg.rack.zone_radius = 0.08f;    // as the Magnum: the default reach took the two-handed grip
     // Calibrated in the headset (user 2026-11-13): held as the rifle's empty reload holds its magazine, the hand
@@ -431,7 +439,7 @@ Table default_table() {
     smg.shape = HandShape::Magazine;
     smg.hand_pose = "rifle-empty:763";
     smg.rack.hand = Hand::Handle;
-    smg.rack.hand_pose = "rifle-handle:807";
+    smg.rack.hand_pose = "smg-handle:12984";   // its own empty reload's grip (recorded 2026-11-13), not the rifle's
     t.weapons.push_back(smg);
     Weapon spiker = weapon("SpikeRifle", "Hammer_M");
     spiker.rack.parts.push_back("HammerPin_M");
