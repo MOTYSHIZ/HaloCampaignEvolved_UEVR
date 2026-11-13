@@ -645,7 +645,7 @@ float    s_rh_path_ms = 0.0f, s_rh_path_onto = 0.0f;
 struct DriftSample {
     float t;                       // seconds since the probe started
     float base[3], tgt[3], sol[3]; // controller frame, cm
-    float grab_w, place_w, rack_w, noact_w, act_w, join_w, off_w, hold_w, stock_w, th_w;
+    float grab_w, place_w, rack_w, noact_w, act_w, join_w, off_w, hold_w, stock_w, th_w, hoff_w;
     int   place;
     bool  mirror, relation, hoff, freeze;
 };
@@ -693,7 +693,7 @@ void drift_probe(const DriftSample& d_in) {
         drift_log_sample("ONSET (the free hand is off its controller offset)", d);
     if (drift_alarm(s_drift_reach, drift_len(d.sol, d.tgt), 4.0f, dt))
         drift_log_sample("REACH (the arm did not reach its own target)", d);
-    if (free_hand) {
+    if (free_hand && d.hoff_w < 0.05f) {   // a held magazine's offset moves the base on purpose
         if (!s_drift_ref_have) { std::copy(d.base, d.base + 3, s_drift_ref); s_drift_ref_have = true; }
         if (drift_alarm(s_drift_basemv, drift_len(d.base, s_drift_ref), 3.0f, dt)) {
             uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT BASE MOVED: the configured offset went from (%.1f %.1f %.1f) cm",
@@ -2886,6 +2886,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
         // LEFT axis, muzzle-ward, so a pull takes it off the relation's y.
         if (aim_is_right && !plan.is_aim && wpn_delta_valid && (s_rh_place_w > 0.001f || s_rh_prev_w > 0.001f) &&
             !s_hfreeze_active.load(std::memory_order_acquire)) {
+          const pa::Vec3 pre_pos   = wrist_target;    // place 4 moves the hand from here
+          const pa::Mat3 pre_basis = desired_wrist;
           for (int pass = 0; pass < 2; ++pass) {
             const int   place = pass == 0 ? s_rh_prev_place : s_rh_place;
             const float pw    = pass == 0 ? s_rh_prev_w : s_rh_place_w;
@@ -2903,7 +2905,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 gate = 1.0f;
             } else if (place == 4) {
                 // THE MAGAZINE INTO THE WELL (user 2026-11-12: "the arm should follow the magazine as it slides in,
-                // keeping the hold"): the wrist where it holds the magazine as drawn, in the marker's frame.
+                // keeping the hold"): the move the slide gives the hand, in the wrist's own frame (ReloadEngine
+                // hand_follow_publish), applied to the hand the controller carries -- composed below, not on the gun.
                 rel_pos = s_rh_rel_pos; rel_basis = s_rh_rel_basis;
                 gate = 1.0f;
             } else if (place == 3) {
@@ -2922,11 +2925,18 @@ bool drive_palette(const pa::PaletteAccess& access) {
             }
             const float rw = pw * (std::min)(1.0f, gate);
             if (rw > 0.001f) {
-                rel_pos.y -= s_rh_pull;
-                const pa::Vec3 rp = gun_eff_pos + pa::transform_vector(gun_eff_basis, rel_pos);
-                const pa::Mat3 rb = pa::multiply(gun_eff_basis, rel_basis);
-                const pa::Vec3 on_pos = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, rp);
-                const pa::Mat3 on_basis = pa::multiply(wpn_delta_basis, rb);
+                pa::Vec3 on_pos{};
+                pa::Mat3 on_basis{};
+                if (place == 4) {
+                    on_pos   = pre_pos + pa::transform_vector(pre_basis, rel_pos);
+                    on_basis = pa::multiply(pre_basis, rel_basis);
+                } else {
+                    rel_pos.y -= s_rh_pull;
+                    const pa::Vec3 rp = gun_eff_pos + pa::transform_vector(gun_eff_basis, rel_pos);
+                    const pa::Mat3 rb = pa::multiply(gun_eff_basis, rel_basis);
+                    on_pos   = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, rp);
+                    on_basis = pa::multiply(wpn_delta_basis, rb);
+                }
                 if (pa::valid_basis(on_basis) && pa::finite(on_pos)) {
                     wrist_target  = wrist_target + (on_pos - wrist_target) * rw;
                     desired_wrist = pa::slerp_basis(desired_wrist, on_basis, rw);
@@ -2980,7 +2990,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 local(access.palette[plan.arm->wrist].position, d.sol);
                 d.grab_w = s_dbg_grab_w.load(std::memory_order_relaxed);
                 d.place = s_rh_place; d.place_w = s_rh_place_w; d.rack_w = s_rh_rack_w; d.noact_w = s_rh_noact_w;
-                d.act_w = s_action.weight; d.join_w = join_w; d.off_w = off_w; d.hold_w = hold_w; d.stock_w = stock_w_all;
+                d.act_w = s_action.weight; d.join_w = join_w; d.off_w = off_w; d.hold_w = hold_w; d.stock_w = stock_w_all; d.hoff_w = s_rh_hoff_w;
                 d.th_w = ::halo::two_hand_hold_weight();
                 d.mirror = mirror_free; d.relation = s_aim_relation.have;
                 d.hoff = s_rh_ask.hoff_apply; d.freeze = s_rh_ask.hoff_freeze;

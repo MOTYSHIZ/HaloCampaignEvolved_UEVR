@@ -74,18 +74,20 @@ API::UObject* spawn_marker_mesh(API::UObject* owner, API::UObject* mesh, double 
 API::UObject* spawn_marker(API::UObject* owner, const wchar_t* const* meshes, int nmesh, double sx, double sy, double sz) {
     API::UObject* mesh = nullptr;
     const wchar_t* mesh_used = L"(NONE -- not spawning an invisible component)";
-    for (int i = 0; i < nmesh && mesh == nullptr; ++i) {
-        mesh = API::get()->find_uobject<API::UObject>(meshes[i]);
-        if (mesh != nullptr) mesh_used = meshes[i];
-    }
-    // NOT RESIDENT IS NOT ABSENT: /Engine/BasicShapes are in the game's paks but loaded only when
-    // something asks, so find_uobject alone missed the reload zone's Sphere for a whole session.
-    // Load the first name that loads (the loader remembers a failed path, so a retry costs nothing).
+    // LOAD FIRST, find_uobject only as the fallback (the scope pane's order, Scope.cpp). NOT RESIDENT IS
+    // NOT ABSENT: /Engine/BasicShapes are in the game's paks but loaded only when something asks, so
+    // find_uobject alone missed the reload zone's Sphere for a whole session -- and each find_uobject
+    // MISS walks the whole object array (~170 ms mid-mission), every retry. The engine's own load
+    // resolves a resident object by hash, and the loader remembers a path that failed.
     for (int i = 0; i < nmesh && mesh == nullptr; ++i) {
         const wchar_t* sp = std::wcschr(meshes[i], L' ');
         std::string bare;
         for (const wchar_t* c = sp ? sp + 1 : meshes[i]; *c; ++c) bare.push_back((char)*c);
         mesh = load_asset_by_path(bare.c_str());
+        if (mesh != nullptr) mesh_used = meshes[i];
+    }
+    for (int i = 0; i < nmesh && mesh == nullptr; ++i) {
+        mesh = API::get()->find_uobject<API::UObject>(meshes[i]);
         if (mesh != nullptr) mesh_used = meshes[i];
     }
     API::get()->log_info("[Halo-CampE-UEVR] WHEEL: marker mesh %ls", mesh_used);

@@ -279,7 +279,7 @@ struct SupportHandAsk {
     float path_ms{0.0f}, path_onto{0.0f}; //   its length, and the share of it spent reaching the door
     bool  anchor_ok{false};             // place 2: the gripped point of THIS weapon's rack part is known --
     Vec3  anchor{};                     //   in the weapon marker's frame, palette units (else the rifle's own handle)
-    Vec3  rel_pos{};                    // place 4: the wrist in the weapon marker's frame (palette units, marker axes)
+    Vec3  rel_pos{};                    // place 4: the slide's move of the wrist, in the wrist's own frame (palette units)
     Mat3  rel_basis{};
     // THE HAND WHILE IT HOLDS A MAGAZINE OR A SHELL: where the wrist sits on the controller (the weapon's calibrated
     // handOffset, in the controller's own palette axes and units), and the calibration's freeze (the hand stays
