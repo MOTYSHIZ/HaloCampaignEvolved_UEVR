@@ -38,7 +38,9 @@ int   s_cal_stick_side = 0;               // which way the stick is held over it
 bool  s_cal_moved = false;                // something was placed since arming (what the panel says)
 // Mode 2: the off hand in the belt's frame, from the belt's own measurement (cal_note_hand_body).
 bool  s_cal_belt_held = false;
-Vec3  s_cal_belt_off{};
+bool  s_cal_carry_rel = false;            // the carry's hand-to-magazine relation is taken (the first carried tick)
+Vec3  s_cal_rel_p{};                      // the magazine from the hand, in the hand's frame (cm)
+Quat  s_cal_rel_q{0.0f, 0.0f, 0.0f, 1.0f};
 Vec3  s_cal_hand_body{}; float s_cal_hand_d = 1e9f; unsigned s_cal_hand_tick = 0; bool s_cal_hand_ok = false;
 
 const char* off_side() { return g_cfg.aim_left_hand ? "right" : "left"; }
@@ -90,8 +92,8 @@ void cal_panel_now() {
         std::string md = "# Belt magazine spot\n";
         md += s_cal_belt_held ? "## Let go where it should hang\n"
                               : (s_cal_moved ? "## Moved. Again, or save\n" : "## Grip the magazine on your belt\n");
-        md += "- **Grip it with your " + side + " hand** and carry it where you want it\n";
-        md += "- **Let go** to leave it there\n";
+        md += "- **Grip it with your " + side + " hand** and carry it where you want it; it turns with your hand\n";
+        md += "- **Let go** to leave it there, as it is turned\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
         md += "\n*Every weapon's magazines and the shotgun's shells come from this spot. Cancel from the settings menu.*\n";
         cal_panel(md, false);
@@ -148,7 +150,8 @@ bool cal_arm(int mode) {
         ctrl_hold_for(w, s_cal_ctrl);
     } else {
         s_cal_belt = mag_belt_point();
-        s_cal_belt_held = false;
+        s_cal_belt_q = mag_belt_quat();
+        s_cal_belt_held = false; s_cal_carry_rel = false;
         s_cal_hand_ok = false;
     }
     if (two_hand_latched()) two_hand_reset("reload calibration");
@@ -210,16 +213,21 @@ bool cal_save_hold() {
 // The belt spot, for every weapon: reloadmagbelt in the player's own settings file, and the per-weapon spots
 // (reloadmagoffw) cleared there, so the Magnum's magazine hangs where the player put it too.
 bool cal_save_belt() {
-    char line[96];
+    char line[96], rline[96];
     sprintf_s(line, sizeof(line), "reloadmagbelt=%.3f,%.3f,%.3f", s_cal_belt.x, s_cal_belt.y, s_cal_belt.z);
-    if (!user_cfg_set_line("reloadmagbelt", line) || !user_cfg_set_line("reloadmagoffw", "reloadmagoffw=")) {
+    float rp = 0.0f, ry = 0.0f, rr = 0.0f;
+    quat_to_rotator(s_cal_belt_q.x, s_cal_belt_q.y, s_cal_belt_q.z, s_cal_belt_q.w, &rp, &ry, &rr);
+    sprintf_s(rline, sizeof(rline), "reloadmagbeltrot=%.1f,%.1f,%.1f", rp, ry, rr);
+    if (!user_cfg_set_line("reloadmagbelt", line) || !user_cfg_set_line("reloadmagbeltrot", rline) ||
+        !user_cfg_set_line("reloadmagoffw", "reloadmagoffw=")) {
         API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL could not write halo_vr_user.cfg -- belt spot not saved, still calibrating");
         cal_panel("# Could not save\n*halo_vr_user.cfg could not be written. Still calibrating.*\n", false);
         return false;
     }
     g_cfg.reload_mag_belt[0] = s_cal_belt.x; g_cfg.reload_mag_belt[1] = s_cal_belt.y; g_cfg.reload_mag_belt[2] = s_cal_belt.z;
+    g_cfg.reload_mag_belt_rot[0] = rp; g_cfg.reload_mag_belt_rot[1] = ry; g_cfg.reload_mag_belt_rot[2] = rr;
     g_cfg.reload_mag_off_w[0] = 0;
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot saved: %s (body frame: right, up, back; metres); reloadmagoffw cleared", line);
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot saved: %s %s (body frame: right, up, back, metres; degrees); reloadmagoffw cleared", line, rline);
     cal_end(true, "trigger");
     return true;
 }
@@ -300,19 +308,18 @@ void cal_tick() {
     } else if (s_cal_mode == 2) {
         const bool fresh = s_cal_hand_ok && (s_engine_tick - s_cal_hand_tick) <= 2u;
         if (gpress && fresh && s_cal_hand_d <= g_cfg.reload_mag_radius + reload_gate_pad_m()) {
-            s_cal_belt_held = true;
-            s_cal_belt_off = Vec3{s_cal_belt.x - s_cal_hand_body.x, s_cal_belt.y - s_cal_hand_body.y, s_cal_belt.z - s_cal_hand_body.z};
+            s_cal_belt_held = true; s_cal_carry_rel = false;   // the carry (reload_engine_cal_belt_carry) takes the hand's hold
             cal_panel_now();
         }
-        if (s_cal_belt_held) {
-            if (!grip) {
-                s_cal_belt_held = false; s_cal_moved = true;
-                if (g_cfg.reload_vr_log)
-                    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot placed at (%.3f %.3f %.3f)", s_cal_belt.x, s_cal_belt.y, s_cal_belt.z);
-                cal_panel_now();
-            } else if (fresh) {
-                s_cal_belt = Vec3{s_cal_hand_body.x + s_cal_belt_off.x, s_cal_hand_body.y + s_cal_belt_off.y, s_cal_hand_body.z + s_cal_belt_off.z};
+        if (s_cal_belt_held && !grip) {
+            s_cal_belt_held = false; s_cal_moved = true;
+            if (g_cfg.reload_vr_log) {
+                float rp = 0.0f, ry = 0.0f, rr = 0.0f;
+                quat_to_rotator(s_cal_belt_q.x, s_cal_belt_q.y, s_cal_belt_q.z, s_cal_belt_q.w, &rp, &ry, &rr);
+                API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot placed at (%.3f %.3f %.3f), turned (%.1f %.1f %.1f)",
+                                     s_cal_belt.x, s_cal_belt.y, s_cal_belt.z, rp, ry, rr);
             }
+            cal_panel_now();
         }
         if (tpress && !s_cal_belt_held) cal_save_belt();
     }
@@ -321,6 +328,35 @@ void cal_tick() {
 }  // namespace
 
 // ---- WHAT THE REST OF THE PLUGIN ASKS (ReloadEngine.hpp)
+
+// The carried belt magazine rides the hand rigidly (the relation taken on its first carried tick), and the spot
+// and turn being placed are read back off it in the belt's own terms: the body-frame point is the inverse of
+// Holster's room = anchor + R(yaw) * belt, the turn is relative to the plain hang.
+bool reload_engine_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const Vec3& belt_w, const Quat& belt_q,
+                                  const Quat& plain_q, const Vec3& anchor, float yaw_cos, float yaw_sin,
+                                  const Vec3& hpos, Vec3* out_w, Quat* out_q) {
+    if (s_cal_mode != 2 || !s_cal_belt_held || out_w == nullptr || out_q == nullptr) return false;
+    if (!s_cal_carry_rel) {
+        const Quat hi = quat_conj(hand_q);
+        s_cal_rel_q = quat_mul(hi, belt_q);
+        s_cal_rel_p = quat_rotate(hi, Vec3{belt_w.x - hand_w.x, belt_w.y - hand_w.y, belt_w.z - hand_w.z});
+        s_cal_carry_rel = true;
+    }
+    Quat q = quat_mul(hand_q, s_cal_rel_q);
+    const float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!(n > 1e-6f)) return false;
+    q = Quat{q.x / n, q.y / n, q.z / n, q.w / n};
+    const Vec3 o = quat_rotate(hand_q, s_cal_rel_p);
+    const Vec3 w{hand_w.x + o.x, hand_w.y + o.y, hand_w.z + o.z};
+    const Vec3 room = holster_world_to_room(w, hpos);
+    const float dx = room.x - anchor.x, dy = room.y - anchor.y, dz = room.z - anchor.z;
+    s_cal_belt = Vec3{yaw_cos * dx - yaw_sin * dz, dy, yaw_sin * dx + yaw_cos * dz};
+    Quat r = quat_mul(quat_conj(plain_q), q);
+    if (r.w < 0.0f) r = Quat{-r.x, -r.y, -r.z, -r.w};
+    s_cal_belt_q = r;
+    *out_w = w; *out_q = q;
+    return true;
+}
 
 bool reload_engine_menu_command(const std::string& line) {
     if (line == "reloadcal:hold") { if (s_cal_mode != 1) cal_arm(1); return true; }

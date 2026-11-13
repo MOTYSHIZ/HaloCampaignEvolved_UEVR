@@ -469,7 +469,7 @@ bool features_reload_fetch_pose(bool pose_ok, Vec3* hand_l, const Vec3* head) {
 bool features_reload_press_ignored() { return reload_manual_available() && reload_engine_press_ignored(); }
 void features_reload_press_accepted() { if (reload_manual_available()) reload_engine_press_accepted(); }
 bool features_reload_belt_grab_ok(bool belt) { return reload_manual_available() ? reload_engine_belt_grab_ok(belt) : belt; }
-void features_reload_grabbed(float hand_y) { if (reload_manual_available()) reload_engine_grabbed(hand_y); }
+void features_reload_grabbed(const Vec3& hand) { if (reload_manual_available()) reload_engine_grabbed(hand); }
 bool features_reload_shell_grab(bool grip) { return reload_manual_available() && reload_engine_shell_grab(grip); }
 bool features_holster_pouch_open() { return reload_manual_available() && reload_engine_pouch_open(); }
 bool features_reload_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r, const Vec3* head) {
@@ -489,6 +489,13 @@ bool features_off_grip_owned() { return reload_engine_active() && reload_engine_
 int  features_reload_cal_mode() { return reload_engine_active() ? reload_engine_cal_mode() : 0; }
 uevr::API::UObject* features_holster_mag_mesh(int* out_rank) { return reload_manual_available() ? reload_engine_mag_mesh(out_rank) : nullptr; }
 Vec3 features_holster_mag_belt_point(const Vec3& his_offset) { return reload_manual_available() ? reload_engine_mag_belt_point() : his_offset; }
+Quat features_holster_mag_belt_quat() { return reload_manual_available() ? reload_engine_mag_belt_quat() : Quat{0.0f, 0.0f, 0.0f, 1.0f}; }
+bool features_holster_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const Vec3& belt_w, const Quat& belt_q,
+                                     const Quat& plain_q, const Vec3& anchor, float yaw_cos, float yaw_sin,
+                                     const Vec3& hpos, Vec3* out_w, Quat* out_q) {
+    return reload_manual_available() &&
+           reload_engine_cal_belt_carry(hand_w, hand_q, belt_w, belt_q, plain_q, anchor, yaw_cos, yaw_sin, hpos, out_w, out_q);
+}
 bool features_holster_mag_cands_stale(int rank) { return reload_manual_available() && reload_engine_mag_cands_stale(rank); }
 void features_holster_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                         const Vec3& anchor, float yaw_cos, float yaw_sin) {
@@ -793,6 +800,7 @@ void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& 
         if (f->pa_support_hand != nullptr && f->enabled != nullptr && f->enabled())
             f->pa_support_hand(is_capture_bank, ask);
 }
+float features_pa_shot_recoil_gain() { return reload_engine_active() ? reload_engine_shot_recoil_gain() : 1.0f; }
 void features_pa_drive_done(const PaDriveDone& done) { render_time_note_build(done); }
 void features_pa_bank_mirrored(palettearm::BlamMatrix4x3* bank, std::uint32_t node_count,
                                std::int32_t model_tag, std::int32_t weapon_slot, std::uint8_t bank_index) {

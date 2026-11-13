@@ -84,7 +84,7 @@ bool reload_engine_fetch_pose(bool pose_ok, Vec3* hand_l, const Vec3* head_p);
 bool reload_engine_press_ignored();
 void reload_engine_press_accepted();
 bool reload_engine_belt_grab_ok(bool belt);
-void reload_engine_grabbed(float hand_y);
+void reload_engine_grabbed(const Vec3& hand);
 bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p, const Vec3* head_p);
 void reload_engine_state_set(ReloadState prev, ReloadState next);
 int  reload_engine_fire_suppressed();   // any thread
@@ -100,14 +100,21 @@ bool reload_engine_reload_busy();
 // (Player IK, the sim thread): features/reloadvr turns it into palettearm's SupportHandAsk. Any thread.
 struct ReloadHandNow {
     int   held = 0;          // what the support hand holds: 0 nothing, 1 a magazine, 2 a shell
-    int   place = 0;         // halo_vr_reloads.json rack.hand: 0 free, 1 pump (the foregrip), 2 the charging-handle grip
+    int   place = 0;         // halo_vr_reloads.json rack.hand: 0 free, 1 pump (the foregrip), 2 the charging-handle grip;
+                             // 3 the shell going in through the load port (the hand taken along it)
     bool  on_rack = false;   // it works the rack part now (the grab, or the shotgun's support grip on the pump)
     float pull_u = 0.0f;     // how far the rack is drawn back, palette units along the barrel
     bool  no_action = false; // the game's own reload, or the pump inside a held-still weapon's shot, is playing
     int   shape = 0;         // how the fingers hold it (halo_vr_reloads.json handShape, auto resolved): 1 magazine, 2 pinch, 3 fist
     float push_u = 0.0f;     // a pinched shell going home: 0 the pinch .. 1 pushed in (eases on to 1 as it loads)
+    float path_u = 0.0f;     // place 3: along the port, 0 at the door .. 1 home
+    bool  anchor_ok = false; // place 2: the gripped point of the weapon's own rack part, weapon marker frame, palette units
+    float anchor[3] = {0.0f, 0.0f, 0.0f};
 };
 ReloadHandNow reload_engine_hand_now();
+// THE SHOT TRIMMED TO ITS RECOIL (shottrimms): how much of the game's shot motion the drawn gun still takes, 1 = all
+// of it, 0 = none (after the recoil, on a weapon whose rack the hand owns). Any thread.
+float reload_engine_shot_recoil_gain();
 
 // THE MAGAZINE-HOLD AND BELT-SPOT CALIBRATIONS (core/reload/Engine_calib.inl), armed from the settings menu:
 // "reloadcal:hold" (the magazine in the hand, for the weapon in hand), "reloadcal:belt" (where the belt
@@ -140,6 +147,15 @@ bool reload_engine_shell_grab(bool grip_held);
 // weapon has none (plasma weapons) or nothing is held. Exact per weapon, no survey.
 uevr::API::UObject* reload_engine_mag_mesh(int* out_rank);   // rank 4
 Vec3 reload_engine_mag_belt_point();
+// The belt magazine's turn from its plain hang (reloadmagbeltrot), as a rotation applied after the body's yaw.
+Quat reload_engine_mag_belt_quat();
+// THE BELT-SPOT CALIBRATION'S CARRY (Holster, the belt magazine block): while the gripped belt magazine is
+// carried it rides the hand rigidly, turning with it, and the spot and turn being placed follow it. World cm
+// and world rotations in; `plain_q` is the belt's plain hang (the body's yaw); anchor / yaw_cos / yaw_sin / hpos
+// are the belt's own body frame. False = not carrying (place it as usual).
+bool reload_engine_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const Vec3& belt_w, const Quat& belt_q,
+                                  const Quat& plain_q, const Vec3& anchor, float yaw_cos, float yaw_sin,
+                                  const Vec3& hpos, Vec3* out_w, Quat* out_q);
 // The belt magazine's grab zone, measured: one evidence line naming the frame of each side and
 // re-deriving the drawn point's body-frame image, so the invariance is a number in the log.
 void reload_engine_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,

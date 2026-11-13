@@ -242,7 +242,7 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
         } else if (features_reload_shell_grab(grip_held && !two_hand_latched()) && have_left) {
             // A weapon loaded by the shell has no magazine to drop: a fresh grip at its belt pouch
             // takes one shell straight into the hand.
-            features_reload_grabbed(hand_l.y);
+            features_reload_grabbed(hand_l);
             set_state(ReloadState::MagHeld, "shell taken from the pouch");
         }
         break;
@@ -268,7 +268,7 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
         // anyone whose grip is genuinely double-booked.
         if (grip_held && !two_hand_latched() &&
             features_reload_belt_grab_ok(drop >= g_cfg.reload_belt_drop && horiz <= g_cfg.reload_belt_radius)) {
-            features_reload_grabbed(hand_l.y);
+            features_reload_grabbed(hand_l);
             set_state(ReloadState::MagHeld, "grabbed from belt");
         }
         break;

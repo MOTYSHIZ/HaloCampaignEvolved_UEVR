@@ -56,8 +56,13 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     }
     else if (n.on_rack && n.place != 1) a.shape = palettearm::HeldShape::Handle;   // a pump keeps the gun's own grip
     a.on_rack = n.on_rack;
-    if (n.place == 1) { a.place = 1; a.pull_u = n.on_rack ? n.pull_u : 0.0f; }
-    else if (n.place == 2 && n.on_rack) { a.place = 2; a.pull_u = n.pull_u; }
+    if (n.place == 3) { a.place = 3; a.path_u = n.path_u; }
+    else if (n.place == 1) { a.place = 1; a.pull_u = n.on_rack ? n.pull_u : 0.0f; }
+    else if (n.place == 2 && n.on_rack) {
+        a.place = 2; a.pull_u = n.pull_u;
+        a.anchor_ok = n.anchor_ok;
+        if (n.anchor_ok) a.anchor = palettearm::Vec3{n.anchor[0], n.anchor[1], n.anchor[2]};
+    }
     s_last = a;
     ask = a;
 }
@@ -65,13 +70,25 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
 // THE CALIBRATIONS' INPUT (Engine_calib.inl): while one runs, the off hand's trigger saves it and its stick
 // picks the hand shape, so both are sampled here and EATEN -- the trigger would otherwise throw a grenade,
 // and the stick would walk the player away from what they are placing.
+// THE SAVING PULL OUTLIVES THE CALIBRATION: the trigger press saves and ends the mode on the next game tick
+// while the finger is still on it, and from that poll the trigger went to the game -- a grenade thrown with
+// every save (user 2026-11-12). So it stays eaten until it is let go.
 void reload_vr_xinput_cal(_XINPUT_STATE* state) {
-    if (state == nullptr || reload_engine_cal_mode() == 0) return;
+    static bool s_eat_trig = false;
+    if (state == nullptr) return;
+    const bool cal = reload_engine_cal_mode() != 0;
+    if (!cal && !s_eat_trig) return;
     const bool left = !g_cfg.aim_left_hand;
     BYTE&  trig = left ? state->Gamepad.bLeftTrigger : state->Gamepad.bRightTrigger;
+    if (!cal) {
+        if (trig < 30) s_eat_trig = false;   // let go: the trigger is the game's again from the next pull
+        else trig = 0;
+        return;
+    }
     SHORT& sx   = left ? state->Gamepad.sThumbLX : state->Gamepad.sThumbRX;
     SHORT& sy   = left ? state->Gamepad.sThumbLY : state->Gamepad.sThumbRY;
     reload_engine_cal_input(trig >= 128, (float)sx / 32767.0f);
+    s_eat_trig = true;
     trig = 0; sx = 0; sy = 0;
 }
 

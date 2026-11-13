@@ -5,7 +5,7 @@
 // at a time through a port under the gun. One entry per weapon says which.
 //
 //   { "version": 1,
-//     "weapons": {
+//     "weapons": {   (version 2: version-1 files are read and given what version 2 added)
 //       "Shotgun": { "match": ["Shotgun"], "feed": "shell", "reloadButton": false, "pouchPart": "ShellJnt_M",
 //                    "rack": { "part": "PumpJnt_M", "motion": "pump", "afterEveryShot": true,
 //                              "onlyWhenNeeded": true, "supportGripRacks": true } },
@@ -67,6 +67,9 @@ struct Rack {
     bool  hold_still = false;         // the game's own animation never moves the part (or plays its sound): only the hand does
     Hand  hand = Hand::Free;          // where the support hand is drawn while it works the rack
     float zone_back = 0.0f, zone_up = 0.0f, zone_right = 0.0f;   // metres: where the hand grips it, from the part
+    // Metres the part may still be pulled once it shows locked back (a pistol's slide after the last round): the
+    // slide release, a short pull and let go. < 0 = the whole travel, as for a part that never shows locked back.
+    float locked_pull = -1.0f;
 };
 
 struct Weapon {
@@ -90,6 +93,11 @@ struct Weapon {
     bool  have_ctrl_hold = false;
     float ctrl_hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     HandShape shape = HandShape::Auto;
+    // THE LOAD PORT: a weapon loaded through a port rather than a well (the shotgun's shell door), read off the
+    // game's own load in the gun mesh's frame. The item's pivot where it enters (mouth, cm), where it ends (home,
+    // cm), and its rotation at the mouth (a quaternion; home is the part's own rest, unrotated). Unset = the well.
+    bool  have_port = false;
+    float port[10] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     Rack  rack;
 };
 

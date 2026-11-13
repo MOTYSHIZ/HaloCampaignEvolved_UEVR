@@ -62,6 +62,9 @@ void features_pa_aim_wrist_keep(bool is_aim, bool is_capture_bank, palettearm::V
 // rack part and how far that is drawn, and whether the game's own animations may take it. The build eases
 // toward the answer; a slot that wants nothing leaves `ask` as it came (nothing asked).
 void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& ask);
+// drive_palette, the recoil pass: how much of the game's shot motion the drawn gun takes (1 = all of it). The
+// manual reload's shot trim (shottrimms) takes it to 0 once a held-still weapon's recoil is over.
+float features_pa_shot_recoil_gain();
 
 // drive_palette, the end of a successful LIVE solve: the frame the build maps controller poses
 // through, and the pose each group was placed with. Read only.

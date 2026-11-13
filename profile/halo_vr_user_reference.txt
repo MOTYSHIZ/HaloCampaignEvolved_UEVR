@@ -410,7 +410,7 @@
 # Magazine seating distance. How close your fetch hand must come to your weapon hand before the
 # magazine goes in, in metres. Hand to hand, not hand to weapon: the gun is a separate actor whose
 # grip point moves per weapon, while both controllers are always known.
-#reloadseat=0.07
+#reloadseat=0.10
 # Trigger while the magazine is out. 1 swallows it, so you are genuinely defenceless until you
 # finish the reload. 0 makes the whole gesture cosmetic.
 #reloadholdfire=1
@@ -475,7 +475,18 @@
 # button sets it in the headset: grip the magazine, carry it where you want it, let go, then press the
 # trigger to save (that also clears the per-weapon spots below, so every weapon uses your spot).
 #reloadmagbelt=-0.22,-0.65,0.00
-# Magazine lift. How far the magazine must rise above where you took it from your belt before it can
+# Belt magazine turn. How the spare magazine is turned from its plain hang, in degrees (pitch, yaw, roll),
+# still turning with your body. The belt-spot calibration sets it: the magazine turns with your hand while
+# you carry it, and stays as you left it.
+#reloadmagbeltrot=0,0,0
+# Shotgun shot trim. How long after a shotgun shot its animation stops, in milliseconds: the recoil plays,
+# the rest of the shot (the game's own pump, which your hand does now) does not, so the gun no longer rides up
+# after the shot or throws out a second shell. 0 plays the whole animation.
+#shottrimms=300
+# Pump waits for the recoil. 1: the shotgun's pump can only be worked once the shot's recoil is over.
+# 0: it can be worked straight away.
+#shotpumpwait=0
+# Magazine travel. How far the magazine must move from where you took it from your belt before it can
 # go in, in metres.
 #reloadlift=0.08
 # Magazine slide-in time. How long the magazine takes to slide from your hand into the gun, in
@@ -1127,18 +1138,9 @@
 # you cannot physically complete is covered by reloadtimeout below.
 #reloadcancel=0
 
-# Seconds before an unfinished reload gives up, returns to idle and gives the
-# fire trigger back. 0 disables the watchdog.
-#
-# This is the safety net for a gesture that cannot be completed -- an awkward
-# seating position, tracking loss on your off hand, or simply changing your mind
-# mid-firefight. Without it the trigger stays swallowed until you enter a
-# vehicle or restart, which reads as "I can't shoot any more".
-#
-# It does NOT reload for you; it just gives the trigger back and says so in the
-# log. 6 s is several times a completed gesture, so it will not cut a slow
-# reload short.
-#reloadtimeout=6.0
+# Seconds before an unfinished reload gives up and puts the magazine back in.
+# 0 (the default) never gives up: a magazine in your hand waits for you.
+#reloadtimeout=0
 
 # Log every state transition -- the tuning instrument for the belt zone and
 # join distance.

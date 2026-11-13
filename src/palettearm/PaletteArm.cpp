@@ -613,6 +613,9 @@ float s_rh_rack_w = 0.0f;                       // the hand works the rack part 
 float s_rh_pull = 0.0f;                         // palette units back along the barrel
 float s_rh_noact_w = 0.0f;                      // the game's own reload / shot pump may not take the hand
 float s_rh_push = 0.0f;                         // a pinched shell going home: 0 the pinch .. 1 the push
+float s_rh_path = 0.0f;                         // place 3: the shell's way along the port
+bool  s_rh_anchor_ok = false;                   // place 2: the gripped point of the weapon's own rack part
+pa::Vec3 s_rh_anchor{};
 float             s_aim_gesture_w = 0.0f;       // eased 0..1: how much of the aim hand is the gesture's
 // THE POSE TABLE, from halo_vr_handposes.json (palettearm_hand_poses_poll). Double-buffered: the poll
 // fills the back copy and flips the index, the drive copies the front one -- a reload never hands the
@@ -1603,12 +1606,19 @@ bool drive_palette(const pa::PaletteAccess& access) {
             }
             ease(s_rh_shape_w, ask.shape != pa::HeldShape::None ? 1.0f : 0.0f);
             if (s_rh_shape_w <= 0.0f) s_rh_shape = pa::HeldShape::None;
-            if (ask.place != 0 && ask.place != s_rh_place) { s_rh_place = ask.place; s_rh_place_w = 0.0f; }
-            ease(s_rh_place_w, ask.place != 0 ? 1.0f : 0.0f);
+            // A new place takes over at once, except from the shell port: that hand is fully on the gun, and
+            // swapping straight to the pump's place (whose weight is near nothing unless two-handing) snapped it
+            // back to the controller -- it fades off the port first.
+            if (ask.place != 0 && ask.place != s_rh_place && !(s_rh_place == 3 && s_rh_place_w > 0.02f)) {
+                s_rh_place = ask.place; s_rh_place_w = 0.0f;
+            }
+            ease(s_rh_place_w, (ask.place != 0 && ask.place == s_rh_place) ? 1.0f : 0.0f);
             if (s_rh_place_w <= 0.0f) s_rh_place = 0;
             ease(s_rh_rack_w, ask.on_rack ? 1.0f : 0.0f);
             ease(s_rh_noact_w, ask.no_action ? 1.0f : 0.0f);
             if (ask.place != 0) s_rh_pull = std::isfinite(ask.pull_u) ? ask.pull_u : 0.0f;
+            if (ask.place == 3) s_rh_path = std::isfinite(ask.path_u) ? std::clamp(ask.path_u, 0.0f, 1.0f) : 0.0f;
+            if (ask.place == 2) { s_rh_anchor_ok = ask.anchor_ok && pa::finite(ask.anchor); if (s_rh_anchor_ok) s_rh_anchor = ask.anchor; }
             // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
             s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
                             ? std::clamp(ask.push_u, 0.0f, 1.0f) : (ask.shape == pa::HeldShape::None ? s_rh_push : 0.0f);
@@ -1770,7 +1780,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // the animation. The aim hand rides the gun (pahandgun), so both travel together.
                 const float thrust_cap_cm = g_cfg.pa_recoil_max_cm +
                     (std::max)(0.0f, g_cfg.pa_melee_thrust_cm - g_cfg.pa_recoil_max_cm) * melee_join_w;
-                kick = s_recoil.update(marker_now, stock_w, frozen ? 0.0f : g_cfg.pa_recoil,
+                // The manual reload's shot trim (shottrimms): after the recoil the shotgun's shot is its pump,
+                // which the hand does itself, so the gun stops following it.
+                kick = s_recoil.update(marker_now, stock_w, frozen ? 0.0f : g_cfg.pa_recoil * ::halo::features_pa_shot_recoil_gain(),
                                        thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active);
                 if (live) {
                     // The STOCK support wrist in the STOCK marker's frame: neither has been touched
@@ -2724,7 +2736,14 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 rel_pos = s_action.hand.pos; rel_basis = s_action.hand.basis;
                 gate = (std::max)(::halo::two_hand_hold_weight(), s_rh_rack_w);
             } else if (s_rh_place == 2) {
-                pa::rack_handle_relation(rel_pos, rel_basis);
+                // On the weapon's own rack part where it is known (the Magnum's slide), else the rifle's handle.
+                if (s_rh_anchor_ok) { pa::Vec3 off{}; pa::rack_handle_offset(off, rel_basis); rel_pos = s_rh_anchor + off; }
+                else pa::rack_handle_relation(rel_pos, rel_basis);
+                gate = 1.0f;
+            } else if (s_rh_place == 3) {
+                // THE SHELL INTO THE PORT (user 2026-11-12: "when we insert the shell, force that to happen in the
+                // right position"): the hand is the game's own load, on the gun, from the door to home.
+                pa::shell_port_relation(s_rh_path, rel_pos, rel_basis);
                 gate = 1.0f;
             }
             const float rw = s_rh_place_w * (std::min)(1.0f, gate);
