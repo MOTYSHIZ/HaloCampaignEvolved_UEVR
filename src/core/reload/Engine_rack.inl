@@ -577,11 +577,15 @@ void slide_update(const Vec3& head) {
                     if (auto* mid = s_dot_mid.get()) {
                         float r = 1.0f, g = 0.2f, b = 0.2f;
                         sscanf_s(rgb, "%f,%f,%f", &r, &g, &b);
+                        // THE GAIN: this material's colour is unlit and the game's exposure takes it to black at 1.0
+                        // (FA 2026-11-13: the sphere darkened the floor by its 0.35 and added no colour). The wrist
+                        // HUD's dots use the same material at x1500 (wristradargain's default, set in a headset).
+                        constexpr float kGain = 1500.0f;
                         alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
                         API::FName param = make_fname(L"TintColorAndOpacity");
                         memcpy(q, &param, sizeof(int32_t) * 2);
                         auto* t = reinterpret_cast<float*>(q + 8);
-                        t[0] = r; t[1] = g; t[2] = b; t[3] = 0.35f;
+                        t[0] = r * kGain; t[1] = g * kGain; t[2] = b * kGain; t[3] = 0.35f;
                         mid->call_function(L"SetVectorParameterValue", q);
                     } else {
                         marker_tint(d, rgb);

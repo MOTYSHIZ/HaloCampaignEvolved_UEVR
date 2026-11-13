@@ -1493,6 +1493,25 @@ static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, co
     const QD dq = qd_mul(q0i, q1);
     const double ex[3] = {1, 0, 0}, ey[3] = {0, 1, 0}, ez[3] = {0, 0, 1};
     double X[3], Y[3], Z[3]; qd_rot(dq, ex, X); qd_rot(dq, ey, Y); qd_rot(dq, ez, Z);
+#if HALO_VR_DEV
+    // The move, taken apart once a second: what the magazine did (moved, turned) and what that made of the hand.
+    // A hand move larger than the magazine's move plus the hold's lever times the turn would be a frame error.
+    if (g_cfg.reload_vr_log) {
+        static long long s_fl_at = 0;
+        if (now_ticks() - s_fl_at > ms_to_ticks(1000)) {
+            s_fl_at = now_ticks();
+            const double mm[3] = {item_w.x - carried_w.x, item_w.y - carried_w.y, item_w.z - carried_w.z};
+            const QD mq = qd_mul(qd_conj(QD{carried_q.x, carried_q.y, carried_q.z, carried_q.w}), QD{item_q.x, item_q.y, item_q.z, item_q.w});
+            const double mang = 2.0 * std::acos(std::min(1.0, std::fabs(mq.w))) * 57.29578;
+            const double hang = 2.0 * std::acos(std::min(1.0, std::fabs(dq.w))) * 57.29578;
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD hand follow: magazine moved %.1f cm and turned %.0f deg; hand moved %.1f cm and "
+                                 "turned %.0f deg (hold lever %.1f cm, wrist scale %.2f)",
+                                 std::sqrt(mm[0] * mm[0] + mm[1] * mm[1] + mm[2] * mm[2]), mang,
+                                 std::sqrt(dw[0] * dw[0] + dw[1] * dw[1] + dw[2] * dw[2]), hang,
+                                 std::sqrt(hl[0] * hl[0] + hl[1] * hl[1] + hl[2] * hl[2]), ws);
+        }
+    }
+#endif
     const double u = 1.0 / (ws * 304.8);
     const float f[12] = {(float)(dl[0] * u), (float)(-dl[1] * u), (float)(dl[2] * u),
                          (float)X[0], (float)-X[1], (float)X[2],
