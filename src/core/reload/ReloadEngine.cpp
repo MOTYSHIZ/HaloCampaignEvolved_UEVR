@@ -19,6 +19,7 @@
 #include "core/MarkerFaces.hpp"
 #include "core/Services.hpp"
 #include "core/WeaponObject.hpp"   // the held weapon's object and the slide node
+#include "core/WorldScale.hpp"     // the rack zone's reach, shown at the player's world scale
 #include "core/host/GestureState.hpp"
 #include "core/host/HolsterState.hpp"
 #include "Math.hpp"
@@ -151,6 +152,8 @@ Quat s_cal_belt_q{0.0f, 0.0f, 0.0f, 1.0f};   // mode 2: its turn from the plain 
 rw::HandShape s_cal_shape = rw::HandShape::Auto;   // mode 1: how the fingers hold the calibration magazine
 void cal_tick();                  // Engine_calib.inl, once a game tick from reload_engine_ticks
 void cal_note_hand_body(const Vec3& hand_body, float dist_m);   // Engine_calib.inl, from the belt's measurement
+bool cal_frozen_now();            // Engine_calib.inl: the hold calibration's grip is held
+bool hand_offset_now(const reloadweapons::Weapon& w, float out[12]);   // Engine_calib.inl: the held item's hand offset
 
 // ---- THE HELD MAGAZINE AS DRAWN (reload_engine_mag_in_hand). The seat test measures the magazine (or the
 // shell) the player SEES against the well, not the controller: with the magazine drawn in the drawn hand it
@@ -169,6 +172,14 @@ float     s_push_now = 0.0f;
 bool      s_port_active = false;
 float     s_port_u = 0.0f;
 long long s_port_home_at = 0;
+// THE MAGAZINE INTO THE WELL, CARRIED BY THE CONTROLLER (reload_engine_mag_in_hand): the controller-to-magazine
+// relation as the slide began, and the drawn hand's place on the magazine as it goes in (place 4).
+bool      s_slide_rel_ok = false;
+Vec3      s_slide_rel_p{};
+Quat      s_slide_rel_q{0.0f, 0.0f, 0.0f, 1.0f};
+std::atomic<float> s_follow[12];
+std::atomic<unsigned> s_follow_tick{0};
+std::atomic<bool> s_follow_ok{false};
 
 // The belt point for the weapon in hand: a reloadmagoffw entry if one matches, the fork's own
 // reloadmagbelt otherwise (the author's reloadmagoff stays his, for his own mag marker fallback). Both the rendered mag and the grab zone read this, so what you see and
@@ -277,6 +288,8 @@ void reload_engine_update_begin() {
     if (s_reload != ReloadState::MagHeld) {
         reload_well_marker_update(false, Vec3{});
         reload_slide_reset();
+        s_slide_rel_ok = false;
+        s_follow_ok.store(false, std::memory_order_relaxed);
     }
 }
 
@@ -512,7 +525,7 @@ void reload_seat_complete(long long nowt) {
 // sits lower than it ought to ... when we insert the shell, force that to happen in the right position"). The well
 // fallback for a gun with no magazine part put the shell a fixed distance ahead of the aim hand, low on the
 // receiver. The port is read off the game's own load in the gun mesh's frame: in at the door, pushed forward to
-// rest. The shell held within reach of the door is taken: over 350 ms it goes onto the door (the first 30%) and
+// rest. The shell held within reach of the door is taken: over 170 ms it goes onto the door (the first 60 ms) and
 // along the port home, the hand with it (Player IK draws the game's own load, place 3), and it counts on arrival.
 // False when the gun cannot be found this tick (the well below takes over).
 static bool port_world(const reloadweapons::Weapon& w, Vec3* mouth, Vec3* home, QD* qm, QD* qh) {
@@ -533,6 +546,10 @@ static bool port_world(const reloadweapons::Weapon& w, Vec3* mouth, Vec3* home, 
     *qh = gq;
     return std::isfinite(mouth->x) && std::isfinite(home->x);
 }
+
+// The game's own push takes 4 frames at 60 fps (handrec-03 422 -> 426, ~70 ms; the part recorder ~100 ms): 350 ms
+// felt slow (user 2026-11-12). 60 ms onto the door, 110 ms home.
+constexpr float kPortMs = 170.0f, kPortOnto = 60.0f / 170.0f;
 
 static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool held_drawn, bool travelled, float moved_m) {
     Vec3 M{}, Hm{}; QD qm{}, qh{};
@@ -560,7 +577,7 @@ static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool h
         g_reload_slide_roll.store(rd, std::memory_order_relaxed);
         g_reload_slide_rot_valid.store(true, std::memory_order_relaxed);
     };
-    constexpr float kPortMs = 350.0f, kOnto = 0.3f;
+    constexpr float kOnto = kPortOnto;
     if (s_slide_start == 0) {
         s_port_active = false; s_port_u = 0.0f; s_seat_progress = 0.0f;
         store_target(M, qm);
@@ -1030,6 +1047,9 @@ std::atomic<bool>  s_hn_noact{false};
 std::atomic<int>   s_hn_shape{0};
 std::atomic<float> s_hn_push{0.0f};
 std::atomic<float> s_hn_path{0.0f};
+std::atomic<long long> s_hn_path_t0{0};
+std::atomic<bool>  s_hn_hoff_apply{false}, s_hn_hoff_freeze{false};
+std::atomic<float> s_hn_hoff[12];
 std::atomic<bool>  s_hn_anchor_ok{false};
 std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
 
@@ -1088,6 +1108,20 @@ void reload_hand_publish() {
     if (s_port_active && ((s_reload != ReloadState::MagHeld && s_reload != ReloadState::MagOut) || !w.have_port)) s_port_active = false;
     if (s_port_active) { place = 3; path = s_port_u; }
     else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(250)) { place = 3; path = 1.0f; }
+    else if (s_reload == ReloadState::MagHeld && s_follow_ok.load(std::memory_order_relaxed) &&
+             s_engine_tick - s_follow_tick.load(std::memory_order_relaxed) <= 2u) place = 4;
+    // THE HOLD OFFSET: while a magazine or a shell is in the hand, not on its way in, the hand sits on the controller
+    // where the weapon's calibration put it (or, calibrating, where the calibration has it now).
+    {
+        // The whole hold, the well and the door included: the place blends over it, so dropping the offset when the
+        // magazine starts in made the hand leave it in front of the face (review 2026-11-13).
+        const bool holding = s_reload == ReloadState::MagHeld || s_cal_mode == 1;
+        float h[12];
+        const bool have = holding && hand_offset_now(w, h);
+        s_hn_hoff_apply.store(have, std::memory_order_relaxed);
+        if (have) for (int i = 0; i < 12; ++i) s_hn_hoff[i].store(h[i], std::memory_order_relaxed);
+        s_hn_hoff_freeze.store(s_cal_mode == 1 && cal_frozen_now(), std::memory_order_relaxed);
+    }
     // THE GRIP ON THIS WEAPON'S OWN RACK PART (rack.hand handle): where the part's grip point is now, so the hand is on
     // the Magnum's slide (locked back or not) rather than where the rifle's handle would be.
     bool aok = false; float anc[3] = {0.0f, 0.0f, 0.0f};
@@ -1102,6 +1136,7 @@ void reload_hand_publish() {
         }
     }
     s_hn_path.store(path, std::memory_order_relaxed);
+    s_hn_path_t0.store(place == 3 ? s_slide_start : 0, std::memory_order_relaxed);
     s_hn_anchor_ok.store(aok, std::memory_order_relaxed);
     s_hn_ax.store(anc[0], std::memory_order_relaxed); s_hn_ay.store(anc[1], std::memory_order_relaxed); s_hn_az.store(anc[2], std::memory_order_relaxed);
     s_hn_held.store(held, std::memory_order_relaxed);
@@ -1125,6 +1160,12 @@ ReloadHandNow reload_engine_hand_now() {
     n.path_u = s_hn_path.load(std::memory_order_relaxed);
     n.anchor_ok = s_hn_anchor_ok.load(std::memory_order_relaxed);
     n.anchor[0] = s_hn_ax.load(std::memory_order_relaxed); n.anchor[1] = s_hn_ay.load(std::memory_order_relaxed); n.anchor[2] = s_hn_az.load(std::memory_order_relaxed);
+    if (n.place == 4) for (int i = 0; i < 12; ++i) n.follow[i] = s_follow[i].load(std::memory_order_relaxed);
+    n.path_t0 = s_hn_path_t0.load(std::memory_order_relaxed);
+    n.path_ms = kPortMs; n.path_onto = kPortOnto;
+    n.hoff_apply = s_hn_hoff_apply.load(std::memory_order_relaxed);
+    if (n.hoff_apply) for (int i = 0; i < 12; ++i) n.hoff[i] = s_hn_hoff[i].load(std::memory_order_relaxed);
+    n.hoff_freeze = s_hn_hoff_freeze.load(std::memory_order_relaxed);
     return n;
 }
 
@@ -1406,16 +1447,75 @@ static void held_hold_now(const reloadweapons::Weapon& w, float h[7]) {
     if (n > 1e-6f) for (int i = 3; i < 7; ++i) h[i] /= n;
 }
 
+static double   s_drawn_ws = 1.0;       // the drawn wrist's scale, as hand_hold_world last read it, and when
+static unsigned s_drawn_ws_tick = ~0u;
 static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
     const auto& w = rw_held();
     if (!w.have_hold) return false;
     Vec3 wp{}; QD wq{0.0, 0.0, 0.0, 1.0}; double ws = 1.0;
     if (!drawn_wrist_world(&wp, &wq, &ws)) return false;
+    s_drawn_ws = ws; s_drawn_ws_tick = s_engine_tick;
     float h[7]; held_hold_now(w, h);
     QD q{};
     hold_to_world(wp, wq, ws, h, place, &q);
     quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, pd, yd, rd);
     return true;
+}
+
+// THE DRAWN HAND ON THE MAGAZINE GOING IN (place 4): the wrist where it holds the magazine as drawn now (the
+// magazine times the inverse of its hold), in the gun mesh's frame, then in the weapon marker's (the gun mesh's
+// frame with x and y swapped, palette units of 304.8 cm; the palette wrist's axes are the UE Wrist_L's X, -Y and Z,
+// swapped the same way -- checked against both recordings of the shotgun load to 1-5 deg and 1 cm).
+static void hand_follow_publish(const Vec3& item_w, const Quat& item_q) {
+    const auto& w = rw_held();
+    if (!w.have_hold) return;
+    API::UObject* gun = s_np_src.get();
+    XformD gx{};
+    if (gun == nullptr || !sc_component_world(gun, &gx)) return;
+    if (s_drawn_ws_tick != s_engine_tick) return;   // hand_hold_world read the wrist this tick
+    const double ws = s_drawn_ws;
+    float h[7]; held_hold_now(w, h);
+    const QD hq{h[3], h[4], h[5], h[6]};
+    const QD wrist_q = qd_mul(QD{item_q.x, item_q.y, item_q.z, item_q.w}, qd_conj(hq));
+    const double hl[3] = {h[0] * ws, h[1] * ws, h[2] * ws};
+    double ho[3]; qd_rot(wrist_q, hl, ho);
+    const double wpos[3] = {item_w.x - ho[0], item_w.y - ho[1], item_w.z - ho[2]};
+    const QD gq{gx.qx, gx.qy, gx.qz, gx.qw};
+    const QD gi = qd_conj(gq);
+    const double gs = gx.sx > 1e-6 ? gx.sx : 1.0;
+    const double d[3] = {wpos[0] - gx.tx, wpos[1] - gx.ty, wpos[2] - gx.tz};
+    double lp[3]; qd_rot(gi, d, lp);
+    const QD lq = qd_mul(gi, wrist_q);
+    const double ex[3] = {1, 0, 0}, ey[3] = {0, 1, 0}, ez[3] = {0, 0, 1};
+    double X[3], Y[3], Z[3]; qd_rot(lq, ex, X); qd_rot(lq, ey, Y); qd_rot(lq, ez, Z);
+    const float f[12] = {(float)(lp[1] / gs / 304.8), (float)(lp[0] / gs / 304.8), (float)(lp[2] / gs / 304.8),
+                         (float)X[1], (float)X[0], (float)X[2],
+                         (float)-Y[1], (float)-Y[0], (float)-Y[2],
+                         (float)Z[1], (float)Z[0], (float)Z[2]};
+    for (int i = 0; i < 12; ++i) if (!std::isfinite(f[i])) return;
+    for (int i = 0; i < 12; ++i) s_follow[i].store(f[i], std::memory_order_relaxed);
+    s_follow_tick.store(s_engine_tick, std::memory_order_relaxed);
+    s_follow_ok.store(true, std::memory_order_relaxed);
+}
+
+// A quaternion (x, y, z, w) and a basis (forward, left, up columns) for the hold offset's file form.
+static void basis_to_quat(const float b[9], float q[4]) {
+    const float m00 = b[0], m10 = b[1], m20 = b[2], m01 = b[3], m11 = b[4], m21 = b[5], m02 = b[6], m12 = b[7], m22 = b[8];
+    const float tr = m00 + m11 + m22;
+    float x, y, z, w;
+    if (tr > 0.0f) { const float s = std::sqrt(tr + 1.0f) * 2.0f; w = 0.25f * s; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s; }
+    else if (m00 > m11 && m00 > m22) { const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f; w = (m21 - m12) / s; x = 0.25f * s; y = (m01 + m10) / s; z = (m02 + m20) / s; }
+    else if (m11 > m22) { const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f; w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25f * s; z = (m12 + m21) / s; }
+    else { const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f; w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25f * s; }
+    const float n = std::sqrt(x * x + y * y + z * z + w * w);
+    q[0] = x / n; q[1] = y / n; q[2] = z / n; q[3] = w / n;
+    if (q[3] < 0.0f) for (int i = 0; i < 4; ++i) q[i] = -q[i];
+}
+static void quat_to_basis(const float q[4], float b[9]) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    b[0] = 1 - 2 * (y * y + z * z); b[1] = 2 * (x * y + w * z);     b[2] = 2 * (x * z - w * y);
+    b[3] = 2 * (x * y - w * z);     b[4] = 1 - 2 * (x * x + z * z); b[5] = 2 * (y * z + w * x);
+    b[6] = 2 * (x * z + w * y);     b[7] = 2 * (y * z - w * x);     b[8] = 1 - 2 * (x * x + y * y);
 }
 
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
@@ -1444,6 +1544,30 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
         hold_to_world(place, QD{qh.x, qh.y, qh.z, qh.w}, 1.0, h, &p, &q);
         place = p;
         quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
+    }
+    // THE CONTROLLER CARRIES IT INTO THE WELL. Once the slide starts, the drawn hand follows the magazine (place 4),
+    // so the magazine must not follow the drawn hand any more -- that loop would leave nothing to push it in. Its
+    // place in the controller's frame is taken as the slide begins and the controller carries it from there.
+    {
+        const float st0 = g_reload_slide_t.load(std::memory_order_relaxed);
+        const Vec3 cw = holster_room_to_world(gpos, hpos);
+        const Quat cq = rotator_to_quat(pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
+        if (st0 >= 0.0f && !s_port_active) {
+            if (!s_slide_rel_ok) {
+                const Quat ci = quat_conj(cq);
+                s_slide_rel_q = quat_mul(ci, rotator_to_quat(pd, yd, rd));
+                s_slide_rel_p = quat_rotate(ci, Vec3{place.x - cw.x, place.y - cw.y, place.z - cw.z});
+                s_slide_rel_ok = true;
+            } else {
+                const Vec3 o = quat_rotate(cq, s_slide_rel_p);
+                place = Vec3{cw.x + o.x, cw.y + o.y, cw.z + o.z};
+                const Quat q = quat_mul(cq, s_slide_rel_q);
+                quat_to_rotator(q.x, q.y, q.z, q.w, &pd, &yd, &rd);
+            }
+        } else {
+            s_slide_rel_ok = false;
+            s_follow_ok.store(false, std::memory_order_relaxed);
+        }
     }
     // Where the player sees it, for the seat test (reload_engine_seat).
     s_held_draw = place; s_held_draw_tick = s_engine_tick; s_held_draw_ok = true;
@@ -1475,10 +1599,12 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     }
     holster_marker_place_rot(m, place, pd, yd, rd);
     marker_render_anchor_rot(m, holster_world_to_room(place, hpos), pd, yd, rd);
+    if (s_slide_rel_ok && in_drawn_hand) hand_follow_publish(place, rotator_to_quat(pd, yd, rd));
     return true;
 }
 
 bool reload_engine_reload_busy() { return reload_engine_active() && reload_gestures_busy(); }
+bool reload_engine_rack_has_work() { return g_slide_rack_work.load(std::memory_order_relaxed); }
 
 float reload_engine_shot_recoil_gain() {
     const long long cut = g_shot_cut_at.load(std::memory_order_relaxed);

@@ -269,13 +269,25 @@ struct SupportHandAsk {
     float push_u{0.0f};                 // a pinched shell going home: 0 = the pinch, 1 = the push (ShellPinch only)
     int   place{0};                     // 0 = where the controller puts it; 1 = on the foregrip at its learned rest
                                         // (the shotgun's pump); 2 = the game's own charging-handle grip; 3 = the
-                                        // shotgun's own shell load, the hand taken along the port (path_u)
+                                        // shotgun's own shell load, the hand taken along the port (path_u); 4 = on
+                                        // the magazine as it slides into the well (rel_pos / rel_basis)
     float pull_u{0.0f};                 // how far the rack is drawn back along the barrel, palette units
     bool  on_rack{false};               // the hand works the rack part now (the grab, or the pump under the grip)
     bool  no_action{false};             // the game's own reload, or the pump inside a shot, must not take the hand
     float path_u{0.0f};                 // place 3: the shell's way along the port, 0 at the door .. 1 pushed home
+    long long path_t0{0};               // place 3: the push's start (steady clock count), 0 = use path_u
+    float path_ms{0.0f}, path_onto{0.0f}; //   its length, and the share of it spent reaching the door
     bool  anchor_ok{false};             // place 2: the gripped point of THIS weapon's rack part is known --
     Vec3  anchor{};                     //   in the weapon marker's frame, palette units (else the rifle's own handle)
+    Vec3  rel_pos{};                    // place 4: the wrist in the weapon marker's frame (palette units, marker axes)
+    Mat3  rel_basis{};
+    // THE HAND WHILE IT HOLDS A MAGAZINE OR A SHELL: where the wrist sits on the controller (the weapon's calibrated
+    // handOffset, in the controller's own palette axes and units), and the calibration's freeze (the hand stays
+    // where it is while the controller moves).
+    bool  hoff_apply{false};
+    Vec3  hoff_pos{};
+    Mat3  hoff_basis{};
+    bool  hoff_freeze{false};
 };
 // The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
 // off the assault rifle's empty reload as the hand closes on the handle.

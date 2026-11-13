@@ -323,6 +323,15 @@ bool two_hand_latched() {
     return read_swing(&s) && s.latched;
 }
 
+std::atomic<bool> s_th_in_zone{false};
+std::atomic<long long> s_th_in_zone_at{0};   // when it was last measured: a skipped update (two-hand off, no aim pose) ages it out
+bool two_hand_support_in_zone() {
+    const long long at = s_th_in_zone_at.load(std::memory_order_relaxed);
+    const long long now = std::chrono::steady_clock::now().time_since_epoch().count();
+    return s_th_in_zone.load(std::memory_order_relaxed) && at != 0 &&
+           now - at < std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(200)).count();
+}
+
 float two_hand_hold_weight()       { return s_hold_weight.load(std::memory_order_relaxed); }
 bool  two_hand_hold_denied()       { return s_hold_denied.load(std::memory_order_relaxed); }
 bool  two_hand_support_grip_held() { return s_support_grip.load(std::memory_order_relaxed); }
@@ -732,6 +741,8 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     }
 
     const pa::TwoHandState st = s_hold.update(in, tuning);
+    s_th_in_zone.store(st.in_zone, std::memory_order_relaxed);
+    s_th_in_zone_at.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
 
     // ---- PUBLISH THE REACH, for the grab guide -----------------------------------------------
     //

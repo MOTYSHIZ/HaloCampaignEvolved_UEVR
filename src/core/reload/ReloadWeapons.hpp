@@ -5,7 +5,7 @@
 // at a time through a port under the gun. One entry per weapon says which.
 //
 //   { "version": 1,
-//     "weapons": {   (version 3: older files are read and given what the later versions added)
+//     "weapons": {   (version 4: older files are read and given what the later versions added)
 //       "Shotgun": { "match": ["Shotgun"], "feed": "shell", "reloadButton": false, "pouchPart": "ShellJnt_M",
 //                    "rack": { "part": "PumpJnt_M", "motion": "pump", "afterEveryShot": true,
 //                              "onlyWhenNeeded": true, "supportGripRacks": true } },
@@ -70,6 +70,8 @@ struct Rack {
     // Metres the part may still be pulled once it shows locked back (a pistol's slide after the last round): the
     // slide release, a short pull and let go. < 0 = the whole travel, as for a part that never shows locked back.
     float locked_pull = -1.0f;
+    // Metres from the grip point the hand may be to grab the part. < 0 = the setting slideradius.
+    float zone_radius = -1.0f;
 };
 
 struct Weapon {
@@ -93,6 +95,11 @@ struct Weapon {
     bool  have_ctrl_hold = false;
     float ctrl_hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     HandShape shape = HandShape::Auto;
+    // WHERE THE HAND SITS ON THE CONTROLLER while it holds this weapon's magazine or shell, under Player IK: cm along
+    // the controller's own forward, left and up, then a rotation (quaternion). Set by the hold calibration. Unset =
+    // the hand where the controller puts it, as for an empty hand.
+    bool  have_hand_off = false;
+    float hand_off[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     // THE LOAD PORT: a weapon loaded through a port rather than a well (the shotgun's shell door), read off the
     // game's own load in the gun mesh's frame. The item's pivot where it enters (mouth, cm), where it ends (home,
     // cm), and its rotation at the mouth (a quaternion; home is the part's own rest, unrotated). Unset = the well.

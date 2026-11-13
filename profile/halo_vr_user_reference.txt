@@ -522,8 +522,13 @@
 
 # ------------------------------------------------------------------------ RACK THE SLIDE (slidevr)
 # Rack grab reach. How close your other hand must be to the slide, pump or handle to grab it, in
-# metres.
+# metres. A weapon can set its own in halo_vr_reloads.json (zoneRadius; the Magnum and the SMG use 0.08).
+# While the gun is loaded and chambered, a grip inside the two-handed zone takes the gun, not the rack.
 #slideradius=0.16
+# Show the rack grab zone. 1 draws a sphere the size of the reach on the slide, pump or handle: red, green
+# while your hand is in it. For setting the zone by eye (zoneBack, zoneUp, zoneRight, zoneRadius in
+# halo_vr_reloads.json).
+#slidemarker=0
 # Rack pull length. How far you pull the slide back before it clicks, in game units (0.012 is about
 # 3.7 cm).
 #slidetravel=0.03

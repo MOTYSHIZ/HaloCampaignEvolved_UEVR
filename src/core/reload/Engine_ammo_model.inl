@@ -230,7 +230,7 @@ void am_shell_drain() {
 // parts (a static mesh named *_bullet*: the Magnum's and the rifle's, on the gun, not on the magazine) show only while
 // the magazine in the gun holds rounds of ours -- not when it is empty, not when it is out. Found once per weapon
 // actor; written on change, and again every half second while hidden in case the game shows them again.
-struct AmBullets { API::UObject* actor = nullptr; TrackedObject parts[4]; int n = 0; int shown = -1; long long at = 0; };
+struct AmBullets { API::UObject* actor = nullptr; TrackedObject parts[4]; int n = 0; int shown = -1; long long at = 0; long long looked_at = 0; long long since = 0; };
 AmBullets s_am_bul;
 void am_bullets_restore() {
     for (int i = 0; i < s_am_bul.n; ++i) if (auto* c = s_am_bul.parts[i].get()) mag_set_visible(c, true);
@@ -238,17 +238,22 @@ void am_bullets_restore() {
 }
 void am_bullets_tick(bool want) {
     auto* actor = fp_weapon_actor();
-    if (actor != s_am_bul.actor) {
-        am_bullets_restore();
-        s_am_bul.actor = actor;
-        if (actor != nullptr) weapon_components([&](API::UObject* c) {
+    const long long nowt = now_ticks();
+    if (actor != s_am_bul.actor) { am_bullets_restore(); s_am_bul.actor = actor; }
+    // LOOKED FOR AGAIN until found: the weapon comes up a few ticks before its parts are attached, and one look
+    // at the swap found nothing and kept nothing for that gun's whole life (field log 2026-11-12 22:55: the
+    // Magnum's rounds never hid).
+    if (actor != nullptr && s_am_bul.since == 0) s_am_bul.since = nowt;
+    if (s_am_bul.n == 0 && actor != nullptr && nowt - s_am_bul.since < ms_to_ticks(5000) &&
+        (s_am_bul.looked_at == 0 || nowt - s_am_bul.looked_at > ms_to_ticks(500))) {
+        s_am_bul.looked_at = nowt;
+        weapon_components([&](API::UObject* c) {
             if (s_am_bul.n < 4 && comp_mesh_lname(c).find(L"_bullet") != std::wstring::npos) s_am_bul.parts[s_am_bul.n++].set(c);
             return true;
         });
     }
     if (s_am_bul.n == 0) return;
     const int w = want ? 1 : 0;
-    const long long nowt = now_ticks();
     if (w == s_am_bul.shown && (w == 1 || nowt - s_am_bul.at < ms_to_ticks(500))) return;
     if (w != s_am_bul.shown && g_cfg.reload_vr_log)
         API::get()->log_info("[Halo-CampE-UEVR] AMMO the rounds in the gun are %s (%d part(s))", want ? "shown" : "hidden: the magazine in it is empty or out", s_am_bul.n);
@@ -433,6 +438,8 @@ void am_tick() {
         if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the game reloads by itself (%d/%d, reserve %d); hidden, ours stays %d",
                                                       m.loaded, m.loaded_max, m.reserve, s_am.loaded());
     }
+    // While any game reload runs hidden, its sounds stay muted to its end (and 300 ms after).
+    if (m.reloading && reload_hidden_mode()) ak_mute_keep(300);
     // A GAME EVENT the HUD has already drawn: its own refill or reload end animates the cradle's strip
     // from the event's delta (measured: all ticks drawn as freshly loaded while ours was 0), which no
     // hook on the count can reach. Repainting with our count on the next tick puts it right.

@@ -214,6 +214,9 @@ bool grip_offset_capture();
 bool grip_offset_clear_current();
 
 bool two_hand_latched();
+// The support hand is inside the two-handed grab zone (the last update). The rack's grab yields to it when the rack
+// has nothing to do. Any thread.
+bool two_hand_support_in_zone();
 
 // How far into the hold we are, 0..1 -- the SAME ramp the orientation bend uses, so a consumer
 // that eases something else in stays in lockstep with the swing instead of inventing its own

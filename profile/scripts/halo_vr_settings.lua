@@ -943,15 +943,16 @@ local function draw_reload_calibration()
         end
     end
     one(1, "Calibrate magazine hold (weapon in hand)", "Cancel magazine hold calibration",
-        "Where the magazine (or the shell) sits in your off hand, for the weapon in your hand.\n" ..
-        "Press it, close this menu: a practice magazine is put in your hand.\n" ..
-        "Hold the grip: it stays put while you move your hand. Let go: it follows from there.\n" ..
+        "How your off hand sits on your controller while it holds this weapon's magazine (or shell).\n" ..
+        "Press it, close this menu: a practice magazine is put in your hand, held the way the game holds it.\n" ..
+        "Hold the grip: your hand and the magazine stay put while you move the controller. Let go: they\n" ..
+        "follow the controller from there.\n" ..
         "Stick left/right changes how your fingers hold it. The trigger saves and finishes.\n" ..
         "Saved for that weapon only, in halo_vr_reloads.json.")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
         "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..
-        "want it and let go. The trigger saves and finishes (Belt magazine spot below).\n" ..
+        "want it and let go; it turns with your hand. The trigger saves and finishes.\n" ..
         "It follows your body's turn, not your head's tilt.")
     imgui.pop_id()
 end
@@ -1170,6 +1171,13 @@ local function draw_dev()
                      "are doing, or troubleshooting asked you to. Changes save to halo_vr_dev.cfg, " ..
                      "which mod updates OVERWRITE -- deliberately, so experiments cannot linger. " ..
                      "Keys tagged [dev build] do nothing on a normal (release) build of the mod.")
+    imgui.spacing()
+    -- The support hand's drift probe (dev builds only): press as soon as the off hand sits away from its controller.
+    if imgui.button("Mark: the support hand drifted") then fire("padrift:mark") end
+    if imgui.is_item_hovered() then
+        imgui.set_tooltip("[dev build] Press it as soon as you see your off hand sit away from your controller.\n" ..
+                          "The log keeps the last 20 seconds of where the hand was and why (PADRIFT lines).")
+    end
     imgui.spacing()
     if dev_catalog == nil then
         print_text_block("Waiting for the dev catalog mirror (data/" .. DEV_FILE .. ").")
