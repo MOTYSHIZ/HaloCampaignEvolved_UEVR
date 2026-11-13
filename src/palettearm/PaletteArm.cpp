@@ -724,6 +724,28 @@ void drift_probe(const DriftSample& d_in) {
     }
 }
 #endif
+// THE SLIDE-GRAB CALIBRATION'S PLAYBACK (SupportHandAsk::replay_pose): a recorded frame of the game's own pull laid
+// over the live palette, every node but the root, so the arms and the gun show that moment of the animation and the
+// drive treats it as the game's own (the aim hand rides the gun, the support hand joins it, as with the manual reload
+// off). Nothing is LEARNED from it: the rest pose, the hand relations and the mirror relation would take a held
+// frame for the gun at rest.
+bool s_replay_on = false;
+void replay_recorded(const pa::PaletteAccess& access, std::uint32_t root, const float* rec) {
+    const pa::BlamMatrix4x3 r = access.palette[root];
+    const pa::Mat3 rb = pa::orthonormal_basis(r);
+    if (!pa::valid_basis(rb)) return;
+    const auto world = [&](const float* v) { return rb.forward * v[0] + rb.left * v[1] + rb.up * v[2]; };
+    for (std::uint32_t i = 0; i < access.node_count; ++i) {
+        if (i == root) continue;
+        const float* n = rec + i * 13u;
+        pa::BlamMatrix4x3& m = access.palette[i];
+        m.scale    = n[0] * r.scale;
+        m.forward  = world(n + 1);
+        m.left     = world(n + 4);
+        m.up       = world(n + 7);
+        m.position = r.position + world(n + 10);
+    }
+}
 bool     s_rh_frz_have = false;                 // the calibration's freeze: the wrist held where it was
 pa::Vec3 s_rh_frz_pos{};
 pa::Mat3 s_rh_frz_basis{};
@@ -1273,6 +1295,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
             "%u nodes left stock as unattributable).",
             pa::nodemap_tier_name(s_node_map.tier()), access.node_count,
             map->right.wrist, map->left.wrist, (unsigned)s_node_map.unattributed());
+    }
+
+    // ---- THE SLIDE-GRAB CALIBRATION'S PLAYBACK, before anything reads the palette (see replay_recorded). The ask is
+    // the last build's: a frame late at most, while the player scrubs.
+    s_replay_on = false;
+    if (const int rp = s_rh_ask.replay_pose; rp >= 0) {
+        if (const float* rec = pa::pose_palette(rp, access.node_count)) { replay_recorded(access, map->root, rec); s_replay_on = true; }
     }
 
     // ---- ONE SOLVE, BOTH BANKS -- see s_bank_mirror. A bank drive copies the live solve; which
@@ -1912,7 +1941,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // The manual reload's shot trim (shotAnimTrimMs): after the recoil the shotgun's shot is its pump,
                 // which the hand does itself, so the gun stops following it.
                 kick = s_recoil.update(marker_now, stock_w, frozen ? 0.0f : g_cfg.pa_recoil * ::halo::features_pa_shot_recoil_gain(),
-                                       thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active);
+                                       thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active && !s_replay_on);
                 if (live) {
                     // The STOCK support wrist in the STOCK marker's frame: neither has been touched
                     // yet (the carry is applied below, the arms after that).
@@ -1931,13 +1960,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
                         take(pad_age_s(s_pad_reload_ticks)); take(pad_age_s(s_pad_melee_ticks)); take(pad_age_s(s_pad_throw_ticks));
                         s_sprint.update(pad_age_s(s_pad_sprint_ticks), pad_age_s(s_pad_move_ticks), s_recoil, adt, other);
                     }
-                    const bool teach = s_recoil.at_rest() && !s_sprint.active;
+                    const bool teach = s_recoil.at_rest() && !s_sprint.active && !s_replay_on;
                     s_action.update(s_recoil, pa::transform_vector(minv, swn.position - marker_now),
                                     pa::multiply(minv, pa::orthonormal_basis(swn)),
                                     g_cfg.pa_sup_anim_gate, adt, pad_age_s(s_pad_melee_ticks),
                                     pad_age_s(s_pad_reload_ticks), pad_age_s(s_pad_throw_ticks),
                                     prefs.grenade_trim_s);
-                    if (s_sprint.active) s_action.hand.stable = 0;       // no rest is learned through a sprint
+                    if (s_sprint.active || s_replay_on) s_action.hand.stable = 0;   // no rest is learned through a sprint or a playback
                     // ...the AIM wrist's rest relation, for the modes that hold it to the gun...
                     const auto& awn = access.palette[aim_arm.wrist];
                     s_aim_rest.learn(teach, pa::transform_vector(minv, awn.position - marker_now),
@@ -2878,7 +2907,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
             // ...the action hand-over, less whatever the melee preference keeps off it.
             // ...and less whatever a manual reload holds off it: the game's own reload is the player's hands
             // then, and a held-still weapon's shot carries a pump the hand does itself.
-            const float act_w = (prefs.sup_anim != 0) ? s_action.weight * (1.0f - melee_left_w) * (1.0f - s_rh_noact_w) : 0.0f;
+            // A calibration's playback is the animation itself: the hand is wholly on it.
+            const float act_w = s_replay_on ? 1.0f
+                              : (prefs.sup_anim != 0) ? s_action.weight * (1.0f - melee_left_w) * (1.0f - s_rh_noact_w) : 0.0f;
             w = (std::max)(w, act_w);
             w = (std::max)(w, sprint_join_w);                    // pasprintanim 0: the whole animation
             if (w > 0.0f) {

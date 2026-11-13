@@ -120,6 +120,7 @@ struct ReloadHandNow {
     // the held item's (handPose, or the hold calibration's scrub) and the rack grip's (rack.handPose, or its calibration's).
     int   finger_pose = -1;
     int   grip_pose = -1;
+    int   replay_pose = -1;     // the slide-grab calibration: the grip frame played whole on the arms (-1 = none)
 };
 ReloadHandNow reload_engine_hand_now();
 // The rack has work now (a lock waiting, a slide locked back, an empty gun, a reload, nothing chambered). Any thread.
