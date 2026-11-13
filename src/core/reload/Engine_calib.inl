@@ -266,7 +266,8 @@ void cal_tick() {
     const bool tpress = trig && !s_cal_trig_prev;
     s_cal_trig_prev = trig;
     if (s_cal_mode == 1) {
-        if (weapon_key() != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; }
+        // A different weapon ends it; an empty key is the weapon lowered for a frame, not a swap.
+        { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
         if (gpress && s_cal_last_ok) {
             s_cal_frozen = true; s_cal_fz_pos = s_cal_last_pos; s_cal_fz_q = s_cal_last_q;
             s_cal_pend_hold_ok = false; s_cal_pend_ctrl_ok = false;
