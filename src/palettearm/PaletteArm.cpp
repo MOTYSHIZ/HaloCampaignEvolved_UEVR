@@ -6,6 +6,7 @@
 #include "NodeMap.hpp"
 #include "PaletteHook.hpp"
 #include "PaletteMath.hpp"
+#include "PoseLibrary.hpp"      // frames of the game's own reloads a hold or a rack grip is chosen from
 #include "TwoHand.hpp"
 #include "features/hooks/PaletteArmHooks.hpp"
 
@@ -607,6 +608,8 @@ pa::HandPoseBlend s_pose_blend[2]{};            // eased weight of each tuned po
 // by the banks as they are. The shape and the placement keep their last kind while they fade out.
 pa::HeldShape s_rh_shape = pa::HeldShape::None;
 float s_rh_shape_w = 0.0f;                      // the held shape's weight over the fingers
+int   s_rh_finger_pose = -1;                    // the chosen frame of the game's reload for those fingers (-1 = the shape's own)
+int   s_rh_grip_pose = -1;                      // place 2: the chosen frame for the hand on the rack part (-1 = the built-in grip)
 int   s_rh_place = 0;                           // 1 the pump's rest on the foregrip, 2 the charging-handle grip
 float s_rh_place_w = 0.0f;
 float s_rh_rack_w = 0.0f;                       // the hand works the rack part (a pump grabbed without the hold)
@@ -1715,6 +1718,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
             }
             ease(s_rh_shape_w, ask.shape != pa::HeldShape::None ? 1.0f : 0.0f);
             if (s_rh_shape_w <= 0.0f) s_rh_shape = pa::HeldShape::None;
+            if (ask.shape != pa::HeldShape::None) s_rh_finger_pose = ask.finger_pose;   // kept while the shape fades out
             // A NEW PLACE CROSSFADES with the old one: the old keeps its relation and fades out while the new eases
             // in. Swapping straight to the shotgun pump's place (near nothing unless two-handing) snapped the hand off
             // the shell door back to the controller; making the old fade out FIRST delayed a slide grabbed just after
@@ -1736,7 +1740,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 s_rh_path = std::isfinite(ask.path_u) ? std::clamp(ask.path_u, 0.0f, 1.0f) : 0.0f;
                 s_rh_path_t0 = ask.path_t0; s_rh_path_ms = ask.path_ms; s_rh_path_onto = ask.path_onto;
             }
-            if (ask.place == 2) { s_rh_anchor_ok = ask.anchor_ok && pa::finite(ask.anchor); if (s_rh_anchor_ok) s_rh_anchor = ask.anchor; }
+            if (ask.place == 2) {
+                s_rh_anchor_ok = ask.anchor_ok && pa::finite(ask.anchor); if (s_rh_anchor_ok) s_rh_anchor = ask.anchor;
+                s_rh_grip_pose = ask.grip_pose;
+            }
             if (ask.place == 4 && pa::finite(ask.rel_pos) && pa::valid_basis(ask.rel_basis)) { s_rh_rel_pos = ask.rel_pos; s_rh_rel_basis = ask.rel_basis; }
             // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
             s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
@@ -2899,8 +2906,17 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 rel_pos = s_action.hand.pos; rel_basis = s_action.hand.basis;
                 gate = (std::max)(::halo::two_hand_hold_weight(), s_rh_rack_w);
             } else if (place == 2) {
-                // On the weapon's own rack part where it is known (the Magnum's slide), else the rifle's handle.
-                if (s_rh_anchor_ok) { pa::Vec3 off{}; pa::rack_handle_offset(off, rel_basis); rel_pos = s_rh_anchor + off; }
+                // On the weapon's own rack part where it is known (the Magnum's slide), else the rifle's handle. A grip
+                // the player chose from the game's own pull (rack.handPose) gives the wrist on the part and its axes.
+                const pa::PoseFrame* gf = pa::pose_at(s_rh_grip_pose);
+                if (gf != nullptr && gf->kind == pa::PoseKind::Grip) {
+                    const pa::Vec3 off{gf->a[0], gf->a[1], gf->a[2]};
+                    rel_basis.forward = pa::Vec3{gf->basis[0], gf->basis[1], gf->basis[2]};
+                    rel_basis.left    = pa::Vec3{gf->basis[3], gf->basis[4], gf->basis[5]};
+                    rel_basis.up      = pa::Vec3{gf->basis[6], gf->basis[7], gf->basis[8]};
+                    rel_pos = (s_rh_anchor_ok ? s_rh_anchor : pa::rack_handle_rest()) + off;
+                }
+                else if (s_rh_anchor_ok) { pa::Vec3 off{}; pa::rack_handle_offset(off, rel_basis); rel_pos = s_rh_anchor + off; }
                 else pa::rack_handle_relation(rel_pos, rel_basis);
                 gate = 1.0f;
             } else if (place == 4) {
@@ -3240,7 +3256,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
     // handle -- whole shapes from the game's own reload, over whatever the gestures gave the fingers.
     // A pinched shell eases into the push on top of the pinch: the game's own load, frame 417 into frame 424.
     if (tracking.support_valid && support_posed && s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.001f) {
-        pa::apply_held_shape(access.palette, support_arm, s_rh_shape, s_rh_shape_w);
+        // A frame of the game's own reload the player chose (handPose / rack.handPose) in place of the shape's own.
+        if (const pa::PoseFrame* pf = pa::pose_at(s_rh_finger_pose)) pa::apply_finger_rotations(access.palette, support_arm, pf->fingers, s_rh_shape_w);
+        else pa::apply_held_shape(access.palette, support_arm, s_rh_shape, s_rh_shape_w);
         if (s_rh_shape == pa::HeldShape::ShellPinch && s_rh_push > 0.001f)
             pa::apply_held_shape(access.palette, support_arm, pa::HeldShape::Shell, s_rh_shape_w * s_rh_push);
     }

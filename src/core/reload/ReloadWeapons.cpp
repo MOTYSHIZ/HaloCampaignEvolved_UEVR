@@ -96,6 +96,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += hold_json("controllerHold", w.have_ctrl_hold, w.ctrl_hold);
     o += hold_json("handOffset", w.have_hand_off, w.hand_off);
     o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
+    o += "      \"handPose\": " + (w.hand_pose.empty() ? std::string("null") : "\"" + esc(w.hand_pose) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
     o += "      \"loadPort\": ";
     if (!w.have_port) o += "null,\n";
@@ -114,7 +115,8 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"zoneUp\": " + num(r.zone_up) + ",\n";
     o += "        \"zoneRight\": " + num(r.zone_right) + ",\n";
     o += "        \"lockedPull\": " + (r.locked_pull < 0.0f ? std::string("null") : num(r.locked_pull)) + ",\n";
-    o += "        \"zoneRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius)) + "\n";
+    o += "        \"zoneRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius)) + ",\n";
+    o += "        \"handPose\": " + (r.hand_pose.empty() ? std::string("null") : "\"" + esc(r.hand_pose) + "\"") + "\n";
     o += "      }\n    }";
     return o;
 }
@@ -165,6 +167,20 @@ bool read_str_list(Ctx& c, const Value& v, const std::string& where, std::vector
     return true;
 }
 
+// A pose from the library: null (none) or "<clip>:<frame>". Whether the library has it is the plugin's business (a
+// name it does not know is reported there and falls back to the built-in hold); here only the form is checked.
+bool read_pose(Ctx& c, const Value& e, const std::string& where, std::string& out) {
+    if (e.is_null()) { out.clear(); return true; }
+    const char* form = " must be null or a pose name, \"<clip>:<frame>\" (e.g. \"rifle-empty:732\")";
+    if (!e.is_str()) return c.fail(e, where + form);
+    const std::size_t colon = e.s.rfind(':');
+    if (colon == std::string::npos || colon == 0 || colon + 1 >= e.s.size()) return c.fail(e, where + form);
+    for (std::size_t j = colon + 1; j < e.s.size(); ++j)
+        if (!std::isdigit(static_cast<unsigned char>(e.s[j]))) return c.fail(e, where + form);
+    out = e.s;
+    return true;
+}
+
 bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
     if (v.is_null()) return true;
     if (!v.is_obj()) return c.fail(v, where + " must be an object");
@@ -202,6 +218,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "zoneRight") { if (!read_num(c, e, w, r.zone_right, true, 0.0f)) return false; }
         else if (k == "lockedPull") { if (!read_num(c, e, w, r.locked_pull, true, -1.0f)) return false; }
         else if (k == "zoneRadius") { if (!read_num(c, e, w, r.zone_radius, true, -1.0f)) return false; }
+        else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
         else c.ignored.push_back(w);
     }
     return true;
@@ -261,6 +278,7 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             else if (h == "fist") w.shape = HandShape::Fist;
             else return c.fail(e, where + " must be \"auto\", \"magazine\", \"pinch\" or \"fist\"");
         }
+        else if (k == "handPose") { if (!read_pose(c, e, where, w.hand_pose)) return false; }
         else if (k == "shotAnimTrimMs") {
             if (e.is_null()) { w.shot_anim_trim_ms = -1; continue; }
             if (!e.is_num() || !std::isfinite(e.n) || e.n > 5000.0) return c.fail(e, where + " must be null or a number of milliseconds");
@@ -396,7 +414,7 @@ Table default_table() {
 
 std::string table_to_json(const Table& t, bool stamp) {
     std::string o = "{\n";
-    o += "  \"version\": 4,\n";
+    o += "  \"version\": 5,\n";
     o += "  \"_about\": \"How each weapon reloads by hand. A weapon takes the entry with the longest 'match' found in its "
          "name; 'default' takes the rest, and a field an entry leaves out comes from 'default'. feed: magazine or shell "
          "(one at a time, no magazine). reloadButton: the reload button drops the magazine. pouchPart: the part you take "
@@ -421,8 +439,12 @@ std::string table_to_json(const Table& t, bool stamp) {
          "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
          "does now (the shotgun's pump); null = the whole animation. rack.zoneRadius: metres your hand may be from "
          "the grip point to grab the part (null = the setting slideradius); slidemarker=1 shows it. An older file is read with the fields it lacks "
-         "from the built-in entry of the same name. The menu's Calibrate magazine hold writes handOffset, "
-         "controllerHold and handShape for the weapon in your hand. rack.zoneBack/Up/Right: metres from the part to where you grip it. "
+         "from the built-in entry of the same name. handPose: a moment of the game's own reload your drawn hand holds "
+         "the magazine or shell as ('<clip>:<frame>', e.g. 'rifle-empty:732'), in place of handHold and handShape; null = those. "
+         "rack.handPose: the same for your hand on the rack part (e.g. 'rifle-handle:792'); null = the built-in grip. "
+         "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
+         "hand, its stick scrubbing through the reload; Calibrate slide grab writes rack.handPose. "
+         "rack.zoneBack/Up/Right: metres from the part to where you grip it. "
          "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
     for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";
@@ -458,7 +480,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     Ctx c{text, {}, {}};
     if (!root.is_obj()) { c.fail(root, "the file must be one object"); res.error = c.err; return res; }
     const Value* ver = root.get("version");
-    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 4.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 4"); res.error = c.err; return res; }
+    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 5.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 5"); res.error = c.err; return res; }
     const bool before_v4 = ver != nullptr && ver->n < 4.0;
     const bool v1 = ver != nullptr && ver->n == 1.0;
     const bool before_v3 = ver != nullptr && ver->n < 3.0;

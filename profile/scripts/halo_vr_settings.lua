@@ -939,7 +939,8 @@ local function draw_reload_calibration()
         local armed = (reload_cal == mode)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then
-            fire(armed and "reloadcal:off" or (mode == 1 and "reloadcal:hold" or "reloadcal:belt"))
+            local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip"})[mode]
+            fire(armed and "reloadcal:off" or arm)
         end
         if armed then imgui.pop_style_color(1) end
         if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
@@ -953,7 +954,14 @@ local function draw_reload_calibration()
         "Press it, close this menu: a practice magazine is put in your hand, held the way the game holds it.\n" ..
         "Hold the grip: your hand and the magazine stay put while you move the controller. Let go: they\n" ..
         "follow the controller from there.\n" ..
-        "Stick left/right changes how your fingers hold it. The trigger saves and finishes.\n" ..
+        "Stick left/right scrubs your hand through the game's own reload, fingers and magazine\n" ..
+        "together: stop where it looks right. All the way back is the built-in hold.\n" ..
+        "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
+    one(3, "Calibrate slide grab (weapon in hand)", "Cancel slide grab calibration",
+        "How your off hand grips this weapon's slide or charging handle.\n" ..
+        "Press it, close this menu: your hand is put on the part, as a grab puts it there.\n" ..
+        "Stick left/right scrubs it through the game's own charging-handle pull: stop where it\n" ..
+        "looks right. All the way back is the built-in grip. The trigger saves and finishes.\n" ..
         "Saved for that weapon only, in halo_vr_reloads.json.")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..

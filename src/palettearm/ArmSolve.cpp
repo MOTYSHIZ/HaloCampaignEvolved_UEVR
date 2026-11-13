@@ -392,8 +392,6 @@ bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose
 
 bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape shape, float weight) {
     if (palette == nullptr) return false;
-    weight = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 0.0f;
-    if (weight <= 0.001f) return true;
     const float (*table)[4][4] = nullptr;
     switch (shape) {
         case HeldShape::Magazine: table = kHandPoseMagazine; break;
@@ -402,6 +400,14 @@ bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape sha
         case HeldShape::ShellPinch: table = kHandPoseShellPinch; break;
         default: return true;
     }
+    return apply_finger_rotations(palette, arm, table, weight);
+}
+
+bool apply_finger_rotations(BlamMatrix4x3* palette, const ArmNodes& arm, const float (*table)[4][4], float weight) {
+    if (palette == nullptr) return false;
+    if (table == nullptr) return true;
+    weight = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 0.0f;
+    if (weight <= 0.001f) return true;
     const Mat3 wrist_basis = orthonormal_basis(palette[arm.wrist]);
     if (!valid_basis(wrist_basis)) return false;
     const Vec3 wrist_pos = palette[arm.wrist].position;
@@ -461,12 +467,16 @@ void rack_handle_relation(Vec3& pos, Mat3& basis) {
     basis.up      = normalized(Vec3{ 0.9818f, -0.1091f, -0.1552f});
 }
 
-void rack_handle_offset(Vec3& off, Mat3& basis) {
+Vec3 rack_handle_rest() {
     // The rifle's handle part (Ejector_L) rests at (5.93, -1.26, 16.69) cm in its gun mesh's frame (the part
     // recorder, 463 of 480 ticks), which is the marker's with x and y swapped: (-1.26, 5.93, 16.69) / 304.8.
+    return Vec3{-0.0041339f, 0.0194554f, 0.0547572f};
+}
+
+void rack_handle_offset(Vec3& off, Mat3& basis) {
     Vec3 pos{};
     rack_handle_relation(pos, basis);
-    off = Vec3{pos.x + 0.0041339f, pos.y - 0.0194554f, pos.z - 0.0547572f};
+    off = pos - rack_handle_rest();
 }
 
 void shell_port_relation(float u, Vec3& pos, Mat3& basis) {

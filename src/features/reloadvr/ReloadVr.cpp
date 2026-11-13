@@ -70,6 +70,10 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
         a.anchor_ok = n.anchor_ok;
         if (n.anchor_ok) a.anchor = palettearm::Vec3{n.anchor[0], n.anchor[1], n.anchor[2]};
     }
+    // The chosen frames of the game's own reloads: the held item's fingers, or the grip's on the rack part.
+    if (n.held != 0) a.finger_pose = n.finger_pose;
+    else if (n.on_rack && n.place == 2) a.finger_pose = n.grip_pose;
+    a.grip_pose = n.grip_pose;
     a.hoff_apply = n.hoff_apply;
     a.hoff_freeze = n.hoff_freeze;
     if (n.hoff_apply) {
@@ -83,7 +87,7 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
 }
 
 // THE CALIBRATIONS' INPUT (Engine_calib.inl): while one runs, the off hand's trigger saves it and its stick
-// picks the hand shape, so both are sampled here and EATEN -- the trigger would otherwise throw a grenade,
+// scrubs the hand through the game's reload, so both are sampled here and EATEN -- the trigger would otherwise throw a grenade,
 // and the stick would walk the player away from what they are placing.
 // THE SAVING PULL OUTLIVES THE CALIBRATION: the trigger press saves and ends the mode on the next game tick
 // while the finger is still on it, and from that poll the trigger went to the game -- a grenade thrown with
