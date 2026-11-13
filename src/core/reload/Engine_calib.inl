@@ -78,7 +78,9 @@ std::string cal_weapon_name(const std::string& key) {
 // THE CLIPS (user 2026-11-13: "if we thumbstick up or down in calibration mode, we should cycle through the different
 // interaction anims with the weapon"; the Magnum works its slide only in its DRAW). Stick up / down steps through the
 // calibration's choices -- the player's own hand (the slide grab only), the built-in hold or grip, the held weapon's own
-// clips, then every other clip of the kind -- each clip entered at its first frame; left / right scrubs within the clip.
+// clips, then (the slide grab only) every other clip of the kind -- each clip entered at its first frame; left / right
+// scrubs within the clip. The magazine hold offers the held weapon's own reloads alone: another weapon's magazine sits in
+// the hand differently (user 2026-11-13: "should only go through the reload animation for that particular weapon").
 // One step per push past half way, repeating every 350 ms while held.
 long long s_clip_next = 0;
 int cal_clip_push() {
@@ -89,12 +91,12 @@ int cal_clip_push() {
     s_clip_next = now + ms_to_ticks(s_clip_next == 0 ? 450 : 350);
     return y > 0.0f ? -1 : 1;   // up = the previous choice, down = the next (a list read top to bottom)
 }
-int cal_cycle_clip(int frame, palettearm::PoseKind kind, bool own_hand, int dir) {
+int cal_cycle_clip(int frame, palettearm::PoseKind kind, bool own_hand, bool others, int dir) {
     std::vector<int> choice;   // -2 own hand, -1 built-in, else a clip's first frame
     if (own_hand) choice.push_back(-2);
     choice.push_back(-1);
     const std::string& wname = rw_held().name;
-    for (int pass = 0; pass < 2; ++pass)
+    for (int pass = 0; pass < (others ? 2 : 1); ++pass)
         for (int c = 0; c < palettearm::pose_clip_count(); ++c) {
             if (palettearm::pose_clip_kind(c) != kind || palettearm::pose_clip_first(c) < 0) continue;
             const bool own = _stricmp(palettearm::pose_clip_weapon(c), wname.c_str()) == 0;
@@ -180,7 +182,7 @@ void cal_panel_now() {
         md += "- **Hold " + side + " grip**: your hand and the magazine stay put while the controller moves\n";
         md += "- **Let go**: they follow the controller from there\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub your hand through the game's animation (*" +
-              cal_pose_label(s_cal_pose, "the built-in hold") + "*); **up / down**: another animation\n";
+              cal_pose_label(s_cal_pose, "the built-in hold") + "*); **up / down**: another of this weapon's reloads\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
         md += "\n*Cancel from the settings menu. Saved for this weapon only.*\n";
         cal_panel(md, false);
@@ -492,7 +494,7 @@ void cal_tick() {
         const int step = cal_scrub_step(), push = cal_clip_push();
         if (step != 0 || push != 0) {
             const int was = s_cal_pose;
-            if (push != 0) s_cal_pose = cal_cycle_clip(s_cal_pose, palettearm::PoseKind::Held, false, push);
+            if (push != 0) s_cal_pose = cal_cycle_clip(s_cal_pose, palettearm::PoseKind::Held, false, false, push);
             else for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_pose = palettearm::pose_step_in_clip(s_cal_pose, step < 0 ? -1 : 1);
             if (s_cal_pose != was) {
                 cal_hold_from_pose(rw_held());
@@ -530,7 +532,7 @@ void cal_tick() {
             const int was = s_cal_grip_pose;
             // Up / down: your own hand, the built-in grip, this weapon's animations, then the others'. Left / right: the clip.
             // A nudge belongs to its animation: another one starts from none.
-            if (push != 0) { s_cal_grip_pose = cal_cycle_clip(s_cal_grip_pose, palettearm::PoseKind::Grip, true, push); for (float& v : s_cal_goff) v = 0.0f; }
+            if (push != 0) { s_cal_grip_pose = cal_cycle_clip(s_cal_grip_pose, palettearm::PoseKind::Grip, true, true, push); for (float& v : s_cal_goff) v = 0.0f; }
             else for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_grip_pose = palettearm::pose_step_in_clip(s_cal_grip_pose, step < 0 ? -1 : 1);
             if (s_cal_grip_pose != was) {
                 s_cal_moved = true;

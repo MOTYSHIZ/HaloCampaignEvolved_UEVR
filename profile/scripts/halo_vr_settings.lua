@@ -950,7 +950,7 @@ local function draw_reload_calibration()
         "follow the controller from there.\n" ..
         "Stick left/right scrubs your hand through the game's own animation, fingers and magazine\n" ..
         "together: a slight tilt creeps, a full tilt sweeps. Stop where it looks right.\n" ..
-        "Stick up/down picks another animation: the built-in hold, this weapon's own, then the others.\n" ..
+        "Stick up/down picks another of this weapon's reloads, or the built-in hold.\n" ..
         "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
     one(3, "Calibrate slide grab (weapon in hand)", "Cancel slide grab calibration",
         "How your off hand grips this weapon's slide or charging handle.\n" ..
