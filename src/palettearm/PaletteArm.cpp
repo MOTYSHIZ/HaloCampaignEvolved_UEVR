@@ -2073,7 +2073,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
             // with it. Needs a rest pose: the draw of a new weapon has none yet, so it plays.
             gun_eff_pos   = marker_now;
             gun_eff_basis = stock_w;
-            melee_gun_w   = s_recoil.have_ref ? sprint_hold_w : 0.0f;
+            // THE SHOT TRIM HOLDS IT TOO (shotAnimTrimMs). This carry keeps the marker's authored ROTATION on top of the
+            // controller by design, and RecoilPass only ever cancels translation, so after the trim the shotgun still
+            // took its shot animation's hidden pump as a turn: the stock marker pitches up ~12 deg 0.5-1.0 s after the
+            // shot (handrec-03; user 2026-11-13: "I was still seeing the weapon pitch up from the hidden pump"). From
+            // the cut the gun is held at its rest pose, the same hold mode 3 gives a melee, faded in with the cut.
+            const float trim_hold_w = 1.0f - ::halo::features_pa_shot_recoil_gain();
+            melee_gun_w   = s_recoil.have_ref ? (std::max)(sprint_hold_w, trim_hold_w) : 0.0f;
             if (melee_gun_w > 0.001f) {
                 gun_eff_pos   = marker_now + (s_recoil.ref_pos - marker_now) * melee_gun_w;
                 gun_eff_basis = pa::slerp_basis(stock_w, s_recoil.ref_basis, melee_gun_w);
