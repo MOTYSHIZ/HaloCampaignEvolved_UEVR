@@ -1679,7 +1679,9 @@
     // shortest wait after the seat, but the chambered round cannot fire while the game reloads),
     // 2 = when the fresh magazine leaves the belt (the chambered round stays usable until then).
     // Measured game reloads: credited 1.05-1.19 s after the press, firing again at 1.7-2.4 s.
-    int   reload_press_partial = 2;
+    // Ships 1 (user 2026-11-13, played both: the game's reload runs while the hand fetches the magazine). A FULL gun
+    // has nothing to load at the drop; its press waits for the chambered shot instead (see the drop in ReloadEngine).
+    int   reload_press_partial = 1;
     // RELOADSHOWOURS: while the manual reload manages the weapon, every ammo counter that reads the
     // game's magazine (the HUD cradle, the reticle readouts, the Battle Rifle's on-gun display) shows
     // the player's own count -- a magazine that is out shows empty, a game refill nobody asked for
