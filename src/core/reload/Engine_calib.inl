@@ -46,6 +46,8 @@ unsigned s_cal_note_seen = 0;
 std::atomic<float> s_cal_gnote[12];       // the slide grab's "your own hand": the wrist on the gun now (marker frame)
 std::atomic<unsigned> s_cal_gnote_seq{0};
 unsigned s_cal_gnote_armed = 0;           // the note's count when the calibration armed: a save needs a newer one
+bool  s_cal_g3_prev = false, s_cal_g3_moving = false;   // mode 3: the grip held to nudge the hand
+float s_cal_goff_base[3] = {0.0f, 0.0f, 0.0f}, s_cal_gn_base[3] = {0.0f, 0.0f, 0.0f};
 bool  s_cal_have_hoff = false;            // the hand's offset on the controller being placed (palette units and axes)
 float s_cal_hoff[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 float s_cal_hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
@@ -76,7 +78,9 @@ std::string cal_weapon_name(const std::string& key) {
 // THE CLIPS (user 2026-11-13: "if we thumbstick up or down in calibration mode, we should cycle through the different
 // interaction anims with the weapon"; the Magnum works its slide only in its DRAW). Stick up / down steps through the
 // calibration's choices -- the player's own hand (the slide grab only), the built-in hold or grip, the held weapon's own
-// clips, then every other clip of the kind -- each clip entered at its first frame; left / right scrubs within the clip.
+// clips, then (the slide grab only) every other clip of the kind -- each clip entered at its first frame; left / right
+// scrubs within the clip. The magazine hold offers the held weapon's own reloads alone: another weapon's magazine sits in
+// the hand differently (user 2026-11-13: "should only go through the reload animation for that particular weapon").
 // One step per push past half way, repeating every 350 ms while held.
 long long s_clip_next = 0;
 int cal_clip_push() {
@@ -87,12 +91,12 @@ int cal_clip_push() {
     s_clip_next = now + ms_to_ticks(s_clip_next == 0 ? 450 : 350);
     return y > 0.0f ? -1 : 1;   // up = the previous choice, down = the next (a list read top to bottom)
 }
-int cal_cycle_clip(int frame, palettearm::PoseKind kind, bool own_hand, int dir) {
+int cal_cycle_clip(int frame, palettearm::PoseKind kind, bool own_hand, bool others, int dir) {
     std::vector<int> choice;   // -2 own hand, -1 built-in, else a clip's first frame
     if (own_hand) choice.push_back(-2);
     choice.push_back(-1);
     const std::string& wname = rw_held().name;
-    for (int pass = 0; pass < 2; ++pass)
+    for (int pass = 0; pass < (others ? 2 : 1); ++pass)
         for (int c = 0; c < palettearm::pose_clip_count(); ++c) {
             if (palettearm::pose_clip_kind(c) != kind || palettearm::pose_clip_first(c) < 0) continue;
             const bool own = _stricmp(palettearm::pose_clip_weapon(c), wname.c_str()) == 0;
@@ -178,7 +182,7 @@ void cal_panel_now() {
         md += "- **Hold " + side + " grip**: your hand and the magazine stay put while the controller moves\n";
         md += "- **Let go**: they follow the controller from there\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub your hand through the game's animation (*" +
-              cal_pose_label(s_cal_pose, "the built-in hold") + "*); **up / down**: another animation\n";
+              cal_pose_label(s_cal_pose, "the built-in hold") + "*); **up / down**: another of this weapon's reloads\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
         md += "\n*Cancel from the settings menu. Saved for this weapon only.*\n";
         cal_panel(md, false);
@@ -194,7 +198,14 @@ void cal_panel_now() {
     } else if (s_cal_mode == 3) {
         std::string md = "# Slide grab: " + cal_weapon_name(s_cal_weapon) + "\n";
         md += s_cal_grip_pose == -2 ? "## Put your " + side + " hand where it grabs the part, then save\n"
-            : (s_cal_moved ? "## Changed. Again, or save\n" : "## The game's own pull, played on your arms\n");
+            : (s_cal_g3_moving ? "## Move your hand to nudge it, then let go\n"
+               : (s_cal_moved ? "## Changed. Again, or save\n" : "## The game's own animation, played on your arms\n"));
+        if (s_cal_grip_pose != -2) {
+            const float n = std::sqrt(s_cal_goff[0] * s_cal_goff[0] + s_cal_goff[1] * s_cal_goff[1] + s_cal_goff[2] * s_cal_goff[2]) * 30.48f;
+            char b[96];
+            sprintf_s(b, sizeof(b), "- **Hold %s grip** and move your hand: nudge it from the animation (*%.1f cm*)\n", side.c_str(), n);
+            md += b;
+        }
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub through the animation (*" +
               cal_pose_label(s_cal_grip_pose, "the built-in grip") + "*); **up / down**: another animation, or your own hand\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
@@ -268,6 +279,8 @@ bool cal_arm(int mode) {
         }
         s_cal_grip_pose = (w.rack.hand_pose.empty() && w.rack.have_hand_grip) ? -2 : pose_named(w.rack.hand_pose, palettearm::PoseKind::Grip);
         s_cal_gnote_armed = s_cal_gnote_seq.load(std::memory_order_acquire);
+        for (int i = 0; i < 3; ++i) s_cal_goff[i] = (s_cal_grip_pose != -2 && w.rack.have_hand_pose_off) ? w.rack.hand_pose_off[i] / 304.8f : 0.0f;
+        s_cal_g3_prev = cal_off_grip(); s_cal_g3_moving = false;
     }
     if (mode == 1) {
         const rw::Weapon& w = rw_held();
@@ -362,6 +375,10 @@ bool cal_save_grip() {
     } else {
         palettearm::pose_name(s_cal_grip_pose, pname, (int)sizeof(pname));
         e.rack.have_hand_grip = false;   // a frame or the built-in grip replaces a grip from the hand
+        // ...with its nudge, if there is one worth keeping (a millimetre and a half).
+        const float n = std::sqrt(s_cal_goff[0] * s_cal_goff[0] + s_cal_goff[1] * s_cal_goff[1] + s_cal_goff[2] * s_cal_goff[2]) * 304.8f;
+        e.rack.have_hand_pose_off = n >= 0.15f;
+        for (int i = 0; i < 3; ++i) e.rack.hand_pose_off[i] = e.rack.have_hand_pose_off ? s_cal_goff[i] * 304.8f : 0.0f;
     }
     e.rack.hand_pose = pname;   // "" = the hand's own grip (handGrip), else the built-in charging-handle grip
     const bool was_free = e.rack.hand == rw::Hand::Free;
@@ -477,7 +494,7 @@ void cal_tick() {
         const int step = cal_scrub_step(), push = cal_clip_push();
         if (step != 0 || push != 0) {
             const int was = s_cal_pose;
-            if (push != 0) s_cal_pose = cal_cycle_clip(s_cal_pose, palettearm::PoseKind::Held, false, push);
+            if (push != 0) s_cal_pose = cal_cycle_clip(s_cal_pose, palettearm::PoseKind::Held, false, false, push);
             else for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_pose = palettearm::pose_step_in_clip(s_cal_pose, step < 0 ? -1 : 1);
             if (s_cal_pose != was) {
                 cal_hold_from_pose(rw_held());
@@ -514,7 +531,8 @@ void cal_tick() {
         if (step != 0 || push != 0) {
             const int was = s_cal_grip_pose;
             // Up / down: your own hand, the built-in grip, this weapon's animations, then the others'. Left / right: the clip.
-            if (push != 0) s_cal_grip_pose = cal_cycle_clip(s_cal_grip_pose, palettearm::PoseKind::Grip, true, push);
+            // A nudge belongs to its animation: another one starts from none.
+            if (push != 0) { s_cal_grip_pose = cal_cycle_clip(s_cal_grip_pose, palettearm::PoseKind::Grip, true, true, push); for (float& v : s_cal_goff) v = 0.0f; }
             else for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_grip_pose = palettearm::pose_step_in_clip(s_cal_grip_pose, step < 0 ? -1 : 1);
             if (s_cal_grip_pose != was) {
                 s_cal_moved = true;
@@ -525,6 +543,33 @@ void cal_tick() {
                 }
                 cal_panel_soon();
             }
+        }
+        // THE NUDGE (user 2026-11-13: "animation scrubbing + an optional positional offset to it"): hold the grip and the
+        // drawn hand moves with your own hand on the gun, from where the animation puts it; let go and it stays there.
+        // Nothing freezes. Measured in the gun's frame (the drive's note), so moving both hands together changes nothing.
+        if (s_cal_grip_pose != -2) {
+            const bool g = cal_off_grip();
+            const bool have = s_cal_gnote_seq.load(std::memory_order_acquire) != s_cal_gnote_armed;
+            float np[3];
+            for (int i = 0; i < 3; ++i) np[i] = s_cal_gnote[i].load(std::memory_order_relaxed);
+            if (g && !s_cal_g3_prev && have) {
+                s_cal_g3_moving = true;
+                for (int i = 0; i < 3; ++i) { s_cal_goff_base[i] = s_cal_goff[i]; s_cal_gn_base[i] = np[i]; }
+                cal_panel_soon();
+            }
+            if (!g && s_cal_g3_moving) {
+                s_cal_g3_moving = false;
+                if (g_cfg.reload_vr_log)
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL grip nudged to (%.2f %.2f %.2f) cm, marker frame",
+                                         s_cal_goff[0] * 304.8f, s_cal_goff[1] * 304.8f, s_cal_goff[2] * 304.8f);
+                cal_panel_soon();
+            }
+            if (s_cal_g3_moving) {
+                for (int i = 0; i < 3; ++i) s_cal_goff[i] = s_cal_goff_base[i] + (np[i] - s_cal_gn_base[i]);
+                s_cal_moved = true;
+                cal_panel_soon();
+            }
+            s_cal_g3_prev = g;
         }
         if (tpress) cal_save_grip();
     }
