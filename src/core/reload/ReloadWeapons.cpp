@@ -95,6 +95,9 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += hold_json("handHoldInsert", w.have_hold_insert, w.hold_insert);
     o += hold_json("controllerHold", w.have_ctrl_hold, w.ctrl_hold);
     o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
+    o += "      \"loadPort\": ";
+    if (!w.have_port) o += "null,\n";
+    else { o += "["; for (int i = 0; i < 10; ++i) o += (i ? ", " : "") + num(w.port[i]); o += "],\n"; }
     const Rack& r = w.rack;
     o += "      \"rack\": {\n";
     o += "        \"part\": " + (r.parts.empty() ? std::string("\"\"") : str_list(r.parts)) + ",\n";
@@ -107,7 +110,8 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("        \"hand\": \"") + hand_name(r.hand) + "\",\n";
     o += "        \"zoneBack\": " + num(r.zone_back) + ",\n";
     o += "        \"zoneUp\": " + num(r.zone_up) + ",\n";
-    o += "        \"zoneRight\": " + num(r.zone_right) + "\n";
+    o += "        \"zoneRight\": " + num(r.zone_right) + ",\n";
+    o += "        \"lockedPull\": " + (r.locked_pull < 0.0f ? std::string("null") : num(r.locked_pull)) + "\n";
     o += "      }\n    }";
     return o;
 }
@@ -193,6 +197,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "zoneBack") { if (!read_num(c, e, w, r.zone_back, true, 0.0f)) return false; }
         else if (k == "zoneUp") { if (!read_num(c, e, w, r.zone_up, true, 0.0f)) return false; }
         else if (k == "zoneRight") { if (!read_num(c, e, w, r.zone_right, true, 0.0f)) return false; }
+        else if (k == "lockedPull") { if (!read_num(c, e, w, r.locked_pull, true, -1.0f)) return false; }
         else c.ignored.push_back(w);
     }
     return true;
@@ -251,6 +256,21 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             else if (h == "fist") w.shape = HandShape::Fist;
             else return c.fail(e, where + " must be \"auto\", \"magazine\", \"pinch\" or \"fist\"");
         }
+        else if (k == "loadPort") {
+            if (e.is_null()) { w.have_port = false; continue; }
+            if (!e.is_arr() || e.items.size() != 10)
+                return c.fail(e, where + " must be null or 10 numbers: the mouth x, y, z and home x, y, z (cm), then the rotation at the mouth x, y, z, w");
+            float p[10];
+            for (std::size_t j = 0; j < 10; ++j) {
+                if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], where + " must hold numbers");
+                p[j] = static_cast<float>(e.items[j].n);
+            }
+            const float qn = std::sqrt(p[6] * p[6] + p[7] * p[7] + p[8] * p[8] + p[9] * p[9]);
+            if (!(qn > 1e-4f)) return c.fail(e, where + ": the rotation must not be all zero");
+            for (int j = 6; j < 10; ++j) p[j] /= qn;
+            for (int j = 0; j < 10; ++j) w.port[j] = p[j];
+            w.have_port = true;
+        }
         else if (k == "rack") { if (!read_rack(c, e, where, w.rack)) return false; }
         else c.ignored.push_back(where);
     }
@@ -300,6 +320,12 @@ Table default_table() {
 
     Weapon magnum = weapon("Magnum", "Slide_M");
     magnum.rack.zone_back = 0.03f;   // the serrations sit behind the slide's centre
+    // Locked back after the last round, the slide is already back: the release is a short pull and let go
+    // (user 2026-11-12: a full pull from there took it twice as far back as a slide can go).
+    magnum.rack.locked_pull = 0.015f;
+    // The game never puts the left hand on this slide (its empty reload drops the slide by itself), so the grip
+    // is the assault rifle's charging-handle grip, carried onto the slide (user 2026-11-12).
+    magnum.rack.hand = Hand::Handle;
     magnum.mag_insert = 0.20f;
     t.weapons.push_back(magnum);
 
@@ -319,6 +345,11 @@ Table default_table() {
     { const float h[7] = {10.80f, 12.60f, -5.97f, 0.0114f, -0.7922f, -0.0668f, 0.6065f}; for (int i = 0; i < 7; ++i) shotgun.hold[i] = h[i]; }
     shotgun.have_hold_insert = true;
     { const float h[7] = {6.97f, 11.57f, -7.92f, -0.0877f, -0.4865f, 0.1247f, 0.8603f}; for (int i = 0; i < 7; ++i) shotgun.hold_insert[i] = h[i]; }
+    // The shell door on TOP of the gun (user 2026-11-12: "the shell sits lower than it ought to"): where the game's
+    // own load takes the shell -- in at the door 3.8 cm along the barrel, nose down 14 deg, pushed forward to its
+    // rest 19.4 cm along (the part recorder, three loads within 2 cm of each other).
+    shotgun.have_port = true;
+    { const float p[10] = {3.81f, -0.26f, 20.42f, 19.40f, 0.0f, 17.53f, -0.0036f, 0.1262f, 0.0131f, 0.9919f}; for (int i = 0; i < 10; ++i) shotgun.port[i] = p[i]; }
     t.weapons.push_back(shotgun);
 
     t.weapons.push_back(weapon("BattleRifle", "Ophandle_M"));
@@ -348,7 +379,7 @@ Table default_table() {
 
 std::string table_to_json(const Table& t, bool stamp) {
     std::string o = "{\n";
-    o += "  \"version\": 1,\n";
+    o += "  \"version\": 2,\n";
     o += "  \"_about\": \"How each weapon reloads by hand. A weapon takes the entry with the longest 'match' found in its "
          "name; 'default' takes the rest, and a field an entry leaves out comes from 'default'. feed: magazine or shell "
          "(one at a time, no magazine). reloadButton: the reload button drops the magazine. pouchPart: the part you take "
@@ -364,7 +395,11 @@ std::string table_to_json(const Table& t, bool stamp) {
          "null = placed from the controller. handHoldInsert: where it sits as your hand pushes it home (null = it "
          "does not move in the hand). controllerHold: the same on the controller, for when the arms are not drawn "
          "(null = the settings reloadhandoff / reloadhandrot). handShape: how the fingers hold it: auto (magazine "
-         "or pinch by the feed), magazine, pinch or fist. The menu's Calibrate magazine hold writes handHold, "
+         "or pinch by the feed), magazine, pinch or fist. loadPort: a port the item is pushed along instead of a "
+         "well (the shotgun's shell door): mouth x, y, z and home x, y, z in cm in the gun's frame, then the item's "
+         "rotation at the mouth; null = the well. rack.lockedPull: metres the part may still be pulled once it "
+         "shows locked back (the Magnum's slide release); null = the whole travel. A version-1 file is read with "
+         "loadPort and lockedPull from the built-in entry of the same name. The menu's Calibrate magazine hold writes handHold, "
          "controllerHold and handShape for the weapon in your hand. rack.zoneBack/Up/Right: metres from the part to where you grip it. "
          "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
@@ -401,7 +436,8 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     Ctx c{text, {}, {}};
     if (!root.is_obj()) { c.fail(root, "the file must be one object"); res.error = c.err; return res; }
     const Value* ver = root.get("version");
-    if (ver != nullptr && !(ver->is_num() && ver->n == 1.0)) { c.fail(*ver, "version must be 1"); res.error = c.err; return res; }
+    if (ver != nullptr && !(ver->is_num() && (ver->n == 1.0 || ver->n == 2.0))) { c.fail(*ver, "version must be 1 or 2"); res.error = c.err; return res; }
+    const bool v1 = ver != nullptr && ver->n == 1.0;
     for (std::size_t i = 0; i < root.keys.size(); ++i) {
         const std::string& k = root.keys[i];
         if (k == "version" || k == "weapons" || (!k.empty() && k[0] == '_')) continue;
@@ -412,7 +448,8 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     if (!ws->is_obj()) { c.fail(*ws, "\"weapons\" must be an object"); res.error = c.err; return res; }
 
     Table t;
-    t.fallback = default_table().fallback;
+    const Table builtin = default_table();
+    t.fallback = builtin.fallback;
     if (const Value* d = ws->get("default")) {
         if (!read_weapon(c, *d, "default", t.fallback)) { res.error = c.err; return res; }
         t.fallback.name = "default";
@@ -424,7 +461,18 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         Weapon w = t.fallback;
         w.name = k;
         w.match = {k};
+        // WHAT VERSION 2 ADDED, for a file that predates it (a calibrated file is never rewritten by a build, so
+        // without this a player who calibrated once would never get them): the load port and the locked-back pull
+        // come from the built-in entry of the same name, and version 1's free Magnum hand becomes the grip.
+        const Weapon* b = nullptr;
+        for (const Weapon& bw : builtin.weapons) if (bw.name == k) b = &bw;
+        if (v1 && b != nullptr) {
+            w.have_port = b->have_port;
+            for (int j = 0; j < 10; ++j) w.port[j] = b->port[j];
+            w.rack.locked_pull = b->rack.locked_pull;
+        }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
+        if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);
     }
     for (const std::string& s : c.ignored) res.ignored.push_back(s);

@@ -50,7 +50,7 @@ bool features_reload_press_ignored();
 void features_reload_press_accepted();
 // reload_update, MAG_OUT: the author's belt test in, whether the grab zone holds; grabbed = before MAG_HELD.
 bool features_reload_belt_grab_ok(bool belt);
-void features_reload_grabbed(float hand_y);
+void features_reload_grabbed(const Vec3& hand);
 // reload_update, Idle, every tick: a weapon loaded by the shell takes one from its belt pouch on a fresh
 // grip there. `grip` = the fetch hand's grip, false while both hands are on the gun. true = MAG_HELD now.
 bool features_reload_shell_grab(bool grip);

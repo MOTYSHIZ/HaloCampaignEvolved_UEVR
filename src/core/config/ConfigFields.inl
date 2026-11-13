@@ -896,6 +896,14 @@
     // Default: the value the rack is tuned with.
     bool  slide_fire = false;
     int   slide_fire_state = 19;     // measured 2026-09-03: a shot takes FirstPersonState 0 -> 19 for 0.8 s
+    // shottrimms: THE SHOT, TRIMMED TO ITS RECOIL (user 2026-11-12). On a weapon whose rack the hand owns and the
+    // game's shot animation still works (halo_vr_reloads.json rack.holdStill: the shotgun), the shot animation goes
+    // back to idle this many ms after the shot, and the drawn gun stops following it: the shotgun's shot carries a
+    // pump the hand now does itself, and the rest of it rode the gun up and threw out a second shell. 0 = the whole
+    // animation, as before.
+    int   shot_trim_ms = 300;
+    // shotpumpwait: the pump can be worked only once that recoil part is over. Off: it can be worked at once.
+    bool  shot_pump_wait = false;
     // Default: the value the rack is tuned with.
     float slide_fire_back = 0.10f;
     // The idle-to-fire transition needs rate-scaled time to blend in; a frozen rate at entry
@@ -1117,9 +1125,10 @@
 
 
     // ---- (after the author's Config.hpp line 4227)
-    // LIFT GATE + WELL TARGET (2026-08-16). Logged: the mag "seated" 214-224 ms after the belt grab,
+    // TRAVEL GATE + WELL TARGET (2026-08-16). Logged: the mag "seated" 214-224 ms after the belt grab,
     // at the hip -- both hands are already within 30 cm there. Seating now needs the mag to have
-    // RISEN this far (m) above where it was grabbed, and to reach the magazine WELL: a point this
+    // MOVED this far (m) from where it was grabbed (it was "risen above" until 2026-11-12, which a belt
+    // spot at the chest could not meet), and to reach the magazine WELL: a point this
     // far (m) forward of the aim hand along the aim direction, within reload_join_dist.
     // Default: the value manual reload is tuned with.
     float reload_lift = 0.08f;
@@ -1948,8 +1957,10 @@
     // reloadseat: how close the fetch hand must come to the aim hand to seat the magazine, metres.
     // Hand-to-hand rather than hand-to-weapon: the gun is a separate actor whose grip point moves
     // per weapon, while the two controllers are always both known. 0.30 (his) captures the magazine
-    // from a foot away; 0.07 is the measured reach of the real gesture.
-    float reload_seat_dist = 0.07f;
+    // from a foot away; 0.07 was the measured reach of the real gesture, measured from the CONTROLLER.
+    // 0.10 since 2026-11-12: the test now measures the magazine where it is drawn, and the player asked for
+    // more room ("sometimes it's hard to get the mag detected at the entry point").
+    float reload_seat_dist = 0.10f;
     // reloadslidekeep: once the slide into the well has started, how far (m) the fetch hand may drift
     // off the well's axis, or back down it, before the slide aborts. From the headset, 2026-09-24:
     // the controllers meet on the way up and push the fetch hand off the axis, so the insert
@@ -1960,6 +1971,10 @@
     // from -- the LEFT hip, the fetch hand's side. A reloadmagoffw entry for the weapon in hand
     // replaces it.
     float reload_mag_belt[3] = {-0.22f, -0.65f, 0.00f};
+    // reloadmagbeltrot: the belt magazine's turn from its plain hang, degrees (pitch, yaw, roll) in the body's
+    // own frame, so it still turns with the body. The belt-spot calibration sets it (user 2026-11-12: "can the
+    // mag be rotated while held in calibration, and the calibration save the rotation too?").
+    float reload_mag_belt_rot[3] = {0.0f, 0.0f, 0.0f};
 
     // ---- MORE OF THE SAME SPLIT. The author's reloadnofire, reloadlog, meleelog, holsterlog,
     // twohandmin / twohandmax / twohandagreemin / twohandagreefull, twohandlog, mapbtnlog and

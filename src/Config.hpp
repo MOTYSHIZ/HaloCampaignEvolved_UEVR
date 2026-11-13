@@ -4913,9 +4913,11 @@ struct Config {
     // player reloads again if they still want to. Firing a reload the player did not ask for, in a
     // firefight, seconds after they stopped gesturing, would be its own bug.
     //
-    // 6 s is several times the ~1-2 s a completed gesture takes, so it cannot cut short a reload
-    // that is merely slow.
-    float reload_timeout_s = 6.0f;
+    // OFF BY DEFAULT since 2026-11-12 (user: "I grab a mag and hold it and don't insert it, it eventually just
+    // places itself in the mag well"): a held magazine waits for the hands. The player's own count keeps the
+    // trigger honest whatever the gesture's state, so the old reason for the net (a dead trigger with no way
+    // out) no longer needs a clock. 6 restores the old net.
+    float reload_timeout_s = 0.0f;
 
     // The left grip belongs to US, not to the game.
     //

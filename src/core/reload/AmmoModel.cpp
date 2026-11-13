@@ -85,12 +85,13 @@ bool Model::reseat_dropped() {
     return true;
 }
 
-bool Model::seat_mag() {
+bool Model::seat_mag(bool from_game) {
     if (held_ == nullptr || held_->traits.feed != Feed::Magazine || held_->mag_in) return false;
     Record& r = *held_;
     r.mag_in = true;
     r.dropped = 0;
     r.mag = clamp0(min2(r.capacity - r.chamber, total() - r.chamber));
+    if (from_game) r.mag = clamp0(min2(r.mag, sim_.loaded - r.chamber));
     if (r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
     return true;
 }

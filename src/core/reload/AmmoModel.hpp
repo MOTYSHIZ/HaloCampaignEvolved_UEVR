@@ -93,7 +93,10 @@ public:
 
     // ---- what the player's hands do to the held weapon. Each returns false when it does nothing.
     bool drop_mag();          // a magazine weapon with its magazine in: out it comes, its rounds back to the shown reserve
-    bool seat_mag();          // a magazine weapon with its magazine out: a fresh one goes in
+    // A magazine weapon with its magazine out: a fresh one goes in. `from_game`: the game has already loaded
+    // this magazine (its reload ran while the magazine was out), so it holds what the game counts -- less a
+    // chambered round the game fired since -- rather than a full one the game would then reload again for.
+    bool seat_mag(bool from_game = false);
     bool reseat_dropped();    // the magazine that came out goes back in as it was (a cancelled reload)
     bool rack();              // an empty chamber with a round behind it: chamber it
     Insert insert_round();    // a per-round weapon: one round into the tube

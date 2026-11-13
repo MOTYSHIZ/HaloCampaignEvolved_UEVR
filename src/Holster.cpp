@@ -792,14 +792,38 @@ void holster_update(float dt) {
                 return out;
             };
             if (rs == ReloadState::MagOut || pouch) {
-                const Vec3 room{anchor.x + mo.x * c + mo.z * s, anchor.y + mo.y, anchor.z + (-mo.x * s + mo.z * c)};
+                Vec3 room{anchor.x + mo.x * c + mo.z * s, anchor.y + mo.y, anchor.z + (-mo.x * s + mo.z * c)};
                 // The belt mag holds the BODY's yaw, so it sits on the hip the same way no matter
-                // where in the world you face, instead of pointing at map north.
+                // where in the world you face, instead of pointing at map north -- then its own turn
+                // (reloadmagbeltrot), set by the belt-spot calibration, in the body's frame.
                 const Vec3 bf = world_dir(room, Vec3{-s, 0.0f, -c});
+                const Quat plain_q = rotator_to_quat(0.0f, std::atan2(bf.y, bf.x) * RAD2DEG, 0.0f);
+                Quat bq = quat_mul(plain_q, features_holster_mag_belt_quat());
+                Vec3 bw = holster_room_to_world(room, hpos);
+                // THE BELT-SPOT CALIBRATION'S CARRY: gripped, it rides the hand and turns with it.
+                if (calm == 2 && ghand_ok) {
+                    const Vec3 F = world_dir(gpos, quat_forward(grot));
+                    const Vec3 U = world_dir(gpos, quat_rotate(grot, Vec3{0.0f, 1.0f, 0.0f}));
+                    const float yawr   = std::atan2(F.y, F.x);
+                    const float pitchr = std::asin(std::fmax(-1.0f, std::fmin(1.0f, F.z)));
+                    const float cy = std::cos(yawr), sy = std::sin(yawr);
+                    const float cp = std::cos(pitchr), sp = std::sin(pitchr);
+                    const Vec3 right0{-sy, cy, 0.0f};
+                    const Vec3 up0{-sp * cy, -sp * sy, cp};
+                    const float rollr = std::atan2(U.x * right0.x + U.y * right0.y + U.z * right0.z,
+                                                   U.x * up0.x + U.y * up0.y + U.z * up0.z);
+                    const Quat hq = rotator_to_quat(pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
+                    Vec3 cw{}; Quat cq{};
+                    if (features_holster_cal_belt_carry(holster_room_to_world(gpos, hpos), hq, bw, bq, plain_q,
+                                                        anchor, c, s, hpos, &cw, &cq)) {
+                        bw = cw; bq = cq; room = holster_world_to_room(cw, hpos);
+                    }
+                }
+                float bpd = 0.0f, byd = 0.0f, brd = 0.0f;
+                quat_to_rotator(bq.x, bq.y, bq.z, bq.w, &bpd, &byd, &brd);
                 holster_marker_show(m, true);
-                holster_marker_place_rot(m, holster_room_to_world(room, hpos),
-                                         0.0f, std::atan2(bf.y, bf.x) * RAD2DEG, 0.0f);
-                marker_render_anchor_rot(m, room, 0.0f, std::atan2(bf.y, bf.x) * RAD2DEG, 0.0f);
+                holster_marker_place_rot(m, bw, bpd, byd, brd);
+                marker_render_anchor_rot(m, room, bpd, byd, brd);
                 holster_marker_scale(m, (double)g_cfg.reload_mag_scale);
             } else if (rs == ReloadState::MagHeld && ghand_ok) {
                 // IN THE HAND the mag wears the controller's full orientation: yaw and pitch from

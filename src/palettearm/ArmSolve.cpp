@@ -461,6 +461,32 @@ void rack_handle_relation(Vec3& pos, Mat3& basis) {
     basis.up      = normalized(Vec3{ 0.9818f, -0.1091f, -0.1552f});
 }
 
+void rack_handle_offset(Vec3& off, Mat3& basis) {
+    // The rifle's handle part (Ejector_L) rests at (5.93, -1.26, 16.69) cm in its gun mesh's frame (the part
+    // recorder, 463 of 480 ticks), which is the marker's with x and y swapped: (-1.26, 5.93, 16.69) / 304.8.
+    Vec3 pos{};
+    rack_handle_relation(pos, basis);
+    off = Vec3{pos.x + 0.0041339f, pos.y - 0.0194554f, pos.z - 0.0547572f};
+}
+
+void shell_port_relation(float u, Vec3& pos, Mat3& basis) {
+    // handrec-03-shotgun.bin: frame 422, the shell at the door (the wrist 7.8 cm along the barrel), and frame 426,
+    // pushed home (16.4 cm along); the part recorder's three loads put the wrist within 1 cm of these.
+    if (!(u > 0.0f)) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    const Vec3 p0{-0.03836f, 0.02572f, 0.09509f};
+    const Vec3 p1{-0.04193f, 0.05378f, 0.09505f};
+    Mat3 b0{}, b1{};
+    b0.forward = normalized(Vec3{-0.1602f, -0.0324f, -0.9866f});
+    b0.left    = normalized(Vec3{-0.9636f, -0.2117f,  0.1634f});
+    b0.up      = normalized(Vec3{-0.2142f,  0.9768f,  0.0027f});
+    b1.forward = normalized(Vec3{-0.2008f,  0.3518f, -0.9143f});
+    b1.left    = normalized(Vec3{-0.8576f, -0.5142f, -0.0094f});
+    b1.up      = normalized(Vec3{-0.4734f,  0.7822f,  0.4050f});
+    pos = Vec3{p0.x + (p1.x - p0.x) * u, p0.y + (p1.y - p0.y) * u, p0.z + (p1.z - p0.z) * u};
+    basis = slerp_basis(b0, b1, u);
+}
+
 void apply_rigid_delta(BlamMatrix4x3* palette, const std::uint8_t* nodes, std::size_t count,
                        const Mat3& rotation, const Vec3& pivot) {
     if (palette == nullptr || nodes == nullptr) return;

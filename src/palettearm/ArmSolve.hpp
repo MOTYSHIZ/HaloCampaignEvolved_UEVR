@@ -268,14 +268,24 @@ struct SupportHandAsk {
     HeldShape shape{HeldShape::None};   // the fingers (None = the gestures and the gun's own grip, as always)
     float push_u{0.0f};                 // a pinched shell going home: 0 = the pinch, 1 = the push (ShellPinch only)
     int   place{0};                     // 0 = where the controller puts it; 1 = on the foregrip at its learned rest
-                                        // (the shotgun's pump); 2 = the game's own charging-handle grip
+                                        // (the shotgun's pump); 2 = the game's own charging-handle grip; 3 = the
+                                        // shotgun's own shell load, the hand taken along the port (path_u)
     float pull_u{0.0f};                 // how far the rack is drawn back along the barrel, palette units
     bool  on_rack{false};               // the hand works the rack part now (the grab, or the pump under the grip)
     bool  no_action{false};             // the game's own reload, or the pump inside a shot, must not take the hand
+    float path_u{0.0f};                 // place 3: the shell's way along the port, 0 at the door .. 1 pushed home
+    bool  anchor_ok{false};             // place 2: the gripped point of THIS weapon's rack part is known --
+    Vec3  anchor{};                     //   in the weapon marker's frame, palette units (else the rifle's own handle)
 };
 // The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
 // off the assault rifle's empty reload as the hand closes on the handle.
 void rack_handle_relation(Vec3& pos, Mat3& basis);
+// The same grip carried onto ANY weapon's rack part: the wrist from the part's grip point (palette units, marker
+// axes), and the grip's axes. The Magnum's slide has no grip of the game's own (its empty reload drops the slide).
+void rack_handle_offset(Vec3& off, Mat3& basis);
+// The shotgun's own shell load, the left wrist on its way along the port in the weapon marker's frame (palette
+// units): 0 the shell at the door on top of the gun .. 1 pushed home. Read off the game's own load.
+void shell_port_relation(float u, Vec3& pos, Mat3& basis);
 
 // A rotation part of the way from `a` to `b`, along the SHORT ARC.
 //

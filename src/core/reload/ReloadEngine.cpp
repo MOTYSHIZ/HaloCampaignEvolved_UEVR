@@ -85,7 +85,8 @@ WpnMem* wpn_mem_find(const std::string& key) { for (auto& m : s_wpn_mem) if (!m.
 WpnMem* wpn_mem_slot(const std::string& key) { if (auto* m = wpn_mem_find(key)) return m; for (auto& m : s_wpn_mem) if (m.key.empty()) return &m; return &s_wpn_mem[0]; }
 void wpn_mem_clear(const std::string& key) { if (auto* m = wpn_mem_find(key)) *m = WpnMem{}; }
 bool s_restoring_mag_out = false;   // set_state must not drop a second magazine on a restore
-static float            s_grab_y = 0.0f;         // left-hand height (VR y) at the belt grab
+static Vec3             s_grab_pos{};            // the fetch hand (VR room) where it took the magazine or shell
+static bool             s_grab_live = true;      // false: a dev grab, which the hand must never seat on its own
 bool s_reload_on = true;   // one release on the off edge (at a boot with reloadvr 0 there is nothing to release)
 // A reload tap made while a reset's window held the tick, dropped at the next press test. Declared
 // here because reload_release_windows (the reload state fragment) sets it and the press test below reads it.
@@ -146,6 +147,7 @@ Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 // ---- THE MAGAZINE-HOLD AND BELT-SPOT CALIBRATIONS (Engine_calib.inl): what the rest of the engine reads.
 int  s_cal_mode = 0;              // 0 off, 1 the magazine in the hand (the weapon in hand), 2 the belt spot
 Vec3 s_cal_belt{};                // mode 2: the belt spot as it is being placed, body frame, metres
+Quat s_cal_belt_q{0.0f, 0.0f, 0.0f, 1.0f};   // mode 2: its turn from the plain hang, as it is being placed
 rw::HandShape s_cal_shape = rw::HandShape::Auto;   // mode 1: how the fingers hold the calibration magazine
 void cal_tick();                  // Engine_calib.inl, once a game tick from reload_engine_ticks
 void cal_note_hand_body(const Vec3& hand_body, float dist_m);   // Engine_calib.inl, from the belt's measurement
@@ -163,6 +165,10 @@ unsigned s_engine_tick = 0;       // counts reload_engine_ticks: one a game tick
 float     s_seat_progress = 0.0f;
 long long s_shell_in_at = 0;
 float     s_push_now = 0.0f;
+// THE LOAD PORT (halo_vr_reloads.json "loadPort"): the item on its way along it, how far, and when the last one went home.
+bool      s_port_active = false;
+float     s_port_u = 0.0f;
+long long s_port_home_at = 0;
 
 // The belt point for the weapon in hand: a reloadmagoffw entry if one matches, the fork's own
 // reloadmagbelt otherwise (the author's reloadmagoff stays his, for his own mag marker fallback). Both the rendered mag and the grab zone read this, so what you see and
@@ -194,6 +200,13 @@ Vec3 mag_belt_point() {
         pos = comma + 1;
     }
     return mo;
+}
+
+// The belt magazine's turn from its plain hang (reloadmagbeltrot); while the belt spot is being calibrated, the
+// turn being placed.
+Quat mag_belt_quat() {
+    if (s_cal_mode == 2) return s_cal_belt_q;
+    return rotator_to_quat(g_cfg.reload_mag_belt_rot[0], g_cfg.reload_mag_belt_rot[1], g_cfg.reload_mag_belt_rot[2]);
 }
 
 } // namespace
@@ -427,13 +440,20 @@ bool reload_engine_belt_grab_ok(bool belt) {
     return belt;
 }
 
-void reload_engine_grabbed(float hand_y) {
-    s_grab_y = hand_y;   // where the mag was picked up: the lift gate measures from here
+void reload_engine_grabbed(const Vec3& hand) {
+    s_grab_pos = hand; s_grab_live = true;   // where the item left the belt: the travel gate measures from here
     if (rw_shell_feed()) { am_shell_grabbed(); return; }
     // reloadpresspartial 2: a partial magazine's reload goes to the game as the fresh one leaves the belt.
-    if (s_sl_press_pending && g_cfg.reload_press_partial == 2) {
-        s_sl_press_pending = false; s_sl_press_due_at = 0;
-        s_sl_pressed_early = reload_press_now("fresh magazine grabbed");
+    if (g_cfg.reload_press_partial == 2) {
+        if (s_sl_press_pending) {
+            s_sl_press_pending = false; s_sl_press_due_at = 0;
+            s_sl_pressed_early = reload_press_now("fresh magazine grabbed");
+        } else if (g_cfg.reload_press_at == 1 && s_sl_press_due_at == 0 && am_game_can_take_press()) {
+            // ANOTHER MAGAZINE (user 2026-11-12): the one in hand was let go and a fresh one taken. It counts as
+            // a new magazine, so the game reloads again -- after the chambered round was fired, that is the
+            // round the first magazine's reload no longer covers.
+            if (reload_press_now("another magazine grabbed")) s_sl_pressed_early = true;
+        }
     }
 }
 
@@ -441,6 +461,10 @@ void reload_engine_grabbed(float hand_y) {
 // the sounds, and the state back to Idle. Called by the seat gesture, and by the dev driver.
 void reload_seat_complete(long long nowt) {
     if (rw_shell_feed()) {
+        // THE EMPTY LOCK ENDS WITH THE FIRST SHELL. It used to end only with a reload press, and the shotgun's
+        // reload button does nothing now: a shotgun fired dry stayed locked -- trigger dead, every shell
+        // refused, the record carried across swaps (field report 2026-11-12, "I think I broke it").
+        hidden_lock_end("shell in");
         // ONE SHELL, ONE ROUND (user 2026-11-12: one shell in an empty shotgun filled the whole count).
         reload_slide_reset();
         am_shell_seated();
@@ -484,6 +508,98 @@ void reload_seat_complete(long long nowt) {
     set_state(ReloadState::Idle, "magazine seated, reload fired");
 }
 
+// THE LOAD PORT (halo_vr_reloads.json "loadPort"; the shotgun's shell door on TOP of the gun, user 2026-11-12: "it
+// sits lower than it ought to ... when we insert the shell, force that to happen in the right position"). The well
+// fallback for a gun with no magazine part put the shell a fixed distance ahead of the aim hand, low on the
+// receiver. The port is read off the game's own load in the gun mesh's frame: in at the door, pushed forward to
+// rest. The shell held within reach of the door is taken: over 350 ms it goes onto the door (the first 30%) and
+// along the port home, the hand with it (Player IK draws the game's own load, place 3), and it counts on arrival.
+// False when the gun cannot be found this tick (the well below takes over).
+static bool port_world(const reloadweapons::Weapon& w, Vec3* mouth, Vec3* home, QD* qm, QD* qh) {
+    // The gun mesh the rack parts hang on: the frame the port was recorded in. Without it, the well (no guessing).
+    API::UObject* gun = s_np_src.get();
+    XformD gx{};
+    if (gun == nullptr || !sc_component_world(gun, &gx)) return false;
+    const QD gq{gx.qx, gx.qy, gx.qz, gx.qw};
+    const double sc = gx.sx > 1e-6 ? gx.sx : 1.0;
+    auto put = [&](const float* p, Vec3* out) {
+        const double l[3] = {p[0] * sc, p[1] * sc, p[2] * sc};
+        double o[3]; qd_rot(gq, l, o);
+        *out = Vec3{(float)(gx.tx + o[0]), (float)(gx.ty + o[1]), (float)(gx.tz + o[2])};
+    };
+    put(w.port, mouth);
+    put(w.port + 3, home);
+    *qm = qd_mul(gq, QD{w.port[6], w.port[7], w.port[8], w.port[9]});
+    *qh = gq;
+    return std::isfinite(mouth->x) && std::isfinite(home->x);
+}
+
+static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool held_drawn, bool travelled, float moved_m) {
+    Vec3 M{}, Hm{}; QD qm{}, qh{};
+    if (!port_world(w, &M, &Hm, &qm, &qh)) { s_port_active = false; return false; }
+    const long long nowt = now_ticks();
+    const float dx = held_w.x - M.x, dy = held_w.y - M.y, dz = held_w.z - M.z;
+    const float d_m = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0f;
+    const float jd = g_cfg.reload_seat_dist + reload_gate_pad_m();
+    reload_well_marker_update(true, M);
+    if (g_cfg.reload_vr_log) {
+        static uint32_t s_pl = 0;
+        if ((s_pl++ % 15u) == 0u)
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: to-port=%.0fcm moved=%.0fcm (need <=%.0f, >=%.0f) | well=load port from=%s%s",
+                                 d_m * 100.0f, moved_m * 100.0f, jd * 100.0f, g_cfg.reload_lift * 100.0f,
+                                 held_drawn ? "drawn shell" : "controller", s_port_active ? " (going in)" : "");
+    }
+    auto store_target = [](const Vec3& p, const QD& q) {
+        g_reload_slide_x.store(p.x, std::memory_order_relaxed);
+        g_reload_slide_y.store(p.y, std::memory_order_relaxed);
+        g_reload_slide_z.store(p.z, std::memory_order_relaxed);
+        float pd = 0.0f, yd = 0.0f, rd = 0.0f;
+        quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
+        g_reload_slide_pitch.store(pd, std::memory_order_relaxed);
+        g_reload_slide_yaw.store(yd, std::memory_order_relaxed);
+        g_reload_slide_roll.store(rd, std::memory_order_relaxed);
+        g_reload_slide_rot_valid.store(true, std::memory_order_relaxed);
+    };
+    constexpr float kPortMs = 350.0f, kOnto = 0.3f;
+    if (s_slide_start == 0) {
+        s_port_active = false; s_port_u = 0.0f; s_seat_progress = 0.0f;
+        store_target(M, qm);
+        if (d_m <= jd && travelled) {
+            s_slide_start = nowt;
+            g_reload_slide_t.store(0.0f, std::memory_order_relaxed);
+            s_port_active = true;
+            ak_step_sound("seat");
+            if (g_cfg.reload_vr_log)
+                API::get()->log_info("[Halo-CampE-UEVR] RELOAD port: at the door (%.0fcm): the hand pushes it home", d_m * 100.0f);
+        }
+        return true;
+    }
+    const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - s_slide_start)).count();
+    const float t = std::fmin(1.0f, ms / kPortMs);
+    const float u = t < kOnto ? 0.0f : (t - kOnto) / (1.0f - kOnto);
+    Vec3 tgt = M;
+    QD tq = qm;
+    if (u > 0.0f) {
+        tgt = Vec3{M.x + (Hm.x - M.x) * u, M.y + (Hm.y - M.y) * u, M.z + (Hm.z - M.z) * u};
+        const double sgn = (qm.x * qh.x + qm.y * qh.y + qm.z * qh.z + qm.w * qh.w) < 0.0 ? -1.0 : 1.0;
+        QD b{qh.x * sgn, qh.y * sgn, qh.z * sgn, qh.w * sgn};
+        tq = QD{qm.x + (b.x - qm.x) * u, qm.y + (b.y - qm.y) * u, qm.z + (b.z - qm.z) * u, qm.w + (b.w - qm.w) * u};
+        const double n = std::sqrt(tq.x * tq.x + tq.y * tq.y + tq.z * tq.z + tq.w * tq.w);
+        if (n > 1e-9) tq = QD{tq.x / n, tq.y / n, tq.z / n, tq.w / n};
+    }
+    store_target(tgt, tq);
+    g_reload_slide_t.store(t < kOnto ? t / kOnto : 1.0f, std::memory_order_relaxed);
+    s_port_active = true;
+    s_port_u = u;
+    s_seat_progress = std::fmin(1.0f, t / kOnto);   // the fingers: from the pinch to the push as it reaches the door
+    if (t >= 1.0f) {
+        s_port_active = false;
+        s_port_home_at = nowt;
+        reload_seat_complete(nowt);
+    }
+    return true;
+}
+
 bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p, const Vec3* head_p) {
     if (!have_left || hand_r_p == nullptr) return true;
     const Vec3& hand_r = *hand_r_p;
@@ -517,6 +633,13 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
     // The held item where it is DRAWN (this tick or the last), else the controller as before.
     const bool held_drawn = s_held_draw_ok && (s_engine_tick - s_held_draw_tick) <= 2u;
     const Vec3 held_w = held_drawn ? s_held_draw : reload_hand_world(hand_l, head_s);
+    // A WEAPON LOADED THROUGH A PORT (the shotgun's shell door) takes its own path, when the gun can be found.
+    {
+        const auto& pw = rw_held();
+        const float gx = hand_l.x - s_grab_pos.x, gy = hand_l.y - s_grab_pos.y, gz = hand_l.z - s_grab_pos.z;
+        const float pmoved = std::sqrt(gx * gx + gy * gy + gz * gz);
+        if (pw.have_port && port_seat(pw, held_w, held_drawn, s_grab_live && pmoved >= g_cfg.reload_lift, pmoved)) return true;
+    }
     if (auto* mc = s_mag_hidden.get()) {
         Vec3 wl{};
         const bool got = use_snap ? s_snap.well_ok : call_ret_vec3(mc, L"K2_GetComponentLocation", &wl);
@@ -553,13 +676,19 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
         well_world = use_snap ? reload_hand_world(well, head_s) : holster_room_to_world(well, head_s);
     }
     reload_well_marker_update(true, well_world);
-    const bool lifted = (hand_l.y - s_grab_y) >= g_cfg.reload_lift;
+    // THE TRAVEL GATE (reloadlift). It was a LIFT: the magazine had to rise this far above where it left the
+    // belt, which stopped a seat at the hip a moment after the grab. With the belt spot moved up to the chest the
+    // well is often no higher than the grab, and the rifle's magazine sat 2-5 cm from the well for six seconds
+    // without seating (field log 2026-11-12, 21:20). Now it must have MOVED that far from the grab point, any way.
+    const float gdx = hand_l.x - s_grab_pos.x, gdy = hand_l.y - s_grab_pos.y, gdz = hand_l.z - s_grab_pos.z;
+    const float moved_m = std::sqrt(gdx * gdx + gdy * gdy + gdz * gdz);
+    const bool lifted = s_grab_live && moved_m >= g_cfg.reload_lift;
     if (g_cfg.reload_vr_log) {
         static uint32_t s_rl = 0;
         if ((s_rl++ % 15u) == 0u)
-            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: mag-to-well=%.0fcm lifted=%.0fcm (need <=%.0f, >=%.0f) | snap=%u mode=%d well=%s from=%s"
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: mag-to-well=%.0fcm moved=%.0fcm (need <=%.0f, >=%.0f) | snap=%u mode=%d well=%s from=%s"
                                  " | snapdiff fetch=%.1fcm (removed) aim=%.1fcm (grip vs aim pose, kept)",
-                                 join * 100.0f, (hand_l.y - s_grab_y) * 100.0f,
+                                 join * 100.0f, moved_m * 100.0f,
                                  g_cfg.reload_seat_dist * 100.0f, g_cfg.reload_lift * 100.0f,
                                  use_snap ? s_snap.seq : 0u, g_cfg.zone_snap,
                                  have_well_world ? "component" : "reloadwellfwd fallback",
@@ -692,7 +821,8 @@ void reload_engine_dev_step(const char* step) {
         if (s_reload != ReloadState::MagOut) refused = "no magazine out";
         else {
             s_dev_grip = true;
-            reload_engine_grabbed(1.0e6f);   // a grab height no hand reaches: the pose-driven seat never fires on its own
+            reload_engine_grabbed(Vec3{});
+            s_grab_live = false;   // the pose-driven seat never fires on its own
             set_state(ReloadState::MagHeld, "dev: grabbed from belt");
         }
     } else if (s == "seat") {
@@ -707,7 +837,8 @@ void reload_engine_dev_step(const char* step) {
         else if (!rw_shell_feed()) refused = "not a weapon loaded by the shell";
         else {
             s_dev_grip = true;
-            reload_engine_grabbed(1.0e6f);
+            reload_engine_grabbed(Vec3{});
+            s_grab_live = false;
             set_state(ReloadState::MagHeld, "dev: shell taken from the pouch");
         }
     } else if (s == "rack") {
@@ -872,6 +1003,7 @@ void reload_trace_tick() {
 
 void reload_engine_gesture_reset() {
     reload_state_on_reset();   // before anything below clears it: the state goes to its weapon
+    s_port_active = false; s_port_u = 0.0f; s_port_home_at = 0;
     s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_locked_back = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
     s_true_empty = false;
     sc_teardown("reset");
@@ -897,6 +1029,28 @@ std::atomic<float> s_hn_pull{0.0f};
 std::atomic<bool>  s_hn_noact{false};
 std::atomic<int>   s_hn_shape{0};
 std::atomic<float> s_hn_push{0.0f};
+std::atomic<float> s_hn_path{0.0f};
+std::atomic<bool>  s_hn_anchor_ok{false};
+std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
+
+// The rack part's grip point now, in the weapon marker's frame (palette units): its socket in the gun mesh's frame
+// (where the part is drawn, locked back or not, before the hand's own pull), the part's offset on it, and the
+// entry's grip zone. The gun mesh's frame is the marker's with x and y swapped (handrec README).
+bool rack_grip_anchor(const reloadweapons::Weapon& w, float out[3]) {
+    if (!s_np_have || s_np_count <= 0) return false;
+    auto* src = s_np_src.get();
+    if (src == nullptr) return false;
+    XformD x{};
+    if (!sp_socket_component(src, s_np_parts[0].bone, &x)) return false;
+    const QD q{x.qx, x.qy, x.qz, x.qw};
+    double o[3];
+    qd_rot(q, s_np_parts[0].orig, o);
+    double p[3] = {x.tx + o[0], x.ty + o[1], x.tz + o[2]};
+    p[0] -= (double)w.rack.zone_back * 100.0; p[1] += (double)w.rack.zone_right * 100.0; p[2] += (double)w.rack.zone_up * 100.0;
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return false;
+    out[0] = (float)(p[1] / 304.8); out[1] = (float)(p[0] / 304.8); out[2] = (float)(p[2] / 304.8);
+    return true;
+}
 
 void reload_hand_publish() {
     const auto& w = rw_held();
@@ -925,8 +1079,33 @@ void reload_hand_publish() {
     const bool rack_ours = reload_rack_available();
     const bool no_action = reload_gestures_busy() || am_game_reloading() ||
                            (rack_ours && w.rack.hold_still && since_shot >= 0 && since_shot < ms_to_ticks(1500));
+    int place = rack_ours ? static_cast<int>(w.rack.hand) : 0;
+    float path = 0.0f;
+    // THE SHELL GOING IN THROUGH THE PORT: the hand is taken along the game's own load, and stays home for the
+    // quarter second the push finishes in.
+    const long long since_home = now_ticks() - s_port_home_at;
+    // A push cut off any other way (a swap, a death, the feature off) leaves the port: the hand is never kept on it.
+    if (s_port_active && ((s_reload != ReloadState::MagHeld && s_reload != ReloadState::MagOut) || !w.have_port)) s_port_active = false;
+    if (s_port_active) { place = 3; path = s_port_u; }
+    else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(250)) { place = 3; path = 1.0f; }
+    // THE GRIP ON THIS WEAPON'S OWN RACK PART (rack.hand handle): where the part's grip point is now, so the hand is on
+    // the Magnum's slide (locked back or not) rather than where the rifle's handle would be.
+    bool aok = false; float anc[3] = {0.0f, 0.0f, 0.0f};
+    if (place == 2 && on_rack) {
+        aok = rack_grip_anchor(w, anc);
+        if (!aok) place = 0;   // the part cannot be found: the hand stays on the controller, closed on it
+        static std::string s_anc_said;
+        if (aok && g_cfg.reload_vr_log && s_anc_said != w.name) {
+            s_anc_said = w.name;
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD grip on the %s's rack part at (%.2f %.2f %.2f) cm in the gun's frame",
+                                 w.name.c_str(), anc[1] * 304.8f, anc[0] * 304.8f, anc[2] * 304.8f);
+        }
+    }
+    s_hn_path.store(path, std::memory_order_relaxed);
+    s_hn_anchor_ok.store(aok, std::memory_order_relaxed);
+    s_hn_ax.store(anc[0], std::memory_order_relaxed); s_hn_ay.store(anc[1], std::memory_order_relaxed); s_hn_az.store(anc[2], std::memory_order_relaxed);
     s_hn_held.store(held, std::memory_order_relaxed);
-    s_hn_place.store(rack_ours ? static_cast<int>(w.rack.hand) : 0, std::memory_order_relaxed);
+    s_hn_place.store(place, std::memory_order_relaxed);
     s_hn_rack.store(on_rack, std::memory_order_relaxed);
     s_hn_pull.store(std::isfinite(pull) ? pull : 0.0f, std::memory_order_relaxed);
     s_hn_noact.store(no_action, std::memory_order_relaxed);
@@ -943,6 +1122,9 @@ ReloadHandNow reload_engine_hand_now() {
     n.no_action = s_hn_noact.load(std::memory_order_relaxed);
     n.shape = s_hn_shape.load(std::memory_order_relaxed);
     n.push_u = s_hn_push.load(std::memory_order_relaxed);
+    n.path_u = s_hn_path.load(std::memory_order_relaxed);
+    n.anchor_ok = s_hn_anchor_ok.load(std::memory_order_relaxed);
+    n.anchor[0] = s_hn_ax.load(std::memory_order_relaxed); n.anchor[1] = s_hn_ay.load(std::memory_order_relaxed); n.anchor[2] = s_hn_az.load(std::memory_order_relaxed);
     return n;
 }
 
@@ -950,7 +1132,11 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     // A SHELL LET GO goes back to the pouch: the gesture's "grip released" leaves a magazine weapon
     // waiting at the belt (MagOut), but a shell weapon has no magazine out to wait for. The same for a
     // record restored as MagOut on a weapon that now loads by the shell.
-    if (s_reload == ReloadState::MagOut && rw_shell_feed()) set_state(ReloadState::Idle, "shell let go");
+    if (s_reload == ReloadState::MagOut && rw_shell_feed()) {
+        // Let go while it was being pushed along the port: the push was already the hand's, so it goes home.
+        if (s_port_active) { s_port_active = false; s_port_home_at = now_ticks(); reload_seat_complete(now_ticks()); }
+        else set_state(ReloadState::Idle, "shell let go");
+    }
     // The rack, the pump, the chamber and the rest of the reload's own ticks ride with it, not with
     // melee: switching melee off must not switch the slide off. They keep their pose gate.
     if (poses_ok) {
@@ -958,6 +1144,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
         slide_montage_tick();
         anim_state_probe_tick();
         slide_fire_tick();
+        shot_trim_tick();
         hidden_reload_tick();
         slide_chamber_tick();
         slide_copy_tick();
@@ -988,11 +1175,16 @@ void reload_engine_released() {
     sp_teardown("released");
     g_slide_zone_hot.store(false, std::memory_order_relaxed);
     g_reload_pose_hold_until.store(0, std::memory_order_release);
+    // ...and this round's windows: the port push, the shot trim, the slide held forward after a rack.
+    s_port_active = false; s_port_home_at = 0;
+    g_shot_cut_at.store(0, std::memory_order_relaxed);
+    s_sl_fwd_until = 0;
 }
 
 // ---- THE BELT MAGAZINE (Holster.cpp's hooks)
 
 Vec3 reload_engine_mag_belt_point() { return mag_belt_point(); }
+Quat reload_engine_mag_belt_quat() { return mag_belt_quat(); }
 
 // ---- HOW EACH WEAPON RELOADS (halo_vr_reloads.json, Engine_weapons.inl)
 
@@ -1287,6 +1479,15 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
 }
 
 bool reload_engine_reload_busy() { return reload_engine_active() && reload_gestures_busy(); }
+
+float reload_engine_shot_recoil_gain() {
+    const long long cut = g_shot_cut_at.load(std::memory_order_relaxed);
+    if (cut == 0) return 1.0f;
+    const long long nowt = now_ticks();
+    if (nowt < cut || nowt >= g_shot_cut_until.load(std::memory_order_relaxed)) return 1.0f;
+    const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - cut)).count();
+    return ms >= 60.0f ? 0.0f : 1.0f - ms / 60.0f;   // eased out over 60 ms: the gun slides back rather than snaps
+}
 
 // ---- RELOADHOLD'S WINDOW (doctrine at the Config key; the hold itself is features/reloadvr).
 //

@@ -18,7 +18,8 @@ struct RsRec {
     uint32_t    epoch = 0;
     long long   touched = 0;
     ReloadState state = ReloadState::Idle;
-    float       grab_y = 0.0f;
+    Vec3        grab_pos{};
+    bool        grab_live = true;
     int         chamber_left = 0;
     int32_t     lock_frame = 0;
     bool        empty_at_drop = false, locked_back = false, lock_pending = false, reload_due = false;
@@ -54,7 +55,7 @@ int32_t rs_read_datum(API::UObject* wpn) {
     return *p;
 }
 void rs_capture(RsRec& r) {
-    r.state = s_reload; r.grab_y = s_grab_y;
+    r.state = s_reload; r.grab_pos = s_grab_pos; r.grab_live = s_grab_live;
     r.chamber_left = s_sl_chamber_left; r.lock_frame = s_sl_lock_frame;
     r.empty_at_drop = s_sl_empty_at_drop; r.locked_back = s_sl_locked_back; r.lock_pending = s_sl_lock_pending;
     r.reload_due = s_sl_reload_due; r.pressed_early = s_sl_pressed_early;
@@ -68,7 +69,8 @@ bool rs_clean(const RsRec& r) {
         && !r.press_pending && !r.true_empty && !r.hide_display;
 }
 bool rs_same(const RsRec& a, const RsRec& b) {
-    return a.state == b.state && a.grab_y == b.grab_y && a.chamber_left == b.chamber_left && a.lock_frame == b.lock_frame
+    return a.state == b.state && a.grab_pos.x == b.grab_pos.x && a.grab_pos.y == b.grab_pos.y && a.grab_pos.z == b.grab_pos.z
+        && a.grab_live == b.grab_live && a.chamber_left == b.chamber_left && a.lock_frame == b.lock_frame
         && a.empty_at_drop == b.empty_at_drop && a.locked_back == b.locked_back
         && a.lock_pending == b.lock_pending && a.reload_due == b.reload_due && a.pressed_early == b.pressed_early
         && a.press_pending == b.press_pending && a.true_empty == b.true_empty && a.hide_display == b.hide_display;
@@ -77,11 +79,11 @@ void rs_log(const char* verb, const char* why, const RsRec& r) {
     if (!g_cfg.reload_state_log) return;
     API::get()->log_info("[Halo-CampE-UEVR] RSTATE %s (%s) id=%s type=%s datum=0x%08X epoch=%u | state=%s chamber=%d "
                          "empty_at_drop=%d locked_back=%d lock_pending=%d reload_due=%d pressed_early=%d press_pending=%d "
-                         "true_empty=%d hide_display=%d lock_frame=%d grab_y=%.3f",
+                         "true_empty=%d hide_display=%d lock_frame=%d grab=(%.3f %.3f %.3f)",
                          verb, why, r.id.c_str(), r.type.c_str(), (unsigned)r.datum, (unsigned)r.epoch, state_name(r.state),
                          r.chamber_left, (int)r.empty_at_drop, (int)r.locked_back, (int)r.lock_pending, (int)r.reload_due,
                          (int)r.pressed_early, (int)r.press_pending, (int)r.true_empty, (int)r.hide_display,
-                         (int)r.lock_frame, r.grab_y);
+                         (int)r.lock_frame, r.grab_pos.x, r.grab_pos.y, r.grab_pos.z);
 }
 RsRec* rs_find(const std::string& id) {
     if (id.empty()) return nullptr;
@@ -195,7 +197,7 @@ void rs_live_load(const RsRec& r, const char* why) {
     s_sl_lock_pending = r.lock_pending; s_sl_reload_due = r.reload_due; s_sl_pressed_early = r.pressed_early;
     s_sl_press_pending = r.press_pending; s_sl_press_due_at = 0; s_sl_lock_frame = r.lock_frame; s_sl_rack_done = false;
     s_true_empty = r.true_empty; s_hide_display = r.hide_display;
-    s_grab_y = r.grab_y;
+    s_grab_pos = r.grab_pos; s_grab_live = r.grab_live;
     if (r.state != ReloadState::Idle) {
         s_reload_weapon = s_rs_live_type;
         s_restoring_mag_out = true;   // no second magazine falls and no press goes out on a restore

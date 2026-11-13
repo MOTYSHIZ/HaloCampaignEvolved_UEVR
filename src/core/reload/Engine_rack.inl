@@ -47,7 +47,20 @@ long long s_sl_press_at = 0;            // when the plugin last pressed the game
 int32_t s_sl_lock_frame = 0;
 // The loaded (forward) ammo frame: the one captured during the lock, else the last one seen idle,
 // else 1 -- the pose is two-state and anything but 0 renders forward.
-int32_t slide_forward_frame() { if (s_sl_lock_frame != 0) return s_sl_lock_frame; if (s_sl_seen_frame != 0) return s_sl_seen_frame; return 1; }
+// The game's count when it has one: the overlay's frame reads as the rounds loaded (the Magnum's ammunition overlay:
+// 0 is the slide locked back, any other frame forward; the round count per the Halo 1 lineage), so the game's own
+// count is the frame it would set itself.
+int held_rounds();
+int32_t slide_forward_frame() {
+    if (s_sl_lock_frame != 0) return s_sl_lock_frame;
+    if (const int r = held_rounds(); r > 0) return r;
+    if (s_sl_seen_frame != 0) return s_sl_seen_frame;
+    return 1;
+}
+long long s_sl_fwd_until = 0;   // after a rack from locked back: the forward pose is held until then
+int32_t   s_sl_fwd_frame = 1;
+int       s_sl_fwd_zeroed = 0;  // ticks it was found back at 0 in that window (the evidence line)
+API::UObject* s_sl_fwd_inst = nullptr;   // the gun it was racked on (compared, never dereferenced)
 bool    s_sl_rack_done = false;
 bool    s_sl_empty_at_drop = false;   // the pistol was empty (slide locked back) when the mag left
 bool    s_sl_reload_due = false;      // SLIDECHAMBER: a seated mag waiting for the rack to fire the reload
@@ -57,6 +70,27 @@ bool    s_true_empty = false;         // the hidden reload's lock: the last roun
 // while the reload is in flight; the press itself is seen through the ForceTube's fire stamp.
 int     s_sl_chamber_left = 0;
 bool    s_sl_trig_prev = false;
+// The hidden reload's empty lock ends with our reload: a press, or on a weapon loaded by the shell, a shell in.
+void hidden_lock_end(const char* why) {
+    if (!s_true_empty) return;
+    s_true_empty = false;
+    if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the empty lock ends with our reload (%s)", why);
+}
+bool am_counting();   // Engine_ammo_model.inl: the player's own count is running for the held weapon
+long long am_last_shot_at();   // Engine_ammo_model.inl: when the game's count last fell (a real shot), 0 = none
+// The chambered round left the gun with the magazine out (the game's count fell, or with no count, the trigger).
+void slide_chamber_spent(const char* why) {
+    if (s_sl_chamber_left <= 0) return;
+    --s_sl_chamber_left;
+    if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chambered round fired (%s), trigger now dead until the seat", why);
+    if (s_sl_press_pending) { s_sl_press_pending = false; s_sl_press_due_at = now_ticks() + ms_to_ticks(150); }
+    if (s_sl_chamber_left <= 0) {
+        // The gun is empty NOW: the slide locks back and stays there until the rack after
+        // the seat (from the headset, 2026-09-06: the chambered shot did not lock the slide).
+        s_sl_empty_at_drop = true; s_sl_locked_back = true;
+        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chamber empty after the shot: locked back, the seat will want a rack");
+    }
+}
 // The weapon AnimBP's ammunition frame: 0 = empty / slide locked back, else loaded. -1 = none.
 // The player's own count (Engine_ammo_model.inl, included after this file).
 bool am_press_wanted(const char* why);
@@ -288,21 +322,16 @@ void slide_update(const Vec3& head) {
         }
         s_sl_held = false; s_sl_racked = false; s_sl_th = false;
     };
-    // The chambered round's shot: a trigger press edge while the reload is in flight spends it.
+    // The chambered round's shot. With the player's own count running (am_counting) it is spent by a SHOT --
+    // the game's count falling (am_tick) -- and never by the trigger alone: a pull while the game's reload
+    // runs fires nothing, and counting it locked the gun for a rack it did not need (field log 2026-11-12
+    // 21:01:31: the trigger pulled during the reload the grab had sent, then "seated on an empty gun" with
+    // the round still in the chamber). Without the count, the trigger edge as before.
     {
         const long long since = now_ticks() - g_ft_fire_at.load(std::memory_order_relaxed);
         const bool trig = since >= 0 && since < ms_to_ticks(40);
-        if (trig && !s_sl_trig_prev && s_reload != ReloadState::Idle && s_sl_chamber_left > 0) {
-            --s_sl_chamber_left;
-            if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chambered round fired, trigger now dead until the seat");
-            if (s_sl_press_pending) { s_sl_press_pending = false; s_sl_press_due_at = now_ticks() + ms_to_ticks(150); }
-            if (s_sl_chamber_left <= 0) {
-                // The gun is empty NOW: the slide locks back and stays there until the rack after
-                // the seat (from the headset, 2026-09-06: the chambered shot did not lock the slide).
-                s_sl_empty_at_drop = true; s_sl_locked_back = true;
-                if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chamber empty after the shot: locked back, the seat will want a rack");
-            }
-        }
+        if (trig && !s_sl_trig_prev && s_reload != ReloadState::Idle && s_sl_chamber_left > 0 && !am_counting())
+            slide_chamber_spent("the trigger");
         s_sl_trig_prev = trig;
     }
     // The lock-back after a reload: hold the ammunition pose at frame 0 until a rack completes.
@@ -356,6 +385,7 @@ void slide_update(const Vec3& head) {
                 if (!IsBadWritePtr(p, sizeof(int32_t))) {
                     if (s_sl_rack_done) {
                         *p = slide_forward_frame();
+                        s_sl_fwd_frame = *p; s_sl_fwd_until = now_ticks() + ms_to_ticks(400); s_sl_fwd_zeroed = 0; s_sl_fwd_inst = animbp;
                         s_sl_lock_pending = false; s_sl_rack_done = false; s_sl_locked_back = false;
                         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE rack complete, pose restored to frame %d, fire unblocked", s_sl_lock_frame);
                     } else {
@@ -367,6 +397,24 @@ void slide_update(const Vec3& head) {
         }
     } else {
         s_sl_rack_done = false;
+    }
+    // THE SLIDE GOES HOME AFTER THE RELEASE (user 2026-11-12: "it slides back to the locked position and doesn't go
+    // to the ready position until a shot occurs"). One write of the forward pose did not stay: it is written every
+    // tick for 400 ms, and the log says whether anything put it back to 0 in that time, and what it reads after.
+    if (s_sl_fwd_until != 0) {
+        auto* animbp = reload_weapon_anim_instance();
+        int32_t* p = animbp ? animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame") : nullptr;
+        if (p == nullptr || IsBadWritePtr(p, sizeof(int32_t)) || animbp != s_sl_fwd_inst || s_sl_lock_pending || s_true_empty || s_reload != ReloadState::Idle) {
+            s_sl_fwd_until = 0;
+        } else if (now_ticks() < s_sl_fwd_until) {
+            if (*p == 0) ++s_sl_fwd_zeroed;
+            *p = s_sl_fwd_frame;
+        } else {
+            if (g_cfg.reload_vr_log || g_cfg.slide_log)
+                API::get()->log_info("[Halo-CampE-UEVR] SLIDE home after the release: frame %d held 400 ms, found back at 0 on %d tick(s), reads %d now",
+                                     (int)s_sl_fwd_frame, s_sl_fwd_zeroed, (int)*p);
+            s_sl_fwd_until = 0;
+        }
     }
     // The spring home after a release: a short ease from the released pull to zero.
     if (!s_sl_held && s_sl_release_at != 0) {
@@ -513,7 +561,12 @@ void slide_update(const Vec3& head) {
     // rifle's charging handle is a part of its own: the support hand on the gun leaves it alone and the
     // player lets go of the gun and grips the part (the grab below).
     const bool support_racks = two_hand_latched() && rw_held().rack.support_grip_racks;
-    if (!s_sl_held && grip && rack_live && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= g_cfg.slide_radius * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
+    // shotpumpwait: the pump stays shut until the shot's recoil is over (off by default: it can be worked at once).
+    const long long last_shot = am_last_shot_at();
+    const long long since_fire = now_ticks() - last_shot;
+    const bool pump_waits = g_cfg.shot_pump_wait && g_cfg.shot_trim_ms > 0 && rw_held().rack.hold_still && last_shot != 0 &&
+                            since_fire >= 0 && since_fire < ms_to_ticks(g_cfg.shot_trim_ms);
+    if (!s_sl_held && grip && rack_live && !pump_waits && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= g_cfg.slide_radius * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
         s_sl_held = true; s_sl_th = true; s_sl_racked = false; s_sl_grab_ue = hp; s_sl_release_at = 0;
         slide_haptic(0.04f, 0.5f);
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE grabbed by the support hand (two-hand hold) at %.0fcm", dist_m * 100.0f);
@@ -522,7 +575,7 @@ void slide_update(const Vec3& head) {
         if (pressed && dist_m <= g_cfg.slide_radius && rack_live) {
             const bool th   = two_hand_latched();
             const bool busy = holster_offhand_busy();
-            if (s_reload == ReloadState::Idle && !th && !busy) {
+            if (s_reload == ReloadState::Idle && !th && !busy && !pump_waits) {
                 s_sl_held = true; s_sl_racked = false; s_sl_grab_ue = hp; s_sl_release_at = 0;
                 slide_haptic(0.04f, 0.5f);
                 if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE grabbed at %.0fcm", dist_m * 100.0f);
@@ -541,11 +594,17 @@ void slide_update(const Vec3& head) {
                   ? -(tx * u.x + ty * u.y + tz * u.z) * 100.0f * g_cfg.slide_sign    // @pulldown: downward travel
                   : -(tx * f.x + ty * f.y + tz * f.z) * 100.0f * g_cfg.slide_sign;
     if (pull_cm < 0.0f) pull_cm = 0.0f;
-    const float travel_cm = g_cfg.slide_travel * 304.8f;
+    float travel_cm = g_cfg.slide_travel * 304.8f;
+    // THE SLIDE RELEASE FROM LOCKED BACK (halo_vr_reloads.json rack.lockedPull, the Magnum): the slide is already
+    // back, so it only goes a short way further -- the whole travel on top took it twice as far back as a slide
+    // goes (user 2026-11-12) -- and reaching most of that short way is the release.
+    const float locked_cm = rw_held().rack.locked_pull * 100.0f;
+    const bool short_release = s_sl_lock_pending && locked_cm > 0.0f;
+    if (short_release && locked_cm < travel_cm) travel_cm = locked_cm;
     if (pull_cm > travel_cm) pull_cm = travel_cm;
     g_slide_pull.store(pull_cm / 304.8f, std::memory_order_relaxed);
     // A locked-back slide only needs the slide RELEASE: a quarter of the travel and let go.
-    const bool at_end = pull_cm >= travel_cm * (s_sl_lock_pending ? 0.25f : 0.92f);
+    const bool at_end = pull_cm >= travel_cm * (short_release ? 0.8f : (s_sl_lock_pending ? 0.25f : 0.92f));
     if (at_end && !s_sl_racked) {
         s_sl_racked = true;
         slide_haptic(0.08f, 1.0f);
@@ -868,6 +927,48 @@ void anim_state_probe_tick() {
     }
 }
 
+// ---- THE SHOT, TRIMMED TO ITS RECOIL (shottrimms, user 2026-11-12). The shotgun's shot animation carries the
+// pump: the pump part is held still now (holdStill) and the hand does the pump, but the rest of the shot still
+// played -- the drawn gun rode up with the pump that was no longer visible, and a second shell was thrown out on
+// the way. So once the recoil is over the weapon's animation is put back to idle (FirstPersonState from the fire
+// state to 0, every tick, until the game itself leaves it or 1.5 s have passed), and the drawn gun stops taking the
+// shot's motion (reload_engine_shot_recoil_gain, read by the Player IK build). The first ejection, at the shot, is
+// the game's own and stays.
+std::atomic<long long> g_shot_cut_at{0};    // when the trim begins (0 = none)
+std::atomic<long long> g_shot_cut_until{0}; // when it ends
+long long s_st_seen_fire = 0;
+int       s_st_cuts = 0;                     // ticks the fire state was put back (the evidence line)
+bool      s_st_said = false;
+void shot_trim_tick() {
+    // The SHOT, as the game's count falling (am_tick) -- the trigger's own stamp moves every poll it is held.
+    const long long fire_at = am_last_shot_at();
+    const long long nowt = now_ticks();
+    const bool on = g_cfg.shot_trim_ms > 0 && reload_rack_available() && rw_held().rack.hold_still && s_reload == ReloadState::Idle;
+    if (fire_at != s_st_seen_fire) {
+        s_st_seen_fire = fire_at;
+        if (on && fire_at != 0) {
+            g_shot_cut_at.store(fire_at + ms_to_ticks(g_cfg.shot_trim_ms), std::memory_order_relaxed);
+            g_shot_cut_until.store(fire_at + ms_to_ticks(1500), std::memory_order_relaxed);
+            s_st_cuts = 0; s_st_said = false;
+        }
+    }
+    const long long cut = g_shot_cut_at.load(std::memory_order_relaxed);
+    const long long until = g_shot_cut_until.load(std::memory_order_relaxed);
+    if (cut == 0) return;
+    if (!on || nowt >= until) {
+        if (g_cfg.reload_vr_log && !s_st_said)
+            API::get()->log_info("[Halo-CampE-UEVR] SHOTTRIM: the shot animation was put back to idle on %d tick(s) after %d ms", s_st_cuts, g_cfg.shot_trim_ms);
+        s_st_said = true;
+        g_shot_cut_at.store(0, std::memory_order_relaxed);
+        return;
+    }
+    if (nowt < cut) return;
+    auto* animbp = reload_weapon_anim_instance();
+    auto* st = animbp ? animbp->get_property_data<uint8_t>(L"FirstPersonState") : nullptr;
+    if (st == nullptr || IsBadWritePtr(st, 1)) return;
+    if (*st == (uint8_t)g_cfg.slide_fire_state) { *st = 0; ++s_st_cuts; }   // only the fire state: a reload or a swap is the game's
+}
+
 // ---- SLIDEFIRE. The first-person slide is posed only by the weapon's AnimBP, which has no Slot
 // node, so the rack borrows the ABP's own FIRE state: FirstPersonState is held at the fire value
 // and the mesh's GlobalAnimRateScale is steered every tick so the fire animation's time follows
@@ -1100,10 +1201,7 @@ void hidden_reload_tick() {
 bool reload_press_now(const char* why) {
     const long long nowt = now_ticks();
     ++s_rt_presses;
-    if (s_true_empty) {
-        s_true_empty = false;
-        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the empty lock ends with our reload (%s)", why);
-    }
+    hidden_lock_end(why);
     if (!am_press_wanted(why)) return false;
     am_note_press();
     const bool coop = net_is_coop();

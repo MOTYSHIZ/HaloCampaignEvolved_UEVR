@@ -23,6 +23,7 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     // thing in either key: the same clamp on the one, a bare three-float read on the other.
     if (_stricmp(key, "reloadslidekeep") == 0) { g_cfg.reload_slide_keep_m = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "reloadseat")     == 0) { g_cfg.reload_seat_dist = clampf((float)v, 0.05f, 1.0f); return true; }
+    if (_stricmp(key, "reloadmagbeltrot") == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt_rot[0], &g_cfg.reload_mag_belt_rot[1], &g_cfg.reload_mag_belt_rot[2]); return true; }
     if (_stricmp(key, "reloadmagbelt")  == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt[0], &g_cfg.reload_mag_belt[1], &g_cfg.reload_mag_belt[2]); return true; }
     if (_stricmp(key, "reloadholdfire") == 0) { g_cfg.reload_hold_fire = (v != 0.0); return true; }
     if (_stricmp(key, "reloadvrlog")    == 0) { g_cfg.reload_vr_log = (v != 0.0); return true; }
@@ -79,6 +80,8 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadmutems")    == 0) { g_cfg.reload_mute_ms = (int)clampf((float)v, 0.0f, 10000.0f); return true; }
     if (_stricmp(key, "reloadstepvia")   == 0) { g_cfg.reload_step_via = (int)clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "reloadstepvariant") == 0) { g_cfg.reload_step_variant = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "shottrimms")     == 0) { g_cfg.shot_trim_ms = (int)clampf((float)v, 0.0f, 2000.0f); return true; }
+    if (_stricmp(key, "shotpumpwait")   == 0) { g_cfg.shot_pump_wait = v != 0.0; return true; }
     if (_stricmp(key, "reloadlift")     == 0) { g_cfg.reload_lift = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "reloadwellfwd")  == 0) { g_cfg.reload_well_fwd = clampf((float)v, 0.0f, 0.6f); return true; }
     if (_stricmp(key, "reloadwellmarker") == 0) { g_cfg.reload_well_marker = (v != 0.0); return true; }
