@@ -1780,7 +1780,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // the animation. The aim hand rides the gun (pahandgun), so both travel together.
                 const float thrust_cap_cm = g_cfg.pa_recoil_max_cm +
                     (std::max)(0.0f, g_cfg.pa_melee_thrust_cm - g_cfg.pa_recoil_max_cm) * melee_join_w;
-                // The manual reload's shot trim (shottrimms): after the recoil the shotgun's shot is its pump,
+                // The manual reload's shot trim (shotAnimTrimMs): after the recoil the shotgun's shot is its pump,
                 // which the hand does itself, so the gun stops following it.
                 kick = s_recoil.update(marker_now, stock_w, frozen ? 0.0f : g_cfg.pa_recoil * ::halo::features_pa_shot_recoil_gain(),
                                        thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active);

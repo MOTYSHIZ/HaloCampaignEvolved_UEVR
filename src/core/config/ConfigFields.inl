@@ -896,13 +896,8 @@
     // Default: the value the rack is tuned with.
     bool  slide_fire = false;
     int   slide_fire_state = 19;     // measured 2026-09-03: a shot takes FirstPersonState 0 -> 19 for 0.8 s
-    // shottrimms: THE SHOT, TRIMMED TO ITS RECOIL (user 2026-11-12). On a weapon whose rack the hand owns and the
-    // game's shot animation still works (halo_vr_reloads.json rack.holdStill: the shotgun), the shot animation goes
-    // back to idle this many ms after the shot, and the drawn gun stops following it: the shotgun's shot carries a
-    // pump the hand now does itself, and the rest of it rode the gun up and threw out a second shell. 0 = the whole
-    // animation, as before.
-    int   shot_trim_ms = 300;
-    // shotpumpwait: the pump can be worked only once that recoil part is over. Off: it can be worked at once.
+    // shotpumpwait: on a weapon whose shot animation is trimmed (halo_vr_reloads.json shotAnimTrimMs, the
+    // shotgun), the pump can be worked only once the part that plays is over. Off: it can be worked at once.
     bool  shot_pump_wait = false;
     // Default: the value the rack is tuned with.
     float slide_fire_back = 0.10f;

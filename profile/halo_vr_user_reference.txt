@@ -479,12 +479,9 @@
 # still turning with your body. The belt-spot calibration sets it: the magazine turns with your hand while
 # you carry it, and stays as you left it.
 #reloadmagbeltrot=0,0,0
-# Shotgun shot trim. How long after a shotgun shot its animation stops, in milliseconds: the recoil plays,
-# the rest of the shot (the game's own pump, which your hand does now) does not, so the gun no longer rides up
-# after the shot or throws out a second shell. 0 plays the whole animation.
-#shottrimms=300
-# Pump waits for the recoil. 1: the shotgun's pump can only be worked once the shot's recoil is over.
-# 0: it can be worked straight away.
+# Pump waits for the recoil. 1: the shotgun's pump can only be worked once its shot's recoil has played
+# (how much of the shot plays is shotAnimTrimMs in halo_vr_reloads.json, per weapon). 0: it can be worked
+# straight away.
 #shotpumpwait=0
 # Magazine travel. How far the magazine must move from where you took it from your belt before it can
 # go in, in metres.
