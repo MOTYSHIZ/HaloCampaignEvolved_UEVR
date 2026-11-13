@@ -2367,7 +2367,22 @@ API::UObject* sp_drop_proxy_for(API::UObject* m) {
 // held: re-attached to the gun's own frame at `rest` (halo_vr_reloads.json "holdStill"), so the game's
 // animation of its socket no longer moves it; prev_t/still find a resting socket to take `rest` from.
 struct NpPart { TrackedObject comp; double orig[3]; double orig_rot[3]; API::FName bone;
-                XformD rest{}; bool have_rest = false; bool held = false; double prev_t[3] = {0, 0, 0}; int still = 0; };
+                XformD rest{}; bool have_rest = false; bool held = false; double prev_t[3] = {0, 0, 0}; int still = 0;
+                XformD last_still{}; bool have_last_still = false;   // the socket's last pose still for 3 ticks
+                long long seen_fire_at = 0;                          // the shot it last looked at (g_ft_fire_at)
+                std::wstring key; };                                 // stem/bone: the rest is remembered by it
+// THE REST, REMEMBERED for the session by weapon and part: the same asset rests in the same place, so a
+// weapon drawn again holds its part from the first tick instead of waiting to see it settle.
+struct NpRestMem { std::wstring key; XformD rest; };
+std::vector<NpRestMem> s_np_rest_mem;
+const XformD* np_rest_recall(const std::wstring& key) {
+    for (const NpRestMem& m : s_np_rest_mem) if (m.key == key) return &m.rest;
+    return nullptr;
+}
+void np_rest_remember(const std::wstring& key, const XformD& rest) {
+    for (NpRestMem& m : s_np_rest_mem) if (m.key == key) { m.rest = rest; return; }
+    s_np_rest_mem.push_back(NpRestMem{key, rest});
+}
 // An FRotator (pitch, yaw, roll in degrees, as stored) as a quaternion.
 QD rot_to_qd(const double r[3]) {
     const double d = 3.14159265358979323846 / 360.0;
@@ -2438,6 +2453,9 @@ bool np_spawn(API::UObject* src) {
             if ((lo.find(w1) != std::wstring::npos || lo.find(w2) != std::wstring::npos) && s_np_count < 4) {
                 NpPart& np = s_np_parts[s_np_count++];
                 np.comp.set(c); np.bone = make_fname(b.c_str());
+                np.key = stem + L"/" + b;
+                np.seen_fire_at = g_ft_fire_at.load(std::memory_order_relaxed);
+                if (const XformD* r = np_rest_recall(np.key)) { np.rest = *r; np.have_rest = true; }
                 if (auto* pl = c->get_property_data<double>(L"RelativeLocation")) if (!IsBadReadPtr(pl, 24)) { np.orig[0] = pl[0]; np.orig[1] = pl[1]; np.orig[2] = pl[2]; }
                 if (auto* pr = c->get_property_data<double>(L"RelativeRotation")) if (!IsBadReadPtr(pr, 24)) { np.orig_rot[0] = pr[0]; np.orig_rot[1] = pr[1]; np.orig_rot[2] = pr[2]; }
                 if (hit == nullptr) { hit = c; hitmesh = mn; }
@@ -2503,14 +2521,35 @@ void np_tick() {
                 const double mx = now.tx - np.prev_t[0], my = now.ty - np.prev_t[1], mz = now.tz - np.prev_t[2];
                 np.prev_t[0] = now.tx; np.prev_t[1] = now.ty; np.prev_t[2] = now.tz;
                 np.still = (mx * mx + my * my + mz * mz < 0.0004) ? np.still + 1 : 0;   // under 0.02 cm a tick
-                // The rest pose is the socket SETTLED: still for 15 ticks, no shot for 1.5 s and no reload,
-                // so a draw's or a shot's own pump is never taken for it.
-                const long long since_shot = now_ticks() - g_ft_fire_at.load(std::memory_order_relaxed);
-                if (!np.have_rest && np.still >= 15 && since_shot > ms_to_ticks(1500) && s_reload == ReloadState::Idle && !am_game_reloading()) {
-                    np.rest = now; np.have_rest = true;
+                if (np.still >= 3) { np.last_still = now; np.have_last_still = true; }
+                // THE REST POSE. It used to wait for the socket to settle with no shot, no reload of ours AND
+                // no game reload -- and on the shotgun the game's hidden shell-by-shell reload runs almost
+                // whenever the tube has room, so the hold first engaged two minutes into a session, after the
+                // player had stopped firing it (field report 2026-11-12: "the shotgun racks itself once before
+                // I do"). Now two ways, both kept only if they sit no further BACK along the rack than the
+                // rest already held, so a pump caught part-way is corrected by the next sight of it home:
+                //   at a SHOT: the part is home the instant before one (a gun cannot fire with it back), so the
+                //     last still pose before the shot is the rest -- the hold is on from the very first shot;
+                //   SETTLED: still for 15 ticks with no shot for 1.5 s.
+                const long long fire_at = g_ft_fire_at.load(std::memory_order_relaxed);
+                const long long since_shot = now_ticks() - fire_at;
+                const auto fwd = [](const XformD& x) {
+                    const double t[3] = {x.tx, x.ty, x.tz};
+                    return t[(unsigned)g_cfg.slide_part_axis < 3u ? g_cfg.slide_part_axis : 0] * (double)g_cfg.slide_part_sign;
+                };
+                const XformD* cand = nullptr; const char* how = "";
+                if (fire_at != np.seen_fire_at) {
+                    np.seen_fire_at = fire_at;
+                    if (np.have_last_still) { cand = &np.last_still; how = "the pose before a shot"; }
+                } else if (np.still >= 15 && since_shot > ms_to_ticks(1500)) {
+                    cand = &now; how = "settled";
+                }
+                if (cand != nullptr && (!np.have_rest || fwd(*cand) > fwd(np.rest) + 0.3)) {
+                    np.rest = *cand; np.have_rest = true;
+                    np_rest_remember(np.key, np.rest);
                     if (g_cfg.slide_log || g_cfg.reload_vr_log)
-                        API::get()->log_info("[Halo-CampE-UEVR] SLIDEPART hold: %ls resting at (%.2f %.2f %.2f) in the gun's frame -- the game's animation no longer moves it",
-                                             s_np_bone_w.c_str(), now.tx, now.ty, now.tz);
+                        API::get()->log_info("[Halo-CampE-UEVR] SLIDEPART hold: %ls resting at (%.2f %.2f %.2f) in the gun's frame (%s) -- the game's animation no longer moves it",
+                                             s_np_bone_w.c_str(), np.rest.tx, np.rest.ty, np.rest.tz, how);
                 }
 #if HALO_VR_DEV
                 // What the game's animation does to the socket after a shot (the pump inside the shot or
