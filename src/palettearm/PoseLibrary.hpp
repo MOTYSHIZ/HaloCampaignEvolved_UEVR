@@ -29,7 +29,8 @@ struct PoseFrame {
     float basis[9];                // Grip: the wrist's forward, left and up in the weapon marker's frame
 };
 
-struct PoseClipInfo { const char* id; const char* title; };
+// A clip: its id, its title on the calibration panel, and the halo_vr_reloads.json entry whose own animation it is.
+struct PoseClipInfo { const char* id; const char* title; const char* weapon; };
 
 int pose_count();
 const PoseFrame* pose_at(int i);                          // nullptr out of range
@@ -48,6 +49,15 @@ int pose_clip_place(int i, int* clip_len);
 // forward / left / up axes, the position (palette units). nullptr for a held frame, or for a live palette whose node
 // count is not the recording's.
 const float* pose_palette(int i, unsigned node_count);
+// THE CLIPS, for the calibrations' stick up / down: how many, which clip frame i is in (-1), a clip's first frame
+// (-1 when it has none), its kind and its weapon ("" = none). And frame i's neighbour in its own clip (dir +1 / -1),
+// staying on the first or last frame at either end.
+int pose_clip_count();
+int pose_clip_of(int i);
+int pose_clip_first(int clip);
+PoseKind pose_clip_kind(int clip);
+const char* pose_clip_weapon(int clip);
+int pose_step_in_clip(int i, int dir);
 bool pose_has_palette(int i);
 
 } // namespace halo::palettearm

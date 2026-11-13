@@ -32,6 +32,7 @@ namespace {
 std::atomic<int>   s_cal_mode_pub{0};     // s_cal_mode for other threads (the XInput hook)
 std::atomic<bool>  s_cal_trig{false};     // the off hand's trigger, from the XInput hook (eaten there)
 std::atomic<float> s_cal_stick{0.0f};     // the off stick's left/right, -1..1 (eaten there)
+std::atomic<float> s_cal_stick_y{0.0f};   // ...and its up/down: the clips
 long long s_scrub_next = 0;               // the stick's scrub: when the next step is due (0 = the stick is centred)
 int   s_scrub_dir = 0;
 long long s_cal_panel_at = 0;             // the text panel's last refresh, and a refresh owed by the scrub
@@ -70,6 +71,39 @@ std::string cal_weapon_name(const std::string& key) {
     std::string n = key;
     if (n.rfind("FP_", 0) == 0) n.erase(0, 3);
     return n.empty() ? std::string("this weapon") : n;
+}
+
+// THE CLIPS (user 2026-11-13: "if we thumbstick up or down in calibration mode, we should cycle through the different
+// interaction anims with the weapon"; the Magnum works its slide only in its DRAW). Stick up / down steps through the
+// calibration's choices -- the player's own hand (the slide grab only), the built-in hold or grip, the held weapon's own
+// clips, then every other clip of the kind -- each clip entered at its first frame; left / right scrubs within the clip.
+// One step per push past half way, repeating every 350 ms while held.
+long long s_clip_next = 0;
+int cal_clip_push() {
+    const float y = s_cal_stick_y.load(std::memory_order_relaxed);
+    if (std::fabs(y) < 0.5f) { s_clip_next = 0; return 0; }
+    const long long now = now_ticks();
+    if (s_clip_next != 0 && now < s_clip_next) return 0;
+    s_clip_next = now + ms_to_ticks(s_clip_next == 0 ? 450 : 350);
+    return y > 0.0f ? -1 : 1;   // up = the previous choice, down = the next (a list read top to bottom)
+}
+int cal_cycle_clip(int frame, palettearm::PoseKind kind, bool own_hand, int dir) {
+    std::vector<int> choice;   // -2 own hand, -1 built-in, else a clip's first frame
+    if (own_hand) choice.push_back(-2);
+    choice.push_back(-1);
+    const std::string& wname = rw_held().name;
+    for (int pass = 0; pass < 2; ++pass)
+        for (int c = 0; c < palettearm::pose_clip_count(); ++c) {
+            if (palettearm::pose_clip_kind(c) != kind || palettearm::pose_clip_first(c) < 0) continue;
+            const bool own = _stricmp(palettearm::pose_clip_weapon(c), wname.c_str()) == 0;
+            if (own == (pass == 0)) choice.push_back(palettearm::pose_clip_first(c));
+        }
+    const int clip = palettearm::pose_clip_of(frame);
+    int at = 0;
+    for (int k = 0; k < (int)choice.size(); ++k)
+        if (choice[k] == frame || (clip >= 0 && choice[k] >= 0 && palettearm::pose_clip_of(choice[k]) == clip)) { at = k; break; }
+    const int n = (int)choice.size();
+    return choice[((at + dir) % n + n) % n];
 }
 
 // The pose being shown, for the panel: the clip and how far into it, the built-in hold, or (-2) the player's own hand.
@@ -143,8 +177,8 @@ void cal_panel_now() {
                            : (s_cal_moved ? "## Moved. Again, or save\n" : "## A practice magazine is in your " + side + " hand\n");
         md += "- **Hold " + side + " grip**: your hand and the magazine stay put while the controller moves\n";
         md += "- **Let go**: they follow the controller from there\n";
-        md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub your hand through the game's reload (*" +
-              cal_pose_label(s_cal_pose, "the built-in hold") + "*)\n";
+        md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub your hand through the game's animation (*" +
+              cal_pose_label(s_cal_pose, "the built-in hold") + "*); **up / down**: another animation\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
         md += "\n*Cancel from the settings menu. Saved for this weapon only.*\n";
         cal_panel(md, false);
@@ -161,8 +195,8 @@ void cal_panel_now() {
         std::string md = "# Slide grab: " + cal_weapon_name(s_cal_weapon) + "\n";
         md += s_cal_grip_pose == -2 ? "## Put your " + side + " hand where it grabs the part, then save\n"
             : (s_cal_moved ? "## Changed. Again, or save\n" : "## The game's own pull, played on your arms\n");
-        md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub your hand through the game's own pull (*" +
-              cal_pose_label(s_cal_grip_pose, "the built-in grip") + "*)\n";
+        md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub through the animation (*" +
+              cal_pose_label(s_cal_grip_pose, "the built-in grip") + "*); **up / down**: another animation, or your own hand\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
         md += "\n*Cancel from the settings menu. Saved for this weapon only.*\n";
         cal_panel(md, false);
@@ -438,10 +472,13 @@ void cal_tick() {
                                      s_cal_ctrl[0], s_cal_ctrl[1], s_cal_ctrl[2]);
             cal_panel_now();
         }
-        // The stick scrubs the hold through the game's reloads (fingers and magazine together).
-        if (const int step = cal_scrub_step(); step != 0) {
+        // The stick scrubs the hold through the game's animations (fingers and magazine together): left / right within
+        // the clip, up / down to another.
+        const int step = cal_scrub_step(), push = cal_clip_push();
+        if (step != 0 || push != 0) {
             const int was = s_cal_pose;
-            for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_pose = palettearm::pose_step(s_cal_pose, palettearm::PoseKind::Held, step < 0 ? -1 : 1);
+            if (push != 0) s_cal_pose = cal_cycle_clip(s_cal_pose, palettearm::PoseKind::Held, false, push);
+            else for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_pose = palettearm::pose_step_in_clip(s_cal_pose, step < 0 ? -1 : 1);
             if (s_cal_pose != was) {
                 cal_hold_from_pose(rw_held());
                 s_cal_moved = true;
@@ -473,15 +510,12 @@ void cal_tick() {
         if (tpress && !s_cal_belt_held) cal_save_belt();
     } else if (s_cal_mode == 3) {
         { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
-        if (const int step = cal_scrub_step(); step != 0) {
+        const int step = cal_scrub_step(), push = cal_clip_push();
+        if (step != 0 || push != 0) {
             const int was = s_cal_grip_pose;
-            // -2 your own hand, -1 the built-in grip, then the frames of the game's pulls.
-            for (int k = 0; k < (step < 0 ? -step : step); ++k) {
-                const int d = step < 0 ? -1 : 1;
-                if (s_cal_grip_pose == -2) s_cal_grip_pose = d > 0 ? -1 : -2;
-                else if (s_cal_grip_pose == -1 && d < 0) s_cal_grip_pose = -2;
-                else s_cal_grip_pose = palettearm::pose_step(s_cal_grip_pose, palettearm::PoseKind::Grip, d);
-            }
+            // Up / down: your own hand, the built-in grip, this weapon's animations, then the others'. Left / right: the clip.
+            if (push != 0) s_cal_grip_pose = cal_cycle_clip(s_cal_grip_pose, palettearm::PoseKind::Grip, true, push);
+            else for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_grip_pose = palettearm::pose_step_in_clip(s_cal_grip_pose, step < 0 ? -1 : 1);
             if (s_cal_grip_pose != was) {
                 s_cal_moved = true;
                 if (g_cfg.reload_vr_log) {
@@ -581,7 +615,8 @@ bool reload_engine_support_hand_busy() {
     return s_cal_mode != 0 || (reload_manual_available() && s_reload == ReloadState::MagHeld);
 }
 
-void reload_engine_cal_input(bool trigger, float stick_x) {
+void reload_engine_cal_input(bool trigger, float stick_x, float stick_y) {
     s_cal_trig.store(trigger, std::memory_order_relaxed);
     s_cal_stick.store(std::isfinite(stick_x) ? stick_x : 0.0f, std::memory_order_relaxed);
+    s_cal_stick_y.store(std::isfinite(stick_y) ? stick_y : 0.0f, std::memory_order_relaxed);
 }

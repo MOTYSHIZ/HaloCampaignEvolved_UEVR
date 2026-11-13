@@ -96,7 +96,7 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
 }
 
 // THE CALIBRATIONS' INPUT (Engine_calib.inl): while one runs, the off hand's trigger saves it and its stick
-// scrubs the hand through the game's reload, so both are sampled here and EATEN -- the trigger would otherwise throw a grenade,
+// scrubs the hand through the game's animations (left / right a clip, up / down the clips), so both are sampled here and EATEN -- the trigger would otherwise throw a grenade,
 // and the stick would walk the player away from what they are placing.
 // THE SAVING PULL OUTLIVES THE CALIBRATION: the trigger press saves and ends the mode on the next game tick
 // while the finger is still on it, and from that poll the trigger went to the game -- a grenade thrown with
@@ -115,7 +115,7 @@ void reload_vr_xinput_cal(_XINPUT_STATE* state) {
     }
     SHORT& sx   = left ? state->Gamepad.sThumbLX : state->Gamepad.sThumbRX;
     SHORT& sy   = left ? state->Gamepad.sThumbLY : state->Gamepad.sThumbRY;
-    reload_engine_cal_input(trig >= 128, (float)sx / 32767.0f);
+    reload_engine_cal_input(trig >= 128, (float)sx / 32767.0f, (float)sy / 32767.0f);
     s_eat_trig = true;
     trig = 0; sx = 0; sy = 0;
 }
