@@ -611,6 +611,7 @@ float s_rh_shape_w = 0.0f;                      // the held shape's weight over 
 int   s_rh_finger_pose = -1;                    // the chosen frame of the game's reload for those fingers (-1 = the shape's own)
 int   s_rh_grip_pose = -1;                      // place 2: the chosen frame for the hand on the rack part (-1 = the built-in grip)
 bool     s_rh_hgrip_ok = false;                 // place 2 with no frame: the grip from the player's own hand (rack.handGrip)
+pa::Vec3 s_rh_grip_off{};                       // the nudge on a grip from an animation (marker frame, palette units)
 pa::Vec3 s_rh_hgrip_pos{};
 pa::Mat3 s_rh_hgrip_basis{};
 int   s_rh_place = 0;                           // 1 the pump's rest on the foregrip, 2 the charging-handle grip
@@ -1770,6 +1771,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
             ease(s_rh_hoff_w, ask.hoff_apply ? 1.0f : 0.0f);
             ease(s_rh_rack_w, ask.on_rack ? 1.0f : 0.0f);
             ease(s_rh_noact_w, ask.no_action ? 1.0f : 0.0f);
+            s_rh_grip_off = pa::finite(ask.grip_off) ? ask.grip_off : pa::Vec3{};
             if (ask.place != 0) s_rh_pull = std::isfinite(ask.pull_u) ? ask.pull_u : 0.0f;
             if (ask.place == 3) {
                 s_rh_path = std::isfinite(ask.path_u) ? std::clamp(ask.path_u, 0.0f, 1.0f) : 0.0f;
@@ -2932,7 +2934,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // The authored wrist, or the one the hold caught -- unless an authored ACTION has
                 // the hand, whose pose is the animation's and not the player's.
                 const bool     held    = grab_where_held && hold_w >= act_w && hold_w >= sprint_join_w;
-                const pa::Vec3 gw_pos   = held ? s_grab_rel_pos   : gun_wrist_pos;
+                // The calibration's playback takes its nudge on the gun (marker frame, carried as the gun is).
+                const pa::Vec3 gw_pos   = held ? s_grab_rel_pos
+                                        : s_replay_on ? gun_wrist_pos + pa::transform_vector(gun_eff_basis, s_rh_grip_off)
+                                        : gun_wrist_pos;
                 const pa::Mat3 gw_basis = held ? s_grab_rel_basis : gun_wrist_basis;
                 const pa::Vec3 on_gun_pos =
                     wpn_delta_pos + pa::transform_vector(wpn_delta_basis, gw_pos);
@@ -2984,6 +2989,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 }
                 else if (s_rh_anchor_ok) { pa::Vec3 off{}; pa::rack_handle_offset(off, rel_basis); rel_pos = s_rh_anchor + off; }
                 else pa::rack_handle_relation(rel_pos, rel_basis);
+                rel_pos = rel_pos + s_rh_grip_off;   // the nudge (rack.handPoseOffset); none with the hand's own grip
                 gate = 1.0f;
             } else if (place == 4) {
                 // THE MAGAZINE INTO THE WELL (user 2026-11-12: "the arm should follow the magazine as it slides in,

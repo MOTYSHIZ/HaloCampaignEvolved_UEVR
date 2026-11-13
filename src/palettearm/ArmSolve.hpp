@@ -304,6 +304,9 @@ struct SupportHandAsk {
     Vec3  hand_grip_pos{};
     Mat3  hand_grip_basis{};
     bool  grip_note{false};
+    // THE NUDGE on a grip from an animation (rack.handPoseOffset, or the slide-grab calibration's): marker frame,
+    // palette units, added to where the grip -- or the calibration's playback -- puts the wrist.
+    Vec3  grip_off{};
 };
 // The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
 // off the assault rifle's empty reload as the hand closes on the handle.

@@ -126,6 +126,7 @@ struct ReloadHandNow {
     bool  hand_grip_ok = false;
     float hand_grip[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     bool  grip_note = false;
+    float grip_off[3] = {0.0f, 0.0f, 0.0f};   // the nudge on a grip from an animation (rack.handPoseOffset), marker frame, palette units
 };
 ReloadHandNow reload_engine_hand_now();
 // The rack has work now (a lock waiting, a slide locked back, an empty gun, a reload, nothing chambered). Any thread.

@@ -958,6 +958,7 @@ local function draw_reload_calibration()
         "your arms and the gun (a slight tilt creeps, a full tilt sweeps): stop where it looks right.\n" ..
         "Stick up/down picks another animation (this weapon's own first, such as the Magnum's draw),\n" ..
         "the built-in grip, or \"your own hand\": put your hand where it grabs the part.\n" ..
+        "Hold the grip and move your hand to nudge it from where the animation puts it; let go to keep it.\n" ..
         "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..

@@ -152,6 +152,7 @@ Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 int  s_cal_mode = 0;              // 0 off, 1 the magazine in the hand (the weapon in hand), 2 the belt spot, 3 the slide grab
 int  s_cal_pose = -1;             // mode 1: the hold being chosen from the pose library (-1 = the weapon's handHold / handShape)
 int  s_cal_grip_pose = -1;        // mode 3: the grip being chosen (-1 = the built-in charging-handle grip)
+float s_cal_goff[3] = {0.0f, 0.0f, 0.0f};   // mode 3: the nudge on that grip (marker frame, palette units)
 int held_pose_now(const reloadweapons::Weapon& w);   // below, beside held_hold_now: the chosen frames now
 int grip_pose_now(const reloadweapons::Weapon& w);
 Vec3 s_cal_belt{};                // mode 2: the belt spot as it is being placed, body frame, metres
@@ -1097,6 +1098,7 @@ std::atomic<bool>  s_hn_anchor_ok{false};
 std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
 std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1}, s_hn_replay{-1};
 std::atomic<bool>  s_hn_hgrip_ok{false}, s_hn_gnote{false};
+std::atomic<float> s_hn_goff[3];
 std::atomic<float> s_hn_hgrip[12];
 
 // The rack part's grip point now, in the weapon marker's frame (palette units): its socket in the gun mesh's frame
@@ -1169,7 +1171,9 @@ void reload_hand_publish() {
         // frame) is shown on the part as before.
         // "Your own hand" (-2): the hand stays on the controller, closed as on a handle, and the drive sends back where
         // it sits on the gun for the save.
-        if (s_cal_grip_pose == -2) { place = 0; on_rack = true; pull = 0.0f; gnote = true; }
+        // Every choice sends the hand on the gun back: "your own hand" saves it, and the others' nudge follows it.
+        gnote = true;
+        if (s_cal_grip_pose == -2) { place = 0; on_rack = true; pull = 0.0f; }
         else if (palettearm::pose_has_palette(s_cal_grip_pose)) { place = 0; on_rack = false; no_action = false; replay = s_cal_grip_pose; }
         else { place = 2; on_rack = true; pull = 0.0f; }
     }
@@ -1223,6 +1227,11 @@ void reload_hand_publish() {
         for (int i = 0; i < 9; ++i) s_hn_hgrip[3 + i].store(b[i], std::memory_order_relaxed);
     }
     s_hn_hgrip_ok.store(hg, std::memory_order_relaxed);
+    // THE NUDGE on a grip from an animation or the built-in one (rack.handPoseOffset), or the calibration's own.
+    float go[3] = {0.0f, 0.0f, 0.0f};
+    if (s_cal_mode == 3) { if (s_cal_grip_pose != -2) for (int i = 0; i < 3; ++i) go[i] = s_cal_goff[i]; }
+    else if (!hg && w.rack.have_hand_pose_off) for (int i = 0; i < 3; ++i) go[i] = w.rack.hand_pose_off[i] / 304.8f;
+    for (int i = 0; i < 3; ++i) s_hn_goff[i].store(std::isfinite(go[i]) ? go[i] : 0.0f, std::memory_order_relaxed);
 }
 }  // namespace
 
@@ -1249,6 +1258,7 @@ ReloadHandNow reload_engine_hand_now() {
     n.grip_pose = s_hn_gpose.load(std::memory_order_relaxed);
     n.replay_pose = s_hn_replay.load(std::memory_order_relaxed);
     n.grip_note = s_hn_gnote.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) n.grip_off[i] = s_hn_goff[i].load(std::memory_order_relaxed);
     n.hand_grip_ok = s_hn_hgrip_ok.load(std::memory_order_relaxed);
     if (n.hand_grip_ok) for (int i = 0; i < 12; ++i) n.hand_grip[i] = s_hn_hgrip[i].load(std::memory_order_relaxed);
     return n;

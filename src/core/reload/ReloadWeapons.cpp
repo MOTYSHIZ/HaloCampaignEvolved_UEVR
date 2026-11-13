@@ -122,6 +122,9 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"handGrip\": ";
     if (!r.have_hand_grip) o += "null,\n";
     else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
+    o += "        \"handPoseOffset\": ";
+    if (!r.have_hand_pose_off) o += "null,\n";
+    else { o += "["; for (int i = 0; i < 3; ++i) o += (i ? ", " : "") + num(r.hand_pose_off[i]); o += "],\n"; }
     o += "        \"handPose\": " + (r.hand_pose.empty() ? std::string("null") : "\"" + esc(r.hand_pose) + "\"") + "\n";
     o += "      }\n    }";
     return o;
@@ -227,6 +230,15 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "zoneRadius") { if (!read_num(c, e, w, r.zone_radius, true, -1.0f)) return false; }
         else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
         else if (k == "handGrip") { if (!read_hold(c, e, w, r.have_hand_grip, r.hand_grip)) return false; }
+        else if (k == "handPoseOffset") {
+            if (e.is_null()) { r.have_hand_pose_off = false; continue; }
+            if (!e.is_arr() || e.items.size() != 3) return c.fail(e, w + " must be null or 3 numbers: x, y, z (cm)");
+            for (std::size_t j = 0; j < 3; ++j) {
+                if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], w + " must hold numbers");
+                r.hand_pose_off[j] = static_cast<float>(e.items[j].n);
+            }
+            r.have_hand_pose_off = true;
+        }
         else c.ignored.push_back(w);
     }
     return true;
@@ -494,6 +506,8 @@ std::string table_to_json(const Table& t, bool stamp) {
          "rack.handPose: the same for your hand on the rack part (e.g. 'rifle-handle:792'); null = the built-in grip. "
          "rack.handGrip: where your own hand grips the rack part, from Calibrate slide grab's 'your own hand' (cm from the "
          "part's grip point in the gun's marker frame, then a quaternion); used when rack.handPose is null. "
+         "rack.handPoseOffset: cm the hand is nudged from where rack.handPose (or the built-in grip) puts it, in the gun's "
+         "marker frame; set by Calibrate slide grab while holding the grip. "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
          "hand, its stick scrubbing through the reload; Calibrate slide grab writes rack.handPose. "
          "rack.zoneBack/Up/Right: metres from the part to where you grip it. "

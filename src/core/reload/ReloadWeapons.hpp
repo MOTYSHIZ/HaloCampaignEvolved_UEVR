@@ -82,6 +82,11 @@ struct Rack {
     // which no frame of an animation can match (user 2026-11-13).
     bool  have_hand_grip = false;
     float hand_grip[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    // THE NUDGE on a grip from the game's animation (hand_pose) or the built-in one: cm in the weapon marker's frame,
+    // added to where that grip puts the wrist (user 2026-11-13: "some of the animations the hands aren't placed as well
+    // as they could be when observed up close"). Set by Calibrate slide grab, holding the grip.
+    bool  have_hand_pose_off = false;
+    float hand_pose_off[3] = {0.0f, 0.0f, 0.0f};
 };
 
 struct Weapon {
