@@ -220,8 +220,10 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
     // A completed TAP, not a rising edge. The rising edge cannot tell a reload from the start of
     // an Interact hold, and treating them alike is what cost a chapter of vehicles.
     const bool reload_pressed = s_reload_tap.exchange(false, std::memory_order_relaxed);
-    const bool grip_held      = features_reload_grip_held() || ((g_cfg.reload_grip_mask != 0) &&
-                                ((btn & (unsigned short)g_cfg.reload_grip_mask) != 0));
+    // A reload calibration owns the off hand's grip: it grabs nothing here while one runs.
+    const bool grip_held      = !features_off_grip_owned() &&
+                                (features_reload_grip_held() || ((g_cfg.reload_grip_mask != 0) &&
+                                ((btn & (unsigned short)g_cfg.reload_grip_mask) != 0)));
 
     // The LEFT hand is the one that fetches. If aim is left-handed the roles swap, so this asks
     // for "the hand that is not aiming" rather than hardcoding a side.

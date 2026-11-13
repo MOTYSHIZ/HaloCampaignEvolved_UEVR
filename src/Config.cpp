@@ -486,6 +486,16 @@ static void strip_calib_keys(const char* const* keys, size_t count) {
     else                             DeleteFileA(g_calib_path);
 }
 
+// One active `key=` line in halo_vr_user.cfg set to `line` (a calibration saving a player setting), as if
+// the menu had set it. Game thread. False when the file could not be written.
+bool user_cfg_set_line(const char* key, const char* line) {
+    if (g_user_cfg_path[0] == 0 || key == nullptr || line == nullptr) return false;
+    std::string user;
+    read_text_file(g_user_cfg_path, user);
+    upsert_user_key(user, key, line, false);
+    return write_text_file(g_user_cfg_path, user);
+}
+
 // Defined with load_config's change gate further down; the bridge reuses it so both pollers
 // share one definition of "changed".
 uint64_t cfg_file_stamp(const char* path);

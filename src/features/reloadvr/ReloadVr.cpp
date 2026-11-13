@@ -10,6 +10,9 @@
 #include "palettearm/ArmSolve.hpp"         // SupportHandAsk
 #include "uevr/API.hpp"
 
+#include <Windows.h>
+#include <Xinput.h>                       // the calibrations' trigger and stick
+
 namespace halo {
 
 namespace {
@@ -45,8 +48,12 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     const ReloadHandNow n = reload_engine_hand_now();
     palettearm::SupportHandAsk a{};
     a.no_action = n.no_action;
-    if (n.held == 1)      a.shape = palettearm::HeldShape::Magazine;
-    else if (n.held == 2) a.shape = palettearm::HeldShape::Shell;
+    if (n.held != 0) {
+        // The weapon's own hand shape (handShape; a shell pinches by default and pushes as it goes in).
+        if (n.shape == 2)      { a.shape = palettearm::HeldShape::ShellPinch; a.push_u = n.push_u; }
+        else if (n.shape == 3) a.shape = palettearm::HeldShape::Handle;
+        else                   a.shape = palettearm::HeldShape::Magazine;
+    }
     else if (n.on_rack && n.place != 1) a.shape = palettearm::HeldShape::Handle;   // a pump keeps the gun's own grip
     a.on_rack = n.on_rack;
     if (n.place == 1) { a.place = 1; a.pull_u = n.on_rack ? n.pull_u : 0.0f; }
@@ -54,10 +61,30 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     s_last = a;
     ask = a;
 }
+
+// THE CALIBRATIONS' INPUT (Engine_calib.inl): while one runs, the off hand's trigger saves it and its stick
+// picks the hand shape, so both are sampled here and EATEN -- the trigger would otherwise throw a grenade,
+// and the stick would walk the player away from what they are placing.
+void reload_vr_xinput_cal(_XINPUT_STATE* state) {
+    if (state == nullptr || reload_engine_cal_mode() == 0) return;
+    const bool left = !g_cfg.aim_left_hand;
+    BYTE&  trig = left ? state->Gamepad.bLeftTrigger : state->Gamepad.bRightTrigger;
+    SHORT& sx   = left ? state->Gamepad.sThumbLX : state->Gamepad.sThumbRX;
+    SHORT& sy   = left ? state->Gamepad.sThumbLY : state->Gamepad.sThumbRY;
+    reload_engine_cal_input(trig >= 128, (float)sx / 32767.0f);
+    trig = 0; sx = 0; sy = 0;
+}
+
+bool reload_vr_menu_command(const std::string& line) { return reload_engine_menu_command(line); }
+std::string reload_vr_menu_status_line() { return reload_engine_menu_status_line(); }
 }  // namespace
 
 constinit const FeatureHooks kReloadVrHooks{
     .key      = "reloadvr",
+    // The magazine-hold and belt-spot calibrations: armed from the menu, their trigger and stick eaten.
+    .menu_command      = &reload_vr_menu_command,
+    .menu_status_line  = &reload_vr_menu_status_line,
+    .xinput_after_calib_trigger = &reload_vr_xinput_cal,
     .arm_hide_held_off = &reload_vr_arm_hide_held_off,
     // RELOADHOLD (ReloadHold.hpp): the weapon held still through a manual reload under the base
     // mod's own arm driver. Its own key, compiled default 0, so these four are dead weight until a

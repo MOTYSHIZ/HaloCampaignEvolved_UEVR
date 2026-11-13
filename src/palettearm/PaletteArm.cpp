@@ -612,6 +612,7 @@ float s_rh_place_w = 0.0f;
 float s_rh_rack_w = 0.0f;                       // the hand works the rack part (a pump grabbed without the hold)
 float s_rh_pull = 0.0f;                         // palette units back along the barrel
 float s_rh_noact_w = 0.0f;                      // the game's own reload / shot pump may not take the hand
+float s_rh_push = 0.0f;                         // a pinched shell going home: 0 the pinch .. 1 the push
 float             s_aim_gesture_w = 0.0f;       // eased 0..1: how much of the aim hand is the gesture's
 // THE POSE TABLE, from halo_vr_handposes.json (palettearm_hand_poses_poll). Double-buffered: the poll
 // fills the back copy and flips the index, the drive copies the front one -- a reload never hands the
@@ -1608,6 +1609,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
             ease(s_rh_rack_w, ask.on_rack ? 1.0f : 0.0f);
             ease(s_rh_noact_w, ask.no_action ? 1.0f : 0.0f);
             if (ask.place != 0) s_rh_pull = std::isfinite(ask.pull_u) ? ask.pull_u : 0.0f;
+            // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
+            s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
+                            ? std::clamp(ask.push_u, 0.0f, 1.0f) : (ask.shape == pa::HeldShape::None ? s_rh_push : 0.0f);
         }
     }
     float    melee_gun_w  = 0.0f;                            // `hold`, once the rest pose is known
@@ -3002,8 +3006,12 @@ bool drive_palette(const pa::PaletteAccess& access) {
     }
     // ---- THE MANUAL RELOAD'S HOLDS (features_pa_support_hand): the magazine, the shell, the charging
     // handle -- whole shapes from the game's own reload, over whatever the gestures gave the fingers.
-    if (tracking.support_valid && support_posed && s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.001f)
+    // A pinched shell eases into the push on top of the pinch: the game's own load, frame 417 into frame 424.
+    if (tracking.support_valid && support_posed && s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.001f) {
         pa::apply_held_shape(access.palette, support_arm, s_rh_shape, s_rh_shape_w);
+        if (s_rh_shape == pa::HeldShape::ShellPinch && s_rh_push > 0.001f)
+            pa::apply_held_shape(access.palette, support_arm, pa::HeldShape::Shell, s_rh_shape_w * s_rh_push);
+    }
 #if HALO_VR_DEV
     if (g_cfg.two_hand_log && !access.is_capture_bank && tracking.support_valid && support_posed) {
         static std::uint32_t s_mn = 0;

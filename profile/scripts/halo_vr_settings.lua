@@ -182,6 +182,7 @@ local HINTS = {
     -- is spelled without a decimal point ("#roomscalegain=4").
     armdriver      = { t = "enum", items = { "the game's own arms", "the older rig route", "Player IK" }, values = { 0, 1, 2 } },
     twohand        = { t = "bool" },
+    twohandgrabms  = { t = "slider", min = -1, max = 1000, int = true, needs = { "twohand" } },
     roomscalegain  = { t = "drag", min = 0.1, max = 50 },
     slidezoneback  = { t = "drag", min = -0.2, max = 0.2 },
     slidefireentry = { t = "drag", min = 0, max = 1 },
@@ -391,7 +392,7 @@ local LABELS = {
     handsmoothmelee = "Melee uses the steadied hands",
     -- Rows whose first comment line is a sub-heading or another key's orphaned paragraph (blank lines
     -- never reach the parser), so the fallback in label_for would name them wrongly.
-    armdriver = "Arms", twohand = "Two-handed aiming", meleeswing = "Melee by swinging",
+    armdriver = "Arms", twohand = "Two-handed aiming", twohandgrabms = "Two-handed grab window (ms)", meleeswing = "Melee by swinging",
     holster = "Holsters (reach over a shoulder or to your chest)", armhide = "Hide the stock arms",
     grabguide = "Show where to grab the barrel", gripoffsets = "Use recorded front-handle positions",
     handsvr = "Draw VR hands (placeholder mesh)", wpnoffsets = "Use per-weapon adjustments",
@@ -437,6 +438,7 @@ local status_seen = false  -- the plugin has written a status file this session
 local ref_missing = 0      -- plugin-reported: halo_vr_user_reference.txt is absent from the profile
 local dev_missing = 0      -- plugin-reported: halo_vr_dev.cfg is absent from the profile
 local height_status = nil  -- plugin-reported `height=` status line (auto height), shown verbatim
+local reload_cal = 0       -- plugin-reported reload calibration: 0 none, 1 magazine hold, 2 belt spot
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
 local tier_state   = {}    -- tier name -> { on, source }
 local feature_by_key = {}  -- master key -> feature row
@@ -615,6 +617,8 @@ local function refresh()
     ref_missing = tonumber(status:match("refmissing=(%d+)") or "0") or 0
     dev_missing = tonumber(status:match("devmissing=(%d+)") or "0") or 0
     height_status = status:match("height=([^\r\n]*)")
+    -- The plugin owns it: a save from the trigger ends the calibration while this menu is closed.
+    reload_cal = tonumber(status:match("reloadcal=(%d+)") or "0") or 0
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FEAT_FILE)
     if ftext ~= nil and ftext ~= "" then
@@ -926,6 +930,38 @@ local function draw_height_calibration()
     imgui.pop_id()
 end
 
+-- THE RELOAD CALIBRATIONS (the plugin's core/reload/Engine_calib.inl). Each button arms one; the steps are
+-- told on the text panel in the headset, so the button only has to say what it arms and show that it is
+-- armed. The armed state is read back from the plugin, which ends it on the trigger's save.
+local function draw_reload_calibration()
+    imgui.push_id("calreload")
+    local function one(mode, label, armed_label, tip)
+        local armed = (reload_cal == mode)
+        if armed then imgui.push_style_color(21, 0xFF2288DD) end
+        if imgui.button(armed and armed_label or label) then
+            fire(armed and "reloadcal:off" or (mode == 1 and "reloadcal:hold" or "reloadcal:belt"))
+        end
+        if armed then imgui.pop_style_color(1) end
+        if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
+        if armed then
+            imgui.same_line()
+            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+        end
+    end
+    one(1, "Calibrate magazine hold (weapon in hand)", "Cancel magazine hold calibration",
+        "Where the magazine (or the shell) sits in your off hand, for the weapon in your hand.\n" ..
+        "Press it, close this menu: a practice magazine is put in your hand.\n" ..
+        "Hold the grip: it stays put while you move your hand. Let go: it follows from there.\n" ..
+        "Stick left/right changes how your fingers hold it. The trigger saves and finishes.\n" ..
+        "Saved for that weapon only, in halo_vr_reloads.json.")
+    one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
+        "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
+        "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..
+        "want it and let go. The trigger saves and finishes (Belt magazine spot below).\n" ..
+        "It follows your body's turn, not your head's tilt.")
+    imgui.pop_id()
+end
+
 local function draw_catalog(catalog, layer)
     for _, section in ipairs(catalog) do
         local visible = {}
@@ -1098,6 +1134,10 @@ local function draw_tier_sections(order)
                         if g == "Roomscale" then
                             imgui.spacing()
                             draw_height_calibration()
+                        end
+                        if g == "Reload" then
+                            imgui.spacing()
+                            draw_reload_calibration()
                         end
                         if g ~= "" then imgui.tree_pop() end
                     end

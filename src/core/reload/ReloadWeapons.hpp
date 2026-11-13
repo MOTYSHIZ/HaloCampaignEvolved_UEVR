@@ -49,6 +49,14 @@ enum class Hand : uint8_t {
     Handle = 2,     // the game's own charging-handle grip (measured on the assault rifle), carried back by the pull
 };
 
+// How the drawn fingers hold what is in the hand. Each is a frame of the game's own reloads.
+enum class HandShape : uint8_t {
+    Auto = 0,       // by the feed: a magazine takes Magazine, a shell takes Pinch
+    Magazine = 1,   // the assault rifle's hand closed round its magazine as the reload pulls it out
+    Pinch = 2,      // the shotgun's shell held between thumb and fingers on its way up to the port
+    Fist = 3,       // the assault rifle's grip on its charging handle
+};
+
 struct Rack {
     std::vector<std::string> parts;   // the weapon parts (sockets) that move together; empty = no rack
     Motion motion = Motion::Slide;
@@ -73,6 +81,15 @@ struct Weapon {
     // Unset = it is placed from the controller (reloadhandoff), as before. Used while the arms are drawn.
     bool  have_hold = false;
     float hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    // Where it sits as the hand pushes it home (a shell into the port): the hold eases to this as it goes in.
+    // Unset = it does not move in the hand.
+    bool  have_hold_insert = false;
+    float hold_insert[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    // The same hold on the CONTROLLER (cm along its x forward, y right, z up, then a quaternion), for when the
+    // arms are not drawn. Unset = the settings reloadhandoff / reloadhandrot.
+    bool  have_ctrl_hold = false;
+    float ctrl_hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    HandShape shape = HandShape::Auto;
     Rack  rack;
 };
 
@@ -107,5 +124,11 @@ std::string rack_spec(const Weapon& w);
 const char* feed_name(Feed f);
 const char* motion_name(Motion m);
 const char* hand_name(Hand h);
+const char* shape_name(HandShape s);
+
+// The entry a calibration of this weapon writes into: its own entry, or -- when it only reaches the
+// "default" -- a new entry named after the weapon (a copy of "default"), so one weapon's calibration never
+// moves every other weapon's magazine.
+Weapon& entry_for_weapon(Table& t, const std::string& key, const std::string& stem);
 
 } // namespace halo::reloadweapons

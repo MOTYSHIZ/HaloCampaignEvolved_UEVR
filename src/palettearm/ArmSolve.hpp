@@ -258,12 +258,15 @@ bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose
 // shotgun shell on its way into the port, and the hook on the rifle's charging handle. Parent-relative
 // rotations in the kHandPose* layout, applied over whatever the fingers already hold: `weight` 0 = as they
 // are, 1 = the recorded shape. The skeleton's own offsets, as apply_hand_pose. Call AFTER the wrist is placed.
-enum class HeldShape : int { None = 0, Magazine, Shell, Handle };
+// ShellPinch is the same shell six frames earlier, pinched between thumb and fingers on its way up; Shell is
+// the push that follows it, so a pinch eased into a push is the game's own load.
+enum class HeldShape : int { None = 0, Magazine, Shell, Handle, ShellPinch };
 bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape shape, float weight);
 
 // What a manual reload asks of the SUPPORT hand (features_pa_support_hand), each frame.
 struct SupportHandAsk {
     HeldShape shape{HeldShape::None};   // the fingers (None = the gestures and the gun's own grip, as always)
+    float push_u{0.0f};                 // a pinched shell going home: 0 = the pinch, 1 = the push (ShellPinch only)
     int   place{0};                     // 0 = where the controller puts it; 1 = on the foregrip at its learned rest
                                         // (the shotgun's pump); 2 = the game's own charging-handle grip
     float pull_u{0.0f};                 // how far the rack is drawn back along the barrel, palette units

@@ -159,7 +159,8 @@ constexpr float kHandBoneOffsetL[5][4][3] = {   // index, middle, ring, pinky, t
 // ---- THE MANUAL RELOAD'S HOLDS. Recorded 2026-11-12 with pahandrec off the stock palette, LEFT hand:
 // the magazine = the assault rifle's empty reload as the hand closes on the magazine to pull it (frame 732),
 // the shell = the shotgun's reload with a shell on its way into the port (frame 424), the handle = the rifle
-// closing on its charging handle (frame 792). (x, y, z, w), parent-relative.
+// closing on its charging handle (frame 792), the pinch = the same shell six frames before the push, held
+// between thumb and index (handrec-03 frame 417, fingertips 4.1 cm apart). (x, y, z, w), parent-relative.
 constexpr float kHandPoseMagazine[5][4][4] = {
     {{0.038393f, -0.131140f, 0.527579f, 0.838444f}, {-0.023652f, -0.039034f, 0.517787f, 0.854291f}, {-0.000000f, 0.000000f, 0.322191f, 0.946675f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
     {{0.004578f, -0.051058f, 0.736664f, 0.674314f}, {0.029084f, 0.048830f, 0.511099f, 0.857641f}, {-0.000000f, 0.000000f, 0.319385f, 0.947625f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
@@ -180,6 +181,14 @@ constexpr float kHandPoseHandle[5][4][4] = {
     {{-0.096440f, 0.085514f, 0.699008f, 0.703402f}, {0.007325f, 0.004639f, 0.843952f, 0.536348f}, {0.000000f, -0.000000f, -0.153417f, 0.988162f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
     {{-0.102122f, 0.110344f, 0.690471f, 0.707563f}, {0.050692f, 0.039980f, 0.783326f, 0.618250f}, {-0.000000f, 0.000000f, 0.045138f, 0.998981f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
     {{0.265577f, -0.710362f, -0.050204f, 0.649873f}, {-0.027376f, -0.034761f, 0.238109f, 0.970230f}, {0.008454f, 0.037233f, 0.002014f, 0.999269f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+};
+
+constexpr float kHandPoseShellPinch[5][4][4] = {
+    {{-0.006474f, 0.000639f, 0.502975f, 0.864277f}, {-0.020694f, -0.040658f, 0.453345f, 0.890167f}, {0.000000f, 0.000000f, 0.191630f, 0.981467f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.008553f, -0.012666f, 0.592368f, 0.805523f}, {0.032604f, 0.046568f, 0.572691f, 0.817798f}, {0.000000f, 0.000000f, 0.178539f, 0.983933f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.146723f, 0.086587f, 0.618195f, 0.767340f}, {-0.028192f, -0.019942f, 0.531783f, 0.846176f}, {-0.056551f, -0.023627f, 0.190728f, 0.979728f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.108204f, -0.012020f, 0.693364f, 0.712316f}, {0.032524f, 0.055763f, 0.502823f, 0.861976f}, {-0.000000f, 0.000000f, 0.095990f, 0.995382f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{0.371257f, -0.668757f, 0.058904f, 0.641454f}, {-0.015145f, 0.007519f, 0.019515f, 0.999667f}, {0.013575f, 0.035148f, 0.200376f, 0.978994f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
 };
 
 Quat slerp_short(const Quat& a, const Quat& b_in, float t) {
@@ -390,6 +399,7 @@ bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape sha
         case HeldShape::Magazine: table = kHandPoseMagazine; break;
         case HeldShape::Shell:    table = kHandPoseShell;    break;
         case HeldShape::Handle:   table = kHandPoseHandle;   break;
+        case HeldShape::ShellPinch: table = kHandPoseShellPinch; break;
         default: return true;
     }
     const Mat3 wrist_basis = orthonormal_basis(palette[arm.wrist]);

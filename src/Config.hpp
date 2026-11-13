@@ -5288,6 +5288,8 @@ extern char g_status_path[MAX_PATH];
 // the trigger edges in Plugin.cpp; the update() gesture block treats an armed mode as a held
 // calibration key.
 extern std::atomic<int> g_menu_calib_mode;
+// Set one active `key=` line in halo_vr_user.cfg (a calibration saving a player setting). Game thread.
+bool user_cfg_set_line(const char* key, const char* line);
 
 // The SUPPORT-HAND gesture's hold, published by the same game-thread block that derives the pose
 // and aim holds -- because the left-trigger "save and re-arm" half of the gesture is only visible

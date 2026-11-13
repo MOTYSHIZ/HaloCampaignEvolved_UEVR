@@ -272,13 +272,17 @@ bool features_menu_command(const std::string& line) {
     return false;
 }
 
+// Every feature's line, one per line (the menu matches each by its own key).
 std::string features_menu_status_line() {
+    std::string out;
     for (const FeatureHooks* f : kFeatureList) {
         if (f->menu_status_line == nullptr) continue;
         std::string s = f->menu_status_line();
-        if (!s.empty()) return s;
+        if (s.empty()) continue;
+        if (!out.empty()) out += "\r\n";
+        out += s;
     }
-    return std::string();
+    return out;
 }
 
 bool features_asset_load_recently_failed(const char* path) {
@@ -479,8 +483,10 @@ void features_gesture_reset() {
 }
 void features_reload_ticks(bool poses_ok, const Vec3& hpos) { if (reload_engine_active()) reload_engine_ticks(poses_ok, hpos); }
 bool features_two_hand_support_blocked() {
-    return reload_engine_active() && g_slide_zone_hot.load(std::memory_order_relaxed);
+    return reload_engine_active() && (g_slide_zone_hot.load(std::memory_order_relaxed) || reload_engine_support_hand_busy());
 }
+bool features_off_grip_owned() { return reload_engine_active() && reload_engine_off_grip_owned(); }
+int  features_reload_cal_mode() { return reload_engine_active() ? reload_engine_cal_mode() : 0; }
 uevr::API::UObject* features_holster_mag_mesh(int* out_rank) { return reload_manual_available() ? reload_engine_mag_mesh(out_rank) : nullptr; }
 Vec3 features_holster_mag_belt_point(const Vec3& his_offset) { return reload_manual_available() ? reload_engine_mag_belt_point() : his_offset; }
 bool features_holster_mag_cands_stale(int rank) { return reload_manual_available() && reload_engine_mag_cands_stale(rank); }

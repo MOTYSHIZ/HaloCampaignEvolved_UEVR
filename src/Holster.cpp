@@ -314,6 +314,8 @@ void set_weapon_hidden(bool hidden) {
 }
 
 bool grip_held_side(bool right) {
+    // A reload calibration owns the off hand's grip: no grenade, no rack, no belt grab while it runs.
+    if (right == off_is_right() && features_off_grip_owned()) return false;
     static UEVR_ActionHandle grip = nullptr;
     if (grip == nullptr) grip = API::VR::get_action_handle("/actions/default/in/Grip");
     if (grip == nullptr) return false;
@@ -465,9 +467,14 @@ void holster_update(float dt) {
         if (!ghand_ok) { s_ghave_prev = false; gpos = pos; grot = rot; }
     }
 
-    // Head yaw from the head's forward vector (VR: forward = -z).
+    // Head yaw from the head's forward vector (VR: forward = -z) -- with the head's UP mixed in by how far
+    // the head is pitched, so looking straight down at the belt (where forward has no horizontal part left)
+    // still gives the same yaw: f_h = fwd_h * up.y - up_h * fwd.y is the level forward at every pitch.
     const Vec3 fwd = quat_forward(hrot);
-    const float head_yaw = std::atan2(-fwd.x, -fwd.z);
+    const Vec3 hup = quat_rotate(hrot, Vec3{0.0f, 1.0f, 0.0f});
+    float hfx = fwd.x * hup.y - hup.x * fwd.y, hfz = fwd.z * hup.y - hup.z * fwd.y;
+    if (hfx * hfx + hfz * hfz < 1e-6f) { hfx = fwd.x; hfz = fwd.z; }
+    const float head_yaw = std::atan2(-hfx, -hfz);
 
     // ---- THE TORSO LEASH (doctrine in Config.hpp). The zones used to rotate one-to-one with the
     // head, which put the pouches inside the body the moment the head turned. Now they hang on a
@@ -705,10 +712,13 @@ void holster_update(float dt) {
     // leash, neck pivot -- the same maths as the pouches, so the mag hangs off your hip exactly
     // as the grenades do.
     if (g_cfg.reload_mag != 0) {
-        const ReloadState rs = reload_state();
+        ReloadState rs = reload_state();
+        // The reload calibrations draw their magazine: in the hand (1, drawn as held), or on the belt (2).
+        const int calm = features_reload_cal_mode();
+        if (calm == 1) rs = ReloadState::MagHeld;
         // A weapon loaded by the shell keeps its pouch open on the belt while IDLE (room in the tube, a
         // shell to load): there is no magazine to drop first. It shows and tests exactly as MAG_OUT does.
-        const bool pouch = rs == ReloadState::Idle && features_holster_pouch_open();
+        const bool pouch = (rs == ReloadState::Idle && features_holster_pouch_open()) || calm == 2;
         const Vec3 mo = features_holster_mag_belt_point({g_cfg.reload_mag_off[0], g_cfg.reload_mag_off[1], g_cfg.reload_mag_off[2]});
         // The fetch hand's distance to the belt point, published for Gesture's grab test. Gated on
         // MAG_OUT (or an open pouch) so a hand idling at the hip between reloads publishes nothing.
