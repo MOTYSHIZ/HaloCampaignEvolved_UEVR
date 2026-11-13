@@ -408,8 +408,9 @@
 #reloadstatelevel=0
 # Manual reload: when a magazine still has a round chambered, when the game's own reload starts:
 # 0 at the seat (or when you fire the chambered round), 1 at the drop (shortest wait after the seat,
-# but the chambered round cannot fire meanwhile), 2 when the fresh magazine leaves your belt.
-#reloadpresspartial=2
+# but the chambered round cannot fire meanwhile; a full gun reloads when you fire the chambered
+# round instead), 2 when the fresh magazine leaves your belt.
+#reloadpresspartial=1
 # Manual reload: a thin ring around the crosshair fills while the game finishes its own reload after
 # yours, so you can see when the gun will fire again. 0 is off. Needs the OpenXR runtime (xrlayer).
 #reloadring=1

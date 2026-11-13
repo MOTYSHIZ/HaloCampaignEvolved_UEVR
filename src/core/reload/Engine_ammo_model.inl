@@ -355,7 +355,7 @@ void am_tick() {
     // THE CHAMBERED ROUND, BY THE SHOT: the magazine out and the game's count fell (slide_update no longer
     // counts a trigger pull while this count runs).
     if (s_reload != ReloadState::Idle && !shell_feed_now() && !s_am.mag_in() && s_am.last_shots() > 0 && s_am.chamber() == 0)
-        slide_chamber_spent("the game fired it");
+        slide_chamber_spent("the game fired it", 0);
     // The magazine the game has loaded: out of the gun, the game idle, and full (or out of reserve), or a reload
     // of its own just finished.
     // A reload that ENDED is not enough: one cut short by a melee or a throw leaves the old count, which the seat

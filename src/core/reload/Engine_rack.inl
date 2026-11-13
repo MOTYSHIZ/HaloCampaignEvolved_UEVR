@@ -38,8 +38,8 @@ int32_t s_sl_seen_frame = 0;   // last non-zero ammo frame seen on this weapon w
 bool    s_sl_locked_back = false; // an EMPTY gun's slide stays back from the drop until the rack (the phantom flag no longer covers it)
 // A LOADED CHAMBER (from the headset, 2026-09-05: "phantom round doesn't fire"): the sim refuses the
 // trigger while its own reload runs, so a press at the drop would eat the chambered shot. On a
-// gun with a round in it the press waits for that shot (150 ms after it, so the sim fires
-// first) or for the seat, whichever comes first. An empty gun still presses at the drop.
+// gun with a round in it the press waits for that shot or for the seat, whichever comes first. An
+// empty gun still presses at the drop.
 bool      s_sl_press_pending = false;
 long long s_sl_press_due_at = 0;
 bool      s_sl_pressed_early = false;   // reload_press_at 1: the press went out at the drop
@@ -80,11 +80,14 @@ bool am_counting();   // Engine_ammo_model.inl: the player's own count is runnin
 void ak_mute_keep(int ms);   // Engine_mag_anim_sound.inl: keep the reload sound mute open
 long long am_last_shot_at();   // Engine_ammo_model.inl: when the game's count last fell (a real shot), 0 = none
 // The chambered round left the gun with the magazine out (the game's count fell, or with no count, the trigger).
-void slide_chamber_spent(const char* why) {
+// press_delay_ms: how long the waiting press holds off. The game's count falling means the shot is done, so it goes
+// at the next tick (0); a trigger pull is seen BEFORE the sim fires, so it waits 150 ms for the sim to fire first --
+// a press that lands first starts the game's reload and the shot is lost.
+void slide_chamber_spent(const char* why, int press_delay_ms) {
     if (s_sl_chamber_left <= 0) return;
     --s_sl_chamber_left;
     if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chambered round fired (%s), trigger now dead until the seat", why);
-    if (s_sl_press_pending) { s_sl_press_pending = false; s_sl_press_due_at = now_ticks() + ms_to_ticks(150); }
+    if (s_sl_press_pending) { s_sl_press_pending = false; s_sl_press_due_at = now_ticks() + ms_to_ticks(press_delay_ms); }
     if (s_sl_chamber_left <= 0) {
         // The gun is empty NOW: the slide locks back and stays there until the rack after
         // the seat (from the headset, 2026-09-06: the chambered shot did not lock the slide).
@@ -333,7 +336,7 @@ void slide_update(const Vec3& head) {
         const long long since = now_ticks() - g_ft_fire_at.load(std::memory_order_relaxed);
         const bool trig = since >= 0 && since < ms_to_ticks(40);
         if (trig && !s_sl_trig_prev && s_reload != ReloadState::Idle && s_sl_chamber_left > 0 && !am_counting())
-            slide_chamber_spent("the trigger");
+            slide_chamber_spent("the trigger", 150);
         s_sl_trig_prev = trig;
     }
     // The lock-back after a reload: hold the ammunition pose at frame 0 until a rack completes.
