@@ -234,7 +234,7 @@ const FeatureRow kFeatures[] = {
       "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadmagbelt,"
       "reloadmagoffw,reloadmagpick,"
       "reloadposefreeze,reloadpresspartial,reloadresetholds,reloadring,"
-      "reloadroomanchor,reloadseat,reloadalign,shellpushms,shellholdms,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
+      "reloadroomanchor,reloadseat,reloadalign,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
       "reloadstatehide,reloadstatelevel,reloadstatesave,reloadstatewaitms,reloadwellmarker,zonesnap",
       "akfnregister,akfnsetlisteners,akfnsetposition,akfnsetrtpc,akfnsetswitch,akfnunregister,aklog,"
       "akmimic4event,akmutenames,akpostrva,akrtpc,akrtpcglobal,akrtpcrestore,akrtpcvalue,akstack,akvtcount,"
@@ -626,8 +626,6 @@ static const EffectiveKey kEffectiveKeys[] = {
     { "reloadvr",         [] { return (double)g_cfg.reload_vr; } },
     { "reloadseat",       [] { return (double)g_cfg.reload_seat_dist; } },
     { "reloadalign",      [] { return (double)g_cfg.reload_align_deg; } },
-    { "shellpushms",      [] { return (double)g_cfg.shell_push_ms; } },
-    { "shellholdms",      [] { return (double)g_cfg.shell_hold_ms; } },
     { "slidevr",          [] { return (double)g_cfg.slide_vr; } },
     { "meleeswing",       [] { return (double)g_cfg.melee_swing; } },
     { "meleeleft",        [] { return (double)g_cfg.melee_left; } },

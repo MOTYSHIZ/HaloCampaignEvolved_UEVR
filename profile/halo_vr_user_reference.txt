@@ -425,12 +425,6 @@
 # in, in degrees. Your hand follows the magazine into the well, so one taken in badly turned would swing
 # your hand round with it. 180 lets it go in turned any way.
 #reloadalign=90
-# Shell load speed. How long a shell takes to go from the shotgun's loading door to home once you bring it
-# to the door, in milliseconds. 170 is the game's own speed; lower is faster.
-#shellpushms=170
-# Hand on the loading door. How long your hand stays on the shotgun's loading door after each shell goes
-# home, in milliseconds, before it goes back to your controller. 0 lets go at once.
-#shellholdms=250
 # Trigger while the magazine is out. 1 swallows it, so you are genuinely defenceless until you
 # finish the reload. 0 makes the whole gesture cosmetic.
 #reloadholdfire=1

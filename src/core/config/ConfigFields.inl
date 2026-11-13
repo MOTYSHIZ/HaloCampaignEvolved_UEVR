@@ -1963,12 +1963,6 @@
     // hand round with it (FA 2026-11-13: turned 97 deg, the hand swung 27 cm). The user asked for "generous, like
     // within 90 degrees" (2026-11-13). 180 = no check.
     float reload_align_deg = 90.0f;
-    // shellpushms: how long a shell takes from the load door to home once it is at the door, ms (the first ~35% of it
-    // is the hand reaching the door). 170 is the game's own load speed (the part recorder). Live.
-    float shell_push_ms = 170.0f;
-    // shellholdms: how long the drawn hand stays on the door after the shell is home, finishing its push, before it
-    // goes back to the controller, ms. Live. (User 2026-11-13: "the left arm lingers just a bit too long".)
-    float shell_hold_ms = 250.0f;
     // reloadslidekeep: once the slide into the well has started, how far (m) the fetch hand may drift
     // off the well's axis, or back down it, before the slide aborts. From the headset, 2026-09-24:
     // the controllers meet on the way up and push the fetch hand off the axis, so the insert

@@ -113,6 +113,11 @@ struct Weapon {
     // cm), and its rotation at the mouth (a quaternion; home is the part's own rest, unrotated). Unset = the well.
     bool  have_port = false;
     float port[10] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    // THE LOAD THROUGH THE PORT: ms the item takes from the mouth to home once it is at the mouth (the first ~35% of it
+    // is the hand reaching the mouth), and ms the drawn hand stays on the port after it is home before it goes back to
+    // the controller. < 0 = the built-in 170 (the game's own load speed) and 250.
+    int   load_push_ms = -1;
+    int   load_hold_ms = -1;
     // THE SHOT ANIMATION, TRIMMED: ms of the game's shot animation that play before it goes back to idle, for a
     // weapon whose shot carries an action the hand now does itself (the shotgun's pump). < 0 = the whole animation.
     int   shot_anim_trim_ms = -1;
