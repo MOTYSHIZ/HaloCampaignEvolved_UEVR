@@ -543,6 +543,8 @@
 # while your hand is in it. For setting the zone by eye (zoneBack, zoneUp, zoneRight, zoneRadius in
 # halo_vr_reloads.json).
 #slidemarker=0
+# Rack grab zone opacity. How see-through the zone sphere is: 0 invisible, 1 solid. Changes as you edit it.
+#slidemarkeralpha=0.35
 # Rack pull length. How far you pull the slide back before it clicks, in game units (0.012 is about
 # 3.7 cm).
 #slidetravel=0.03

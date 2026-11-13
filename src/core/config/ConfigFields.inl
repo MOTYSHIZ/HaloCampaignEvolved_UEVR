@@ -1140,6 +1140,8 @@
     // well, amber = the grenade pouches. Empty = the mesh's own material.
     bool  marker_tint_on = false;  // fork marker colours, experimental (default off: the author's markers keep their material)   // 0 = leave every marker its own material (if a tint ever hides one)
     char  slide_marker_color[32]   = "1,0.15,0.15";
+    // slidemarkeralpha: how opaque the rack zone's sphere is (slidemarker=1), 0 = invisible .. 1 = solid. Live.
+    float slide_marker_alpha = 0.35f;
     char  two_hand_marker_color[32] = "0.2,0.5,1";
     char  well_marker_color[32]    = "0.2,1,0.3";
     char  holster_marker_color[32] = "1,0.8,0.2";

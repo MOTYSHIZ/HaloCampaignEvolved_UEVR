@@ -122,6 +122,7 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     // parsing while the code that reads it kept running.
     if (_stricmp(key, "slidelog")           == 0) { g_cfg.slide_log = (v != 0.0); return true; }
     if (_stricmp(key, "slidemarkercolor")   == 0) { strncpy_s(g_cfg.slide_marker_color, val, _TRUNCATE); return true; }
+    if (_stricmp(key, "slidemarkeralpha")   == 0) { g_cfg.slide_marker_alpha = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "wellmarkercolor")    == 0) { strncpy_s(g_cfg.well_marker_color, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slidezoneback")  == 0) { g_cfg.slide_zone_back = clampf((float)v, -0.2f, 0.2f); return true; }
     if (_stricmp(key, "slidelockreload") == 0) { g_cfg.slide_lock_reload = (v != 0.0); return true; }
