@@ -556,8 +556,10 @@ static bool port_world(const reloadweapons::Weapon& w, Vec3* mouth, Vec3* home, 
 }
 
 // The game's own push takes 4 frames at 60 fps (handrec-03 422 -> 426, ~70 ms; the part recorder ~100 ms): 350 ms
-// felt slow (user 2026-11-12). 60 ms onto the door, 110 ms home.
-constexpr float kPortMs = 170.0f, kPortOnto = 60.0f / 170.0f;
+// felt slow (user 2026-11-12). The push is shellpushms (170 = 60 ms onto the door, 110 ms home); the share onto the
+// door stays the same whatever its length. The hand stays on the door shellholdms after the shell is home.
+constexpr float kPortOnto = 60.0f / 170.0f;
+static float port_ms() { return g_cfg.shell_push_ms >= 60.0f ? g_cfg.shell_push_ms : 60.0f; }
 
 static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool held_drawn, bool travelled, float moved_m) {
     Vec3 M{}, Hm{}; QD qm{}, qh{};
@@ -600,7 +602,7 @@ static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool h
         return true;
     }
     const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(clock_t_::duration(nowt - s_slide_start)).count();
-    const float t = std::fmin(1.0f, ms / kPortMs);
+    const float t = std::fmin(1.0f, ms / port_ms());
     const float u = t < kOnto ? 0.0f : (t - kOnto) / (1.0f - kOnto);
     Vec3 tgt = M;
     QD tq = qm;
@@ -1110,7 +1112,8 @@ void reload_hand_publish() {
     else s_seat_progress = 0.0f;
     // A SHELL GOES HOME and the hand finishes its push for a quarter second, with nothing left in it.
     const long long since_in = now_ticks() - s_shell_in_at;
-    const bool shell_tail = held == 0 && s_shell_in_at != 0 && since_in >= 0 && since_in < ms_to_ticks(250) && rw_shell_feed();
+    const int  hold_ms = (int)g_cfg.shell_hold_ms;
+    const bool shell_tail = held == 0 && s_shell_in_at != 0 && since_in >= 0 && since_in < ms_to_ticks(hold_ms) && rw_shell_feed();
     if (shell_tail) held = 2;
     rw::HandShape shp = w.shape;
     if (s_cal_mode == 1) { held = rw_shell_feed() ? 2 : 1; shp = s_cal_shape; }   // the calibration magazine
@@ -1143,7 +1146,7 @@ void reload_hand_publish() {
     if (s_port_active && ((s_reload != ReloadState::MagHeld && s_reload != ReloadState::MagOut) || !w.have_port)) s_port_active = false;
     if (s_port_active) { place = 3; path = s_port_u; }
     else if (s_cal_mode == 3) { place = 2; on_rack = true; pull = 0.0f; }   // the slide-grab calibration: the hand shown on the part
-    else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(250)) { place = 3; path = 1.0f; }
+    else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(hold_ms)) { place = 3; path = 1.0f; }
     else if (s_reload == ReloadState::MagHeld && s_follow_ok.load(std::memory_order_relaxed) &&
              s_engine_tick - s_follow_tick.load(std::memory_order_relaxed) <= 2u) place = 4;
     // THE HOLD OFFSET: while a magazine or a shell is in the hand, not on its way in, the hand sits on the controller
@@ -1198,7 +1201,7 @@ ReloadHandNow reload_engine_hand_now() {
     n.anchor[0] = s_hn_ax.load(std::memory_order_relaxed); n.anchor[1] = s_hn_ay.load(std::memory_order_relaxed); n.anchor[2] = s_hn_az.load(std::memory_order_relaxed);
     if (n.place == 4) for (int i = 0; i < 12; ++i) n.follow[i] = s_follow[i].load(std::memory_order_relaxed);
     n.path_t0 = s_hn_path_t0.load(std::memory_order_relaxed);
-    n.path_ms = kPortMs; n.path_onto = kPortOnto;
+    n.path_ms = port_ms(); n.path_onto = kPortOnto;
     n.hoff_apply = s_hn_hoff_apply.load(std::memory_order_relaxed);
     if (n.hoff_apply) for (int i = 0; i < 12; ++i) n.hoff[i] = s_hn_hoff[i].load(std::memory_order_relaxed);
     n.hoff_freeze = s_hn_hoff_freeze.load(std::memory_order_relaxed);
