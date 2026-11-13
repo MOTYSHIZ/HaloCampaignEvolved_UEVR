@@ -24,8 +24,6 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadslidekeep") == 0) { g_cfg.reload_slide_keep_m = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "reloadseat")     == 0) { g_cfg.reload_seat_dist = clampf((float)v, 0.05f, 1.0f); return true; }
     if (_stricmp(key, "reloadalign")    == 0) { g_cfg.reload_align_deg = clampf((float)v, 0.0f, 180.0f); return true; }
-    if (_stricmp(key, "shellpushms")    == 0) { g_cfg.shell_push_ms = clampf((float)v, 60.0f, 1000.0f); return true; }
-    if (_stricmp(key, "shellholdms")    == 0) { g_cfg.shell_hold_ms = clampf((float)v, 0.0f, 1000.0f); return true; }
     if (_stricmp(key, "reloadmagbeltrot") == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt_rot[0], &g_cfg.reload_mag_belt_rot[1], &g_cfg.reload_mag_belt_rot[2]); return true; }
     if (_stricmp(key, "reloadmagbelt")  == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt[0], &g_cfg.reload_mag_belt[1], &g_cfg.reload_mag_belt[2]); return true; }
     if (_stricmp(key, "reloadholdfire") == 0) { g_cfg.reload_hold_fire = (v != 0.0); return true; }

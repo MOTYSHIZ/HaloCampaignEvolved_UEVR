@@ -101,6 +101,8 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"loadPort\": ";
     if (!w.have_port) o += "null,\n";
     else { o += "["; for (int i = 0; i < 10; ++i) o += (i ? ", " : "") + num(w.port[i]); o += "],\n"; }
+    o += "      \"loadPushMs\": " + (w.load_push_ms < 0 ? std::string("null") : std::to_string(w.load_push_ms)) + ",\n";
+    o += "      \"loadHoldMs\": " + (w.load_hold_ms < 0 ? std::string("null") : std::to_string(w.load_hold_ms)) + ",\n";
     const Rack& r = w.rack;
     o += "      \"rack\": {\n";
     o += "        \"part\": " + (r.parts.empty() ? std::string("\"\"") : str_list(r.parts)) + ",\n";
@@ -299,6 +301,12 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             for (int j = 0; j < 10; ++j) w.port[j] = p[j];
             w.have_port = true;
         }
+        else if (k == "loadPushMs" || k == "loadHoldMs") {
+            int& out = (k == "loadPushMs") ? w.load_push_ms : w.load_hold_ms;
+            if (e.is_null()) { out = -1; continue; }
+            if (!e.is_num() || !std::isfinite(e.n) || e.n > 5000.0) return c.fail(e, where + " must be null or a number of milliseconds");
+            out = e.n < 0.0 ? -1 : static_cast<int>(e.n + 0.5);
+        }
         else if (k == "rack") { if (!read_rack(c, e, where, w.rack)) return false; }
         else c.ignored.push_back(where);
     }
@@ -383,6 +391,8 @@ Table default_table() {
     shotgun.shot_anim_trim_ms = 300;
     shotgun.have_port = true;
     { const float p[10] = {3.81f, -0.26f, 20.42f, 19.40f, 0.0f, 17.53f, -0.0036f, 0.1262f, 0.0131f, 0.9919f}; for (int i = 0; i < 10; ++i) shotgun.port[i] = p[i]; }
+    shotgun.load_push_ms = 170;   // the game's own load (the part recorder: 60 ms onto the door, 110 home)
+    shotgun.load_hold_ms = 250;   // the hand finishing its push on the door
     t.weapons.push_back(shotgun);
 
     t.weapons.push_back(weapon("BattleRifle", "Ophandle_M"));
@@ -434,7 +444,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "while it holds this weapon's magazine or shell (cm along the controller's forward, left and up, then a "
          "quaternion); null = where the controller puts it. loadPort: a port the item is pushed along instead of a "
          "well (the shotgun's shell door): mouth x, y, z and home x, y, z in cm in the gun's frame, then the item's "
-         "rotation at the mouth; null = the well. rack.lockedPull: metres the part may still be pulled once it "
+         "rotation at the mouth; null = the well. loadPushMs: milliseconds the shell takes from the port's mouth to home "
+         "once it is there (lower is faster; null = 170, the game's own); loadHoldMs: milliseconds your hand stays on the "
+         "port after it is home (null = 250, 0 = let go at once). rack.lockedPull: metres the part may still be pulled once it "
          "shows locked back (the Magnum's slide release); null = the whole travel. shotAnimTrimMs: milliseconds of "
          "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
          "does now (the shotgun's pump); null = the whole animation. rack.zoneRadius: metres your hand may be from "
