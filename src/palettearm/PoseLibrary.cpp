@@ -8,7 +8,12 @@ namespace halo::palettearm {
 
 namespace {
 #include "PoseLibraryData.inl"
+#include "PoseLibraryPalette.inl"
 constexpr int kCount = static_cast<int>(sizeof(kPoseFrames) / sizeof(kPoseFrames[0]));
+const PosePalette* palette_of(int i) {
+    for (const PosePalette& p : kPosePalettes) if (p.frame == i) return &p;
+    return nullptr;
+}
 } // namespace
 
 int pose_count() { return kCount; }
@@ -53,6 +58,14 @@ const char* pose_clip_title(int i) {
     for (const PoseClipInfo& c : kPoseClips) if (std::strcmp(c.id, f->clip) == 0) return c.title;
     return f->clip;
 }
+
+const float* pose_palette(int i, unsigned node_count) {
+    if (node_count != static_cast<unsigned>(kPosePaletteNodes)) return nullptr;
+    const PosePalette* p = palette_of(i);
+    return p != nullptr ? &p->n[0][0] : nullptr;
+}
+
+bool pose_has_palette(int i) { return palette_of(i) != nullptr; }
 
 int pose_clip_place(int i, int* clip_len) {
     const PoseFrame* f = pose_at(i);

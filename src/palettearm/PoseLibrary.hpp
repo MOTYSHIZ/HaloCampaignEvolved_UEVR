@@ -43,5 +43,11 @@ int pose_step(int from, PoseKind kind, int dir);
 // The clip's title ("Rifle, empty reload"), and frame i's 1-based place in its clip and the clip's length.
 const char* pose_clip_title(int i);
 int pose_clip_place(int i, int* clip_len);
+// THE WHOLE RECORDED FRAME (PoseLibraryPalette.inl), for a GRIP frame: every node of the game's own palette at that
+// frame, both arms and the weapon marker, in node 0's frame -- per node 13 floats: the scale over the root's, the
+// forward / left / up axes, the position (palette units). nullptr for a held frame, or for a live palette whose node
+// count is not the recording's.
+const float* pose_palette(int i, unsigned node_count);
+bool pose_has_palette(int i);
 
 } // namespace halo::palettearm

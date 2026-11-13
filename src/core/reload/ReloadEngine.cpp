@@ -1094,7 +1094,7 @@ std::atomic<bool>  s_hn_hoff_apply{false}, s_hn_hoff_freeze{false};
 std::atomic<float> s_hn_hoff[12];
 std::atomic<bool>  s_hn_anchor_ok{false};
 std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
-std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1};
+std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1}, s_hn_replay{-1};
 
 // The rack part's grip point now, in the weapon marker's frame (palette units): its socket in the gun mesh's frame
 // (where the part is drawn, locked back or not, before the hand's own pull), the part's offset on it, and the
@@ -1145,8 +1145,9 @@ void reload_hand_publish() {
     const long long since_shot = now_ticks() - g_ft_fire_at.load(std::memory_order_relaxed);
     // Only while the rack is ours: with it off the game's own pump plays, and the hand follows it as before.
     const bool rack_ours = reload_rack_available();
-    const bool no_action = reload_gestures_busy() || am_game_reloading() ||
-                           (rack_ours && w.rack.hold_still && since_shot >= 0 && since_shot < ms_to_ticks(1500));
+    bool no_action = reload_gestures_busy() || am_game_reloading() ||
+                     (rack_ours && w.rack.hold_still && since_shot >= 0 && since_shot < ms_to_ticks(1500));
+    int replay = -1;
     int place = rack_ours ? static_cast<int>(w.rack.hand) : 0;
     float path = 0.0f;
     // THE SHELL GOING IN THROUGH THE PORT: the hand is taken along the game's own load, and stays home for the
@@ -1155,7 +1156,14 @@ void reload_hand_publish() {
     // A push cut off any other way (a swap, a death, the feature off) leaves the port: the hand is never kept on it.
     if (s_port_active && ((s_reload != ReloadState::MagHeld && s_reload != ReloadState::MagOut) || !w.have_port)) s_port_active = false;
     if (s_port_active) { place = 3; path = s_port_u; }
-    else if (s_cal_mode == 3) { place = 2; on_rack = true; pull = 0.0f; }   // the slide-grab calibration: the hand shown on the part
+    else if (s_cal_mode == 3) {
+        // THE SLIDE-GRAB CALIBRATION. A chosen frame of the game's own pull is PLAYED whole -- both arms and the gun, as
+        // the animation plays with the manual reload off -- so the scrub shows where in the animation it is, rather than
+        // a hand pose on the part (user 2026-11-13: "I'm pretty much seeking the right frames"). The built-in grip (no
+        // frame) is shown on the part as before.
+        if (palettearm::pose_has_palette(s_cal_grip_pose)) { place = 0; on_rack = false; no_action = false; replay = s_cal_grip_pose; }
+        else { place = 2; on_rack = true; pull = 0.0f; }
+    }
     else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(hold_ms)) { place = 3; path = 1.0f; }
     else if (s_reload == ReloadState::MagHeld && s_follow_ok.load(std::memory_order_relaxed) &&
              s_engine_tick - s_follow_tick.load(std::memory_order_relaxed) <= 2u) place = 4;
@@ -1193,6 +1201,7 @@ void reload_hand_publish() {
     s_hn_rack.store(on_rack, std::memory_order_relaxed);
     s_hn_pull.store(std::isfinite(pull) ? pull : 0.0f, std::memory_order_relaxed);
     s_hn_noact.store(no_action, std::memory_order_relaxed);
+    s_hn_replay.store(replay, std::memory_order_relaxed);
 }
 }  // namespace
 
@@ -1217,6 +1226,7 @@ ReloadHandNow reload_engine_hand_now() {
     n.hoff_freeze = s_hn_hoff_freeze.load(std::memory_order_relaxed);
     n.finger_pose = s_hn_fpose.load(std::memory_order_relaxed);
     n.grip_pose = s_hn_gpose.load(std::memory_order_relaxed);
+    n.replay_pose = s_hn_replay.load(std::memory_order_relaxed);
     return n;
 }
 

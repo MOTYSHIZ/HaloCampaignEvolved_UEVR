@@ -74,6 +74,7 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     if (n.held != 0) a.finger_pose = n.finger_pose;
     else if (n.on_rack && n.place == 2) a.finger_pose = n.grip_pose;
     a.grip_pose = n.grip_pose;
+    a.replay_pose = n.replay_pose;
     a.hoff_apply = n.hoff_apply;
     a.hoff_freeze = n.hoff_freeze;
     if (n.hoff_apply) {
