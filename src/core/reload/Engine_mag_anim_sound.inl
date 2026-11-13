@@ -707,6 +707,10 @@ void anim_seq_set_tick() {
     comp->call_function(L"SetPosition", p);
 #endif
 }
+bool am_game_reloading();      // the game's magazine says it is reloading (Engine_ammo_model.inl)
+// FirstPersonState values that are the game's own reload: 5 from empty and 6 with rounds left (the magazine
+// weapons), 7 the shotgun's shell-by-shell load (FA 2026-11-13).
+bool reload_state_value(uint8_t v) { return v == 5 || v == 6 || v == 7; }
 void reload_state_hold_begin() {
     // EVERY EXIT SAYS WHY (2026-09-24). Under the base mod's arm driver the reload animation showed
     // and not one STATEHOLD line was logged with reloadvrlog on: the hold never began, and each of
@@ -737,9 +741,11 @@ void reload_state_hold_begin() {
     // A hold already running keeps its idle value (a second begin only extends it), and a passing state
     // is never taken for idle: begun at the last shot, *p is the fire state (19), and begun as the game's
     // own reload starts it can already be 5 or 6. Holding 19 froze the gun in its fire pose for the
-    // whole hidden reload (measured on the Magnum); 0 is idle.
+    // whole hidden reload (measured on the Magnum); 0 is idle. The shotgun's shell-by-shell reload is 7, and a
+    // hold begun inside it held the loading animation on for the whole hidden reload, shell into the door and all
+    // (FA 2026-11-13: "held at 7 ... game re-asserted 13 times"). While the game says it is reloading, 0 too.
     const bool running = s_sh_until != 0 && s_sh_inst.get() == animbp;
-    if (!running) s_sh_idle = (*p == 5 || *p == 6 || *p == 19) ? 0 : *p;
+    if (!running) s_sh_idle = (reload_state_value(*p) || *p == 19 || am_game_reloading()) ? 0 : *p;
     s_sh_inst.set(animbp);
     s_sh_press_at = now_ticks();
     s_sh_until = s_sh_press_at + ms_to_ticks(net_is_coop() ? g_cfg.reload_anim_ms_coop : g_cfg.reload_anim_ms);
@@ -747,7 +753,6 @@ void reload_state_hold_begin() {
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: begins, FirstPersonState held at %d on %ls", (int)s_sh_idle, class_name_of(animbp).c_str());
 }
 bool reload_gestures_busy();   // the mag is out, the seat is pending, or the lock waits for the rack (defined below)
-bool am_game_reloading();      // the game's magazine says it is reloading (Engine_ammo_model.inl)
 long long s_sh_game_reload_seen = 0;   // the game last re-asserted a reload value of FirstPersonState
 void reload_state_hold_tick() {
     if (s_sh_until == 0) return;
@@ -776,7 +781,7 @@ void reload_state_hold_tick() {
     auto* p = animbp->get_property_data<uint8_t>(L"FirstPersonState");
     if (p == nullptr || IsBadWritePtr(p, 1)) return;
     ++s_sh_ticks;
-    if (*p != s_sh_idle) { ++s_sh_reasserts; if (*p == 5 || *p == 6) s_sh_game_reload_seen = nowt; *p = s_sh_idle; }
+    if (*p != s_sh_idle) { ++s_sh_reasserts; if (reload_state_value(*p)) s_sh_game_reload_seen = nowt; *p = s_sh_idle; }
 }
 
 // ---- AUDIODUMP: where does the reload SOUND come from? The state hold killed the animation

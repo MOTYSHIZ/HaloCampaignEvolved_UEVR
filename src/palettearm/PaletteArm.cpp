@@ -633,27 +633,53 @@ float    s_rh_path_ms = 0.0f, s_rh_path_onto = 0.0f;
 // every takeover (hold offset, gun, rack, animations); and SOLVED, where the arm actually put it. Which stage moved
 // says which part of the build pulled the hand: base itself moving is the configured offset changing (the learned
 // aim relation, the stage offset); target - base is a takeover; solved - target is the arm not reaching. A sample
-// every 0.25 s goes into a 20 s ring; ONSET / RECOVERED lines when solved - base passes 4 cm for half a second (and
-// back under 2 cm); the settings menu's "Mark: the hand drifted" dumps the ring and the build's state now.
+// every 0.25 s goes into a 20 s ring, and three alarms log once each time they trip (half a second over, back under
+// half the limit to re-arm):
+//   ONSET     -- the solved wrist 4 cm off the base while NOTHING is meant to move the hand (no reload place, rack,
+//                action, animation gate, two-hand hold or grab, no calibration freeze). The base includes the
+//                magazine hold's calibrated offset, which is the hand's configured offset while it holds one.
+//   BASE MOVED-- the base itself, in that free state, 3 cm from where it last settled: the configured offset
+//                changed under the player (the learned aim relation, the stage offset, a mirror switch).
+//   REACH     -- the solved wrist 4 cm off its own final target in any state: the arm could not get there.
+// The settings menu's "Mark: the support hand drifted" dumps the ring and the build's state now.
 struct DriftSample {
     float t;                       // seconds since the probe started
     float base[3], tgt[3], sol[3]; // controller frame, cm
-    float grab_w, place_w, rack_w, noact_w, act_w, join_w, off_w, hold_w, th_w;
+    float grab_w, place_w, rack_w, noact_w, act_w, join_w, off_w, hold_w, stock_w, th_w;
     int   place;
     bool  mirror, relation, hoff, freeze;
 };
+bool drift_free_hand(const DriftSample& d) {
+    const float k = 0.05f;
+    return d.grab_w < k && d.place_w < k && d.rack_w < k && d.act_w < k && d.join_w < k && d.off_w < k &&
+           d.hold_w < k && d.stock_w < k && d.th_w < k && !d.freeze;
+}
 DriftSample s_drift_ring[80];
 int  s_drift_n = 0, s_drift_at = 0;
 std::chrono::steady_clock::time_point s_drift_t0{}, s_drift_last{};
-bool s_drift_t0_set = false, s_drift_on = false;
-float s_drift_over_s = 0.0f;
+bool s_drift_t0_set = false;
+struct DriftAlarm { bool on = false; float over_s = 0.0f; };
+DriftAlarm s_drift_onset, s_drift_reach, s_drift_basemv;
+bool  s_drift_ref_have = false;
+float s_drift_ref[3] = {0.0f, 0.0f, 0.0f};          // where the free hand's base last settled
+// One alarm: over `limit` for half a second trips it (logged once), under half the limit re-arms it.
+bool drift_alarm(DriftAlarm& a, float v, float limit, float dt) {
+    a.over_s = v > limit ? a.over_s + dt : 0.0f;
+    if (!a.on && a.over_s >= 0.5f) { a.on = true; return true; }
+    if (a.on && v < limit * 0.5f) a.on = false;
+    return false;
+}
+float drift_len(const float a[3], const float b[3]) {
+    const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return std::sqrt(x * x + y * y + z * z);
+}
 void drift_log_sample(const char* tag, const DriftSample& d) {
     uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT %s t=%.2f base=(%.1f %.1f %.1f) target-base=(%.1f %.1f %.1f) solved-target=(%.1f %.1f %.1f) "
-                               "| place=%d w=%.2f grab=%.2f rack=%.2f noact=%.2f action=%.2f join=%.2f off=%.2f hold=%.2f twohand=%.2f mirror=%d rel=%d hoff=%d freeze=%d",
+                               "| place=%d w=%.2f grab=%.2f rack=%.2f noact=%.2f action=%.2f join=%.2f off=%.2f hold=%.2f stock=%.2f twohand=%.2f mirror=%d rel=%d hoff=%d freeze=%d",
                                tag, d.t, d.base[0], d.base[1], d.base[2],
                                d.tgt[0] - d.base[0], d.tgt[1] - d.base[1], d.tgt[2] - d.base[2],
                                d.sol[0] - d.tgt[0], d.sol[1] - d.tgt[1], d.sol[2] - d.tgt[2],
-                               d.place, d.place_w, d.grab_w, d.rack_w, d.noact_w, d.act_w, d.join_w, d.off_w, d.hold_w, d.th_w,
+                               d.place, d.place_w, d.grab_w, d.rack_w, d.noact_w, d.act_w, d.join_w, d.off_w, d.hold_w, d.stock_w, d.th_w,
                                (int)d.mirror, (int)d.relation, (int)d.hoff, (int)d.freeze);
 }
 void drift_probe(const DriftSample& d_in) {
@@ -662,12 +688,21 @@ void drift_probe(const DriftSample& d_in) {
     DriftSample d = d_in;
     d.t = std::chrono::duration<float>(now - s_drift_t0).count();
     const float dt = std::clamp(std::chrono::duration<float>(now - s_drift_last).count(), 0.0f, 0.1f);
-    // ONSET / RECOVERED: the solved wrist away from the base by more than 4 cm for half a second, then back under 2.
-    const float ex = d.sol[0] - d.base[0], ey = d.sol[1] - d.base[1], ez = d.sol[2] - d.base[2];
-    const float off_cm = std::sqrt(ex * ex + ey * ey + ez * ez);
-    s_drift_over_s = off_cm > 4.0f ? s_drift_over_s + dt : 0.0f;
-    if (!s_drift_on && s_drift_over_s >= 0.5f) { s_drift_on = true; drift_log_sample("ONSET (the hand is off its controller offset)", d); }
-    else if (s_drift_on && off_cm < 2.0f) { s_drift_on = false; drift_log_sample("RECOVERED", d); }
+    const bool free_hand = drift_free_hand(d);
+    if (drift_alarm(s_drift_onset, free_hand ? drift_len(d.sol, d.base) : 0.0f, 4.0f, dt))
+        drift_log_sample("ONSET (the free hand is off its controller offset)", d);
+    if (drift_alarm(s_drift_reach, drift_len(d.sol, d.tgt), 4.0f, dt))
+        drift_log_sample("REACH (the arm did not reach its own target)", d);
+    if (free_hand) {
+        if (!s_drift_ref_have) { std::copy(d.base, d.base + 3, s_drift_ref); s_drift_ref_have = true; }
+        if (drift_alarm(s_drift_basemv, drift_len(d.base, s_drift_ref), 3.0f, dt)) {
+            uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT BASE MOVED: the configured offset went from (%.1f %.1f %.1f) cm",
+                                       s_drift_ref[0], s_drift_ref[1], s_drift_ref[2]);
+            drift_log_sample("BASE MOVED (to this)", d);
+            std::copy(d.base, d.base + 3, s_drift_ref);   // settle on the new one: each move logs once
+            s_drift_basemv = DriftAlarm{};
+        }
+    }
     // The ring, every 0.25 s.
     static float s_ring_acc = 0.0f;
     s_ring_acc += std::chrono::duration<float>(now - s_drift_last).count();
@@ -2557,7 +2592,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                    pa::transform_vector(pa::multiply(root_basis, controller), wrist_local));
 
 #if HALO_VR_DEV
-        const pa::Vec3 drift_base_target = wrist_target;
+        pa::Vec3 drift_base_target = wrist_target;   // the configured offset (plus the hold offset, below)
 #endif
         // ---- THE HAND WHILE IT HOLDS A MAGAZINE OR A SHELL (features_pa_support_hand; user 2026-11-12: "calibrate
         // the motion controller/mesh offset -- the feeling of holding the item; the hand pose stays derived from
@@ -2573,6 +2608,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 wrist_target  = wrist_target + (hp - wrist_target) * s_rh_hoff_w;
                 desired_wrist = pa::slerp_basis(desired_wrist, pa::multiply(c_basis, s_rh_hoff_basis), s_rh_hoff_w);
             }
+#if HALO_VR_DEV
+            drift_base_target = wrist_target;   // a held magazine's calibrated offset IS the hand's configured offset
+#endif
             if (s_rh_ask.hoff_freeze) {
                 if (!access.is_capture_bank && !s_rh_frz_have) { s_rh_frz_pos = wrist_target; s_rh_frz_basis = desired_wrist; s_rh_frz_have = true; }
                 if (s_rh_frz_have) {
@@ -2942,7 +2980,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 local(access.palette[plan.arm->wrist].position, d.sol);
                 d.grab_w = s_dbg_grab_w.load(std::memory_order_relaxed);
                 d.place = s_rh_place; d.place_w = s_rh_place_w; d.rack_w = s_rh_rack_w; d.noact_w = s_rh_noact_w;
-                d.act_w = s_action.weight; d.join_w = join_w; d.off_w = off_w; d.hold_w = hold_w;
+                d.act_w = s_action.weight; d.join_w = join_w; d.off_w = off_w; d.hold_w = hold_w; d.stock_w = stock_w_all;
                 d.th_w = ::halo::two_hand_hold_weight();
                 d.mirror = mirror_free; d.relation = s_aim_relation.have;
                 d.hoff = s_rh_ask.hoff_apply; d.freeze = s_rh_ask.hoff_freeze;
