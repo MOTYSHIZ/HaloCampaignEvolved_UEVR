@@ -1956,6 +1956,11 @@
     // 0.10 since 2026-11-12: the test now measures the magazine where it is drawn, and the player asked for
     // more room ("sometimes it's hard to get the mag detected at the entry point").
     float reload_seat_dist = 0.10f;
+    // reloadalign: how far (degrees) the magazine may be turned from the way it goes into the gun and still be taken
+    // into the well. The drawn hand follows the magazine in (place 4), so a magazine taken in badly turned swung the
+    // hand round with it (FA 2026-11-13: turned 97 deg, the hand swung 27 cm). The user asked for "generous, like
+    // within 90 degrees" (2026-11-13). 180 = no check.
+    float reload_align_deg = 90.0f;
     // reloadslidekeep: once the slide into the well has started, how far (m) the fetch hand may drift
     // off the well's axis, or back down it, before the slide aborts. From the headset, 2026-09-24:
     // the controllers meet on the way up and push the fetch hand off the axis, so the insert

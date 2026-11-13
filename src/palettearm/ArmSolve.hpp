@@ -262,6 +262,8 @@ bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose
 // the push that follows it, so a pinch eased into a push is the game's own load.
 enum class HeldShape : int { None = 0, Magazine, Shell, Handle, ShellPinch };
 bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape shape, float weight);
+// The same over any recorded frame of fingers in that layout (the pose library's, PoseLibrary.hpp).
+bool apply_finger_rotations(BlamMatrix4x3* palette, const ArmNodes& arm, const float (*table)[4][4], float weight);
 
 // What a manual reload asks of the SUPPORT hand (features_pa_support_hand), each frame.
 struct SupportHandAsk {
@@ -288,6 +290,10 @@ struct SupportHandAsk {
     Vec3  hoff_pos{};
     Mat3  hoff_basis{};
     bool  hoff_freeze{false};
+    // A FRAME OF THE GAME'S OWN RELOAD the player chose (PoseLibrary.hpp; -1 = the built-in shapes and grip): the
+    // fingers for a held item (`shape` not None) or a rack grip, and for place 2 the wrist on the part as well.
+    int   finger_pose{-1};
+    int   grip_pose{-1};
 };
 // The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
 // off the assault rifle's empty reload as the hand closes on the handle.
@@ -295,6 +301,9 @@ void rack_handle_relation(Vec3& pos, Mat3& basis);
 // The same grip carried onto ANY weapon's rack part: the wrist from the part's grip point (palette units, marker
 // axes), and the grip's axes. The Magnum's slide has no grip of the game's own (its empty reload drops the slide).
 void rack_handle_offset(Vec3& off, Mat3& basis);
+// The rifle's handle part at rest in the weapon marker's frame (palette units): where a grip chosen from the pose
+// library sits from when this weapon's own part cannot be found.
+Vec3 rack_handle_rest();
 // The shotgun's own shell load, the left wrist on its way along the port in the weapon marker's frame (palette
 // units): 0 the shell at the door on top of the gun .. 1 pushed home. Read off the game's own load.
 void shell_port_relation(float u, Vec3& pos, Mat3& basis);

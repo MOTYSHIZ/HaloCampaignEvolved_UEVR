@@ -411,6 +411,10 @@
 # magazine goes in, in metres. Hand to hand, not hand to weapon: the gun is a separate actor whose
 # grip point moves per weapon, while both controllers are always known.
 #reloadseat=0.10
+# Magazine alignment. How far the magazine may be turned from the way it goes into the gun and still go
+# in, in degrees. Your hand follows the magazine into the well, so one taken in badly turned would swing
+# your hand round with it. 180 lets it go in turned any way.
+#reloadalign=90
 # Trigger while the magazine is out. 1 swallows it, so you are genuinely defenceless until you
 # finish the reload. 0 makes the whole gesture cosmetic.
 #reloadholdfire=1

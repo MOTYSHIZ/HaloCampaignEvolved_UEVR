@@ -2,6 +2,7 @@
 #include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
 #include "core/reload/AmmoModel.hpp"  // the player's own count (Engine_ammo_model.inl)
 #include "core/reload/ReloadWeapons.hpp"   // how each weapon reloads by hand (Engine_weapons.inl)
+#include "palettearm/PoseLibrary.hpp"      // the frames of the game's own reloads a hold or a grip is chosen from
 #include "DevTools.hpp"                 // HALO_VR_DEV: the probes and dumps below compile out of player builds
 #include "XrLayer.hpp"                  // xrlayer_reload_ring: the reload ring around the reticule (D2)
 #include "XrText.hpp"                   // the calibrations tell their steps on the text panel
@@ -147,7 +148,11 @@ Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 #include "core/reload/Engine_ammo_dump_magdrop.inl"   // the rounds probe and the dropped magazine
 
 // ---- THE MAGAZINE-HOLD AND BELT-SPOT CALIBRATIONS (Engine_calib.inl): what the rest of the engine reads.
-int  s_cal_mode = 0;              // 0 off, 1 the magazine in the hand (the weapon in hand), 2 the belt spot
+int  s_cal_mode = 0;              // 0 off, 1 the magazine in the hand (the weapon in hand), 2 the belt spot, 3 the slide grab
+int  s_cal_pose = -1;             // mode 1: the hold being chosen from the pose library (-1 = the weapon's handHold / handShape)
+int  s_cal_grip_pose = -1;        // mode 3: the grip being chosen (-1 = the built-in charging-handle grip)
+int held_pose_now(const reloadweapons::Weapon& w);   // below, beside held_hold_now: the chosen frames now
+int grip_pose_now(const reloadweapons::Weapon& w);
 Vec3 s_cal_belt{};                // mode 2: the belt spot as it is being placed, body frame, metres
 Quat s_cal_belt_q{0.0f, 0.0f, 0.0f, 1.0f};   // mode 2: its turn from the plain hang, as it is being placed
 rw::HandShape s_cal_shape = rw::HandShape::Auto;   // mode 1: how the fingers hold the calibration magazine
@@ -161,6 +166,7 @@ bool hand_offset_now(const reloadweapons::Weapon& w, float out[12]);   // Engine
 // sits ~18 cm out along the fingers, and measuring the controller put the visible magazine that far off the
 // well (field report 2026-11-12, the bullpup assault rifle: "I had to load it in front of my grip").
 Vec3     s_held_draw{};           // world cm, where the held item is drawn before the slide takes it
+Quat     s_held_draw_q{0.0f, 0.0f, 0.0f, 1.0f};   // and how it is turned there
 unsigned s_held_draw_tick = 0;    // s_engine_tick when it was drawn
 bool     s_held_draw_ok = false;
 unsigned s_engine_tick = 0;       // counts reload_engine_ticks: one a game tick
@@ -773,15 +779,37 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
         const float keep = g_cfg.reload_slide_keep_m > 0.0f ? g_cfg.reload_slide_keep_m + reload_gate_pad_m() : jd * 2.5f;
         const bool pulled_clear = axis_ok ? (lateral_m > keep || d_axis_cm < -(reload_insert_for_weapon() + keep) * 100.0f)
                                          : (join > keep);
+        // LINED UP (reloadalign): the magazine as drawn, turned no further than that from the way it sits in the gun.
+        // The drawn hand follows it in, so one taken in badly turned swung the hand round with it. Only where both
+        // turns are known (the drawn magazine and the seated one); otherwise it goes in as before.
+        bool aligned = true;
+        float turned_deg = 0.0f;
+        if (rot_ok && held_drawn && g_cfg.reload_align_deg < 179.9f) {
+            const Quat qs = rotator_to_quat(g_reload_slide_pitch.load(std::memory_order_relaxed),
+                                            g_reload_slide_yaw.load(std::memory_order_relaxed),
+                                            g_reload_slide_roll.load(std::memory_order_relaxed));
+            const Quat& qh = s_held_draw_q;
+            const float d = std::fabs(qh.x * qs.x + qh.y * qs.y + qh.z * qs.z + qh.w * qs.w);
+            turned_deg = 2.0f * std::acos(std::fmin(1.0f, d)) * RAD2DEG;
+            aligned = turned_deg <= g_cfg.reload_align_deg;
+        }
 
         if (s_slide_start == 0) {
             s_seat_progress = 0.0f;
-            if (in_mouth && lifted) {
+            if (in_mouth && lifted && !aligned && g_cfg.reload_vr_log) {
+                static long long s_al_at = 0;
+                if (nowt - s_al_at > ms_to_ticks(1000)) {
+                    s_al_at = nowt;
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOAD at the well but turned %.0f deg from the way it goes in (reloadalign %.0f): not taken in",
+                                         turned_deg, g_cfg.reload_align_deg);
+                }
+            }
+            if (in_mouth && lifted && aligned) {
                 s_slide_start = nowt;
                 g_reload_slide_t.store(0.0f, std::memory_order_relaxed);
                 ak_step_sound("seat");
                 if (g_cfg.reload_vr_log)
-                    API::get()->log_info("[Halo-CampE-UEVR] RELOAD slide begins at %.0fcm", join * 100.0f);
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOAD slide begins at %.0fcm, turned %.0f deg from the well", join * 100.0f, turned_deg);
             }
         } else if (pulled_clear) {
             if (g_cfg.reload_vr_log)
@@ -1053,6 +1081,7 @@ std::atomic<bool>  s_hn_hoff_apply{false}, s_hn_hoff_freeze{false};
 std::atomic<float> s_hn_hoff[12];
 std::atomic<bool>  s_hn_anchor_ok{false};
 std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
+std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1};
 
 // The rack part's grip point now, in the weapon marker's frame (palette units): its socket in the gun mesh's frame
 // (where the part is drawn, locked back or not, before the hand's own pull), the part's offset on it, and the
@@ -1091,8 +1120,12 @@ void reload_hand_publish() {
     s_hn_shape.store(held != 0 ? static_cast<int>(shp) : 0, std::memory_order_relaxed);
     s_hn_push.store(push, std::memory_order_relaxed);
     // The rack part is in the support hand: a grab of the part, or the support grip on a foregrip that racks.
-    const bool on_rack = s_sl_held || (two_hand_latched() && w.rack.support_grip_racks && reload_rack_available());
-    const float pull = s_sl_held ? g_slide_pull.load(std::memory_order_relaxed) * g_cfg.slide_part_sign : 0.0f;
+    bool on_rack = s_sl_held || (two_hand_latched() && w.rack.support_grip_racks && reload_rack_available());
+    float pull = s_sl_held ? g_slide_pull.load(std::memory_order_relaxed) * g_cfg.slide_part_sign : 0.0f;
+    // THE FRAMES OF THE GAME'S OWN RELOADS the player chose (the pose library): the fingers on a held item, and the
+    // hand on the rack part.
+    s_hn_fpose.store(held != 0 ? held_pose_now(w) : -1, std::memory_order_relaxed);
+    s_hn_gpose.store(grip_pose_now(w), std::memory_order_relaxed);
     // The game's animation must not take the free hand: its own reload is the player's hands now, and a held-
     // still weapon's shot carries a pump the hand does itself (the shotgun: 8 cm back, half a second in).
     const long long since_shot = now_ticks() - g_ft_fire_at.load(std::memory_order_relaxed);
@@ -1108,6 +1141,7 @@ void reload_hand_publish() {
     // A push cut off any other way (a swap, a death, the feature off) leaves the port: the hand is never kept on it.
     if (s_port_active && ((s_reload != ReloadState::MagHeld && s_reload != ReloadState::MagOut) || !w.have_port)) s_port_active = false;
     if (s_port_active) { place = 3; path = s_port_u; }
+    else if (s_cal_mode == 3) { place = 2; on_rack = true; pull = 0.0f; }   // the slide-grab calibration: the hand shown on the part
     else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(250)) { place = 3; path = 1.0f; }
     else if (s_reload == ReloadState::MagHeld && s_follow_ok.load(std::memory_order_relaxed) &&
              s_engine_tick - s_follow_tick.load(std::memory_order_relaxed) <= 2u) place = 4;
@@ -1167,6 +1201,8 @@ ReloadHandNow reload_engine_hand_now() {
     n.hoff_apply = s_hn_hoff_apply.load(std::memory_order_relaxed);
     if (n.hoff_apply) for (int i = 0; i < 12; ++i) n.hoff[i] = s_hn_hoff[i].load(std::memory_order_relaxed);
     n.hoff_freeze = s_hn_hoff_freeze.load(std::memory_order_relaxed);
+    n.finger_pose = s_hn_fpose.load(std::memory_order_relaxed);
+    n.grip_pose = s_hn_gpose.load(std::memory_order_relaxed);
     return n;
 }
 
@@ -1433,17 +1469,45 @@ static void world_to_hold(const Vec3& fp, const QD& fq, double sc, const Vec3& p
     h[3] = (float)r.x; h[4] = (float)r.y; h[5] = (float)r.z; h[6] = (float)r.w;
 }
 
-// The weapon's hold, eased toward where it sits as it goes in (handHoldInsert) by the published push.
+// THE POSE A WEAPON'S ENTRY NAMES (halo_vr_reloads.json handPose / rack.handPose) in the pose library, or -1: none, or
+// a name this build's library does not have -- said once in the log, and the built-in hold or grip is used.
+namespace {
+int pose_named(const std::string& name, palettearm::PoseKind kind) {
+    if (name.empty()) return -1;
+    const int i = palettearm::pose_find(name.c_str());
+    const palettearm::PoseFrame* f = palettearm::pose_at(i);
+    if (f != nullptr && f->kind == kind) return i;
+    static std::vector<std::string> s_said;   // each unknown name once (a weapon can name a bad hold AND a bad grip)
+    if (std::find(s_said.begin(), s_said.end(), name) == s_said.end() && s_said.size() < 32) {
+        s_said.push_back(name);
+        const char* what = kind == palettearm::PoseKind::Held ? "hold" : "grip";
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD halo_vr_reloads.json names a %s pose '%s' this build does not have -- the built-in %s is used",
+                             what, name.c_str(), what);
+    }
+    return -1;
+}
+// The held item's pose now: the hold calibration's choice while it runs, else the weapon's handPose. The grip's: the
+// slide-grab calibration's, else rack.handPose.
+int held_pose_now(const reloadweapons::Weapon& w) { return s_cal_mode == 1 ? s_cal_pose : pose_named(w.hand_pose, palettearm::PoseKind::Held); }
+int grip_pose_now(const reloadweapons::Weapon& w) { return s_cal_mode == 3 ? s_cal_grip_pose : pose_named(w.rack.hand_pose, palettearm::PoseKind::Grip); }
+// The item has a place in the drawn hand: a chosen pose, or handHold.
+bool held_have_hold(const reloadweapons::Weapon& w) { return held_pose_now(w) >= 0 || w.have_hold; }
+}  // namespace
+
+// The weapon's hold -- the chosen pose's, else handHold -- eased toward where it sits as it goes in (handHoldInsert)
+// by the published push.
 static void held_hold_now(const reloadweapons::Weapon& w, float h[7]) {
-    for (int i = 0; i < 7; ++i) h[i] = w.hold[i];
+    const palettearm::PoseFrame* pf = palettearm::pose_at(held_pose_now(w));
+    const float* a = pf != nullptr ? pf->a : w.hold;
+    for (int i = 0; i < 7; ++i) h[i] = a[i];
     const float u = s_push_now;
     if (!w.have_hold_insert || !(u > 0.0f)) return;
     const float* b = w.hold_insert;
-    for (int i = 0; i < 3; ++i) h[i] = w.hold[i] + (b[i] - w.hold[i]) * u;
-    float d = 0.0f; for (int i = 3; i < 7; ++i) d += w.hold[i] * b[i];
+    for (int i = 0; i < 3; ++i) h[i] = a[i] + (b[i] - a[i]) * u;
+    float d = 0.0f; for (int i = 3; i < 7; ++i) d += a[i] * b[i];
     const float sgn = d < 0.0f ? -1.0f : 1.0f;
     float n = 0.0f;
-    for (int i = 3; i < 7; ++i) { h[i] = w.hold[i] + (sgn * b[i] - w.hold[i]) * u; n += h[i] * h[i]; }
+    for (int i = 3; i < 7; ++i) { h[i] = a[i] + (sgn * b[i] - a[i]) * u; n += h[i] * h[i]; }
     n = std::sqrt(n);
     if (n > 1e-6f) for (int i = 3; i < 7; ++i) h[i] /= n;
 }
@@ -1452,7 +1516,7 @@ static double   s_drawn_ws = 1.0;       // the drawn wrist's scale, as hand_hold
 static unsigned s_drawn_ws_tick = ~0u;
 static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
     const auto& w = rw_held();
-    if (!w.have_hold) return false;
+    if (!held_have_hold(w)) return false;
     Vec3 wp{}; QD wq{0.0, 0.0, 0.0, 1.0}; double ws = 1.0;
     if (!drawn_wrist_world(&wp, &wq, &ws)) return false;
     s_drawn_ws = ws; s_drawn_ws_tick = s_engine_tick;
@@ -1473,7 +1537,7 @@ static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
 // wrist's frame is D * move and a turn is D * turn * D, D = diag(1, -1, 1); palette units of 304.8 cm, unscaled.
 static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, const Vec3& item_w, const Quat& item_q) {
     const auto& w = rw_held();
-    if (!w.have_hold) return;
+    if (!held_have_hold(w)) return;
     if (s_drawn_ws_tick != s_engine_tick) return;   // hand_hold_world read the wrist this tick
     const double ws = s_drawn_ws > 1e-6 ? s_drawn_ws : 1.0;
     float h[7]; held_hold_now(w, h);
@@ -1598,6 +1662,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     s_held_draw = place; s_held_draw_tick = s_engine_tick; s_held_draw_ok = true;
     const Vec3 carried_p = place;                      // as the controller carries it, before the slide (place 4)
     const Quat carried_q = rotator_to_quat(pd, yd, rd);
+    s_held_draw_q = carried_q;
     // THE SLIDE (Gesture publishes it): from the hand's pose to the well's, eased.
     // Rotation goes through a normalised quaternion blend so the mag turns the short
     // way into the seated orientation instead of spinning through a rotator wrap.

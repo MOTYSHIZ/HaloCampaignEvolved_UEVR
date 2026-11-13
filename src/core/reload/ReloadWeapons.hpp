@@ -72,6 +72,10 @@ struct Rack {
     float locked_pull = -1.0f;
     // Metres from the grip point the hand may be to grab the part. < 0 = the setting slideradius.
     float zone_radius = -1.0f;
+    // THE GRIP, chosen from the game's own reload (the pose library, "<clip>:<frame>", e.g. "rifle-handle:792"): the
+    // fingers and where the hand sits on the part while it works it. Empty = the built-in charging-handle grip.
+    // Set by the menu's Calibrate slide grab.
+    std::string hand_pose;
 };
 
 struct Weapon {
@@ -95,6 +99,10 @@ struct Weapon {
     bool  have_ctrl_hold = false;
     float ctrl_hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     HandShape shape = HandShape::Auto;
+    // THE HOLD, chosen from the game's own reloads (the pose library, "<clip>:<frame>", e.g. "rifle-empty:732"): the
+    // fingers and where the item sits in them, in place of handHold and handShape. Empty = those. Set by the menu's
+    // Calibrate magazine hold.
+    std::string hand_pose;
     // WHERE THE HAND SITS ON THE CONTROLLER while it holds this weapon's magazine or shell, under Player IK: cm along
     // the controller's own forward, left and up, then a rotation (quaternion). Set by the hold calibration. Unset =
     // the hand where the controller puts it, as for an empty hand.

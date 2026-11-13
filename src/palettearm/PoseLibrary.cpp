@@ -1,0 +1,70 @@
+#include "PoseLibrary.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace halo::palettearm {
+
+namespace {
+#include "PoseLibraryData.inl"
+constexpr int kCount = static_cast<int>(sizeof(kPoseFrames) / sizeof(kPoseFrames[0]));
+} // namespace
+
+int pose_count() { return kCount; }
+
+const PoseFrame* pose_at(int i) { return (i >= 0 && i < kCount) ? &kPoseFrames[i] : nullptr; }
+
+int pose_find(const char* name) {
+    if (name == nullptr) return -1;
+    const char* colon = std::strrchr(name, ':');
+    if (colon == nullptr || colon == name || colon[1] == 0) return -1;
+    char* end = nullptr;
+    const long src = std::strtol(colon + 1, &end, 10);
+    if (end == nullptr || *end != 0) return -1;
+    const std::size_t clen = static_cast<std::size_t>(colon - name);
+    for (int i = 0; i < kCount; ++i) {
+        const PoseFrame& f = kPoseFrames[i];
+        if (f.src == src && std::strlen(f.clip) == clen && std::strncmp(f.clip, name, clen) == 0) return i;
+    }
+    return -1;
+}
+
+void pose_name(int i, char* out, int out_len) {
+    if (out == nullptr || out_len <= 0) return;
+    out[0] = 0;
+    const PoseFrame* f = pose_at(i);
+    if (f != nullptr) std::snprintf(out, static_cast<std::size_t>(out_len), "%s:%d", f->clip, f->src);
+}
+
+int pose_step(int from, PoseKind kind, int dir) {
+    if (dir == 0) return from;
+    if (dir > 0) {
+        for (int i = (from < 0 ? 0 : from + 1); i < kCount; ++i) if (kPoseFrames[i].kind == kind) return i;
+        return from;   // the last frame: stay
+    }
+    for (int i = from - 1; i >= 0; --i) if (kPoseFrames[i].kind == kind) return i;
+    return -1;         // before the first: the built-in hold
+}
+
+const char* pose_clip_title(int i) {
+    const PoseFrame* f = pose_at(i);
+    if (f == nullptr) return "";
+    for (const PoseClipInfo& c : kPoseClips) if (std::strcmp(c.id, f->clip) == 0) return c.title;
+    return f->clip;
+}
+
+int pose_clip_place(int i, int* clip_len) {
+    const PoseFrame* f = pose_at(i);
+    if (f == nullptr) { if (clip_len != nullptr) *clip_len = 0; return 0; }
+    int place = 0, len = 0;
+    for (int k = 0; k < kCount; ++k) {
+        if (std::strcmp(kPoseFrames[k].clip, f->clip) != 0) continue;
+        ++len;
+        if (k <= i) place = len;
+    }
+    if (clip_len != nullptr) *clip_len = len;
+    return place;
+}
+
+} // namespace halo::palettearm

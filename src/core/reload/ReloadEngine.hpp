@@ -116,6 +116,10 @@ struct ReloadHandNow {
     bool  hoff_apply = false;   // the held item's hand offset on the controller (handOffset), palette units and axes
     float hoff[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     bool  hoff_freeze = false;  // the hold calibration's grip: the hand stays where it is
+    // Frames of the game's own reloads the player chose (palettearm/PoseLibrary.hpp; -1 = the built-in shapes and grip):
+    // the held item's (handPose, or the hold calibration's scrub) and the rack grip's (rack.handPose, or its calibration's).
+    int   finger_pose = -1;
+    int   grip_pose = -1;
 };
 ReloadHandNow reload_engine_hand_now();
 // The rack has work now (a lock waiting, a slide locked back, an empty gun, a reload, nothing chambered). Any thread.
@@ -127,9 +131,10 @@ void reload_engine_cal_hand_offset_note(const float note[12]);
 // of it, 0 = none (after the recoil, on a weapon whose rack the hand owns). Any thread.
 float reload_engine_shot_recoil_gain();
 
-// THE MAGAZINE-HOLD AND BELT-SPOT CALIBRATIONS (core/reload/Engine_calib.inl), armed from the settings menu:
-// "reloadcal:hold" (the magazine in the hand, for the weapon in hand), "reloadcal:belt" (where the belt
-// magazine hangs, for every weapon), "reloadcal:off". The status line is "reloadcal=<0 off, 1 hold, 2 belt>".
+// THE MAGAZINE-HOLD, BELT-SPOT AND SLIDE-GRAB CALIBRATIONS (core/reload/Engine_calib.inl), armed from the settings
+// menu: "reloadcal:hold" (the magazine in the hand, for the weapon in hand), "reloadcal:belt" (where the belt magazine
+// hangs, for every weapon), "reloadcal:grip" (the hand on the rack part, for the weapon in hand), "reloadcal:off".
+// The status line is "reloadcal=<0 off, 1 hold, 2 belt, 3 grip>".
 bool reload_engine_menu_command(const std::string& line);
 std::string reload_engine_menu_status_line();
 int  reload_engine_cal_mode();                 // any thread
