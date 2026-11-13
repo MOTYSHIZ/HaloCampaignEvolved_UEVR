@@ -511,8 +511,9 @@ void slide_update(const Vec3& head) {
     // The zone (slidemarker): a sphere the size of the reach, red, green while the hand is in it -- so the zone
     // can be seen and set by eye (halo_vr_reloads.json zoneBack/Up/Right/Radius).
     {
-        static TrackedObject s_dot;
+        static TrackedObject s_dot, s_dot_mid;
         static long long s_dot_try = 0;
+        static int s_dot_hot = -1;
         auto* d = s_dot.get();
         if (g_cfg.slide_marker) {
             if (d == nullptr && now_ticks() - s_dot_try > ms_to_ticks(2000)) {
@@ -520,8 +521,43 @@ void slide_update(const Vec3& head) {
                 if (auto* owner = API::get()->get_local_pawn(0)) {
                     static const wchar_t* kDot[] = { L"StaticMesh /Engine/BasicShapes/Sphere.Sphere" };
                     { const double ds = (double)g_cfg.slide_marker_size; d = marker_spawn_list(owner, kDot, 1, ds, ds, ds); }
-                    if (d != nullptr) { marker_tint(d, g_cfg.slide_marker_color); s_dot.set(d); }
-                    API::get()->log_info("[Halo-CampE-UEVR] SLIDE zone dot %s", d ? "spawned" : "FAILED to spawn (no sphere mesh?)");
+                    if (d != nullptr) {
+                        s_dot.set(d);
+                        s_dot_hot = -1;
+                        // SEE-THROUGH, so the handle inside stays visible. The game ships no BasicShapeMaterial, so the
+                        // sphere comes up in the engine's grid material, which has no colour to set (FA 2026-11-13):
+                        // the wrist HUD's recipe instead -- Widget3DPassThrough over a white render target, coloured
+                        // by TintColorAndOpacity (whose default is BLACK: unset, the sphere renders black).
+                        API::UObject* mid = nullptr;
+                        auto* base = find_or_load_material("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent");
+                        static TrackedObject s_white;
+                        if (s_white.get() == nullptr) { if (auto* rt = make_color_rt(1.0f, 1.0f, 1.0f, 1.0f, 16)) s_white.set(rt); }
+                        if (base != nullptr && s_white.get() != nullptr) {
+                            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+                            *reinterpret_cast<int32_t*>(p) = 0;
+                            *reinterpret_cast<void**>(p + 8) = base;
+                            d->call_function(L"CreateDynamicMaterialInstance", p);
+                            mid = *reinterpret_cast<API::UObject**>(p + 24);
+                        }
+                        if (mid != nullptr) {
+                            alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+                            API::FName param = make_fname(L"SlateUI");
+                            memcpy(q, &param, sizeof(int32_t) * 2);
+                            *reinterpret_cast<void**>(q + 8) = s_white.get();
+                            mid->call_function(L"SetTextureParameterValue", q);
+                            alignas(16) uint8_t o[RIG_PARAM_BUF] = {0};
+                            API::FName op = make_fname(L"OpacityFromTexture");
+                            memcpy(o, &op, sizeof(int32_t) * 2);
+                            *reinterpret_cast<float*>(o + 8) = 1.0f;
+                            mid->call_function(L"SetScalarParameterValue", o);
+                            s_dot_mid.set(mid);
+                        } else {
+                            s_dot_mid = TrackedObject{};
+                            marker_tint(d, g_cfg.slide_marker_color);
+                        }
+                    }
+                    API::get()->log_info("[Halo-CampE-UEVR] SLIDE zone dot %s%s", d ? "spawned" : "FAILED to spawn (no sphere mesh?)",
+                                         d && s_dot_mid.get() == nullptr ? " (no see-through material: grid look)" : "");
                 }
             }
             // THE DOT IS THE ZONE, from the same snapshot the grab test uses: one room point,
@@ -534,9 +570,23 @@ void slide_update(const Vec3& head) {
                 static float s_dot_scale = -1.0f;
                 const float sc = 2.0f * zone_r * uevr_world_scale();
                 if (std::fabs(sc - s_dot_scale) > 1e-4f) { s_dot_scale = sc; holster_marker_scale(d, (double)sc); }
-                static int s_dot_hot = -1;
                 const int hot = g_slide_zone_hot.load(std::memory_order_relaxed) ? 1 : 0;
-                if (hot != s_dot_hot) { s_dot_hot = hot; marker_tint(d, hot ? "0.15,1,0.25" : g_cfg.slide_marker_color); }
+                if (hot != s_dot_hot) {
+                    s_dot_hot = hot;
+                    const char* rgb = hot ? "0.15,1,0.25" : g_cfg.slide_marker_color;
+                    if (auto* mid = s_dot_mid.get()) {
+                        float r = 1.0f, g = 0.2f, b = 0.2f;
+                        sscanf_s(rgb, "%f,%f,%f", &r, &g, &b);
+                        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+                        API::FName param = make_fname(L"TintColorAndOpacity");
+                        memcpy(q, &param, sizeof(int32_t) * 2);
+                        auto* t = reinterpret_cast<float*>(q + 8);
+                        t[0] = r; t[1] = g; t[2] = b; t[3] = 0.35f;
+                        mid->call_function(L"SetVectorParameterValue", q);
+                    } else {
+                        marker_tint(d, rgb);
+                    }
+                }
             }
         } else if (d != nullptr) {
             holster_marker_show(d, false);

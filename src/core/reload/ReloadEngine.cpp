@@ -16,6 +16,7 @@
 #include "Config.hpp"
 #include "core/FireInput.hpp"      // g_ft_fire_at: the reload family's fire timing
 #include "Markers.hpp"            // the magwell insert marker rides the holster marker machinery
+#include "Reticule.hpp"           // find_or_load_material, make_color_rt: the rack zone's see-through colour
 #include "core/MarkerFaces.hpp"
 #include "core/Services.hpp"
 #include "core/WeaponObject.hpp"   // the held weapon's object and the slide node
@@ -1462,36 +1463,41 @@ static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
     return true;
 }
 
-// THE DRAWN HAND ON THE MAGAZINE GOING IN (place 4): the wrist where it holds the magazine as drawn now (the
-// magazine times the inverse of its hold), in the gun mesh's frame, then in the weapon marker's (the gun mesh's
-// frame with x and y swapped, palette units of 304.8 cm; the palette wrist's axes are the UE Wrist_L's X, -Y and Z,
-// swapped the same way -- checked against both recordings of the shotgun load to 1-5 deg and 1 cm).
-static void hand_follow_publish(const Vec3& item_w, const Quat& item_q) {
+// THE DRAWN HAND ON THE MAGAZINE GOING IN (place 4), as a MOVE OF THE HAND IN ITS OWN FRAME: where the hand would
+// hold the magazine as the controller carries it (no slide), and where it holds it as drawn now (the slide eased in),
+// both the magazine times the inverse of its hold; the second in the first's frame. Player IK applies that to the
+// hand it already has. A first version placed the wrist ABSOLUTELY in the weapon marker's frame through the gun
+// mesh's (x and y swapped), which holds for the shotgun the recordings came from and put the rifle's hand 50 cm off
+// its controller (FA 2026-11-13, PADRIFT target-base=(-29 -20 -34) cm): a delta needs no frame but the wrist's own.
+// Axes: the palette wrist's forward/left/up are the UE Wrist_L's X, -Y and Z (handrec README), so a move in the UE
+// wrist's frame is D * move and a turn is D * turn * D, D = diag(1, -1, 1); palette units of 304.8 cm, unscaled.
+static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, const Vec3& item_w, const Quat& item_q) {
     const auto& w = rw_held();
     if (!w.have_hold) return;
-    API::UObject* gun = s_np_src.get();
-    XformD gx{};
-    if (gun == nullptr || !sc_component_world(gun, &gx)) return;
     if (s_drawn_ws_tick != s_engine_tick) return;   // hand_hold_world read the wrist this tick
-    const double ws = s_drawn_ws;
+    const double ws = s_drawn_ws > 1e-6 ? s_drawn_ws : 1.0;
     float h[7]; held_hold_now(w, h);
     const QD hq{h[3], h[4], h[5], h[6]};
-    const QD wrist_q = qd_mul(QD{item_q.x, item_q.y, item_q.z, item_q.w}, qd_conj(hq));
     const double hl[3] = {h[0] * ws, h[1] * ws, h[2] * ws};
-    double ho[3]; qd_rot(wrist_q, hl, ho);
-    const double wpos[3] = {item_w.x - ho[0], item_w.y - ho[1], item_w.z - ho[2]};
-    const QD gq{gx.qx, gx.qy, gx.qz, gx.qw};
-    const QD gi = qd_conj(gq);
-    const double gs = gx.sx > 1e-6 ? gx.sx : 1.0;
-    const double d[3] = {wpos[0] - gx.tx, wpos[1] - gx.ty, wpos[2] - gx.tz};
-    double lp[3]; qd_rot(gi, d, lp);
-    const QD lq = qd_mul(gi, wrist_q);
+    auto wrist_of = [&](const Vec3& p, const Quat& q, double out_p[3], QD* out_q) {
+        *out_q = qd_mul(QD{q.x, q.y, q.z, q.w}, qd_conj(hq));
+        double ho[3]; qd_rot(*out_q, hl, ho);
+        out_p[0] = p.x - ho[0]; out_p[1] = p.y - ho[1]; out_p[2] = p.z - ho[2];
+    };
+    double p0[3], p1[3]; QD q0{}, q1{};
+    wrist_of(carried_w, carried_q, p0, &q0);
+    wrist_of(item_w, item_q, p1, &q1);
+    const QD q0i = qd_conj(q0);
+    const double dw[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+    double dl[3]; qd_rot(q0i, dw, dl);
+    const QD dq = qd_mul(q0i, q1);
     const double ex[3] = {1, 0, 0}, ey[3] = {0, 1, 0}, ez[3] = {0, 0, 1};
-    double X[3], Y[3], Z[3]; qd_rot(lq, ex, X); qd_rot(lq, ey, Y); qd_rot(lq, ez, Z);
-    const float f[12] = {(float)(lp[1] / gs / 304.8), (float)(lp[0] / gs / 304.8), (float)(lp[2] / gs / 304.8),
-                         (float)X[1], (float)X[0], (float)X[2],
-                         (float)-Y[1], (float)-Y[0], (float)-Y[2],
-                         (float)Z[1], (float)Z[0], (float)Z[2]};
+    double X[3], Y[3], Z[3]; qd_rot(dq, ex, X); qd_rot(dq, ey, Y); qd_rot(dq, ez, Z);
+    const double u = 1.0 / (ws * 304.8);
+    const float f[12] = {(float)(dl[0] * u), (float)(-dl[1] * u), (float)(dl[2] * u),
+                         (float)X[0], (float)-X[1], (float)X[2],
+                         (float)-Y[0], (float)Y[1], (float)-Y[2],
+                         (float)Z[0], (float)-Z[1], (float)Z[2]};
     for (int i = 0; i < 12; ++i) if (!std::isfinite(f[i])) return;
     for (int i = 0; i < 12; ++i) s_follow[i].store(f[i], std::memory_order_relaxed);
     s_follow_tick.store(s_engine_tick, std::memory_order_relaxed);
@@ -1571,6 +1577,8 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     }
     // Where the player sees it, for the seat test (reload_engine_seat).
     s_held_draw = place; s_held_draw_tick = s_engine_tick; s_held_draw_ok = true;
+    const Vec3 carried_p = place;                      // as the controller carries it, before the slide (place 4)
+    const Quat carried_q = rotator_to_quat(pd, yd, rd);
     // THE SLIDE (Gesture publishes it): from the hand's pose to the well's, eased.
     // Rotation goes through a normalised quaternion blend so the mag turns the short
     // way into the seated orientation instead of spinning through a rotator wrap.
@@ -1599,7 +1607,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     }
     holster_marker_place_rot(m, place, pd, yd, rd);
     marker_render_anchor_rot(m, holster_world_to_room(place, hpos), pd, yd, rd);
-    if (s_slide_rel_ok && in_drawn_hand) hand_follow_publish(place, rotator_to_quat(pd, yd, rd));
+    if (s_slide_rel_ok && in_drawn_hand) hand_follow_publish(carried_p, carried_q, place, rotator_to_quat(pd, yd, rd));
     return true;
 }
 
