@@ -1080,6 +1080,7 @@ void reload_engine_gesture_reset() {
 
 // ---- THE SUPPORT HAND, published for the pose build (reload_engine_hand_now). One sample a tick, every
 // field from this tick's state; the build eases toward it on its own clock.
+static void quat_to_basis(const float q[4], float b[9]);   // the hold offset's file form (defined below)
 namespace {
 std::atomic<int>   s_hn_held{0};
 std::atomic<int>   s_hn_place{0};
@@ -1095,6 +1096,8 @@ std::atomic<float> s_hn_hoff[12];
 std::atomic<bool>  s_hn_anchor_ok{false};
 std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
 std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1}, s_hn_replay{-1};
+std::atomic<bool>  s_hn_hgrip_ok{false}, s_hn_gnote{false};
+std::atomic<float> s_hn_hgrip[12];
 
 // The rack part's grip point now, in the weapon marker's frame (palette units): its socket in the gun mesh's frame
 // (where the part is drawn, locked back or not, before the hand's own pull), the part's offset on it, and the
@@ -1148,6 +1151,7 @@ void reload_hand_publish() {
     bool no_action = reload_gestures_busy() || am_game_reloading() ||
                      (rack_ours && w.rack.hold_still && since_shot >= 0 && since_shot < ms_to_ticks(1500));
     int replay = -1;
+    bool gnote = false;
     int place = rack_ours ? static_cast<int>(w.rack.hand) : 0;
     float path = 0.0f;
     // THE SHELL GOING IN THROUGH THE PORT: the hand is taken along the game's own load, and stays home for the
@@ -1161,7 +1165,10 @@ void reload_hand_publish() {
         // the animation plays with the manual reload off -- so the scrub shows where in the animation it is, rather than
         // a hand pose on the part (user 2026-11-13: "I'm pretty much seeking the right frames"). The built-in grip (no
         // frame) is shown on the part as before.
-        if (palettearm::pose_has_palette(s_cal_grip_pose)) { place = 0; on_rack = false; no_action = false; replay = s_cal_grip_pose; }
+        // "Your own hand" (-2): the hand stays on the controller, closed as on a handle, and the drive sends back where
+        // it sits on the gun for the save.
+        if (s_cal_grip_pose == -2) { place = 0; on_rack = true; pull = 0.0f; gnote = true; }
+        else if (palettearm::pose_has_palette(s_cal_grip_pose)) { place = 0; on_rack = false; no_action = false; replay = s_cal_grip_pose; }
         else { place = 2; on_rack = true; pull = 0.0f; }
     }
     else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(hold_ms)) { place = 3; path = 1.0f; }
@@ -1202,6 +1209,18 @@ void reload_hand_publish() {
     s_hn_pull.store(std::isfinite(pull) ? pull : 0.0f, std::memory_order_relaxed);
     s_hn_noact.store(no_action, std::memory_order_relaxed);
     s_hn_replay.store(replay, std::memory_order_relaxed);
+    s_hn_gnote.store(gnote, std::memory_order_relaxed);
+    // THE GRIP FROM THE PLAYER'S OWN HAND (rack.handGrip), where no frame is chosen; not while the calibration shows its own.
+    const bool hg = s_cal_mode != 3 && w.rack.have_hand_grip && grip_pose_now(w) < 0;
+    if (hg) {
+        float b[9];
+        quat_to_basis(w.rack.hand_grip + 3, b);
+        s_hn_hgrip[0].store(w.rack.hand_grip[0] / 304.8f, std::memory_order_relaxed);
+        s_hn_hgrip[1].store(w.rack.hand_grip[1] / 304.8f, std::memory_order_relaxed);
+        s_hn_hgrip[2].store(w.rack.hand_grip[2] / 304.8f, std::memory_order_relaxed);
+        for (int i = 0; i < 9; ++i) s_hn_hgrip[3 + i].store(b[i], std::memory_order_relaxed);
+    }
+    s_hn_hgrip_ok.store(hg, std::memory_order_relaxed);
 }
 }  // namespace
 
@@ -1227,6 +1246,9 @@ ReloadHandNow reload_engine_hand_now() {
     n.finger_pose = s_hn_fpose.load(std::memory_order_relaxed);
     n.grip_pose = s_hn_gpose.load(std::memory_order_relaxed);
     n.replay_pose = s_hn_replay.load(std::memory_order_relaxed);
+    n.grip_note = s_hn_gnote.load(std::memory_order_relaxed);
+    n.hand_grip_ok = s_hn_hgrip_ok.load(std::memory_order_relaxed);
+    if (n.hand_grip_ok) for (int i = 0; i < 12; ++i) n.hand_grip[i] = s_hn_hgrip[i].load(std::memory_order_relaxed);
     return n;
 }
 

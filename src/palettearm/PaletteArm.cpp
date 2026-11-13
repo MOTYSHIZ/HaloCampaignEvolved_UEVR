@@ -610,6 +610,9 @@ pa::HeldShape s_rh_shape = pa::HeldShape::None;
 float s_rh_shape_w = 0.0f;                      // the held shape's weight over the fingers
 int   s_rh_finger_pose = -1;                    // the chosen frame of the game's reload for those fingers (-1 = the shape's own)
 int   s_rh_grip_pose = -1;                      // place 2: the chosen frame for the hand on the rack part (-1 = the built-in grip)
+bool     s_rh_hgrip_ok = false;                 // place 2 with no frame: the grip from the player's own hand (rack.handGrip)
+pa::Vec3 s_rh_hgrip_pos{};
+pa::Mat3 s_rh_hgrip_basis{};
 int   s_rh_place = 0;                           // 1 the pump's rest on the foregrip, 2 the charging-handle grip
 float s_rh_place_w = 0.0f;
 float s_rh_rack_w = 0.0f;                       // the hand works the rack part (a pump grabbed without the hold)
@@ -1775,6 +1778,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
             if (ask.place == 2) {
                 s_rh_anchor_ok = ask.anchor_ok && pa::finite(ask.anchor); if (s_rh_anchor_ok) s_rh_anchor = ask.anchor;
                 s_rh_grip_pose = ask.grip_pose;
+                s_rh_hgrip_ok = ask.hand_grip_ok && pa::finite(ask.hand_grip_pos) && pa::valid_basis(ask.hand_grip_basis);
+                if (s_rh_hgrip_ok) { s_rh_hgrip_pos = ask.hand_grip_pos; s_rh_hgrip_basis = ask.hand_grip_basis; }
             }
             if (ask.place == 4 && pa::finite(ask.rel_pos) && pa::valid_basis(ask.rel_basis)) { s_rh_rel_pos = ask.rel_pos; s_rh_rel_basis = ask.rel_basis; }
             // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
@@ -2896,6 +2901,17 @@ bool drive_palette(const pa::PaletteAccess& access) {
         } else if (!plan.is_aim) {
             s_grab_rel_valid = false;
         }
+        // ---- THE SLIDE-GRAB CALIBRATION'S "YOUR OWN HAND": where the free hand sits on the gun, sent back for the save
+        // in the frame a grip is placed in (the place-2 composition below, inverted).
+        if (!plan.is_aim && !access.is_capture_bank && aim_is_right && s_rh_ask.grip_note && wpn_delta_valid &&
+            pa::valid_basis(wpn_delta_basis) && pa::valid_basis(gun_eff_basis)) {
+            const pa::Mat3 dt = pa::transpose(wpn_delta_basis), gt = pa::transpose(gun_eff_basis);
+            const pa::Vec3 rp = pa::transform_vector(gt, pa::transform_vector(dt, wrist_target - wpn_delta_pos) - gun_eff_pos);
+            const pa::Mat3 rb = pa::multiply(gt, pa::multiply(dt, desired_wrist));
+            const float note[12] = {rp.x, rp.y, rp.z, rb.forward.x, rb.forward.y, rb.forward.z,
+                                    rb.left.x, rb.left.y, rb.left.z, rb.up.x, rb.up.y, rb.up.z};
+            ::halo::features_pa_grip_note(note);
+        }
         // ...OR AN AUTHORED ACTION IS PLAYING (pasupanim; see Config.hpp). The same hand-over, by the
         // action watch's weight instead of the hold's, and on EVERY weapon: the deny list says which
         // guns take a two-hand HOLD, not which ones have a reload.
@@ -2961,6 +2977,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     rel_basis.left    = pa::Vec3{gf->basis[3], gf->basis[4], gf->basis[5]};
                     rel_basis.up      = pa::Vec3{gf->basis[6], gf->basis[7], gf->basis[8]};
                     rel_pos = (s_rh_anchor_ok ? s_rh_anchor : pa::rack_handle_rest()) + off;
+                }
+                else if (s_rh_hgrip_ok) {   // the player's own grip (rack.handGrip), from the part's grip point
+                    rel_pos = (s_rh_anchor_ok ? s_rh_anchor : pa::rack_handle_rest()) + s_rh_hgrip_pos;
+                    rel_basis = s_rh_hgrip_basis;
                 }
                 else if (s_rh_anchor_ok) { pa::Vec3 off{}; pa::rack_handle_offset(off, rel_basis); rel_pos = s_rh_anchor + off; }
                 else pa::rack_handle_relation(rel_pos, rel_basis);

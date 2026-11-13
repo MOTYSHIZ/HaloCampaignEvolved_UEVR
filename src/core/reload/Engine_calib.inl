@@ -14,9 +14,11 @@
 // built-in hold. The off hand's TRIGGER saves (halo_vr_reloads.json, the weapon's own entry: handOffset under Player
 // IK, controllerHold for hidden arms, handPose) and ends it; it never reaches the game (no grenade).
 //
-// THE SLIDE GRAB (mode 3), per weapon: the drawn hand is put on the weapon's rack part as a grab puts it there, and
-// the off stick scrubs it through the game's own charging-handle pull (the only animation in which a left hand works
-// a rack part). The trigger saves rack.handPose (and rack.hand "handle" for a weapon whose hand stayed free).
+// THE SLIDE GRAB (mode 3), per weapon: the off stick scrubs through the game's own charging-handle pulls, each frame
+// played whole on both arms and the gun, and the trigger saves the frame (rack.handPose, and rack.hand "handle" for a
+// weapon whose hand stayed free). Before the built-in grip comes "your own hand": the hand follows the controller,
+// closed as on a handle, and the trigger saves where it sits on the part (rack.handGrip) -- for a part no animation of
+// the game's works, the Magnum's slide (user 2026-11-13).
 //
 // THE BELT SPOT (mode 2, decision D3): the belt magazine shows where it hangs now. Grip it, carry it, let go
 // where it should hang; the trigger saves it (reloadmagbelt in halo_vr_user.cfg) for every weapon's
@@ -40,6 +42,9 @@ bool  s_cal_have_hold = false;            // the drawn-hand hold (Wrist_L frame)
 std::atomic<float> s_cal_note[12];        // the Player IK build's note: the frozen wrist on the controller now
 std::atomic<unsigned> s_cal_note_seq{0};
 unsigned s_cal_note_seen = 0;
+std::atomic<float> s_cal_gnote[12];       // the slide grab's "your own hand": the wrist on the gun now (marker frame)
+std::atomic<unsigned> s_cal_gnote_seq{0};
+unsigned s_cal_gnote_armed = 0;           // the note's count when the calibration armed: a save needs a newer one
 bool  s_cal_have_hoff = false;            // the hand's offset on the controller being placed (palette units and axes)
 float s_cal_hoff[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 float s_cal_hold[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
@@ -67,8 +72,9 @@ std::string cal_weapon_name(const std::string& key) {
     return n.empty() ? std::string("this weapon") : n;
 }
 
-// The pose being shown, for the panel: the clip and how far into it, or the built-in hold.
+// The pose being shown, for the panel: the clip and how far into it, the built-in hold, or (-2) the player's own hand.
 std::string cal_pose_label(int i, const char* builtin) {
+    if (i == -2) return "your own hand";
     if (i < 0) return builtin;
     int len = 0;
     const int at = palettearm::pose_clip_place(i, &len);
@@ -153,7 +159,8 @@ void cal_panel_now() {
         cal_panel(md, false);
     } else if (s_cal_mode == 3) {
         std::string md = "# Slide grab: " + cal_weapon_name(s_cal_weapon) + "\n";
-        md += s_cal_moved ? "## Changed. Again, or save\n" : "## Your " + side + " hand is on the rack part\n";
+        md += s_cal_grip_pose == -2 ? "## Put your " + side + " hand where it grabs the part, then save\n"
+            : (s_cal_moved ? "## Changed. Again, or save\n" : "## The game's own pull, played on your arms\n");
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub your hand through the game's own pull (*" +
               cal_pose_label(s_cal_grip_pose, "the built-in grip") + "*)\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
@@ -225,7 +232,8 @@ bool cal_arm(int mode) {
             cal_panel(std::string("# No slide grab for this weapon\n*") + why + "*\n", true);
             return false;
         }
-        s_cal_grip_pose = pose_named(w.rack.hand_pose, palettearm::PoseKind::Grip);
+        s_cal_grip_pose = (w.rack.hand_pose.empty() && w.rack.have_hand_grip) ? -2 : pose_named(w.rack.hand_pose, palettearm::PoseKind::Grip);
+        s_cal_gnote_armed = s_cal_gnote_seq.load(std::memory_order_acquire);
     }
     if (mode == 1) {
         const rw::Weapon& w = rw_held();
@@ -303,8 +311,25 @@ bool cal_save_grip() {
     rw::Table t = s_rw_table;
     rw::Weapon& e = rw::entry_for_weapon(t, s_cal_weapon, weapon_stem_lc_for(s_cal_weapon));
     char pname[48] = {0};
-    palettearm::pose_name(s_cal_grip_pose, pname, (int)sizeof(pname));
-    e.rack.hand_pose = pname;   // "" = the built-in charging-handle grip
+    if (s_cal_grip_pose == -2) {
+        // YOUR OWN HAND: the wrist on the gun as the drive last sent it, from the part's grip point as the reload finds it.
+        float anc[3];
+        if (s_cal_gnote_seq.load(std::memory_order_acquire) == s_cal_gnote_armed || !rack_grip_anchor(rw_held(), anc)) {
+            API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL slide grab not saved: %s", s_cal_gnote_seq.load() == s_cal_gnote_armed
+                                 ? "no hand on the gun reported yet" : "the rack part could not be found");
+            cal_panel("# Could not save\n*Your hand on the gun could not be measured. Still calibrating.*\n", false);
+            return false;
+        }
+        float n[12];
+        for (int i = 0; i < 12; ++i) n[i] = s_cal_gnote[i].load(std::memory_order_relaxed);
+        e.rack.have_hand_grip = true;
+        for (int i = 0; i < 3; ++i) e.rack.hand_grip[i] = (n[i] - anc[i]) * 304.8f;
+        basis_to_quat(n + 3, e.rack.hand_grip + 3);
+    } else {
+        palettearm::pose_name(s_cal_grip_pose, pname, (int)sizeof(pname));
+        e.rack.have_hand_grip = false;   // a frame or the built-in grip replaces a grip from the hand
+    }
+    e.rack.hand_pose = pname;   // "" = the hand's own grip (handGrip), else the built-in charging-handle grip
     const bool was_free = e.rack.hand == rw::Hand::Free;
     if (was_free) e.rack.hand = rw::Hand::Handle;
     if (s_rw_path[0] == 0 || !rw_replace_file(s_rw_path, rw::table_to_json(t, false))) {
@@ -312,8 +337,11 @@ bool cal_save_grip() {
         cal_panel("# Could not save\n*halo_vr_reloads.json could not be written. Still calibrating.*\n", false);
         return false;
     }
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL saved for '%s' (entry '%s'): rack.handPose %s%s", s_cal_weapon.c_str(), e.name.c_str(),
-                         e.rack.hand_pose.empty() ? "(built-in)" : e.rack.hand_pose.c_str(), was_free ? ", rack.hand free -> handle" : "");
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL saved for '%s' (entry '%s'): rack.handPose %s, rack.handGrip %s[%.2f %.2f %.2f | %.4f %.4f %.4f %.4f]%s",
+                         s_cal_weapon.c_str(), e.name.c_str(), e.rack.hand_pose.empty() ? "(none)" : e.rack.hand_pose.c_str(),
+                         e.rack.have_hand_grip ? "" : "(none) ", e.rack.hand_grip[0], e.rack.hand_grip[1], e.rack.hand_grip[2],
+                         e.rack.hand_grip[3], e.rack.hand_grip[4], e.rack.hand_grip[5], e.rack.hand_grip[6],
+                         was_free ? ", rack.hand free -> handle" : "");
     s_rw_table = std::move(t);
     ++s_rw_rev;
     s_rw_stamp = rw_file_stamp(s_rw_path);
@@ -447,13 +475,19 @@ void cal_tick() {
         { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
         if (const int step = cal_scrub_step(); step != 0) {
             const int was = s_cal_grip_pose;
-            for (int k = 0; k < (step < 0 ? -step : step); ++k) s_cal_grip_pose = palettearm::pose_step(s_cal_grip_pose, palettearm::PoseKind::Grip, step < 0 ? -1 : 1);
+            // -2 your own hand, -1 the built-in grip, then the frames of the game's pulls.
+            for (int k = 0; k < (step < 0 ? -step : step); ++k) {
+                const int d = step < 0 ? -1 : 1;
+                if (s_cal_grip_pose == -2) s_cal_grip_pose = d > 0 ? -1 : -2;
+                else if (s_cal_grip_pose == -1 && d < 0) s_cal_grip_pose = -2;
+                else s_cal_grip_pose = palettearm::pose_step(s_cal_grip_pose, palettearm::PoseKind::Grip, d);
+            }
             if (s_cal_grip_pose != was) {
                 s_cal_moved = true;
                 if (g_cfg.reload_vr_log) {
                     char pname[48] = {0};
                     palettearm::pose_name(s_cal_grip_pose, pname, (int)sizeof(pname));
-                    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL grip pose: %s", s_cal_grip_pose < 0 ? "built-in" : pname);
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL grip pose: %s", s_cal_grip_pose == -2 ? "your own hand" : s_cal_grip_pose < 0 ? "built-in" : pname);
                 }
                 cal_panel_soon();
             }
@@ -524,6 +558,13 @@ bool reload_engine_menu_command(const std::string& line) {
 std::string reload_engine_menu_status_line() { return "reloadcal=" + std::to_string(s_cal_mode); }
 
 int  reload_engine_cal_mode() { return s_cal_mode_pub.load(std::memory_order_relaxed); }
+
+void reload_engine_cal_grip_note(const float note[12]) {
+    if (s_cal_mode_pub.load(std::memory_order_relaxed) != 3) return;
+    for (int i = 0; i < 12; ++i) if (!std::isfinite(note[i])) return;
+    for (int i = 0; i < 12; ++i) s_cal_gnote[i].store(note[i], std::memory_order_relaxed);
+    s_cal_gnote_seq.fetch_add(1, std::memory_order_release);
+}
 
 void reload_engine_cal_hand_offset_note(const float note[12]) {
     if (s_cal_mode_pub.load(std::memory_order_relaxed) != 1) return;

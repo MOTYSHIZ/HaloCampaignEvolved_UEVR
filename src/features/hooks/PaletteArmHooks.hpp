@@ -68,6 +68,8 @@ float features_pa_shot_recoil_gain();
 // drive_palette, while a reload calibration holds the support hand still: where the wrist sits on the controller
 // now (palette units and axes, the controller's own frame): position, then the forward, left and up axes.
 void features_pa_hand_offset_note(const float note[12]);
+// The slide-grab calibration's "your own hand": the free support wrist on the gun, marker frame (PaletteArm).
+void features_pa_grip_note(const float note[12]);
 // drive_palette, the support-hand drift probe (dev builds): true once after the settings menu's "Mark: the hand
 // drifted" -- the probe dumps what it has.
 bool features_pa_drift_mark_take();

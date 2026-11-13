@@ -75,6 +75,14 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     else if (n.on_rack && n.place == 2) a.finger_pose = n.grip_pose;
     a.grip_pose = n.grip_pose;
     a.replay_pose = n.replay_pose;
+    a.grip_note = n.grip_note;
+    a.hand_grip_ok = n.hand_grip_ok;
+    if (n.hand_grip_ok) {
+        a.hand_grip_pos = palettearm::Vec3{n.hand_grip[0], n.hand_grip[1], n.hand_grip[2]};
+        a.hand_grip_basis.forward = palettearm::Vec3{n.hand_grip[3], n.hand_grip[4], n.hand_grip[5]};
+        a.hand_grip_basis.left    = palettearm::Vec3{n.hand_grip[6], n.hand_grip[7], n.hand_grip[8]};
+        a.hand_grip_basis.up      = palettearm::Vec3{n.hand_grip[9], n.hand_grip[10], n.hand_grip[11]};
+    }
     a.hoff_apply = n.hoff_apply;
     a.hoff_freeze = n.hoff_freeze;
     if (n.hoff_apply) {

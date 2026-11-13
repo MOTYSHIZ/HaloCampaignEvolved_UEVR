@@ -812,6 +812,7 @@ void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& 
 }
 float features_pa_shot_recoil_gain() { return reload_engine_active() ? reload_engine_shot_recoil_gain() : 1.0f; }
 void features_pa_hand_offset_note(const float note[12]) { if (reload_engine_active()) reload_engine_cal_hand_offset_note(note); }
+void features_pa_grip_note(const float note[12]) { if (reload_engine_active()) reload_engine_cal_grip_note(note); }
 void features_pa_drive_done(const PaDriveDone& done) { render_time_note_build(done); }
 void features_pa_bank_mirrored(palettearm::BlamMatrix4x3* bank, std::uint32_t node_count,
                                std::int32_t model_tag, std::int32_t weapon_slot, std::uint8_t bank_index) {

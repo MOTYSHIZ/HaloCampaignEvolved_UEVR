@@ -297,6 +297,13 @@ struct SupportHandAsk {
     // THE SLIDE-GRAB CALIBRATION'S PLAYBACK: a grip frame whose whole recording is PLAYED on the arms (pose_palette),
     // both arms and the gun, as the game's own animation plays them with the manual reload off. -1 = none.
     int   replay_pose{-1};
+    // THE GRIP FROM THE PLAYER'S OWN HAND (rack.handGrip), place 2 with no chosen frame: the wrist from the part's grip
+    // point, marker frame, palette units, and its axes. And the slide-grab calibration's "your own hand": send back
+    // where the free hand sits on the gun (features_pa_grip_note).
+    bool  hand_grip_ok{false};
+    Vec3  hand_grip_pos{};
+    Mat3  hand_grip_basis{};
+    bool  grip_note{false};
 };
 // The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
 // off the assault rifle's empty reload as the hand closes on the handle.

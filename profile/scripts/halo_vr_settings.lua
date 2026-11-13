@@ -954,10 +954,11 @@ local function draw_reload_calibration()
         "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
     one(3, "Calibrate slide grab (weapon in hand)", "Cancel slide grab calibration",
         "How your off hand grips this weapon's slide or charging handle.\n" ..
-        "Press it, close this menu: your hand is put on the part, as a grab puts it there.\n" ..
-        "Stick left/right scrubs it through the game's own charging-handle pull (a slight tilt\n" ..
-        "creeps, a full tilt sweeps): stop where it looks right. All the way back is the built-in grip. The trigger saves and finishes.\n" ..
-        "Saved for that weapon only, in halo_vr_reloads.json.")
+        "Press it, close this menu. Stick left/right scrubs through the game's own charging-handle\n" ..
+        "pulls, played on your arms and the gun (a slight tilt creeps, a full tilt sweeps): stop where\n" ..
+        "it looks right. Back past the built-in grip is \"your own hand\": put your hand where it\n" ..
+        "grabs the part (for the Magnum's slide, which no animation of the game works).\n" ..
+        "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
         "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..
