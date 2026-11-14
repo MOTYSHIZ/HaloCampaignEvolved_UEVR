@@ -154,6 +154,7 @@ int  s_cal_mode = 0;              // 0 off, 1 the magazine in the hand (the weap
 int  s_cal_pose = -1;             // mode 1: the hold being chosen from the pose library (-1 = the weapon's handHold / handShape)
 int  s_cal_grip_pose = -1;        // mode 3: the grip being chosen (-1 = the built-in charging-handle grip)
 int  s_cal_cap_pose = 0;          // mode 5 (Hand Pose Capture): the frame shown on the hand
+float s_cal_item_off[3] = {0.0f, 0.0f, 0.0f};   // mode 6: the item's offset in the hand being placed (cm, the wrist's frame)
 float s_cal_goff[3] = {0.0f, 0.0f, 0.0f};   // mode 3: the nudge on that grip (marker frame, palette units)
 int held_pose_now(const reloadweapons::Weapon& w);   // below, beside held_hold_now: the chosen frames now
 int grip_pose_now(const reloadweapons::Weapon& w);
@@ -1139,9 +1140,10 @@ void reload_hand_publish() {
     rw::HandShape shp = w.shape;
     if (s_cal_mode == 1) { held = rw_shell_feed() ? 2 : 1; shp = s_cal_shape; }   // the calibration magazine
     if (s_cal_mode == 5) { held = 1; shp = rw::HandShape::Magazine; }               // Hand Pose Capture: the frame's fingers
+    if (s_cal_mode == 6) held = rw_shell_feed() ? 2 : 1;                            // the hand offset's practice magazine
     if (shp == rw::HandShape::Auto) shp = (held == 2) ? rw::HandShape::Pinch : rw::HandShape::Magazine;
     float push = 0.0f;
-    if (held != 0 && s_cal_mode != 1) push = shell_tail ? 1.0f : (s_reload == ReloadState::MagHeld ? s_seat_progress : 0.0f);
+    if (held != 0 && s_cal_mode != 1 && s_cal_mode != 6) push = shell_tail ? 1.0f : (s_reload == ReloadState::MagHeld ? s_seat_progress : 0.0f);
     s_push_now = push;
     s_hn_shape.store(held != 0 ? static_cast<int>(shp) : 0, std::memory_order_relaxed);
     s_hn_push.store(push, std::memory_order_relaxed);
@@ -1190,7 +1192,7 @@ void reload_hand_publish() {
     {
         // The whole hold, the well and the door included: the place blends over it, so dropping the offset when the
         // magazine starts in made the hand leave it in front of the face (review 2026-11-13).
-        const bool holding = s_reload == ReloadState::MagHeld || s_cal_mode == 1;
+        const bool holding = s_reload == ReloadState::MagHeld || s_cal_mode == 1 || s_cal_mode == 6;
         float h[12];
         const bool have = holding && hand_offset_now(w, h);
         s_hn_hoff_apply.store(have, std::memory_order_relaxed);
@@ -1571,20 +1573,25 @@ bool held_have_hold(const reloadweapons::Weapon& w) { return held_pose_now(w) >=
 
 // The weapon's hold -- the chosen pose's, else handHold -- eased toward where it sits as it goes in (handHoldInsert)
 // by the published push.
+// ...then moved by the weapon's handHoldOffset (or Calibrate magazine hand offset's own while it runs): cm in the
+// wrist's frame, on top of whichever hold is in use.
 static void held_hold_now(const reloadweapons::Weapon& w, float h[7]) {
     const palettearm::PoseFrame* pf = palettearm::pose_at(held_pose_now(w));
     const float* a = pf != nullptr ? pf->a : w.hold;
     for (int i = 0; i < 7; ++i) h[i] = a[i];
     const float u = s_push_now;
-    if (!w.have_hold_insert || !(u > 0.0f)) return;
-    const float* b = w.hold_insert;
-    for (int i = 0; i < 3; ++i) h[i] = a[i] + (b[i] - a[i]) * u;
-    float d = 0.0f; for (int i = 3; i < 7; ++i) d += a[i] * b[i];
-    const float sgn = d < 0.0f ? -1.0f : 1.0f;
-    float n = 0.0f;
-    for (int i = 3; i < 7; ++i) { h[i] = a[i] + (sgn * b[i] - a[i]) * u; n += h[i] * h[i]; }
-    n = std::sqrt(n);
-    if (n > 1e-6f) for (int i = 3; i < 7; ++i) h[i] /= n;
+    if (w.have_hold_insert && u > 0.0f) {
+        const float* b = w.hold_insert;
+        for (int i = 0; i < 3; ++i) h[i] = a[i] + (b[i] - a[i]) * u;
+        float d = 0.0f; for (int i = 3; i < 7; ++i) d += a[i] * b[i];
+        const float sgn = d < 0.0f ? -1.0f : 1.0f;
+        float n = 0.0f;
+        for (int i = 3; i < 7; ++i) { h[i] = a[i] + (sgn * b[i] - a[i]) * u; n += h[i] * h[i]; }
+        n = std::sqrt(n);
+        if (n > 1e-6f) for (int i = 3; i < 7; ++i) h[i] /= n;
+    }
+    const float* off = s_cal_mode == 6 ? s_cal_item_off : (w.have_hand_hold_off ? w.hand_hold_off : nullptr);
+    if (off != nullptr) for (int i = 0; i < 3; ++i) h[i] += off[i];
 }
 
 static double   s_drawn_ws = 1.0;       // the drawn wrist's scale, as hand_hold_world last read it, and when
@@ -1687,7 +1694,7 @@ static void quat_to_basis(const float q[4], float b[9]) {
 bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hpos, float pitchr, float yawr, float rollr) {
     Vec3  place = holster_room_to_world(gpos, hpos);
     float pd = pitchr * RAD2DEG, yd = yawr * RAD2DEG, rd = rollr * RAD2DEG;
-    if (s_cal_mode == 1) return cal_place_magazine(m, place, rotator_to_quat(pd, yd, rd), hpos);
+    if (s_cal_mode == 1 || s_cal_mode == 6) return cal_place_magazine(m, place, rotator_to_quat(pd, yd, rd), hpos);
     const bool in_drawn_hand = hand_hold_world(&place, &pd, &yd, &rd);
     {
         static int s_said = -1;

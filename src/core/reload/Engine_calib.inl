@@ -26,6 +26,13 @@
 // the trigger adds them to halo_vr_handposes.json as a pose of the player's own, named after the frame, to edit there and
 // use as a hold's handPoseOverride / rack.handPoseOverride in halo_vr_reloads.json.
 //
+// THE MAGAZINE HAND OFFSET (mode 6; user 2026-11-13: "this offset is an extra thing to apply on top of the handpose ... It
+// should work whether we use an override pose or not"): the practice magazine sits in the drawn hand at the weapon's hold.
+// HOLD THE GRIP and the magazine stays put in the world while the hand still follows the controller: move the hand around
+// it to where it should hold it, LET GO and the magazine sits in the hand from there. The trigger saves the difference
+// from the hold (handHoldOffset, cm in the wrist's frame). Its own button, so the per-weapon offset has a revert (the
+// menu's X, reloadcal:clearitem) and no grip in any other calibration can set it by accident.
+//
 // THE BELT SPOT (mode 2, decision D3): the belt magazine shows where it hangs now. Grip it, carry it, let go
 // where it should hang; the trigger saves it (reloadmagbelt in halo_vr_user.cfg) for every weapon's
 // magazines and the shotgun's shells alike.
@@ -53,6 +60,8 @@ std::atomic<float> s_cal_gnote[12];       // the slide grab's "your own hand": t
 std::atomic<unsigned> s_cal_gnote_seq{0};
 unsigned s_cal_gnote_armed = 0;           // the note's count when the calibration armed: a save needs a newer one
 bool  s_cal_g3_prev = false, s_cal_g3_moving = false;   // mode 3: the grip held to nudge the hand
+float s_cal_item_pend[3] = {0.0f, 0.0f, 0.0f};          // mode 6: what letting go would give
+bool  s_cal_item_pend_ok = false;
 float s_cal_goff_base[3] = {0.0f, 0.0f, 0.0f}, s_cal_gn_base[3] = {0.0f, 0.0f, 0.0f};
 bool  s_cal_have_hoff = false;            // the hand's offset on the controller being placed (palette units and axes)
 float s_cal_hoff[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
@@ -221,6 +230,19 @@ void cal_panel_now() {
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
         md += "\n*Every weapon's magazines and the shotgun's shells come from this spot. Cancel from the settings menu.*\n";
         cal_panel(md, false);
+    } else if (s_cal_mode == 6) {
+        std::string md = "# Magazine hand offset: " + cal_weapon_name(s_cal_weapon) + "\n";
+        md += s_cal_frozen ? "## Move your hand around the magazine, then let go\n"
+                           : (s_cal_moved ? "## Moved. Again, or save\n" : "## A practice magazine is in your " + side + " hand\n");
+        md += "- **Hold " + side + " grip**: the magazine stays put while your hand moves\n";
+        md += "- **Let go**: it sits in your hand from there\n";
+        char b[96];
+        sprintf_s(b, sizeof(b), "- *Now %.1f cm from the hold*\n",
+                  std::sqrt(s_cal_item_off[0] * s_cal_item_off[0] + s_cal_item_off[1] * s_cal_item_off[1] + s_cal_item_off[2] * s_cal_item_off[2]));
+        md += b;
+        md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
+        md += "\n*On top of the weapon's hold and its pose override. The menu's X clears it. Cancel from the settings menu.*\n";
+        cal_panel(md, false);
     } else if (s_cal_mode == 5) {
         std::string md = "# Hand pose capture\n## " + cal_pose_label(s_cal_cap_pose, "no animation") + "\n";
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " stick left / right**: scrub the animation; **up / down**: another one\n";
@@ -260,10 +282,11 @@ void cal_end(bool saved, const char* why) {
     s_cal_mode_pub.store(0, std::memory_order_relaxed);
     s_cal_frozen = false; s_cal_belt_held = false;
     s_cal_last_ok = false; s_cal_pend_hold_ok = false; s_cal_pend_ctrl_ok = false;
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s %s (%s)", was == 5 ? "hand pose capture" : was == 2 ? "belt spot" : (was == 3 ? "slide grab" : "magazine hold"),
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s %s (%s)", was == 6 ? "magazine hand offset" : was == 5 ? "hand pose capture" : was == 2 ? "belt spot" : (was == 3 ? "slide grab" : "magazine hold"),
                          saved ? "saved" : "ended", why);
     if (saved && was == 5) cal_panel("# Hand pose saved\n## " + s_cal_cap_saved + "\n*It is in halo_vr_handposes.json: rename or edit it there, and name it as a "
                                      "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.*\n", true);
+    else if (saved && was == 6) cal_panel("# Magazine hand offset saved\n## " + cal_weapon_name(s_cal_weapon) + "\n", true);
     else if (saved) cal_panel(was == 2 ? std::string("# Belt spot saved\n*Your magazines and shells hang here now.*\n")
                                   : std::string(was == 3 ? "# Slide grab saved\n## " : "# Magazine hold saved\n## ") + cal_weapon_name(s_cal_weapon) + "\n", true);
     else       cal_panel(std::string("# Calibration ended\n*") + why + "*\n", true);
@@ -290,7 +313,7 @@ bool cal_arm(int mode) {
         cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true);
         return false;
     }
-    if (mode == 1 || mode == 3) {
+    if (mode == 1 || mode == 3 || mode == 6) {
         const std::string key = weapon_key();
         if (key.empty()) {
             API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL refused: no weapon in hand");
@@ -329,6 +352,18 @@ bool cal_arm(int mode) {
             quat_to_basis(w.hand_off + 3, s_cal_hoff + 3);
         }
         s_cal_note_seen = s_cal_note_seq.load(std::memory_order_relaxed);
+    } else if (mode == 6) {
+        const rw::Weapon& w = rw_held();
+        Vec3 wp{}; QD wq{0.0, 0.0, 0.0, 1.0}; double ws = 1.0;
+        const char* why = !held_have_hold(w) ? "This weapon's magazine has no place in the hand yet: choose one with Calibrate magazine hold first."
+                        : !drawn_wrist_world(&wp, &wq, &ws) ? "It needs the drawn arms (Player IK), shown." : nullptr;
+        if (why != nullptr) {
+            API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL refused: magazine hand offset on %s (%s)", s_cal_weapon.c_str(), why);
+            cal_panel(std::string("# No magazine hand offset for this weapon\n*") + why + "*\n", true);
+            return false;
+        }
+        for (int i = 0; i < 3; ++i) s_cal_item_off[i] = w.have_hand_hold_off ? w.hand_hold_off[i] : 0.0f;
+        s_cal_item_pend_ok = false;
     } else if (mode == 5) {
         // Start on the held weapon's own first clip, else the first frame there is.
         s_cal_cap_pose = palettearm::pose_count() > 0 ? 0 : -1;
@@ -352,7 +387,7 @@ bool cal_arm(int mode) {
     s_scrub_next = 0; s_scrub_dir = 0;
     s_cal_mode = mode;
     s_cal_mode_pub.store(mode, std::memory_order_relaxed);
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s%s%s", mode == 5 ? "hand pose capture" : mode == 2 ? "belt spot" : (mode == 3 ? "slide grab for " : "magazine hold for "),
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s%s%s", mode == 6 ? "magazine hand offset for " : mode == 5 ? "hand pose capture" : mode == 2 ? "belt spot" : (mode == 3 ? "slide grab for " : "magazine hold for "),
                          (mode == 2 || mode == 5) ? "" : s_cal_weapon.c_str(), mode == 1 ? (s_cal_have_hold ? " (drawn hand)" : " (controller)") : "");
     cal_panel_now();
     return true;
@@ -443,6 +478,40 @@ bool cal_save_grip() {
     return true;
 }
 
+// The magazine hand offset, written to the weapon's own entry (handHoldOffset); and its revert (the menu's X), which
+// clears it for the weapon in hand whether or not the calibration runs.
+bool cal_write_item_offset(const std::string& weapon, const float off[3], bool have, const char* what) {
+    rw::Table t = s_rw_table;
+    rw::Weapon& e = rw::entry_for_weapon(t, weapon, weapon_stem_lc_for(weapon));
+    e.have_hand_hold_off = have;
+    for (int i = 0; i < 3; ++i) e.hand_hold_off[i] = have ? off[i] : 0.0f;
+    if (s_rw_path[0] == 0 || !rw_replace_file(s_rw_path, rw::table_to_json(t, false))) {
+        API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL could not write %s -- magazine hand offset not %s", s_rw_path, what);
+        cal_panel("# Could not save\n*halo_vr_reloads.json could not be written.*\n", s_cal_mode != 6);
+        return false;
+    }
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL magazine hand offset %s for '%s' (entry '%s'): %s[%.2f %.2f %.2f] cm",
+                         what, weapon.c_str(), e.name.c_str(), have ? "" : "(none) ", off[0], off[1], off[2]);
+    s_rw_table = std::move(t);
+    ++s_rw_rev;
+    s_rw_stamp = rw_file_stamp(s_rw_path);
+    return true;
+}
+bool cal_save_item_offset() {
+    const float n = std::sqrt(s_cal_item_off[0] * s_cal_item_off[0] + s_cal_item_off[1] * s_cal_item_off[1] + s_cal_item_off[2] * s_cal_item_off[2]);
+    if (!cal_write_item_offset(s_cal_weapon, s_cal_item_off, n >= 0.15f, "saved")) return false;
+    cal_end(true, "trigger");
+    return true;
+}
+void cal_clear_item_offset() {
+    const std::string key = weapon_key();
+    if (key.empty()) { cal_panel("# Hold a weapon first\n*The magazine hand offset is cleared for the weapon in your hand.*\n", true); return; }
+    const float zero[3] = {0.0f, 0.0f, 0.0f};
+    if (!cal_write_item_offset(key, zero, false, "cleared")) return;
+    if (s_cal_mode == 6) for (float& v : s_cal_item_off) v = 0.0f;
+    cal_panel("# Magazine hand offset cleared\n## " + cal_weapon_name(key) + "\n", s_cal_mode != 6);
+}
+
 // The belt spot, for every weapon: reloadmagbelt in the player's own settings file, and the per-weapon spots
 // (reloadmagoffw) cleared there, so the Magnum's magazine hangs where the player put it too.
 bool cal_save_belt() {
@@ -472,10 +541,29 @@ bool cal_place_magazine(API::UObject* m, const Vec3& ctrl_p, const Quat& ctrl_q,
     const bool have_wrist = drawn_wrist_world(&wp, &wq, &ws);
     const QD cq{ctrl_q.x, ctrl_q.y, ctrl_q.z, ctrl_q.w};
     Vec3 p{}; QD q{};
-    if (have_wrist && s_cal_have_hold) {
+    // The hold the magazine hold calibration shows, with the weapon's hand offset on it (as a reload has it).
+    float hold1[7];
+    for (int i = 0; i < 7; ++i) hold1[i] = s_cal_hold[i];
+    if (rw_held().have_hand_hold_off) for (int i = 0; i < 3; ++i) hold1[i] += rw_held().hand_hold_off[i];
+    if (s_cal_mode == 6) {
+        // THE MAGAZINE HAND OFFSET: in the hand at the hold (this calibration's offset on it); frozen in the world while
+        // the grip is held, the difference from the hold as the hand now sits is what letting go gives.
+        float h[7]; held_hold_now(rw_held(), h);
+        if (have_wrist && s_cal_frozen) {
+            p = s_cal_fz_pos; q = s_cal_fz_q;
+            float now[7]; world_to_hold(wp, wq, ws, p, q, now);
+            for (int i = 0; i < 3; ++i) s_cal_item_pend[i] = s_cal_item_off[i] + (now[i] - h[i]);
+            s_cal_item_pend_ok = true;
+        } else if (have_wrist) {
+            hold_to_world(wp, wq, ws, h, &p, &q);
+        } else {
+            float c[7]; ctrl_hold_for(rw_held(), c);
+            hold_to_world(ctrl_p, cq, 1.0, c, &p, &q);
+        }
+    } else if (have_wrist && s_cal_have_hold) {
         // UNDER PLAYER IK the magazine sits in the drawn hand at the game's own hold, and it is the HAND the grip
         // freezes (the Player IK build holds it still); the magazine simply stays in it.
-        hold_to_world(wp, wq, ws, s_cal_hold, &p, &q);
+        hold_to_world(wp, wq, ws, hold1, &p, &q);
         if (s_cal_frozen) { world_to_hold(ctrl_p, cq, 1.0, p, q, s_cal_pend_ctrl); s_cal_pend_ctrl_ok = true; }
     } else if (s_cal_frozen) {
         p = s_cal_fz_pos; q = s_cal_fz_q;
@@ -615,6 +703,21 @@ void cal_tick() {
             s_cal_g3_prev = g;
         }
         if (tpress) cal_save_grip();
+    } else if (s_cal_mode == 6) {
+        { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
+        if (gpress && s_cal_last_ok) {
+            s_cal_frozen = true; s_cal_fz_pos = s_cal_last_pos; s_cal_fz_q = s_cal_last_q;
+            s_cal_item_pend_ok = false;
+            cal_panel_now();
+        } else if (grel && s_cal_frozen) {
+            s_cal_frozen = false;
+            if (s_cal_item_pend_ok) { for (int i = 0; i < 3; ++i) s_cal_item_off[i] = s_cal_item_pend[i]; s_cal_moved = true; }
+            if (g_cfg.reload_vr_log)
+                API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL magazine in the hand moved to (%.2f %.2f %.2f) cm from the hold",
+                                     s_cal_item_off[0], s_cal_item_off[1], s_cal_item_off[2]);
+            cal_panel_now();
+        }
+        if (tpress && !s_cal_frozen) cal_save_item_offset();
     } else if (s_cal_mode == 5) {
         const int step = cal_scrub_step(), push = cal_clip_push();
         if (step != 0 || push != 0) {
@@ -699,6 +802,8 @@ bool reload_engine_menu_command(const std::string& line) {
     if (line == "reloadcal:belt") { if (s_cal_mode != 2) cal_arm(2); return true; }
     if (line == "reloadcal:grip") { if (s_cal_mode != 3) cal_arm(3); return true; }
     if (line == "reloadcal:capture") { if (s_cal_mode != 5) cal_arm(5); return true; }
+    if (line == "reloadcal:item") { if (s_cal_mode != 6) cal_arm(6); return true; }
+    if (line == "reloadcal:clearitem") { cal_clear_item_offset(); return true; }
     if (line == "reloadcal:off")  { if (s_cal_mode != 0) cal_end(false, "cancelled from the menu"); return true; }
     return false;
 }
