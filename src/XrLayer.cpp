@@ -3063,8 +3063,25 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
                 out.imageRect.extent.width = (int32_t)(2.0f * wider * px + 0.5f);
             }
         }
+        // PIXELS ARE NOT SQUARE IN ANGLE. The runtime sizes the eye image for its own panel, so a pixel can
+        // cover less angle down than across (measured on one headset: 750 px per unit tangent across, 922 down).
+        // The zoom keeps that shape, and the quad shows pixels as square, so the cut must be taller by the same
+        // ratio or everything above and below the centre is drawn too far from it (that headset: 23% too tall).
+        // The submitted view's own FOV and rectangle give the ratio, for either swapchain layout.
+        float tall = 1.0f;
+        {
+            const XrFovf f = proj->views[0].fov;
+            const XrExtent2Di e = proj->views[0].subImage.imageRect.extent;
+            const float span_x = tanf(f.angleRight) - tanf(f.angleLeft);
+            const float span_y = tanf(f.angleUp) - tanf(f.angleDown);
+            if (span_x > 0.0f && span_y > 0.0f && e.width > 0 && e.height > 0) {
+                const float r = ((float)e.height / span_y) / ((float)e.width / span_x);
+                if (r > 0.5f && r < 2.0f) tall = r;
+            }
+        }
         if (sn.size_h_m > 0.0f && sn.size_m > 0.0f) {
-            const int32_t want = (int32_t)((float)out.imageRect.extent.width * sn.size_h_m / sn.size_m + 0.5f);
+            const int32_t want =
+                (int32_t)((float)out.imageRect.extent.width * tall * sn.size_h_m / sn.size_m + 0.5f);
             if (want > 0 && want < out.imageRect.extent.height) {
                 out.imageRect.offset.y += (out.imageRect.extent.height - want) / 2;
                 out.imageRect.extent.height = want;
@@ -3075,12 +3092,13 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
             const XrSwapchainSubImage& a = proj->views[0].subImage;
             const XrSwapchainSubImage* b = proj->viewCount >= 2 ? &proj->views[1].subImage : nullptr;
             logf("AIM FRAME picture: views %u; view0 swapchain %p array %u rect (%d,%d %dx%d); view1 swapchain %p "
-                 "rect (%d,%d %dx%d); shown rect (%d,%d %dx%d); quad %.2f x %.2f m", proj->viewCount,
+                 "rect (%d,%d %dx%d); shown rect (%d,%d %dx%d) (pixels %.3f taller in angle); quad %.2f x %.2f m",
+                 proj->viewCount,
                  (void*)a.swapchain, a.imageArrayIndex, a.imageRect.offset.x, a.imageRect.offset.y,
                  a.imageRect.extent.width, a.imageRect.extent.height, b ? (void*)b->swapchain : nullptr,
                  b ? b->imageRect.offset.x : 0, b ? b->imageRect.offset.y : 0, b ? b->imageRect.extent.width : 0,
                  b ? b->imageRect.extent.height : 0, out.imageRect.offset.x, out.imageRect.offset.y,
-                 out.imageRect.extent.width, out.imageRect.extent.height, sn.size_m, sn.size_h_m);
+                 out.imageRect.extent.width, out.imageRect.extent.height, tall, sn.size_m, sn.size_h_m);
         }
 #endif
         *sub = out;
