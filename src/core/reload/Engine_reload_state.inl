@@ -166,6 +166,11 @@ void rs_save(const char* why, bool quiet_if_same) {
 // exactly the same five, rather than one of them depending on the other happening to fire.
 void reload_release_windows(const char* why) {
     if (!g_cfg.reload_reset_holds) return;
+    // Stick mode resets the gesture EVERY tick (vehicles, cutscenes, death, controllers not tracking), so the line is
+    // only worth writing when a window was actually open: it was 30 lines a second in a vehicle.
+    const bool any_open = g_reload_hold_until.load(std::memory_order_relaxed) != 0 || s_sl_press_at != 0 ||
+                          s_sh_until != 0 || s_anim_rate_until > 1 || s_akm_until != 0 ||
+                          g_reload_pose_hold_until.load(std::memory_order_relaxed) != 0;
     g_reload_hold_until.store(0, std::memory_order_relaxed);
     s_sl_press_at = 0;
     s_sh_until = 0; s_sh_inst = TrackedObject{};
@@ -176,7 +181,7 @@ void reload_release_windows(const char* why) {
     // control comes back must not fire it.
     s_reset_drop_tap = true;
     s_reset_drop_at = now_ticks();
-    if (g_cfg.reload_vr_log || g_cfg.reload_state_log)
+    if (any_open && (g_cfg.reload_vr_log || g_cfg.reload_state_log))
         API::get()->log_info("[Halo-CampE-UEVR] RELOAD released the press, the state hold, the rate clamp, the sound mute and the pose hold (%s)", why);
 }
 // The live state back to "nothing in progress" for the weapon now in hand.
@@ -359,7 +364,9 @@ void reload_state_mirror() {
 // dropped on a swap. The game's own reload runs unmanaged while it is off, so no record or legacy
 // memory may survive to hand a gun back "mag out" when the switch comes on again.
 void reload_release_all(const char* why) {
+    s_ma_switching_off = true;
     ma_reset(why);
+    s_ma_switching_off = false;
     if (s_sl_lock_pending) {
         if (auto* animbp = reload_weapon_anim_instance())
             if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame"))

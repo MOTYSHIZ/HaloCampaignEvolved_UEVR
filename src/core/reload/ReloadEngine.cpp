@@ -152,6 +152,9 @@ bool ma_well_override(Vec3* loc, Vec3* rot, bool* rot_ok);
 bool ma_owns_mag_hide();
 bool ma_take_spent();
 void ma_reset(const char* why);
+// Set by reload_release_all (the manual reload switched off) around its ma_reset: the gun's hand-back must not start a
+// hold of the game's reload animation then, because nothing would end it with the reload off.
+bool s_ma_switching_off = false;
 void ma_weapon_arrived();
 bool cal_running();   // a reload calibration runs (below the calibration state)
 // THE ZONE CALIBRATION (mode 10, Engine_calib.inl): the zone being moved, read live by the rack and the magazine.

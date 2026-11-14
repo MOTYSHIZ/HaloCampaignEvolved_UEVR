@@ -146,13 +146,18 @@ void ma_release(const char* why) {
     if (auto* c = s_ma_comp.get()) {
         ma_set_mode(c, 0);   // EAnimationMode::AnimationBlueprint: the game's own again
         if (s_ma_tick_opt != 0xFF) { alignas(16) uint8_t p[64] = {0}; p[0] = s_ma_tick_opt; c->call_function(L"SetVisibilityBasedAnimTickOption", p); }
-        ma_hold_after_release();
-        ma_ammo_frame_restore();
+        // Both act on the gun IN THE HAND (reload_weapon_anim_instance). After a swap that is another weapon: its draw
+        // would be held off and the old gun's ammunition pose written onto it (an empty pistol's slide driven forward).
+        if (reload_weapon_default_comp() == c) {
+            if (!s_ma_switching_off) ma_hold_after_release();
+            ma_ammo_frame_restore();
+        }
 #if HALO_VR_DEV
         if (g_cfg.reload_vr_log) { s_ma_frame_watch_until = now_ticks() + ms_to_ticks(4000); s_ma_frame_last = -2; }
 #endif
     }
     s_ma_posed = false; s_ma_comp = TrackedObject{}; s_ma_cur = TrackedObject{}; s_ma_tick_opt = 0xFF;
+    s_ma_frame_before = -1; s_ma_rounds_before = -1;   // belongs to this posing only
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM gun handed back to its animation (%s)", why);
 }
 
@@ -335,6 +340,10 @@ double s_ma_ls[3] = {0.0, 0.0, 0.0}, s_ma_le[3] = {0.0, 0.0, 0.0}, s_ma_h0[3] = 
 float s_ma_t0 = 0.0f, s_ma_t1 = 0.0f;   // the animation range the line maps onto (a finishing push reads its place off it)
 float s_ma_u = 0.0f;
 bool  s_ma_zone_hot = false;          // the off hand is in the grab zone of a magazine it may take: no two-handed grip there
+// A magazine just pulled out ends AT the mouth, so the push took it straight back the next tick and the hand had to drag
+// it ~7 cm further, often twice, to get it free ("hard to reach the end of the slide out path"). The push waits until
+// the magazine has left the mouth once.
+bool  s_ma_mouth_armed = true;
 long long s_ma_gpress_at = 0;         // the off hand's grip last closed (a grab may land just after it, see ma_tick_body)
 const char* s_ma_check_what = nullptr;   // the pull's end, measured two ticks on (the pose lands a tick after it is set)
 unsigned s_ma_check_tick = 0;
@@ -359,7 +368,7 @@ void ma_reset(const char* why) {
     ma_release(why);
     if (s_ma != Ma::None && g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM reset from %s (%s)", ma_name(s_ma), why);
     s_ma = Ma::None; s_ma_spent = false; s_ma_blend_at = 0; s_ma_unblend_at = 0;
-    s_ma_rest_ok = false; s_ma_weapon.clear(); s_ma_zone_hot = false; s_ma_check_what = nullptr;
+    s_ma_rest_ok = false; s_ma_weapon.clear(); s_ma_zone_hot = false; s_ma_check_what = nullptr; s_ma_mouth_armed = true;
 }
 
 bool ma_play(const rw::AnimRange& r, float from, float to, MaWhy why) {
@@ -640,6 +649,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                 ma_pose(s_ma_range, s_ma_p1);
                 s_ma_check_what = "pulled out by hand"; s_ma_check_tick = s_engine_tick + 2u;
                 s_ma_unblend_at = now_ticks();
+                s_ma_mouth_armed = false;
                 ma_set(Ma::Open, "pulled out");
                 reload_haptic_step("pulled", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
                 ak_step_sound("drop");
@@ -659,6 +669,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             if (d < -0.35f) {   // taken back off the mouth: in the hand again
                 s_ma_unblend_at = now_ticks(); s_ma_blend_at = 0;
                 ma_pose(s_ma_range, s_ma_p0);
+                s_ma_mouth_armed = false;
                 ma_set(Ma::Open, "taken back off the mouth");
                 return 2;
             }
@@ -680,7 +691,15 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const float dx = s_held_draw.x - mouth.x, dy = s_held_draw.y - mouth.y, dz = s_held_draw.z - mouth.z;
     float radius = 12.0f;
     { XformD gx{}; if (ma_gun_world(&gx)) radius = (float)((m.grab_radius > 0.0f ? m.grab_radius : 12.0f) * (gx.sx > 1e-6 ? gx.sx : 1.0)); }
-    if (dx * dx + dy * dy + dz * dz > radius * radius) {
+    const bool at_mouth = dx * dx + dy * dy + dz * dz <= radius * radius;
+    if (!s_ma_mouth_armed) {
+        if (!at_mouth) {
+            s_ma_mouth_armed = true;
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the magazine has left the mouth: it goes back on when brought back");
+        }
+        return 2;
+    }
+    if (!at_mouth) {
         if (g_cfg.reload_vr_log) {
             static long long s_at = 0;
             if (now_ticks() - s_at > ms_to_ticks(1000)) {
@@ -762,7 +781,9 @@ void ma_tick_body() {
     // A GRAB ON THE MAGAZINE IN THE GUN: unlocked, or a weapon whose magazine is pulled without the button (the Fuel Rod).
     const auto& m = ma_w();
     const bool may = s_ma == Ma::Unlocked || (s_ma == Ma::None && m.pull_out.set() && !m.pull_needs_release);
-    if (!may) return;
+    // Two-handed already: a grip held there is never a magazine grab, and the zone gates only a NEW two-handed grip.
+    // Skipping it here also spares the per-tick component reads for as long as the gun is held in both hands.
+    if (!may || two_hand_latched()) return;
     Vec3 hw{}, gp{}; float radius = 0.0f;
     if (!ma_off_hand_world(&hw) || !ma_grab_point(&gp, &radius)) return;
     const float dx = hw.x - gp.x, dy = hw.y - gp.y, dz = hw.z - gp.z;
@@ -771,7 +792,7 @@ void ma_tick_body() {
     s_ma_zone_hot = dx * dx + dy * dy + dz * dz <= radius * radius;
     // A grip closed just before the hand got there still takes it: a hand closes as it arrives, not after.
     const bool fresh = grip && s_ma_gpress_at != 0 && now_ticks() - s_ma_gpress_at < ms_to_ticks(300);
-    if (!fresh || two_hand_latched()) return;
+    if (!fresh) return;
     if (!s_ma_zone_hot) {
         if (gpress && g_cfg.reload_vr_log)
             API::get()->log_info("[Halo-CampE-UEVR] MAGANIM grip %.1f cm from the magazine's grab point (reach %.1f): not taken",
