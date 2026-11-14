@@ -558,8 +558,11 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     return 1;
 }
 
+void ma_markers_tick();
 // ONCE A GAME TICK (reload_engine_ticks): plays advance, a grab on the magazine in the gun starts a pull.
-void ma_tick() {
+void ma_tick_body();
+void ma_tick() { ma_tick_body(); ma_markers_tick(); }
+void ma_tick_body() {
     const bool grip = reload_engine_grip_held();
     const bool gpress = grip && !s_ma_grip_prev;
     s_ma_grip_prev = grip;
@@ -624,6 +627,46 @@ void ma_tick() {
     s_ma_spent = true;
     set_state(ReloadState::MagHeld, "magazine taken off the gun");
     reload_drop_press();
+}
+
+// THE MAGAZINE'S ZONES, SHOWN (slidemarker, the menu's "Show grab zones"): where the hand takes the magazine in the gun,
+// and the mouth a magazine is pushed back in at -- each the size of its reach, green while the hand (or the magazine in
+// it) is inside. For setting magazine.grabOffset / grabRadius and checking pullOut by eye.
+void ma_markers_tick() {
+    static ZoneSphere s_grab, s_mouth;
+    const auto& m = ma_w();
+    const bool on = g_cfg.slide_marker && s_snap.poses_ok && (m.pull_out.set() || m.push_in.set());
+    // The grab zone: the magazine is in the gun and the hand may take it.
+    bool grab_shown = false;
+    if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && m.pull_out.set()) {
+        Vec3 gp{}, hw{}; float r = 0.0f;
+        if (ma_grab_point(&gp, &r)) {
+            bool hot = false;
+            if (ma_off_hand_world(&hw)) { const float dx = hw.x - gp.x, dy = hw.y - gp.y, dz = hw.z - gp.z; hot = dx * dx + dy * dy + dz * dz <= r * r; }
+            zone_sphere_show(s_grab, reload_world_room(gp, s_snap.head), gp, 2.0f * r / 100.0f, hot, "MAGANIM grab zone");
+            grab_shown = true;
+        }
+    }
+    if (!grab_shown) zone_sphere_hide(s_grab);
+    // The mouth: a magazine is out (in the hand or at the belt) and goes back along the pull.
+    bool mouth_shown = false;
+    if (on && (s_reload == ReloadState::MagOut || s_reload == ReloadState::MagHeld) && s_ma != Ma::Pull && s_ma != Ma::Push) {
+        Vec3 rp{}, dir{}; float len = 0.0f;
+        if ((s_ma_rest_ok || ma_capture_rest()) && ma_rest_world(&rp, nullptr) && ma_pull_dir(&dir, &len)) {
+            Vec3 mouth{rp.x + dir.x * len, rp.y + dir.y * len, rp.z + dir.z * len};
+            if (s_ma == Ma::Open) { Vec3 mp{}; if (ma_mag_world(&mp, nullptr)) mouth = mp; }
+            float r = 12.0f;
+            { XformD gx{}; if (ma_gun_world(&gx)) r = (float)((m.grab_radius > 0.0f ? m.grab_radius : 12.0f) * (gx.sx > 1e-6 ? gx.sx : 1.0)); }
+            bool hot = false;
+            if (s_reload == ReloadState::MagHeld && s_held_draw_ok && (s_engine_tick - s_held_draw_tick) <= 2u) {
+                const float dx = s_held_draw.x - mouth.x, dy = s_held_draw.y - mouth.y, dz = s_held_draw.z - mouth.z;
+                hot = dx * dx + dy * dy + dz * dz <= r * r;
+            }
+            zone_sphere_show(s_mouth, reload_world_room(mouth, s_snap.head), mouth, 2.0f * r / 100.0f, hot, "MAGANIM mouth zone");
+            mouth_shown = true;
+        }
+    }
+    if (!mouth_shown) zone_sphere_hide(s_mouth);
 }
 
 bool ma_fire_blocked() {

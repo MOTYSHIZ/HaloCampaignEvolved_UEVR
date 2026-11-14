@@ -320,6 +320,96 @@ void slide_node_write_tick() {
     }
 }
 
+// ---- A ZONE SPHERE (slidemarker, "Show grab zones" in the menu): a see-through sphere the size of a reach, red, green
+// while the hand (or the magazine) is in it, so a zone can be seen and set by eye. The charge handle's grab zone and the
+// magazine's grab zone and mouth (Engine_mag_anim.inl) each keep one.
+struct ZoneSphere {
+    TrackedObject dot, mid;
+    long long try_at = 0;
+    int   hot = -1;
+    float alpha = -1.0f, scale = -1.0f;
+    char  rgb[32] = {0};
+};
+void zone_sphere_hide(ZoneSphere& z) {
+    if (auto* d = z.dot.get()) { holster_marker_show(d, false); marker_render_drop(d); }
+}
+// `room`: the point in the room the render pass re-anchors it at; `world`: where it is placed on the tick; `diam_m`: its
+// diameter in world metres (the sphere mesh is a metre across at scale 1).
+void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float diam_m, bool hot_now, const char* what) {
+    auto* d = z.dot.get();
+    if (d == nullptr && now_ticks() - z.try_at > ms_to_ticks(2000)) {
+        z.try_at = now_ticks();
+        if (auto* owner = API::get()->get_local_pawn(0)) {
+            static const wchar_t* kDot[] = { L"StaticMesh /Engine/BasicShapes/Sphere.Sphere" };
+            { const double ds = (double)g_cfg.slide_marker_size; d = marker_spawn_list(owner, kDot, 1, ds, ds, ds); }
+            if (d != nullptr) {
+                z.dot.set(d);
+                z.hot = -1; z.scale = -1.0f;
+                // SEE-THROUGH, so the part inside stays visible. The game ships no BasicShapeMaterial, so the sphere comes
+                // up in the engine's grid material, which has no colour to set (FA 2026-11-13): the wrist HUD's recipe
+                // instead -- Widget3DPassThrough over a white render target, coloured by TintColorAndOpacity (whose
+                // default is BLACK: unset, the sphere renders black).
+                API::UObject* mid = nullptr;
+                auto* base = find_or_load_material("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent");
+                static TrackedObject s_white;
+                if (s_white.get() == nullptr) { if (auto* rt = make_color_rt(1.0f, 1.0f, 1.0f, 1.0f, 16)) s_white.set(rt); }
+                if (base != nullptr && s_white.get() != nullptr) {
+                    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+                    *reinterpret_cast<int32_t*>(p) = 0;
+                    *reinterpret_cast<void**>(p + 8) = base;
+                    d->call_function(L"CreateDynamicMaterialInstance", p);
+                    mid = *reinterpret_cast<API::UObject**>(p + 24);
+                }
+                if (mid != nullptr) {
+                    alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+                    API::FName param = make_fname(L"SlateUI");
+                    memcpy(q, &param, sizeof(int32_t) * 2);
+                    *reinterpret_cast<void**>(q + 8) = s_white.get();
+                    mid->call_function(L"SetTextureParameterValue", q);
+                    alignas(16) uint8_t o[RIG_PARAM_BUF] = {0};
+                    API::FName op = make_fname(L"OpacityFromTexture");
+                    memcpy(o, &op, sizeof(int32_t) * 2);
+                    *reinterpret_cast<float*>(o + 8) = 1.0f;
+                    mid->call_function(L"SetScalarParameterValue", o);
+                    z.mid.set(mid);
+                } else {
+                    z.mid = TrackedObject{};
+                    marker_tint(d, g_cfg.slide_marker_color);
+                }
+            }
+            API::get()->log_info("[Halo-CampE-UEVR] %s %s%s", what, d ? "spawned" : "FAILED to spawn (no sphere mesh?)",
+                                 d && z.mid.get() == nullptr ? " (no see-through material: grid look)" : "");
+        }
+    }
+    if (d == nullptr) return;
+    holster_marker_place(d, world); holster_marker_show(d, true); marker_render_anchor(d, room);
+    if (std::fabs(diam_m - z.scale) > 1e-4f) { z.scale = diam_m; holster_marker_scale(d, (double)diam_m); }
+    const int hot = hot_now ? 1 : 0;
+    // Re-coloured when the hand goes in or out, and when slidemarkeralpha or slidemarkercolor change (live tuning, picked
+    // up on the settings poll) -- only then, never every tick.
+    const bool look_changed = z.alpha != g_cfg.slide_marker_alpha || std::strcmp(z.rgb, g_cfg.slide_marker_color) != 0;
+    if (hot == z.hot && !look_changed) return;
+    z.hot = hot;
+    z.alpha = g_cfg.slide_marker_alpha;
+    strncpy_s(z.rgb, g_cfg.slide_marker_color, _TRUNCATE);
+    const char* rgb = hot ? "0.15,1,0.25" : g_cfg.slide_marker_color;
+    if (auto* mid = z.mid.get()) {
+        float r = 1.0f, g = 0.2f, b = 0.2f;
+        sscanf_s(rgb, "%f,%f,%f", &r, &g, &b);
+        // THE GAIN: this material's colour is unlit and the game's exposure takes it to black at 1.0 (FA 2026-11-13: the
+        // sphere darkened the floor by its 0.35 and added no colour). The wrist HUD's dots use the same material at x1500.
+        constexpr float kGain = 1500.0f;
+        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+        API::FName param = make_fname(L"TintColorAndOpacity");
+        memcpy(q, &param, sizeof(int32_t) * 2);
+        auto* t = reinterpret_cast<float*>(q + 8);
+        t[0] = r * kGain; t[1] = g * kGain; t[2] = b * kGain; t[3] = g_cfg.slide_marker_alpha;
+        mid->call_function(L"SetVectorParameterValue", q);
+    } else {
+        marker_tint(d, rgb);
+    }
+}
+
 void slide_update(const Vec3& head) {
     auto release = [&](const char* why) {
         if (s_sl_held) {
@@ -515,100 +605,13 @@ void slide_update(const Vec3& head) {
     // THE REACH (halo_vr_reloads.json chargeHandle.grabRadius, else chargehandleradius / slideradius).
     const float zone_r = rw_held().rack.zone_radius > 0.0f ? rw_held().rack.zone_radius : g_cfg.slide_radius;
     // The zone (slidemarker): a sphere the size of the reach, red, green while the hand is in it -- so the zone
-    // can be seen and set by eye (halo_vr_reloads.json zoneBack/Up/Right/Radius).
+    // can be seen and set by eye (halo_vr_reloads.json chargeHandle.grabOffset / grabRadius).
     {
-        static TrackedObject s_dot, s_dot_mid;
-        static long long s_dot_try = 0;
-        static int s_dot_hot = -1;
-        auto* d = s_dot.get();
-        if (g_cfg.slide_marker) {
-            if (d == nullptr && now_ticks() - s_dot_try > ms_to_ticks(2000)) {
-                s_dot_try = now_ticks();
-                if (auto* owner = API::get()->get_local_pawn(0)) {
-                    static const wchar_t* kDot[] = { L"StaticMesh /Engine/BasicShapes/Sphere.Sphere" };
-                    { const double ds = (double)g_cfg.slide_marker_size; d = marker_spawn_list(owner, kDot, 1, ds, ds, ds); }
-                    if (d != nullptr) {
-                        s_dot.set(d);
-                        s_dot_hot = -1;
-                        // SEE-THROUGH, so the handle inside stays visible. The game ships no BasicShapeMaterial, so the
-                        // sphere comes up in the engine's grid material, which has no colour to set (FA 2026-11-13):
-                        // the wrist HUD's recipe instead -- Widget3DPassThrough over a white render target, coloured
-                        // by TintColorAndOpacity (whose default is BLACK: unset, the sphere renders black).
-                        API::UObject* mid = nullptr;
-                        auto* base = find_or_load_material("/Engine/EngineMaterials/Widget3DPassThrough_Translucent.Widget3DPassThrough_Translucent");
-                        static TrackedObject s_white;
-                        if (s_white.get() == nullptr) { if (auto* rt = make_color_rt(1.0f, 1.0f, 1.0f, 1.0f, 16)) s_white.set(rt); }
-                        if (base != nullptr && s_white.get() != nullptr) {
-                            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
-                            *reinterpret_cast<int32_t*>(p) = 0;
-                            *reinterpret_cast<void**>(p + 8) = base;
-                            d->call_function(L"CreateDynamicMaterialInstance", p);
-                            mid = *reinterpret_cast<API::UObject**>(p + 24);
-                        }
-                        if (mid != nullptr) {
-                            alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
-                            API::FName param = make_fname(L"SlateUI");
-                            memcpy(q, &param, sizeof(int32_t) * 2);
-                            *reinterpret_cast<void**>(q + 8) = s_white.get();
-                            mid->call_function(L"SetTextureParameterValue", q);
-                            alignas(16) uint8_t o[RIG_PARAM_BUF] = {0};
-                            API::FName op = make_fname(L"OpacityFromTexture");
-                            memcpy(o, &op, sizeof(int32_t) * 2);
-                            *reinterpret_cast<float*>(o + 8) = 1.0f;
-                            mid->call_function(L"SetScalarParameterValue", o);
-                            s_dot_mid.set(mid);
-                        } else {
-                            s_dot_mid = TrackedObject{};
-                            marker_tint(d, g_cfg.slide_marker_color);
-                        }
-                    }
-                    API::get()->log_info("[Halo-CampE-UEVR] SLIDE zone dot %s%s", d ? "spawned" : "FAILED to spawn (no sphere mesh?)",
-                                         d && s_dot_mid.get() == nullptr ? " (no see-through material: grid look)" : "");
-                }
-            }
-            // THE DOT IS THE ZONE, from the same snapshot the grab test uses: one room point,
-            // registered for the render pass, and its tick placement pushed through the same
-            // transform the test's own distance was measured in (reload_hand_world, the snapshot's
-            // camera) rather than the rendered-frame one.
-            if (d != nullptr) {
-                holster_marker_place(d, reload_hand_world(zone, hd)); holster_marker_show(d, true); marker_render_anchor(d, zone);
-                // The sphere mesh is a metre across at scale 1, and the reach is in real metres: world scale in.
-                static float s_dot_scale = -1.0f;
-                const float sc = 2.0f * zone_r * uevr_world_scale();
-                if (std::fabs(sc - s_dot_scale) > 1e-4f) { s_dot_scale = sc; holster_marker_scale(d, (double)sc); }
-                const int hot = g_slide_zone_hot.load(std::memory_order_relaxed) ? 1 : 0;
-                // Re-coloured when the hand goes in or out, and when slidemarkeralpha or slidemarkercolor change (live
-                // tuning, picked up on the settings poll) -- only then, never every tick.
-                static float s_dot_alpha = -1.0f;
-                static char  s_dot_rgb[32] = {0};
-                const bool look_changed = s_dot_alpha != g_cfg.slide_marker_alpha || std::strcmp(s_dot_rgb, g_cfg.slide_marker_color) != 0;
-                if (hot != s_dot_hot || look_changed) {
-                    s_dot_hot = hot;
-                    s_dot_alpha = g_cfg.slide_marker_alpha;
-                    strncpy_s(s_dot_rgb, g_cfg.slide_marker_color, _TRUNCATE);
-                    const char* rgb = hot ? "0.15,1,0.25" : g_cfg.slide_marker_color;
-                    if (auto* mid = s_dot_mid.get()) {
-                        float r = 1.0f, g = 0.2f, b = 0.2f;
-                        sscanf_s(rgb, "%f,%f,%f", &r, &g, &b);
-                        // THE GAIN: this material's colour is unlit and the game's exposure takes it to black at 1.0
-                        // (FA 2026-11-13: the sphere darkened the floor by its 0.35 and added no colour). The wrist
-                        // HUD's dots use the same material at x1500 (wristradargain's default, set in a headset).
-                        constexpr float kGain = 1500.0f;
-                        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
-                        API::FName param = make_fname(L"TintColorAndOpacity");
-                        memcpy(q, &param, sizeof(int32_t) * 2);
-                        auto* t = reinterpret_cast<float*>(q + 8);
-                        t[0] = r * kGain; t[1] = g * kGain; t[2] = b * kGain; t[3] = g_cfg.slide_marker_alpha;
-                        mid->call_function(L"SetVectorParameterValue", q);
-                    } else {
-                        marker_tint(d, rgb);
-                    }
-                }
-            }
-        } else if (d != nullptr) {
-            holster_marker_show(d, false);
-            marker_render_drop(d);
-        }
+        static ZoneSphere s_zone;
+        if (g_cfg.slide_marker)
+            zone_sphere_show(s_zone, zone, reload_hand_world(zone, hd), 2.0f * zone_r * uevr_world_scale(),
+                             g_slide_zone_hot.load(std::memory_order_relaxed), "SLIDE zone dot");
+        else zone_sphere_hide(s_zone);
     }
     const bool grip = holster_grip_held(g_cfg.aim_left_hand);
     const bool pressed = grip && !s_sl_grip_prev;

@@ -958,6 +958,16 @@ local function draw_reload_calibration()
                               "Off, it reloads the game's own way.")
         end
     end
+    -- THE GRAB ZONES, SHOWN (slidemarker and its opacity, from the catalog): the debug view for setting a weapon up.
+    if user_catalog ~= nil then
+        for _, want in ipairs({ "slidemarker", "slidemarkeralpha" }) do
+            for _, section in ipairs(user_catalog) do
+                local hit = nil
+                for _, e in ipairs(section.keys) do if e.key == want then hit = e break end end
+                if hit ~= nil then draw_entry(hit, "user") break end
+            end
+        end
+    end
     -- One of the magazine-by-animation calibrations, with its X to clear what it set.
     local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
         local armed = (reload_cal == mode) and (mode ~= 7 or reload_cal_tgt == tgt)
