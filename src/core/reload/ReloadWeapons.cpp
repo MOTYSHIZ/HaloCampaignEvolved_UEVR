@@ -589,7 +589,9 @@ Table default_table() {
     fuel.mag.pull_out = AnimRange{"A_FuelRod_first_person_reload_empty", 0.767f, 0.867f, 1.0f};
     fuel.mag.push_in = AnimRange{"A_FuelRod_first_person_reload_empty", 1.767f, 2.067f, 1.0f};
     fuel.mag.have_pull = true;
-    { const float p[3] = {-2.3f, -10.5f, 18.0f}; for (int i = 0; i < 3; ++i) fuel.mag.pull[i] = p[i]; }
+    // The decoded frame's centimetres are not the gun mesh's: in the game (FA 2026-11-13) that range moved the magazine
+    // 12.9 cm, 11 deg off this line, so the decoded travel is scaled by 12.9 / 21 to keep the hand 1:1 with it.
+    { const float p[3] = {-1.4f, -6.4f, 11.1f}; for (int i = 0; i < 3; ++i) fuel.mag.pull[i] = p[i]; }
     fuel.mag.pull_needs_release = false;
     fuel.mag.grab_radius = 14.0f;
     t.weapons.push_back(fuel);
@@ -629,7 +631,7 @@ Table default_table() {
     spiker.mag.pull_out = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.700f, 0.767f, 1.0f};
     spiker.mag.push_in = AnimRange{"A_SpikeRifle_first_person_reload_empty", 1.633f, 1.733f, 1.0f};
     spiker.mag.have_pull = true;
-    { const float p[3] = {-0.2f, -14.6f, -16.0f}; for (int i = 0; i < 3; ++i) spiker.mag.pull[i] = p[i]; }
+    { const float p[3] = {-0.1f, -9.0f, -9.8f}; for (int i = 0; i < 3; ++i) spiker.mag.pull[i] = p[i]; }   // decoded x 0.61, as the Fuel Rod
     spiker.mag.grab_radius = 14.0f;
     t.weapons.push_back(spiker);
     // Its hinges, not EnergyRotatorJnt_M, which never moves in any of its animations (decoded off disk 2026-11-13): the
