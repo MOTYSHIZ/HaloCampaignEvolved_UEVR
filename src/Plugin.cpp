@@ -6278,6 +6278,7 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                                             origin.y + fwd.y * focus_d,
                                             origin.z + fwd.z * focus_d};
                         scope_notice_focus(focus_pt, true, tick);
+                        halo::aimframe_notice_sightline(fwd, tick);
                     }
                     // The SAME ray to XrLayer, from the SAME site, so the two
                     // cannot drift apart. It projects the reticule's (smoothed)

@@ -42,6 +42,9 @@ Vec3     s_origin{}, s_dir{};
 Vec3     s_focus{};
 uint32_t s_focus_tick = 0;
 bool     s_focus_seen = false;
+Vec3     s_sl_dir{};          // the ray the focus trace followed
+uint32_t s_sl_tick = 0;
+bool     s_sl_seen = false;
 uint32_t s_ray_tick = 0;
 bool     s_ray_seen = false;
 float    s_base_fov = 0.0f;
@@ -301,6 +304,14 @@ void aimframe_notice_focus(const Vec3& world_hit, uint32_t tick) {
     s_focus_seen = true;
 }
 
+void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
+    Vec3 d = dir;
+    if (!norm3(&d)) return;
+    s_sl_dir = d;
+    s_sl_tick = tick;
+    s_sl_seen = true;
+}
+
 void aimframe_tick(uint32_t tick) {
     if (!aimframe_owns_zoom()) {
         disengage("the frame is off or cannot run");
@@ -423,16 +434,27 @@ void aimframe_tick(uint32_t tick) {
     s_aim_r.store(dot3(look, rig_r), std::memory_order_relaxed);
     s_aim_u.store(dot3(look, rig_u), std::memory_order_relaxed);
     {
-        // The turn from the hand's asked-for aim to the look, against the asked-for aim of this same tick
-        // (not the game's aim angles, which already carry the convergence bend).
+        // THE TURN IS GEOMETRY, MEASURED WITHIN ONE SAMPLE. The look comes from last tick's trace, along a
+        // ray smoothed for the reticle dot; the hand's aim is read now. Differencing those two put the
+        // trace's lag and smoothing into the turn, up to about 2 degrees while the hand moved and a
+        // different amount every tick, so the frame stepped at the tick rate and the zoom magnified
+        // each step. The turn is now the look against the very ray its hit was traced along, which
+        // holds only what the hand cannot give: the eye is not the ray's origin, and the hit's range.
         float want_yaw = 0.0f, want_pitch = 0.0f;
         const bool hand = desired_aim_now(&want_yaw, &want_pitch) && std::isfinite(want_yaw) &&
                           std::isfinite(want_pitch);
         if (hand) {
             const float look_yaw = std::atan2(look.y, look.x) / kDeg2Rad;
             const float look_pitch = std::atan2(look.z, std::sqrt(look.x * look.x + look.y * look.y)) / kDeg2Rad;
-            s_off_yaw.store(wrap180f(look_yaw - want_yaw), std::memory_order_relaxed);
-            s_off_pitch.store(look_pitch - want_pitch, std::memory_order_relaxed);
+            const bool same_trace = forced_fov <= 0.0f && focus_fresh && s_sl_seen && s_sl_tick == s_focus_tick;
+            float from_yaw = want_yaw, from_pitch = want_pitch;   // no matching ray: the old way
+            if (same_trace) {
+                from_yaw = std::atan2(s_sl_dir.y, s_sl_dir.x) / kDeg2Rad;
+                from_pitch = std::atan2(s_sl_dir.z, std::sqrt(s_sl_dir.x * s_sl_dir.x + s_sl_dir.y * s_sl_dir.y)) /
+                             kDeg2Rad;
+            }
+            s_off_yaw.store(wrap180f(look_yaw - from_yaw), std::memory_order_relaxed);
+            s_off_pitch.store(look_pitch - from_pitch, std::memory_order_relaxed);
         }
         s_off_valid.store(hand, std::memory_order_release);
     }
