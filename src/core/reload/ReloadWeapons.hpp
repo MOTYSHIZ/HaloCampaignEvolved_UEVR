@@ -109,6 +109,11 @@ struct Weapon {
     // Unset = it does not move in the hand.
     bool  have_hold_insert = false;
     float hold_insert[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    // THE HAND ON THE ITEM, NUDGED (Calibrate magazine hand offset; user 2026-11-13: "we define the handpose and then
+    // offset the visual hand from there"): cm the magazine or shell sits from where the hold puts it, in the wrist's
+    // own frame, on top of whatever hold is in use (handPose, handHold, with or without handPoseOverride).
+    bool  have_hand_hold_off = false;
+    float hand_hold_off[3] = {0.0f, 0.0f, 0.0f};
     // The same hold on the CONTROLLER (cm along its x forward, y right, z up, then a quaternion), for when the
     // arms are not drawn. Unset = the settings reloadhandoff / reloadhandrot.
     bool  have_ctrl_hold = false;

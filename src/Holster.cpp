@@ -715,7 +715,7 @@ void holster_update(float dt) {
         ReloadState rs = reload_state();
         // The reload calibrations draw their magazine: in the hand (1, drawn as held), or on the belt (2).
         const int calm = features_reload_cal_mode();
-        if (calm == 1) rs = ReloadState::MagHeld;
+        if (calm == 1 || calm == 6) rs = ReloadState::MagHeld;   // 6: Calibrate magazine hand offset
         // A weapon loaded by the shell keeps its pouch open on the belt while IDLE (room in the tube, a
         // shell to load): there is no magazine to drop first. It shows and tests exactly as MAG_OUT does.
         const bool pouch = (rs == ReloadState::Idle && features_holster_pouch_open()) || calm == 2;

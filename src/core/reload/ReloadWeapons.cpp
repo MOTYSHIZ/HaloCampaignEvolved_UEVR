@@ -93,6 +93,9 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"magInsert\": " + (w.mag_insert < 0.0f ? std::string("null") : num(w.mag_insert)) + ",\n";
     o += hold_json("handHold", w.have_hold, w.hold);
     o += hold_json("handHoldInsert", w.have_hold_insert, w.hold_insert);
+    o += "      \"handHoldOffset\": ";
+    if (!w.have_hand_hold_off) o += "null,\n";
+    else { o += "["; for (int i = 0; i < 3; ++i) o += (i ? ", " : "") + num(w.hand_hold_off[i]); o += "],\n"; }
     o += hold_json("controllerHold", w.have_ctrl_hold, w.ctrl_hold);
     o += hold_json("handOffset", w.have_hand_off, w.hand_off);
     o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
@@ -308,6 +311,15 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
         else if (k == "magInsert") { if (!read_num(c, e, where, w.mag_insert, true, -1.0f)) return false; }
         else if (k == "handHold") { if (!read_hold(c, e, where, w.have_hold, w.hold)) return false; }
         else if (k == "handHoldInsert") { if (!read_hold(c, e, where, w.have_hold_insert, w.hold_insert)) return false; }
+        else if (k == "handHoldOffset") {
+            if (e.is_null()) { w.have_hand_hold_off = false; continue; }
+            if (!e.is_arr() || e.items.size() != 3) return c.fail(e, where + " must be null or 3 numbers: x, y, z (cm, the wrist's frame)");
+            for (std::size_t j = 0; j < 3; ++j) {
+                if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], where + " must hold numbers");
+                w.hand_hold_off[j] = static_cast<float>(e.items[j].n);
+            }
+            w.have_hand_hold_off = true;
+        }
         else if (k == "controllerHold") { if (!read_hold(c, e, where, w.have_ctrl_hold, w.ctrl_hold)) return false; }
         else if (k == "handOffset") { if (!read_hold(c, e, where, w.have_hand_off, w.hand_off)) return false; }
         else if (k == "handShape") {
@@ -555,6 +567,8 @@ std::string table_to_json(const Table& t, bool stamp) {
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
          "hand, its stick scrubbing through the reload; Calibrate slide grab writes chargeHandle.handPose. "
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
+         "handHoldOffset: cm the magazine or shell sits from where its hold puts it, in the wrist's frame, on top of any hold or "
+         "pose override; set by Calibrate magazine hand offset (its X clears it); null = none. "
          "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
     for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";

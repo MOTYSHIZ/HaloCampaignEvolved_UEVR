@@ -939,7 +939,7 @@ local function draw_reload_calibration()
         local armed = (reload_cal == mode)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then
-            local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip", [5] = "reloadcal:capture"})[mode]
+            local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip", [5] = "reloadcal:capture", [6] = "reloadcal:item"})[mode]
             fire(armed and "reloadcal:off" or arm)
         end
         if armed then imgui.pop_style_color(1) end
@@ -958,6 +958,14 @@ local function draw_reload_calibration()
         "together: a slight tilt creeps, a full tilt sweeps. Stop where it looks right.\n" ..
         "Stick up/down picks another of this weapon's reloads, or the built-in hold.\n" ..
         "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
+    one(6, "Calibrate magazine hand offset (weapon in hand)", "Cancel magazine hand offset calibration",
+        "Where the magazine (or shell) sits in your drawn hand, on top of its hold and any pose override.\n" ..
+        "Press it, close this menu: a practice magazine is in your hand. Hold the grip: the magazine\n" ..
+        "stays put while your hand moves; move your hand around it to where it should hold it, let go.\n" ..
+        "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json (handHoldOffset).")
+    imgui.same_line()
+    if imgui.button("X##clearitem") then fire("reloadcal:clearitem") end
+    if imgui.is_item_hovered() then imgui.set_tooltip("Clear the magazine hand offset of the weapon in your hand.") end
     one(3, "Calibrate slide grab (weapon in hand)", "Cancel slide grab calibration",
         "How your off hand grips this weapon's slide or charging handle.\n" ..
         "Press it, close this menu. Stick left/right scrubs through the game's animation, played on\n" ..
