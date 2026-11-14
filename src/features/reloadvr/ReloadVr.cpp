@@ -123,6 +123,10 @@ void reload_vr_xinput_cal(_XINPUT_STATE* state) {
     reload_engine_cal_input(trig >= 128, (float)sx / 32767.0f, (float)sy / 32767.0f);
     s_eat_trig = true;
     trig = 0; sx = 0; sy = 0;
+    // THE MAGAZINE-BY-ANIMATION CALIBRATIONS (modes 7-9) take the off hand's face buttons too (X replays, Y cancels; they
+    // are read as the runtime's actions), so the game never sees them -- Y is its weapon switch, which would end the
+    // calibration. As the pad reports them on this profile: left X 0x2000, left Y 0x8000; right A 0x1000, right B 0x4000.
+    if (reload_engine_cal_mode() >= 7) state->Gamepad.wButtons &= (WORD)~(left ? 0xA000 : 0x5000);
 }
 
 bool reload_vr_menu_command(const std::string& line) { return reload_engine_menu_command(line); }

@@ -87,16 +87,31 @@ void rw_poll() {
 
 std::string weapon_stem_lc_for(const std::string& key);   // Engine_rack.inl
 
-// The entry for the weapon in hand, matched again only when the weapon or the table changes.
-const rw::Weapon& rw_held() {
+bool cal_running();          // a reload calibration runs (ReloadEngine.cpp)
+void ma_weapon_arrived();    // the magazine by animation looks up the new weapon's sequences (Engine_mag_anim.inl)
+bool s_rw_on = false;        // the weapon in hand has an entry of its own, enabled
+bool s_rw_has_key = false;   // there is a weapon in hand
+
+// THE ENTRY FOR THE WEAPON IN HAND, whatever its switch says (a calibration writes into it before it is switched on),
+// matched again only when the weapon or the table changes.
+const rw::Weapon& rw_held_entry() {
     static std::string s_key, s_stem;
     static uint32_t s_rev = 0;
     static const rw::Weapon* s_w = nullptr;
     const std::string key = weapon_key();
     const std::string stem = key.empty() ? std::string() : weapon_stem_lc_for(key);
     if (s_w == nullptr || s_rev != s_rw_rev || key != s_key || stem != s_stem) {
+        const bool weapon_changed = key != s_key;
         s_key = key; s_stem = stem; s_rev = s_rw_rev;
         s_w = &rw::match_weapon(s_rw_table, key, stem);
+        s_rw_on = rw::manual_on(s_rw_table, *s_w);
+        s_rw_has_key = !key.empty();
+        if (!key.empty() && (weapon_changed || g_cfg.reload_vr_log))
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: %s -> %s", key.c_str(),
+                                 s_rw_on ? "manual reload ON (its own entry)"
+                                         : (s_w == &s_rw_table.fallback ? "manual reload OFF (no entry of its own: the game's reload)"
+                                                                        : "manual reload OFF (its entry says \"enabled\": false)"));
+        if (s_rw_on) ma_weapon_arrived();
         if (g_cfg.reload_vr_log && !key.empty())
             API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: %s (%s) -> entry '%s': feed %s, reload button %s, "
                                  "rack %s%s", key.c_str(), stem.c_str(), s_w->name.c_str(), rw::feed_name(s_w->feed),
@@ -105,6 +120,19 @@ const rw::Weapon& rw_held() {
                                  s_w->rack.support_grip_racks ? ", the support grip racks it" : "");
     }
     return *s_w;
+}
+
+// MANUAL RELOAD FOR THE WEAPON IN HAND (user 2026-11-13): only a weapon with an entry of its own, switched on. Off, the
+// weapon reloads the game's own way: the button goes straight to the game, the count and the counters are the game's,
+// and nothing racks, drops or hides.
+bool rw_manual_on()  { rw_held_entry(); return s_rw_on; }
+bool rw_manual_off() { rw_held_entry(); return s_rw_has_key && !s_rw_on; }
+
+// THE ENTRY THE RELOAD READS: the weapon's own while its manual reload runs (or a calibration works on it), else
+// "default" -- which racks nothing and has no port and no animation.
+const rw::Weapon& rw_held() {
+    const rw::Weapon& w = rw_held_entry();
+    return (s_rw_on || cal_running()) ? w : s_rw_table.fallback;
 }
 
 // The held weapon takes shells one at a time (and the manual reload runs).

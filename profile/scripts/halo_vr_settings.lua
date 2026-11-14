@@ -433,6 +433,9 @@ local ref_missing = 0      -- plugin-reported: halo_vr_user_reference.txt is abs
 local dev_missing = 0      -- plugin-reported: halo_vr_dev.cfg is absent from the profile
 local height_status = nil  -- plugin-reported `height=` status line (auto height), shown verbatim
 local reload_cal = 0       -- plugin-reported reload calibration: 0 none, 1 magazine hold, 2 belt spot
+local reload_cal_tgt = 0   -- which animation range mode 7 calibrates
+local reload_wpn = 0       -- the weapon in hand: 0 none, 1 no entry, 2 entry off, 3 on
+local reload_wpn_name = ""
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
 local tier_state   = {}    -- tier name -> { on, source }
 local feature_by_key = {}  -- master key -> feature row
@@ -613,6 +616,11 @@ local function refresh()
     height_status = status:match("height=([^\r\n]*)")
     -- The plugin owns it: a save from the trigger ends the calibration while this menu is closed.
     reload_cal = tonumber(status:match("reloadcal=(%d+)") or "0") or 0
+    -- Which of the animation-range calibrations is armed, and the weapon in hand: 0 none, 1 no entry of its own (the
+    -- game's reload), 2 its entry is switched off, 3 on; its name runs to the end of the line.
+    reload_cal_tgt  = tonumber(status:match("reloadcaltgt=(%d+)") or "0") or 0
+    reload_wpn      = tonumber(status:match("reloadwpn=(%d+)") or "0") or 0
+    reload_wpn_name = status:match("reloadwpnname=([^\r\n]*)") or ""
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FEAT_FILE)
     if ftext ~= nil and ftext ~= "" then
@@ -929,6 +937,42 @@ end
 -- armed. The armed state is read back from the plugin, which ends it on the trigger's save.
 local function draw_reload_calibration()
     imgui.push_id("calreload")
+    -- MANUAL RELOAD FOR THE WEAPON IN HAND (halo_vr_reloads.json): a weapon with no entry of its own reloads the game's way.
+    if reload_wpn == 0 then
+        imgui.text("Weapon in hand: none")
+    elseif reload_wpn == 1 then
+        imgui.text("Weapon in hand: " .. reload_wpn_name .. " (no reload entry: the game's own reload)")
+        if imgui.button("Create reload entry for held weapon") then fire("reloadweapon:create") end
+        if imgui.is_item_hovered() then
+            imgui.set_tooltip("Adds an entry for the weapon in your hand to halo_vr_reloads.json, named after it, with the\n" ..
+                              "default magazine behaviour. Manual reload stays OFF for it until you switch it on here, so a\n" ..
+                              "weapon you are still setting up can never trap you in a reload it cannot finish.")
+        end
+    else
+        local on = (reload_wpn == 3)
+        imgui.text("Weapon in hand: " .. reload_wpn_name .. (on and " (manual reload on)" or " (manual reload OFF)"))
+        imgui.same_line()
+        if imgui.button(on and "Switch off##rwpn" or "Switch on##rwpn") then fire(on and "reloadweapon:off" or "reloadweapon:on") end
+        if imgui.is_item_hovered() then
+            imgui.set_tooltip("Manual reload for this weapon only (its entry's \"enabled\" in halo_vr_reloads.json).\n" ..
+                              "Off, it reloads the game's own way.")
+        end
+    end
+    -- One of the magazine-by-animation calibrations, with its X to clear what it set.
+    local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
+        local armed = (reload_cal == mode) and (mode ~= 7 or reload_cal_tgt == tgt)
+        if armed then imgui.push_style_color(21, 0xFF2288DD) end
+        if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
+        if armed then imgui.pop_style_color(1) end
+        if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
+        imgui.same_line()
+        if imgui.button("X##clr" .. clear) then fire("reloadcal:clear:" .. clear) end
+        if imgui.is_item_hovered() then imgui.set_tooltip(clear_tip) end
+        if armed then
+            imgui.same_line()
+            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+        end
+    end
     local function one(mode, label, armed_label, tip)
         local armed = (reload_cal == mode)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
@@ -974,6 +1018,35 @@ local function draw_reload_calibration()
         "scrubs, up/down picks another animation (this weapon's first). The trigger adds the pose to\n" ..
         "halo_vr_handposes.json, named after the frame: rename and edit it there, then name it as a\n" ..
         "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.")
+    local scrub = "Press it, close this menu: the gun is posed from one of its own animations.\n" ..
+                  "Left stick left/right scrubs (a slight tilt creeps a frame at a time, a full tilt sweeps);\n" ..
+                  "up/down picks another of the weapon's animations. Left trigger marks the START, then the END.\n" ..
+                  "Y cancels. Saved for that weapon only, in halo_vr_reloads.json."
+    ma("reloadcal:anim:0", 7, 0, "Calibrate eject animation (weapon in hand)", "Cancel eject animation calibration", "eject",
+       "What plays when the eject button drops the magazine (the Needle Rifle's spent magazine thrown out).\n" ..
+       "The gun stays where it ends until a magazine is in.\n" .. scrub, "Clear the eject animation of the weapon in your hand.")
+    ma("reloadcal:anim:1", 7, 1, "Calibrate unlock animation (weapon in hand)", "Cancel unlock animation calibration", "unlock",
+       "What plays when the eject button unlocks the magazine (ejectButton \"unlock\"): it pops out a little\n" ..
+       "and waits for your hand.\n" .. scrub, "Clear the unlock animation of the weapon in your hand.")
+    ma("reloadcal:anim:3", 7, 3, "Calibrate magazine pull-out animation (weapon in hand)", "Cancel pull-out animation calibration", "pullout",
+       "What your hand scrubs as it pulls the magazine out (the Fuel Rod's rods, the Spike Rifle's magazine).\n" .. scrub,
+       "Clear the pull-out animation of the weapon in your hand.")
+    ma("reloadcal:pullend", 8, 0, "Calibrate magazine pull-out end (weapon in hand)", "Cancel pull-out end calibration", "pullend",
+       "Where the magazine is fully out: press it, close this menu, put your left hand there and pull the left\n" ..
+       "trigger. Your pull is measured along the line from the magazine to that point, so it can be rough.\n" ..
+       "A magazine brought back to that point is pushed in along the same line. Y cancels.",
+       "Clear the pull-out end of the weapon in your hand (it pulls straight up until set).")
+    ma("reloadcal:anim:4", 7, 4, "Calibrate magazine push-in animation (weapon in hand)", "Cancel push-in animation calibration", "pushin",
+       "What your hand scrubs as it pushes a magazine in from the pull-out end. Cleared, the pull-out plays backwards.\n" .. scrub,
+       "Clear the push-in animation of the weapon in your hand (the pull-out then plays backwards).")
+    ma("reloadcal:anim:2", 7, 2, "Calibrate insert animation (weapon in hand)", "Cancel insert animation calibration", "insert",
+       "What plays as a magazine seats (the Needle Rifle closing over its new magazine).\n" .. scrub,
+       "Clear the insert animation of the weapon in your hand.")
+    ma("reloadcal:sound", 9, 0, "Choose magazine unlock sound (weapon in hand)", "Cancel unlock sound choice", "sound",
+       "The sound the magazine makes as it unlocks. Press it, close this menu: left stick up/down chooses\n" ..
+       "where the sounds come from (this weapon, every weapon, the player, everything), left/right flips\n" ..
+       "through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
+       "Clear the unlock sound of the weapon in your hand.")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
         "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..

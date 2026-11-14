@@ -138,6 +138,22 @@ bool mag_well_world_now(Vec3* loc, Vec3* rot, bool* rot_ok);
 // fragment above) draws through it and it is defined in the rack fragment below.
 Vec3 reload_hand_world(const Vec3& hand_room, const Vec3& head_room);
 Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
+// THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
+bool ma_press();
+bool ma_eject_on_drop();
+void ma_on_seat();
+void ma_on_state(ReloadState prev, ReloadState next);
+int  ma_held(bool grip, bool have_left, const Vec3& hand_l);
+bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q);
+void ma_tick();
+bool ma_fire_blocked();
+bool ma_two_hand_blocked();
+bool ma_well_override(Vec3* loc, Vec3* rot, bool* rot_ok);
+bool ma_owns_mag_hide();
+bool ma_take_spent();
+void ma_reset(const char* why);
+void ma_weapon_arrived();
+bool cal_running();   // a reload calibration runs (below the calibration state)
 
 #include "core/reload/Engine_weapons.inl"   // halo_vr_reloads.json: how each weapon reloads by hand
 
@@ -151,6 +167,7 @@ Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 
 // ---- THE MAGAZINE-HOLD AND BELT-SPOT CALIBRATIONS (Engine_calib.inl): what the rest of the engine reads.
 int  s_cal_mode = 0;              // 0 off, 1 the magazine in the hand (the weapon in hand), 2 the belt spot, 3 the slide grab
+bool cal_running() { return s_cal_mode != 0; }
 int  s_cal_pose = -1;             // mode 1: the hold being chosen from the pose library (-1 = the weapon's handHold / handShape)
 int  s_cal_grip_pose = -1;        // mode 3: the grip being chosen (-1 = the built-in charging-handle grip)
 int  s_cal_cap_pose = 0;          // mode 5 (Hand Pose Capture): the frame shown on the hand
@@ -252,7 +269,9 @@ void reload_engine_tick_begin(float dt, bool active) {
     // windows (anim rate, state hold) stay outside: a window armed before a switch-off must close.
     reload_anim_rate_tick();
     reload_state_hold_tick();
-    if (!active) return;
+    if (!active) { g_reload_weapon_off.store(false, std::memory_order_relaxed); return; }
+    // MANUAL RELOAD PER WEAPON, for the XInput hook: a weapon whose reload is the game's gets its button untouched.
+    g_reload_weapon_off.store(reload_manual_available() && rw_manual_off(), std::memory_order_relaxed);
     // THE SNAPSHOT, FIRST (zonesnap). Before the reload state machine, before the rack, before
     // the holster's belt magazine: one instant, taken once, and every decision in this tick reads
     // it instead of sampling for itself. This is also the reason it lives at the top of the tick
@@ -435,6 +454,11 @@ bool reload_engine_press_ignored() {
         }
         // Long after the reset: this tap is the player's, on the body they have now. Let it through.
     }
+    // MANUAL RELOAD IS OFF FOR THIS WEAPON (no entry of its own, or "enabled": false): the button went to the game as it
+    // was pressed (Gesture.cpp lets it through), so there is nothing for the machine to do.
+    if (rw_manual_off()) return true;
+    // THE MAGAZINE BY ANIMATION takes the press for itself: an unlock, a lock back in, a pull begun by the support hand.
+    if (!weapon_in_list(g_cfg.reload_skip_weapons) && ma_press()) return true;
     // NO MAGAZINE TO DROP (halo_vr_reloads.json "reloadButton": false -- the shotgun, user 2026-11-12): the
     // button does nothing; the weapon is loaded by hand from the belt.
     if (!weapon_in_list(g_cfg.reload_skip_weapons) && !rw_held().reload_button) {
@@ -497,7 +521,10 @@ void reload_seat_complete(long long nowt) {
         set_state(ReloadState::Idle, "shell in");
         return;
     }
-    am_on_seat();   // the fresh magazine counts at once, whether or not the game has refilled yet
+    // The fresh magazine counts at once, whether or not the game has refilled yet. The spent one, pulled out and put back
+    // (the magazine by animation), goes back with the rounds it held: the state hook's reseat below.
+    const bool spent = ma_take_spent();
+    if (!spent) am_on_seat();
     reload_hold_note_seat();   // the magazine is fully in: armdriver 2's gun hold (reloadgunhold) starts here
     reload_haptic_step("seated", 3, 0.08f, 1.0f);
     reload_slide_reset();
@@ -526,6 +553,7 @@ void reload_seat_complete(long long nowt) {
     audio_dump_begin();
     ak_dump("seat");
     ak_step_sound("seated");
+    ma_on_seat();   // the magazine by animation: the parts back, the insert plays
     if (g_cfg.anim_dump) {
         s_anim_dump_until = nowt + ms_to_ticks(2500);
         API::get()->log_info("[Halo-CampE-UEVR] ANIMDUMP begin (seat)");
@@ -909,17 +937,9 @@ void reload_engine_dev_step(const char* step) {
 #endif
 }
 
-void reload_engine_state_set(ReloadState prev, ReloadState next) {
-    // The weapon's own mag leaves with the state and returns with it -- Idle is the only state
-    // where the gun should be showing a magazine.
-    mag_hide_apply(next != ReloadState::Idle);
-    // ...and on the way out it FALLS: the drop is spawned from the component just hidden.
-    // The player's count follows the magazine: out with the gesture (a restore included), and back in
-    // as it was when the gesture ends any way but a seat (a cancel, the watchdog, a reset).
-    if (prev == ReloadState::Idle && next != ReloadState::Idle) am_on_drop();
-    if (prev != ReloadState::Idle && next == ReloadState::Idle) am_on_reseat();
-    if (prev == ReloadState::Idle && next == ReloadState::MagOut && !s_restoring_mag_out) { if (!slide_parts_mag_drop()) mag_drop_spawn(); ak_dump("drop"); ak_step_sound("drop"); ak_step_sound("open");
-        reload_haptic_step("drop", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
+// WHEN THE GAME'S RELOAD GOES OUT, as the magazine leaves the gun: dropped (the state hook below), or pulled out by hand
+// along the weapon's own animation (Engine_mag_anim.inl).
+void reload_drop_press() {
         // WHEN THE GAME'S RELOAD GOES OUT (reloadpressat 1). An empty gun: now, so the game's reload
         // runs under the fetch. A round still chambered (reloadpresspartial): now, at the fresh
         // magazine's grab, or at the seat -- the chambered round can fire until the press, because
@@ -946,6 +966,25 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
                                                               g_cfg.reload_press_partial == 2 ? "fresh magazine's grab or the chambered shot" : "seat or the chambered shot");
             }
         }
+}
+
+void reload_engine_state_set(ReloadState prev, ReloadState next) {
+    // A magazine with an eject animation stays on show while it plays and is hidden at its end (Engine_mag_anim.inl).
+    const bool ma_eject = prev == ReloadState::Idle && next == ReloadState::MagOut && !s_restoring_mag_out && ma_eject_on_drop();
+    // The weapon's own mag leaves with the state and returns with it -- Idle is the only state
+    // where the gun should be showing a magazine.
+    if (!ma_eject) mag_hide_apply(next != ReloadState::Idle);
+    // ...and on the way out it FALLS: the drop is spawned from the component just hidden.
+    // The player's count follows the magazine: out with the gesture (a restore included), and back in
+    // as it was when the gesture ends any way but a seat (a cancel, the watchdog, a reset).
+    if (prev == ReloadState::Idle && next != ReloadState::Idle) am_on_drop();
+    if (prev != ReloadState::Idle && next == ReloadState::Idle) am_on_reseat();
+    ma_on_state(prev, next);
+    if (prev == ReloadState::Idle && next == ReloadState::MagOut && !s_restoring_mag_out) {
+        if (!ma_eject) { if (!slide_parts_mag_drop()) mag_drop_spawn(); }
+        ak_dump("drop"); ak_step_sound("drop"); ak_step_sound("open");
+        reload_haptic_step("drop", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
+        reload_drop_press();
     }
 }
 
@@ -967,6 +1006,7 @@ int reload_engine_fire_suppressed() {
     // promise a dead trigger too.
     if (s_true_empty) return 1;
     if (am_blocks()) return 1;   // the player's own count has no round for the next shot
+    if (ma_fire_blocked()) return 1;   // the magazine is unlocked, or the hand is pulling or pushing it
     if (rack) {
         if (s_sl_lock_pending) return 1;
         if (s_sl_held && g_slide_pull.load(std::memory_order_relaxed) > g_cfg.slide_travel * 0.33f) return 1;
@@ -1066,6 +1106,7 @@ void reload_trace_tick() {
 
 void reload_engine_gesture_reset() {
     reload_state_on_reset();   // before anything below clears it: the state goes to its weapon
+    ma_reset("gesture reset");
     s_port_active = false; s_port_u = 0.0f; s_port_home_at = 0;
     s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_locked_back = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
     s_true_empty = false;
@@ -1314,6 +1355,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     reload_state_mirror();
     ++s_engine_tick;
     cal_tick();
+    ma_tick();   // the magazine by animation: plays advance, a grab on the magazine in the gun
     reload_hand_publish();
 }
 
@@ -1689,6 +1731,10 @@ static void quat_to_basis(const float q[4], float b[9]) {
     b[6] = 2 * (x * z + w * y);     b[7] = 2 * (y * z - w * x);     b[8] = 1 - 2 * (x * x + y * y);
 }
 
+#include "core/reload/Engine_mag_anim.inl"   // the magazine by the weapon's own animation (halo_vr_reloads.json "magazine")
+
+int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { return ma_held(grip, have_left, hand_l); }
+
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
 
 bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hpos, float pitchr, float yawr, float rollr) {
@@ -1745,6 +1791,18 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     const Vec3 carried_p = place;                      // as the controller carries it, before the slide (place 4)
     const Quat carried_q = rotator_to_quat(pd, yd, rd);
     s_held_draw_q = carried_q;
+    // ON THE GUN (the magazine by animation): where the weapon's own animation has its magazine, the hand following.
+    {
+        Vec3 mp{}; Quat mq{};
+        if (ma_held_place(carried_p, carried_q, &mp, &mq)) {
+            float p2 = 0.0f, y2 = 0.0f, r2 = 0.0f;
+            quat_to_rotator(mq.x, mq.y, mq.z, mq.w, &p2, &y2, &r2);
+            holster_marker_place_rot(m, mp, p2, y2, r2);
+            marker_render_anchor_rot(m, holster_world_to_room(mp, hpos), p2, y2, r2);
+            if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq);
+            return true;
+        }
+    }
     // THE SLIDE (Gesture publishes it): from the hand's pose to the well's, eased.
     // Rotation goes through a normalised quaternion blend so the mag turns the short
     // way into the seated orientation instead of spinning through a rotator wrap.

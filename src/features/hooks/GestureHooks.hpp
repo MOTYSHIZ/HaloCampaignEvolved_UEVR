@@ -56,6 +56,8 @@ void features_reload_grabbed(const Vec3& hand);
 bool features_reload_shell_grab(bool grip);
 // reload_update, MAG_HELD after the grip check: true = the engine ran the well and the seat (the case breaks).
 bool features_reload_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r, const Vec3* head);
+// MagHeld: the magazine on the gun under the hand. 0 = not the engine's, 1 = handled this tick, 2 = the seat is the engine's.
+int  features_reload_ma_held(bool grip, bool have_left, const Vec3& hand_l);
 // gesture_reset, first statement: the engine's reset, the two-handed hold (stabilityfixes), feature slots.
 void features_gesture_reset();
 // gesture_update, right after reload_update: the engine's ticks.

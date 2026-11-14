@@ -296,7 +296,7 @@ void reload_state_track() {
     RsRec live; rs_capture(live);
     const bool live_dirty = !rs_clean(live);
     s_rs_live_id = id; s_rs_live_datum = datum;
-    s_rs_live_no_manual = weapon_in_list(g_cfg.reload_skip_weapons);
+    s_rs_live_no_manual = weapon_in_list(g_cfg.reload_skip_weapons) || rw_manual_off();
     const bool after_reset = s_rs_after_reset; s_rs_after_reset = false;
     s_rs_loaded_datum = -1;
     if (s_rs_recent[0] != id) { s_rs_recent[1] = s_rs_recent[0]; s_rs_recent[0] = id; }
@@ -359,6 +359,7 @@ void reload_state_mirror() {
 // dropped on a swap. The game's own reload runs unmanaged while it is off, so no record or legacy
 // memory may survive to hand a gun back "mag out" when the switch comes on again.
 void reload_release_all(const char* why) {
+    ma_reset(why);
     if (s_sl_lock_pending) {
         if (auto* animbp = reload_weapon_anim_instance())
             if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame"))

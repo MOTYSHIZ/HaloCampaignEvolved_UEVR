@@ -170,7 +170,7 @@ bool am_rack_workable() { return reload_rack_available() && slide_weapon_ok() &&
 // round in the tube per shell seated. Nothing drops; the reload button does nothing.
 // The pouch is open while the tube has room and there is a shell left to load.
 bool am_pouch_open() {
-    if (!rw_shell_feed() || !s_am_have) return false;
+    if (!rw_shell_feed() || !s_am_have || rw_manual_off()) return false;
     return s_am.loaded() + s_shell_pending < s_am_mag.loaded_max && s_am.shown_reserve() - s_shell_pending > 0;
 }
 
@@ -329,7 +329,7 @@ void am_tick() {
     const long long nowt = now_ticks();
     MagazineRead m;
     const int32_t datum = g_wpn_obj_index.load(std::memory_order_relaxed);
-    const bool ok = datum != -1 && magazine_held(&m) && m.magazine && !weapon_in_list(g_cfg.reload_skip_weapons);
+    const bool ok = datum != -1 && magazine_held(&m) && m.magazine && !weapon_in_list(g_cfg.reload_skip_weapons) && !rw_manual_off();
     if (!ok) {
         if (s_am_have) { s_am.release_held(); s_am_have = false; }
         if (s_am_bul.n > 0) am_bullets_restore();

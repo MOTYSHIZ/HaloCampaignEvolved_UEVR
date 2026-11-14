@@ -280,7 +280,10 @@ bool weapon_in_list(const char* list) {
     }
     return false;
 }
-bool slide_weapon_ok() { return weapon_in_list(g_cfg.slide_weapons); }
+// ...and only while the weapon's own entry runs its reload with its charge handle (useChargeHandle), or a calibration
+// works on it.
+bool rw_manual_on();
+bool slide_weapon_ok() { return weapon_in_list(g_cfg.slide_weapons) && (rw_manual_on() || cal_running()) && rw_held_entry().use_charge_handle; }
 // The rack part the native mode found for the held weapon (set by the parts code below). A
 // weapon whose rack part is missing must never be locked back or phantomed: nothing could
 // finish its reload.
@@ -1212,7 +1215,7 @@ bool net_is_coop() {
 // until their hands have done the reload. (The old solo path held a phantom round in the game's
 // counter and undid the game's refill by writing its memory; the co-op dry stop kept the last round
 // back. Both are gone: the first wrote the simulation, the second cost rounds.)
-bool reload_hidden_mode() { return reload_manual_available(); }
+bool reload_hidden_mode() { return reload_manual_available() && !rw_manual_off(); }
 void ad_write_zero(bool render_path);   // the anim-variable readout (defined with the display block below)
 // The hidden reload's per-weapon flags live outside the tick so the per-weapon reload state carries
 // them. The displays read 0 from the dry shot until the mag is SEATED (not the drop, where the press
@@ -1277,7 +1280,7 @@ void hidden_reload_tick() {
     // reads 0 while it initialises, and the first build fired the dry trigger in the mission's first
     // second and froze the pose under a live gun (the climbing pitch, 2026-09-07).
     if (hidden && !s_true_empty && s_prev > 0 && s_prev <= 6 && cur == 0 && nowt - s_key_at > ms_to_ticks(2000)
-        && s_reload == ReloadState::Idle && !s_sl_reload_due && !s_sl_pressed_early && !weapon_in_list(g_cfg.reload_skip_weapons)) {
+        && s_reload == ReloadState::Idle && !s_sl_reload_due && !s_sl_pressed_early && !weapon_in_list(g_cfg.reload_skip_weapons) && !rw_manual_off()) {
         // The last round went out and the game reloads underneath: freeze the pose, mute it, show
         // empty, dead trigger. Nothing clears this but our own reload (reload_press_now) or a swap.
         s_true_empty = true; s_hide_display = true;

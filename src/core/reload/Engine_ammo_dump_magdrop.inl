@@ -63,7 +63,10 @@ void wpn_ammo_dump_tick() {
 TrackedObject s_magdrop, s_magdrop_proxy;
 long long     s_magdrop_at = 0;
 API::UObject* sp_drop_proxy_for(API::UObject* m);   // defined with the parts code below
-void mag_drop_spawn() {
+void mag_drop_spawn_at(const Vec3* at, const Quat* at_q);
+void mag_drop_spawn() { mag_drop_spawn_at(nullptr, nullptr); }
+// From where the gun's magazine is, or (at != null) from a place of the caller's: a spent magazine let go of in the hand.
+void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
     if (!g_cfg.mag_drop) return;
     auto* mc = s_mag_hidden.get();
     if (mc == nullptr) return;
@@ -72,6 +75,10 @@ void mag_drop_spawn() {
     Vec3 loc{}, rot{}, scl{1.0f, 1.0f, 1.0f};
     if (!call_ret_vec3(mc, L"K2_GetComponentLocation", &loc)) return;
     call_ret_vec3(mc, L"K2_GetComponentRotation", &rot);
+    if (at != nullptr) {
+        loc = *at;
+        if (at_q != nullptr) quat_to_rotator(at_q->x, at_q->y, at_q->z, at_q->w, &rot.x, &rot.y, &rot.z);
+    }
     call_ret_vec3(mc, L"K2_GetComponentScale", &scl);
     if (s_mag_hid_mode == 3) {   // hidden by scale: the drop takes the magazine's own size
         scl.x = (float)(scl.x / 0.001 * s_mag_hid_scale[0]);
