@@ -145,6 +145,7 @@ void ma_on_seat();
 void ma_on_state(ReloadState prev, ReloadState next);
 int  ma_held(bool grip, bool have_left, const Vec3& hand_l);
 bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q);
+bool ma_hand_follows();
 void ma_tick();
 bool ma_fire_blocked();
 bool ma_two_hand_blocked();
@@ -483,8 +484,11 @@ bool reload_engine_press_ignored() {
 void reload_engine_press_accepted() {
     s_reload_weapon = weapon_key();   // whose magazine this is (see the swap-cancel above)
     s_sl_empty_at_drop = weapon_empty_now();   // decides whether the seat wants a rack
-    s_sl_locked_back = s_sl_empty_at_drop;
-    s_sl_chamber_left  = s_sl_empty_at_drop ? 0 : 1;   // the one round already chambered
+    // No chamber (halo_vr_reloads.json "chamber": false): nothing stays to be fired with the magazine out, and nothing
+    // locks back for a rack.
+    const bool chamber = rw_held().chamber;
+    s_sl_locked_back = chamber && s_sl_empty_at_drop;
+    s_sl_chamber_left  = (chamber && !s_sl_empty_at_drop) ? 1 : 0;   // the one round already chambered
 }
 
 bool reload_engine_belt_grab_ok(bool belt) {
@@ -1772,11 +1776,14 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     // THE CONTROLLER CARRIES IT INTO THE WELL. Once the slide starts, the drawn hand follows the magazine (place 4),
     // so the magazine must not follow the drawn hand any more -- that loop would leave nothing to push it in. Its
     // place in the controller's frame is taken as the slide begins and the controller carries it from there.
+    // The same holds while a magazine on the gun is pulled or pushed along its animation (ma_hand_follows): measured
+    // from the drawn wrist, each tick's follow undid the last, and the arm flicked between the two faster and faster
+    // on a slow pull (user 2026-11-14: "the arms orbiting around a point in front of you").
     {
         const float st0 = g_reload_slide_t.load(std::memory_order_relaxed);
         const Vec3 cw = holster_room_to_world(gpos, hpos);
         const Quat cq = rotator_to_quat(pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
-        if (st0 >= 0.0f && !s_port_active) {
+        if ((st0 >= 0.0f && !s_port_active) || ma_hand_follows()) {
             if (!s_slide_rel_ok) {
                 const Quat ci = quat_conj(cq);
                 s_slide_rel_q = quat_mul(ci, rotator_to_quat(pd, yd, rd));

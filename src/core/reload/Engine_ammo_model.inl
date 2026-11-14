@@ -158,6 +158,7 @@ ammo::Traits am_traits() {
     t.cycle = (rack && g_sl_zone_every_shot.load(std::memory_order_relaxed)) ? ammo::Cycle::Manual : ammo::Cycle::Auto;
     // halo_vr_reloads.json "feed": a weapon loaded by the shell takes one round at a time into its tube.
     t.feed = (rw_held().feed == rw::Feed::Shell) ? ammo::Feed::PerRound : ammo::Feed::Magazine;
+    t.chamber = rw_held().chamber;
     return t;
 }
 
@@ -272,6 +273,7 @@ bool am_game_can_take_press() {
     return s_am_have && !s_am_mag.reloading && s_am.game_can_reload() && s_am_press_at == 0 && !reload_press_active();
 }
 int  am_chamber() { return s_am_have ? s_am.chamber() : -1; }
+int  am_loaded()  { return s_am_have ? s_am.loaded() : -1; }
 bool am_mag_this_tick(MagazineRead* out) { if (!s_am_have) return false; *out = s_am_mag; return true; }
 
 void am_forget_all(const char* why) {
@@ -457,7 +459,7 @@ void am_tick() {
     // LOADED, NOTHING CHAMBERED: rounds in the magazine (or the tube) and an empty chamber the player
     // must rack. The counter shows the rounds; the tint says the gun will not fire yet.
     {
-        const bool tint = g_cfg.reload_show_ours && am_rack_workable() && s_am.mag_in() && s_am.mag() > 0 && s_am.chamber() == 0;
+        const bool tint = g_cfg.reload_show_ours && rw_held().chamber && am_rack_workable() && s_am.mag_in() && s_am.mag() > 0 && s_am.chamber() == 0;
         if (tint != s_am_tint) {
             s_am_tint = tint;
             magazine_hud_tint(tint);

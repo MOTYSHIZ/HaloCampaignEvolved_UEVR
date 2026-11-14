@@ -56,6 +56,9 @@ struct Traits {
     // Seating a magazine also chambers a round when the chamber is empty. True wherever the player
     // has no rack to do it (no rack feature, or a weapon without a rack part).
     bool  chamber_on_seat = true;
+    // The weapon has a chamber at all. False = it fires straight from the magazine: the chamber stays 0, a shot
+    // takes a round from the magazine, and with the magazine out nothing fires (halo_vr_reloads.json "chamber").
+    bool  chamber = true;
 };
 
 enum class Insert : uint8_t {
@@ -111,7 +114,7 @@ public:
     int  loaded() const;          // ours: what the counters show as loaded
     int  shown_reserve() const;   // total - ours, never below 0
     int  behind() const;          // how far the game's loaded count is under ours (0 = level or ahead)
-    bool trigger_ok() const;      // a chambered round, and the game has every round we count
+    bool trigger_ok() const;      // a round to fire (chambered, or in the magazine of a weapon without a chamber), and the game has every round we count
     bool mag_in() const { return held_ != nullptr && held_->mag_in; }
     int  mag() const { return held_ != nullptr ? held_->mag : 0; }
     int  chamber() const { return held_ != nullptr ? held_->chamber : 0; }

@@ -13,9 +13,9 @@
 //     and the push-in (a magazine brought to where the pull ended is pushed back along it). Let go part way and it goes
 //     back in, locked (user 2026-11-13); a push let go part way finishes and seats.
 //
-// THE MAGAZINE IN THE HAND RIDES A LINE ON THE GUN while it is on the gun: the gun's own magazine part is hidden (as it is
-// whenever the magazine is out), the drawn magazine sits on the pull's line (gun frame) where the hand has it, turned as
-// the animation turns its part, and the drawn hand follows it. So a pulled magazine is, from the first touch, the reload machine's MagHeld -- a spent one (the count
+// THE MAGAZINE IN THE HAND RIDES THE ANIMATION while it is on the gun: the gun's own magazine part is hidden (as it is
+// whenever the magazine is out), the hand's progress along the pull's line (gun frame) picks the animation time, the drawn
+// magazine sits exactly where the animation has its part, and the drawn hand follows it. So a pulled magazine is, from the first touch, the reload machine's MagHeld -- a spent one (the count
 // remembers what it held, and it goes back in as it was).
 //
 // HOW THE GUN IS POSED: the weapon's skeletal mesh ("Default", whose bones every visible part rides) is put in single-node
@@ -547,6 +547,12 @@ void ma_on_state(ReloadState prev, ReloadState next) {
     }
 }
 
+// The magazine in the hand is on the gun: pulled, pushed, or finishing a push let go part way.
+bool ma_on_gun() { return s_ma == Ma::Pull || s_ma == Ma::Push || (s_ma == Ma::Play && s_ma_why == MaWhy::Finish); }
+// The drawn hand is following the magazine (ma_held_place places it): on the gun, or easing back to the hand after.
+// While it does, the hand the magazine is measured from must be the controller's, not the drawn wrist the follow moves.
+bool ma_hand_follows() { return ma_on_gun() || s_ma_unblend_at != 0; }
+
 // THE DRAWN MAGAZINE WHILE IT IS ON THE GUN (reload_engine_mag_in_hand): where the animation has the part, eased from or
 // to the hand. False = the hand carries it as always.
 bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q) {
@@ -558,21 +564,21 @@ bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Qu
         const float n = std::sqrt(m.x * m.x + m.y * m.y + m.z * m.z + m.w * m.w);
         *r = n > 1e-6f ? Quat{m.x / n, m.y / n, m.z / n, m.w / n} : qa;
     };
-    const bool on_gun = s_ma == Ma::Pull || s_ma == Ma::Push || (s_ma == Ma::Play && s_ma_why == MaWhy::Finish);
-    if (on_gun) {
-        // ON THE LINE where the hand has it (a finishing push: where the play has got to), turned as the animation turns
-        // its part.
+    if (ma_on_gun()) {
+        // WHERE THE ANIMATION HAS ITS PART, position and turn: the hand only chooses how far along the range it is. The
+        // line (rest to rest + pullOut) is the fallback when the part cannot be read; drawing on it put the magazine
+        // between the configured ends instead of on the animation's path (user 2026-11-14: "it should be completely
+        // driven by the weapon-relative animation"). A push eases onto the part over its first 120 ms (s_ma_blend_at).
         Vec3 mp{}; Quat mq{};
-        const bool part = ma_mag_world(&mp, &mq);
-        float u = s_ma_u;
-        if (s_ma == Ma::Play) {
-            const float span = s_ma_t1 - s_ma_t0;
-            u = std::fabs(span) > 1e-4f ? std::clamp((s_ma_t - s_ma_t0) / span, 0.0f, 1.0f) : 1.0f;
+        if (!ma_mag_world(&mp, &mq)) {
+            float u = s_ma_u;
+            if (s_ma == Ma::Play) {
+                const float span = s_ma_t1 - s_ma_t0;
+                u = std::fabs(span) > 1e-4f ? std::clamp((s_ma_t - s_ma_t0) / span, 0.0f, 1.0f) : 1.0f;
+            }
+            if (!ma_line_point(u, &mp)) return false;
+            mq = carried_q;
         }
-        Vec3 lp{};
-        if (ma_line_point(u, &lp)) mp = lp;
-        else if (!part) return false;
-        if (!part) mq = carried_q;
         s_ma_last_p = mp; s_ma_last_q = mq;
         float e = 1.0f;
         if (s_ma_blend_at != 0) {
