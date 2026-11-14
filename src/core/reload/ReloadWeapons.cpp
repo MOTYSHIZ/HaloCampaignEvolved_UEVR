@@ -106,7 +106,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"loadPushMs\": " + (w.load_push_ms < 0 ? std::string("null") : std::to_string(w.load_push_ms)) + ",\n";
     o += "      \"loadHoldMs\": " + (w.load_hold_ms < 0 ? std::string("null") : std::to_string(w.load_hold_ms)) + ",\n";
     const Rack& r = w.rack;
-    o += "      \"rack\": {\n";
+    o += "      \"chargeHandle\": {\n";
     o += "        \"part\": " + (r.parts.empty() ? std::string("\"\"") : str_list(r.parts)) + ",\n";
     o += std::string("        \"motion\": \"") + motion_name(r.motion) + "\",\n";
     o += std::string("        \"hinge\": ") + (r.hinge ? "true" : "false") + ",\n";
@@ -115,11 +115,10 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("        \"supportGripRacks\": ") + (r.support_grip_racks ? "true" : "false") + ",\n";
     o += std::string("        \"holdStill\": ") + (r.hold_still ? "true" : "false") + ",\n";
     o += std::string("        \"hand\": \"") + hand_name(r.hand) + "\",\n";
-    o += "        \"zoneBack\": " + num(r.zone_back) + ",\n";
-    o += "        \"zoneUp\": " + num(r.zone_up) + ",\n";
-    o += "        \"zoneRight\": " + num(r.zone_right) + ",\n";
+    // Unreal's axes and units: cm forward, right, up (the gun's frame), from the part to where it is gripped.
+    o += "        \"grabOffset\": [" + num(-r.zone_back * 100.0f) + ", " + num(r.zone_right * 100.0f) + ", " + num(r.zone_up * 100.0f) + "],\n";
     o += "        \"lockedPull\": " + (r.locked_pull < 0.0f ? std::string("null") : num(r.locked_pull)) + ",\n";
-    o += "        \"zoneRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius)) + ",\n";
+    o += "        \"grabRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius * 100.0f)) + ",\n";
     o += "        \"handGrip\": ";
     if (!r.have_hand_grip) o += "null,\n";
     else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
@@ -230,6 +229,22 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "zoneRight") { if (!read_num(c, e, w, r.zone_right, true, 0.0f)) return false; }
         else if (k == "lockedPull") { if (!read_num(c, e, w, r.locked_pull, true, -1.0f)) return false; }
         else if (k == "zoneRadius") { if (!read_num(c, e, w, r.zone_radius, true, -1.0f)) return false; }
+        // chargeHandle's own names (2026-11-13): cm, Unreal's axes. zoneBack/Up/Right and zoneRadius (metres) still read.
+        else if (k == "grabRadius") {
+            float cm = -1.0f;
+            if (!read_num(c, e, w, cm, true, -1.0f)) return false;
+            r.zone_radius = cm < 0.0f ? -1.0f : cm / 100.0f;
+        }
+        else if (k == "grabOffset") {
+            if (e.is_null()) { r.zone_back = r.zone_up = r.zone_right = 0.0f; continue; }
+            if (!e.is_arr() || e.items.size() != 3) return c.fail(e, w + " must be null or 3 numbers: forward, right, up (cm)");
+            float g[3];
+            for (std::size_t j = 0; j < 3; ++j) {
+                if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], w + " must hold numbers");
+                g[j] = static_cast<float>(e.items[j].n);
+            }
+            r.zone_back = -g[0] / 100.0f; r.zone_right = g[1] / 100.0f; r.zone_up = g[2] / 100.0f;
+        }
         else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
         else if (k == "handGrip") { if (!read_hold(c, e, w, r.have_hand_grip, r.hand_grip)) return false; }
         else if (k == "handPoseOverride") {
@@ -338,7 +353,7 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             if (!e.is_num() || !std::isfinite(e.n) || e.n > 5000.0) return c.fail(e, where + " must be null or a number of milliseconds");
             out = e.n < 0.0 ? -1 : static_cast<int>(e.n + 0.5);
         }
-        else if (k == "rack") { if (!read_rack(c, e, where, w.rack)) return false; }
+        else if (k == "chargeHandle" || k == "rack") { if (!read_rack(c, e, where, w.rack)) return false; }   // "rack" before 2026-11-13
         else c.ignored.push_back(where);
     }
     return true;
@@ -499,17 +514,17 @@ Table default_table() {
 
 std::string table_to_json(const Table& t, bool stamp) {
     std::string o = "{\n";
-    o += "  \"version\": 5,\n";
+    o += "  \"version\": 6,\n";
     o += "  \"_about\": \"How each weapon reloads by hand. A weapon takes the entry with the longest 'match' found in its "
          "name; 'default' takes the rest, and a field an entry leaves out comes from 'default'. feed: magazine or shell "
          "(one at a time, no magazine). reloadButton: the reload button drops the magazine. pouchPart: the part you take "
          "from your belt (empty = the magazine). magInsert: metres below the well the magazine starts going in "
-         "(null = the setting reloadinsert). rack.part: the part that racks ('' = none). rack.motion: slide (back, "
-         "let go), pump (back, then forward) or pulldown. rack.hinge: it swings rather than slides. "
-         "rack.afterEveryShot: each shot needs a rack. rack.onlyWhenNeeded: the rack works only while there is work "
-         "for it. rack.supportGripRacks: your support hand on the gun racks it by moving; false = grip the part "
-         "itself. rack.holdStill: the game's own animation and sounds never work the part, only your hand does. "
-         "rack.hand: where your drawn hand goes while it works the rack: free (stays where your hand is), pump "
+         "(null = the setting reloadinsert). chargeHandle.part: the part that racks ('' = none). chargeHandle.motion: slide (back, "
+         "let go), pump (back, then forward) or pulldown. chargeHandle.hinge: it swings rather than slides. "
+         "chargeHandle.afterEveryShot: each shot needs a chargeHandle. chargeHandle.onlyWhenNeeded: the charge handle works only while there is work "
+         "for it. chargeHandle.supportGripRacks: your support hand on the gun racks it by moving; false = grip the part "
+         "itself. chargeHandle.holdStill: the game's own animation and sounds never work the part, only your hand does. "
+         "chargeHandle.hand: where your drawn hand goes while it works the rack: free (stays where your hand is), pump "
          "(rides the foregrip) or handle (the game's own charging-handle grip). handHold: where the magazine or "
          "shell sits in your drawn hand, from the game's own reload (cm along the wrist bone, then a quaternion); "
          "null = placed from the controller. handHoldInsert: where it sits as your hand pushes it home (null = it "
@@ -521,25 +536,25 @@ std::string table_to_json(const Table& t, bool stamp) {
          "well (the shotgun's shell door): mouth x, y, z and home x, y, z in cm in the gun's frame, then the item's "
          "rotation at the mouth; null = the well. loadPushMs: milliseconds the shell takes from the port's mouth to home "
          "once it is there (lower is faster; null = 170, the game's own); loadHoldMs: milliseconds your hand stays on the "
-         "port after it is home (null = 250, 0 = let go at once). rack.lockedPull: metres the part may still be pulled once it "
+         "port after it is home (null = 250, 0 = let go at once). chargeHandle.lockedPull: metres the part may still be pulled once it "
          "shows locked back (the Magnum's slide release); null = the whole travel. shotAnimTrimMs: milliseconds of "
          "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
          "does now (the shotgun's pump); null = the whole animation. shotAnimReturnMs: milliseconds the gun takes to ease back to rest "
-         "once the trimmed shot stops (null = 60). rack.zoneRadius: metres your hand may be from "
-         "the grip point to grab the part (null = the setting slideradius); slidemarker=1 shows it. An older file is read with the fields it lacks "
+         "once the trimmed shot stops (null = 60). chargeHandle.grabRadius: cm your hand may be from "
+         "the grip point to grab the part (null = the setting chargehandleradius); slidemarker=1 shows it. An older file is read with the fields it lacks "
          "from the built-in entry of the same name. handPose: a moment of the game's own reload your drawn hand holds "
          "the magazine or shell as ('<clip>:<frame>', e.g. 'rifle-empty:732'), in place of handHold and handShape; null = those. "
-         "rack.handPose: the same for your hand on the rack part (e.g. 'rifle-handle:792'); null = the built-in grip. "
-         "rack.handGrip: where your own hand grips the rack part, from Calibrate slide grab's 'your own hand' (cm from the "
-         "part's grip point in the gun's marker frame, then a quaternion); used when rack.handPose is null. "
-         "rack.handPoseOffset: cm the hand is nudged from where rack.handPose (or the built-in grip) puts it, in the gun's "
-         "marker frame; set by Calibrate slide grab while holding the grip. handPoseOverride / rack.handPoseOverride: a "
+         "chargeHandle.handPose: the same for your hand on the charge handle (e.g. 'rifle-handle:792'); null = the built-in grip. "
+         "chargeHandle.handGrip: where your own hand grips the charge handle, from Calibrate slide grab's 'your own hand' (cm from the "
+         "part's grip point in the gun's marker frame, then a quaternion); used when chargeHandle.handPose is null. "
+         "chargeHandle.handPoseOffset: cm the hand is nudged from where chargeHandle.handPose (or the built-in grip) puts it, in the gun's "
+         "marker frame; set by Calibrate slide grab while holding the grip. handPoseOverride / chargeHandle.handPoseOverride: a "
          "pose by name from halo_vr_handposes.json (one of yours, e.g. made by Capture a hand pose, or a tuned one such as "
          "'fist') over the fingers holding the magazine or shell / working the part; where the hand sits is unchanged; "
          "null = none. "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
-         "hand, its stick scrubbing through the reload; Calibrate slide grab writes rack.handPose. "
-         "rack.zoneBack/Up/Right: metres from the part to where you grip it. "
+         "hand, its stick scrubbing through the reload; Calibrate slide grab writes chargeHandle.handPose. "
+         "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
          "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
     for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";
@@ -575,7 +590,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     Ctx c{text, {}, {}};
     if (!root.is_obj()) { c.fail(root, "the file must be one object"); res.error = c.err; return res; }
     const Value* ver = root.get("version");
-    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 5.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 5"); res.error = c.err; return res; }
+    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 6.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 6"); res.error = c.err; return res; }
     const bool before_v4 = ver != nullptr && ver->n < 4.0;
     const bool v1 = ver != nullptr && ver->n == 1.0;
     const bool before_v3 = ver != nullptr && ver->n < 3.0;

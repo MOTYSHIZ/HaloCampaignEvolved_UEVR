@@ -215,7 +215,7 @@ const FeatureRow kFeatures[] = {
       "xrlayer", FEATURE_BOOL(scope_frame) },
     { "slidevr",      1, Tier::Experimental, "Reload", "Rack the slide",
       "Rack the slide, pump or charging handle with your other hand.",
-      "slidefire,slidefireback,slidefireentry,slideoff,slidepartrotaxis,slideradius,slidetravel,"
+      "slidefire,slidefireback,slidefireentry,slideoff,slidepartrotaxis,slideradius,chargehandleradius,slidetravel,"
       "slidezoneback",
       "slidealways,slidebones,slidechamber,slidechamberweapons,slidecopy,slidecopyalign,slidecopyaxis,"
       "slidecopybone,slidecopyclass,slidecopyfollower,slidecopyfp,slidecopyhide,slidecopyleader,"

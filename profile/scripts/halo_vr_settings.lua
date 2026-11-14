@@ -404,7 +404,7 @@ local LABELS = {
     reloadstatedrop = "When a swapped-out weapon's state is forgotten",
     reloadstatedeath = "Forget every weapon's state at death",
     reloadstatelevel = "What a level load does to weapon states",
-    slideradius = "Rack grab reach (m)", vehwheelsteersign = "Steering direction",
+    slideradius = "Rack grab reach (m)", chargehandleradius = "Charge handle grab reach (cm)", vehwheelsteersign = "Steering direction",
 }
 -- Prerequisites that are not player features.
 local NEED_TEXT = { blamangles = "the aim hook (a developer setting)" }
@@ -1138,6 +1138,13 @@ local function draw_tier_sections(order)
                             end
                             if fr ~= nil and fs ~= nil then
                                 draw_feature(fr, "master"); imgui.same_line(); draw_feature(fs, "master")
+                            end
+                            -- The calibrations straight under the switches, before any setting (user 2026-11-13:
+                            -- "I don't want to have to scroll down for them").
+                            imgui.spacing()
+                            draw_reload_calibration()
+                            imgui.spacing()
+                            if fr ~= nil and fs ~= nil then
                                 draw_feature(fr, "subs"); draw_feature(fs, "subs")
                                 lead[fr.key] = true; lead[fs.key] = true
                             end
@@ -1152,10 +1159,6 @@ local function draw_tier_sections(order)
                         if g == "Roomscale" then
                             imgui.spacing()
                             draw_height_calibration()
-                        end
-                        if g == "Reload" then
-                            imgui.spacing()
-                            draw_reload_calibration()
                         end
                         if g ~= "" then imgui.tree_pop() end
                     end

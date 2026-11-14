@@ -509,7 +509,7 @@ void slide_update(const Vec3& head) {
         const float up = g_sl_zone_up.load(std::memory_order_relaxed), right = g_sl_zone_right.load(std::memory_order_relaxed);
         zone = Vec3{pr.x - f.x * back + u.x * up + r.x * right, pr.y - f.y * back + u.y * up + r.y * right, pr.z - f.z * back + u.z * up + r.z * right};
     }
-    // THE REACH (halo_vr_reloads.json rack.zoneRadius, else slideradius).
+    // THE REACH (halo_vr_reloads.json chargeHandle.grabRadius, else chargehandleradius / slideradius).
     const float zone_r = rw_held().rack.zone_radius > 0.0f ? rw_held().rack.zone_radius : g_cfg.slide_radius;
     // The zone (slidemarker): a sphere the size of the reach, red, green while the hand is in it -- so the zone
     // can be seen and set by eye (halo_vr_reloads.json zoneBack/Up/Right/Radius).
