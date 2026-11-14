@@ -538,6 +538,11 @@ void reload_seat_complete(long long nowt) {
     const bool spent = ma_take_spent();
     if (!spent) am_on_seat();
     reload_hold_note_seat();   // the magazine is fully in: armdriver 2's gun hold (reloadgunhold) starts here
+    // THE MAGAZINE IS THE SUPPORT GRIP (twoHandNeedsMagazine, the Spike Rifle): a hand still closed on it as it seats is
+    // already holding the gun two-handed (user 2026-11-14: "we don't want to have to insert the mag and then regrip").
+    // The same handover the pump gives: the hold may take that grip although it is older than its grab window.
+    if (rw_held().two_hand_needs_mag && !two_hand_latched() && holster_grip_held(g_cfg.aim_left_hand))
+        g_sl_two_hand_handover_until.store(now_ticks() + ms_to_ticks(300), std::memory_order_relaxed);
     reload_haptic_step("seated", 3, 0.08f, 1.0f);
     reload_slide_reset();
     // Locked back until racked ONLY if the gun was empty when the mag left --
