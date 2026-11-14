@@ -23,6 +23,9 @@ bool aimframe_owns_zoom();
 void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick);
 // Game thread, same site: the point the sightline trace hit, which is where the shot lands.
 void aimframe_notice_focus(const Vec3& world_hit, uint32_t tick);
+// Game thread, same site and tick: the direction of the ray that trace followed. The frame's turn from
+// the hand's aim to the hit is measured against it, so both ends of that turn come from one sample.
+void aimframe_notice_sightline(const Vec3& dir, uint32_t tick);
 
 // Game thread, every tick.
 void aimframe_tick(uint32_t tick);
