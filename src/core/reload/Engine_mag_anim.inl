@@ -304,10 +304,13 @@ bool ma_grab_point(Vec3* p, float* radius) {
     const auto& m = ma_w();
     XformD gx{}; Vec3 mp{};
     if (!ma_gun_world(&gx) || !ma_mag_world(&mp, nullptr)) return false;
-    const Vec3 o = ma_gun_vec(gx, m.grab_off);
+    float off[3] = {m.grab_off[0], m.grab_off[1], m.grab_off[2]};
+    float rad = m.grab_radius > 0.0f ? m.grab_radius : 12.0f;
+    cal_zone_mag(off, &rad);   // the zone calibration's copy while it runs
+    const Vec3 o = ma_gun_vec(gx, off);
     *p = Vec3{mp.x + o.x, mp.y + o.y, mp.z + o.z};
     const double sc = gx.sx > 1e-6 ? gx.sx : 1.0;
-    *radius = (float)((m.grab_radius > 0.0f ? m.grab_radius : 12.0f) * sc);
+    *radius = (float)(rad * sc);
     return true;
 }
 
@@ -635,10 +638,12 @@ void ma_tick_body() {
 void ma_markers_tick() {
     static ZoneSphere s_grab, s_mouth;
     const auto& m = ma_w();
-    const bool on = g_cfg.slide_marker && s_snap.poses_ok && (m.pull_out.set() || m.push_in.set());
-    // The grab zone: the magazine is in the gun and the hand may take it.
+    float czo[3] = {0.0f, 0.0f, 0.0f}, czr = 0.0f;
+    const bool cal_mag = cal_zone_mag(czo, &czr);
+    const bool on = (g_cfg.slide_marker && s_snap.poses_ok && (m.pull_out.set() || m.push_in.set())) || (cal_mag && s_snap.poses_ok);
+    // The grab zone: the magazine is in the gun and the hand may take it (always, while it is being calibrated).
     bool grab_shown = false;
-    if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && m.pull_out.set()) {
+    if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && (m.pull_out.set() || cal_mag)) {
         Vec3 gp{}, hw{}; float r = 0.0f;
         if (ma_grab_point(&gp, &r)) {
             bool hot = false;

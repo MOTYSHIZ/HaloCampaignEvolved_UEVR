@@ -976,7 +976,7 @@ local function draw_reload_calibration()
     end
     -- One of the magazine-by-animation calibrations, with its X to clear what it set.
     local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
-        local armed = (reload_cal == mode) and (mode ~= 7 or reload_cal_tgt == tgt)
+        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10) or reload_cal_tgt == tgt)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
         if armed then imgui.pop_style_color(1) end
@@ -1038,6 +1038,16 @@ local function draw_reload_calibration()
                   "Left stick left/right scrubs (a slight tilt creeps a frame at a time, a full tilt sweeps);\n" ..
                   "up/down picks another of the weapon's animations. Left trigger marks the START, then the END.\n" ..
                   "Y cancels. Saved for that weapon only, in halo_vr_reloads.json."
+    local zone_tip = "Press it, close this menu: the zone is drawn on the gun. Hold X and move your hand to slide it\n" ..
+                     "along the gun (forward/back), hold Y to slide it across (right/left), hold the left trigger to\n" ..
+                     "move it up/down: only that axis moves. Left stick up/down grows or shrinks it.\n" ..
+                     "The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json."
+    ma("reloadcal:zone:0", 10, 0, "Calibrate charge handle grab zone (weapon in hand)", "Cancel charge handle zone calibration", "handlezone",
+       "Where your hand grabs the slide, pump or charging handle, and how near it must be.\n" .. zone_tip,
+       "Put the charge handle grab zone of the weapon in your hand back to its built-in place.")
+    ma("reloadcal:zone:1", 10, 1, "Calibrate magazine grab zone (weapon in hand)", "Cancel magazine zone calibration", "magzone",
+       "Where your hand takes a magazine you pull out of the gun (Fuel Rod, Spike Rifle), and how near it must be.\n" .. zone_tip,
+       "Put the magazine grab zone of the weapon in your hand back to its built-in place.")
     ma("reloadcal:anim:0", 7, 0, "Calibrate eject animation (weapon in hand)", "Cancel eject animation calibration", "eject",
        "What plays when the eject button drops the magazine (the Needle Rifle's spent magazine thrown out).\n" ..
        "The gun stays where it ends until a magazine is in.\n" .. scrub, "Clear the eject animation of the weapon in your hand.")

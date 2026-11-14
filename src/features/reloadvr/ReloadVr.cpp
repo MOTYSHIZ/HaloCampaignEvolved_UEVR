@@ -109,12 +109,18 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
 void reload_vr_xinput_cal(_XINPUT_STATE* state) {
     static bool s_eat_trig = false;
     static bool s_eat_face = false;
+    static bool s_eat_aim = false;   // the aim hand's trigger, the grab-zone calibration's save
     if (state == nullptr) return;
     const int calm = reload_engine_cal_mode();
     const bool cal = calm != 0;
-    if (!cal && !s_eat_trig && !s_eat_face) return;
+    if (!cal && !s_eat_trig && !s_eat_face && !s_eat_aim) return;
     const bool left = !g_cfg.aim_left_hand;
     BYTE&  trig = left ? state->Gamepad.bLeftTrigger : state->Gamepad.bRightTrigger;
+    BYTE&  aim_trig = left ? state->Gamepad.bRightTrigger : state->Gamepad.bLeftTrigger;
+    // THE GRAB-ZONE CALIBRATION (mode 10) saves on the AIM hand's trigger: read, and kept from the game -- through the
+    // save and until it is let go, so the pull that saved never fires the gun.
+    if (calm == 10) { reload_engine_cal_input_aim(aim_trig >= 128); aim_trig = 0; s_eat_aim = true; }
+    else if (s_eat_aim) { if (aim_trig < 30) s_eat_aim = false; else aim_trig = 0; }
     const WORD face = (WORD)(left ? 0xA000 : 0x5000);
     if (!cal) {
         if (trig < 30) s_eat_trig = false;   // let go: the trigger is the game's again from the next pull

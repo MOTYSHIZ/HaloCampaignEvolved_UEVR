@@ -598,17 +598,22 @@ void slide_update(const Vec3& head) {
                       ap.y + r.y * s_zl.x + u.y * s_zl.y + f.y * s_zl.z,
                       ap.z + r.z * s_zl.x + u.z * s_zl.y + f.z * s_zl.z};
         }
-        const float back = g_cfg.slide_zone_back + g_sl_zone_back.load(std::memory_order_relaxed);
-        const float up = g_sl_zone_up.load(std::memory_order_relaxed), right = g_sl_zone_right.load(std::memory_order_relaxed);
+        float back = g_cfg.slide_zone_back + g_sl_zone_back.load(std::memory_order_relaxed);
+        float up = g_sl_zone_up.load(std::memory_order_relaxed), right = g_sl_zone_right.load(std::memory_order_relaxed);
+        // The zone calibration moves it live (its own copy of the offset), along these same axes.
+        cal_zone_rack_axes(f, r, u);
+        { float cb = 0.0f, cu = 0.0f, cr = 0.0f, crad = 0.0f; if (cal_zone_rack(&cb, &cu, &cr, &crad)) { back = g_cfg.slide_zone_back + cb; up = cu; right = cr; } }
         zone = Vec3{pr.x - f.x * back + u.x * up + r.x * right, pr.y - f.y * back + u.y * up + r.y * right, pr.z - f.z * back + u.z * up + r.z * right};
     }
     // THE REACH (halo_vr_reloads.json chargeHandle.grabRadius, else chargehandleradius / slideradius).
-    const float zone_r = rw_held().rack.zone_radius > 0.0f ? rw_held().rack.zone_radius : g_cfg.slide_radius;
+    float zone_r = rw_held().rack.zone_radius > 0.0f ? rw_held().rack.zone_radius : g_cfg.slide_radius;
+    { float cb = 0.0f, cu = 0.0f, cr = 0.0f, crad = 0.0f; if (cal_zone_rack(&cb, &cu, &cr, &crad)) zone_r = crad; }
     // The zone (slidemarker): a sphere the size of the reach, red, green while the hand is in it -- so the zone
     // can be seen and set by eye (halo_vr_reloads.json chargeHandle.grabOffset / grabRadius).
     {
         static ZoneSphere s_zone;
-        if (g_cfg.slide_marker)
+        float zc[4];
+        if (g_cfg.slide_marker || cal_zone_rack(&zc[0], &zc[1], &zc[2], &zc[3]))
             zone_sphere_show(s_zone, zone, reload_hand_world(zone, hd), 2.0f * zone_r * uevr_world_scale(),
                              g_slide_zone_hot.load(std::memory_order_relaxed), "SLIDE zone dot");
         else zone_sphere_hide(s_zone);
