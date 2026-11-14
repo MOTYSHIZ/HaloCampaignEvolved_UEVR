@@ -157,6 +157,29 @@ void retwidget_probe(uint32_t tick, bool up) {
     API::UObject* w = reticule_hosted_widget();
     if (w == nullptr) return;
     std::string sig;
+    // The component hosting it: whether it can still redraw the target the layer shows. While the frame
+    // is up the hit marker turns on and never times out (its animation is not ticking), so one of
+    // UWidgetComponent's redraw conditions fails there.
+    if (API::UObject* comp = g_ret_widget_comp.get()) {
+        alignas(16) uint8_t p[64] = {0};
+        comp->call_function(L"IsVisible", p);
+        const int vis = p[0];
+        std::memset(p, 0, sizeof(p));
+        *reinterpret_cast<float*>(p) = 0.5f;
+        comp->call_function(L"WasRecentlyRendered", p);
+        const int rendered = p[4];
+        std::memset(p, 0, sizeof(p));
+        comp->call_function(L"IsComponentTickEnabled", p);
+        const int ticking = p[0];
+        const auto* manual = comp->get_property_data<uint8_t>(L"bManuallyRedraw");
+        const auto* offscreen = comp->get_property_data<uint8_t>(L"TickWhenOffscreen");
+        const auto* redraw = comp->get_property_data<float>(L"RedrawTime");
+        char b[160];
+        snprintf(b, sizeof(b), " [comp visible%d rendered%d ticking%d manual%d offscreen%d redraw%.3f]", vis, rendered,
+                 ticking, manual != nullptr ? (int)*manual : -1, offscreen != nullptr ? (int)*offscreen : -1,
+                 redraw != nullptr ? *redraw : -1.0f);
+        sig += b;
+    }
     int budget = 120;
     retwidget_describe(w, 0, &budget, &sig);
     if (sig == s_last && up == s_last_up) return;
