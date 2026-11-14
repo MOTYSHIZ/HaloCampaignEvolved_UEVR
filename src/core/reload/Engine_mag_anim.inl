@@ -412,14 +412,15 @@ bool ma_mouth_world(Vec3* out) {
     const double l[3] = {s_ma_rest_p[0] + v[0], s_ma_rest_p[1] + v[1], s_ma_rest_p[2] + v[2]};
     return ma_gun_to_world(l, out);
 }
-bool ma_line_begin(const double s[3], const double e[3], const Vec3& hand_w, float t0, float t1) {
+// u0: how far along the line the hand starts (a push entered part way along its path); the hand's progress reads u0 now.
+bool ma_line_begin(const double s[3], const double e[3], const Vec3& hand_w, float t0, float t1, float u0 = 0.0f) {
     double h[3];
     if (!ma_world_to_gun(hand_w, h)) return false;
     double L2 = 0.0;
     for (int i = 0; i < 3; ++i) L2 += (e[i] - s[i]) * (e[i] - s[i]);
     if (!(L2 > 1.0)) return false;   // under a centimetre: no line to move along
-    for (int i = 0; i < 3; ++i) { s_ma_ls[i] = s[i]; s_ma_le[i] = e[i]; s_ma_h0[i] = h[i]; }
-    s_ma_t0 = t0; s_ma_t1 = t1; s_ma_u = 0.0f;
+    for (int i = 0; i < 3; ++i) { s_ma_ls[i] = s[i]; s_ma_le[i] = e[i]; s_ma_h0[i] = h[i] - (e[i] - s[i]) * u0; }
+    s_ma_t0 = t0; s_ma_t1 = t1; s_ma_u = u0;
     return true;
 }
 // How far along the line the hand has gone since it began (0 = the start, 1 = the end; not clamped), in the gun's frame.
@@ -692,12 +693,22 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     if (!grip || !hand) return 2;
     if (!s_held_draw_ok || (s_engine_tick - s_held_draw_tick) > 2u) return 2;
     if (!s_ma_rest_ok || s_ma_rest_weapon != weapon_key()) { if (s_ma != Ma::None || !ma_capture_rest()) return 2; }
-    Vec3 mouth{};
-    if (!ma_mouth_world(&mouth)) return 2;
-    const float dx = s_held_draw.x - mouth.x, dy = s_held_draw.y - mouth.y, dz = s_held_draw.z - mouth.z;
-    float radius = 12.0f;
-    { XformD gx{}; if (ma_gun_world(&gx)) radius = (float)((m.grab_radius > 0.0f ? m.grab_radius : 12.0f) * (gx.sx > 1e-6 ? gx.sx : 1.0)); }
-    const bool at_mouth = dx * dx + dy * dy + dz * dz <= radius * radius;
+    // ANYWHERE ALONG THE INSERTION PATH, not only at its start (user 2026-11-14: "if the player brings the mag to
+    // anywhere close on the insertion vector, the projection should start from there"): the magazine as drawn, in the
+    // gun's frame, against the line from the mouth to the rest. Within reach of that segment (a capsule, the reach its
+    // radius), the push begins where the magazine projects onto it, skipping the part of the approach it already made.
+    float v[3]; ma_pull_local(v);
+    const double ie[3] = {s_ma_rest_p[0], s_ma_rest_p[1], s_ma_rest_p[2]};
+    const double is[3] = {ie[0] + v[0], ie[1] + v[1], ie[2] + v[2]};
+    double ml[3];
+    if (!ma_world_to_gun(s_held_draw, ml)) return 2;
+    double L2 = 0.0, d = 0.0;
+    for (int i = 0; i < 3; ++i) { const double a = ie[i] - is[i]; L2 += a * a; d += (ml[i] - is[i]) * a; }
+    const float u0 = L2 > 1.0 ? (float)std::clamp(d / L2, 0.0, 1.0) : 0.0f;
+    double off2 = 0.0;
+    for (int i = 0; i < 3; ++i) { const double c = is[i] + (ie[i] - is[i]) * u0 - ml[i]; off2 += c * c; }
+    const float radius = m.grab_radius > 0.0f ? m.grab_radius : 12.0f;   // gun-frame cm, as the line
+    const bool at_mouth = off2 <= (double)radius * radius;
     if (!s_ma_mouth_armed) {
         if (!at_mouth) {
             s_ma_mouth_armed = true;
@@ -710,24 +721,20 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             static long long s_at = 0;
             if (now_ticks() - s_at > ms_to_ticks(1000)) {
                 s_at = now_ticks();
-                API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine %.1f cm from the mouth (it goes on within %.1f)",
-                                     std::sqrt(dx * dx + dy * dy + dz * dz), radius);
+                API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine %.1f cm from the insertion path (it goes on within %.1f)",
+                                     std::sqrt(off2), radius);
             }
         }
         return 2;
     }
     const rw::AnimRange r = m.push_in.set() ? m.push_in : rw::AnimRange{m.pull_out.anim, m.pull_out.to, m.pull_out.from, m.pull_out.rate};
-    // The push runs the line back: from the mouth to the rest, where the magazine seats.
-    {
-        float v[3]; ma_pull_local(v);
-        const double e[3] = {s_ma_rest_p[0], s_ma_rest_p[1], s_ma_rest_p[2]};
-        const double s[3] = {e[0] + v[0], e[1] + v[1], e[2] + v[2]};
-        if (!ma_line_begin(s, e, hw, r.from, r.to)) return 2;
-    }
-    if (!ma_pose(r, r.from)) return 2;
+    // The push runs the line back, from the mouth to the rest where the magazine seats, entered where the magazine is.
+    if (!ma_line_begin(is, ie, hw, r.from, r.to, u0)) return 2;
+    if (!ma_pose(r, r.from + (r.to - r.from) * u0)) return 2;
     s_ma_range = r; s_ma_p0 = r.from; s_ma_p1 = r.to;
     s_ma_blend_at = now_ticks(); s_ma_unblend_at = 0;
     s_ma_weapon = weapon_key();
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM push entered %.0f%% along the insertion path", u0 * 100.0f);
     ma_set(Ma::Push, s_ma_spent ? "the spent magazine at the mouth" : "a magazine at the mouth");
     reload_haptic_step("mouth", reload_gun_hand() ? 2 : 1, 0.03f, 0.4f);
     return 1;
