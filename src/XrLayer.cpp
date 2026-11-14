@@ -70,11 +70,94 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#if HALO_VR_DEV
+#include "Math.hpp"
+#include <cstdio>
+#include <thread>
+#endif
 
 using uevr::API;
 
 namespace halo {
+#if HALO_VR_DEV
+// The aim hand as the mod reads it (MotionAimControl.hpp), for the frame trace. Declared alone: that
+// header's globals share names with this file's own.
+bool get_pose(UEVR_TrackedDeviceIndex idx, Vec3* pos, Quat* rot, bool use_aim);
+#endif
 namespace {
+
+#if HALO_VR_DEV
+// THE AIM FRAME'S PLACEMENT, RECORDED (scopeframetrace=N): one row per rendered frame while the frame is
+// up, then written to aimframe_trace_frames.csv in the profile folder. Directions are unit vectors: the
+// frame's and the weapon rig's in the camera's own axes (UE: x forward, y right, z up), the aim hand's in
+// the head's (OpenXR: -z forward, x right, y up), so each says what the eye sees move.
+struct FrameTraceRow {
+    int64_t  us;
+    uint32_t tick;
+    float    fx, fy, fz;   // the frame, from the eye
+    float    rx, ry, rz;   // the weapon rig's forward
+    float    hx, hy, hz;   // the aim hand's forward
+};
+std::vector<FrameTraceRow> g_ftrace;
+bool                       g_ftrace_done = false;
+
+int64_t trace_now_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void frame_trace_write(std::vector<FrameTraceRow> rows) {
+    char path[MAX_PATH] = {0};
+    const char* appdata = std::getenv("APPDATA");
+    if (appdata == nullptr) return;
+    _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\UnrealVRMod\\HaloCampaignEvolved\\aimframe_trace_frames.csv",
+                appdata);
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "w") != 0 || f == nullptr) return;
+    std::fprintf(f, "us,tick,fx,fy,fz,rx,ry,rz,hx,hy,hz\n");
+    for (const FrameTraceRow& r : rows) {
+        std::fprintf(f, "%lld,%u,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", (long long)r.us, r.tick, r.fx, r.fy,
+                     r.fz, r.rx, r.ry, r.rz, r.hx, r.hy, r.hz);
+    }
+    std::fclose(f);
+}
+
+// One rendered frame of the trace. `dir` is the frame's world direction from the eye, `rig` the rig's
+// world forward; both are put in the camera's axes from the view rotator.
+void frame_trace_step(uint32_t tick, Vec3 dir, Vec3 rig, float view_yaw, float view_pitch, float view_roll) {
+    const int want = g_cfg.scope_frame_trace;
+    if (want <= 0) { g_ftrace.clear(); g_ftrace_done = false; return; }
+    if (g_ftrace_done) return;
+    const double D2R = 0.01745329252;
+    const double p = view_pitch * D2R, y = view_yaw * D2R, r = view_roll * D2R;
+    const double cp = std::cos(p), sp = std::sin(p), cy = std::cos(y), sy = std::sin(y), cr = std::cos(r), sr = std::sin(r);
+    const double X[3] = {cp * cy, cp * sy, sp};
+    const double Y[3] = {sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp};
+    const double Z[3] = {-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp};
+    auto local = [&](const Vec3& v) {
+        return Vec3{(float)(v.x * X[0] + v.y * X[1] + v.z * X[2]), (float)(v.x * Y[0] + v.y * Y[1] + v.z * Y[2]),
+                    (float)(v.x * Z[0] + v.y * Z[1] + v.z * Z[2])};
+    };
+    const Vec3 fl = local(dir), rl = local(rig);
+    Vec3 hand{0.0f, 0.0f, 0.0f};
+    auto* vr = API::get()->param()->vr;
+    Vec3 hp{}, cpos{};
+    Quat hq{0.0f, 0.0f, 0.0f, 1.0f}, cq{0.0f, 0.0f, 0.0f, 1.0f};
+    if (vr != nullptr && get_pose(vr->get_hmd_index(), &hp, &hq, false) &&
+        get_pose(vr->get_right_controller_index(), &cpos, &cq, true)) {
+        const Quat hinv{-hq.x, -hq.y, -hq.z, hq.w};
+        hand = quat_rotate(hinv, quat_rotate(cq, Vec3{0.0f, 0.0f, -1.0f}));
+    }
+    g_ftrace.push_back(FrameTraceRow{trace_now_us(), tick, fl.x, fl.y, fl.z, rl.x, rl.y, rl.z, hand.x, hand.y, hand.z});
+    if ((int)g_ftrace.size() >= want) {
+        g_ftrace_done = true;
+        std::thread(frame_trace_write, std::move(g_ftrace)).detach();
+        g_ftrace.clear();
+        API::get()->log_info("[Halo-CampE-UEVR] XRLAYER: AIM FRAME trace: %d rendered frames recorded, writing "
+                             "aimframe_trace_frames.csv", want);
+    }
+}
+#endif
 
 constexpr const char* TAG = "[Halo-CampE-UEVR] XRLAYER:";
 
@@ -985,6 +1068,20 @@ std::atomic<float> g_slot_rp_x[XRLAYER_SLOTS]{}, g_slot_rp_y[XRLAYER_SLOTS]{}, g
 std::atomic<bool>  g_slot_rig_pos[XRLAYER_SLOTS]{};
 std::atomic<bool>  g_pane_is_eye_image{false};   // xrlayer_set_pane_is_eye_image
 float              g_frame_dist_m = 0.0f;        // where the pane last went, metres; the snapshot builder's own
+// xrlayer_set_frame_render_dir: this rendered frame's Aim Frame direction (UE world) and distance (cm).
+std::atomic<float>    g_frd_x{1.0f}, g_frd_y{0.0f}, g_frd_z{0.0f}, g_frd_dist{0.0f};
+std::atomic<uint64_t> g_frd_at_ms{0};   // when it was set (GetTickCount64); 0 = none
+
+// The frame direction, if one was set in the last 100 ms (a frame that stops rendering, a load, falls back
+// to the rig's placement rather than holding a stale direction).
+bool frame_render_dir(Vec3* dir, float* dist_cm) {
+    const uint64_t at = g_frd_at_ms.load(std::memory_order_acquire);
+    if (at == 0 || GetTickCount64() - at > 100) return false;
+    *dir = Vec3{g_frd_x.load(std::memory_order_relaxed), g_frd_y.load(std::memory_order_relaxed),
+                g_frd_z.load(std::memory_order_relaxed)};
+    *dist_cm = g_frd_dist.load(std::memory_order_relaxed);
+    return *dist_cm > 0.0f;
+}
 std::atomic<float> g_frame_hud_width{1.0f};      // xrlayer_set_frame_hud_width
 std::atomic<float> g_slot_rig_fx[XRLAYER_SLOTS]{}, g_slot_rig_fy[XRLAYER_SLOTS]{}, g_slot_rig_fz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_rx[XRLAYER_SLOTS]{}, g_slot_rig_ry[XRLAYER_SLOTS]{}, g_slot_rig_rz[XRLAYER_SLOTS]{};
@@ -4078,6 +4175,17 @@ bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
 }
 
 void xrlayer_set_pane_is_eye_image(bool on) { g_pane_is_eye_image.store(on, std::memory_order_release); }
+
+void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm) {
+    if (!std::isfinite(dir.x) || !std::isfinite(dir.y) || !std::isfinite(dir.z) || !(dist_cm > 0.0f)) return;
+    g_frd_x.store(dir.x, std::memory_order_relaxed);
+    g_frd_y.store(dir.y, std::memory_order_relaxed);
+    g_frd_z.store(dir.z, std::memory_order_relaxed);
+    g_frd_dist.store(dist_cm, std::memory_order_relaxed);
+    g_frd_at_ms.store(GetTickCount64(), std::memory_order_release);
+}
+
+void xrlayer_clear_frame_render_dir() { g_frd_at_ms.store(0, std::memory_order_release); }
 void xrlayer_set_frame_hud_width(float multiple) { g_frame_hud_width.store(multiple, std::memory_order_relaxed); }
 
 bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up) {
@@ -4410,7 +4518,24 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         // scope built from a sheared basis is one you describe as "blurry".
         XrQuaternionf        orient{};
         const XrQuaternionf* orient_p = nullptr;
-        if (g_slot_orient_on[s].load(std::memory_order_acquire)) {
+        // THE AIM FRAME FOLLOWS THE HAND (xrlayer_set_frame_render_dir): this frame's direction, built
+        // from the hand at render rate. The frame faces along it, level with the world; the reticule
+        // is turned onto it below.
+        Vec3  frame_dir{};
+        float frame_dist_cm = 0.0f;
+        const bool frame_live = (s == XRLAYER_SLOT_PANE || s == XRLAYER_SLOT_RETICULE) &&
+                                g_pane_is_eye_image.load(std::memory_order_acquire) &&
+                                frame_render_dir(&frame_dir, &frame_dist_cm);
+        if (frame_live && s == XRLAYER_SLOT_PANE) {
+            Vec3 right{-frame_dir.y, frame_dir.x, 0.0f};   // world up x the look
+            const float rl = std::sqrt(right.x * right.x + right.y * right.y);
+            right = rl > 1e-4f ? Vec3{right.x / rl, right.y / rl, 0.0f} : Vec3{0.0f, 1.0f, 0.0f};
+            const Vec3 up{frame_dir.y * right.z - frame_dir.z * right.y, frame_dir.z * right.x - frame_dir.x * right.z,
+                          frame_dir.x * right.y - frame_dir.y * right.x};
+            const XrVector3f fwd_l = ue_offset_to_xr(frame_dir, view_yaw, view_pitch, view_roll, 1.0f);
+            const XrVector3f up_l = ue_offset_to_xr(up, view_yaw, view_pitch, view_roll, 1.0f);
+            if (xr_look_rotation(fwd_l, up_l, &orient)) orient_p = &orient;
+        } else if (g_slot_orient_on[s].load(std::memory_order_acquire)) {
             const Vec3 fwd_w{g_slot_fwd_x[s].load(std::memory_order_relaxed),
                              g_slot_fwd_y[s].load(std::memory_order_relaxed),
                              g_slot_fwd_z[s].load(std::memory_order_relaxed)};
@@ -4539,6 +4664,20 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
                          + g_rig_rz.load(std::memory_order_relaxed) * b
                          + g_rig_uz.load(std::memory_order_relaxed) * c};
         }
+        // The frame, and the reticule on its centre, along this frame's direction from the eye. The frame
+        // at its own distance; the reticule keeps its distance (its size was set for it) and only turns:
+        // the slide below then puts it just in front of the frame.
+        if (frame_live) {
+            float d = frame_dist_cm;
+            if (s == XRLAYER_SLOT_RETICULE) {
+                const float ox = tgt.x - mono_view_pos.x, oy = tgt.y - mono_view_pos.y, oz = tgt.z - mono_view_pos.z;
+                d = std::sqrt(ox * ox + oy * oy + oz * oz);
+            }
+            if (d > 1.0f) {
+                tgt = Vec3{mono_view_pos.x + frame_dir.x * d, mono_view_pos.y + frame_dir.y * d,
+                           mono_view_pos.z + frame_dir.z * d};
+            }
+        }
 
         // THE RETICULE IN FRONT OF THE AIM FRAME. Mono flattening put both at the same 100 m, with the
         // frame's HUD quads 5 cm nearer, and a compositor that orders quads by depth (SteamVR) then
@@ -4558,6 +4697,20 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         if (s == XRLAYER_SLOT_PANE) {
             // Size over angular size is the distance it was finally placed at, flattened or not.
             g_frame_dist_m = (sn.valid && sn.ang > 0.0f) ? sn.size_m / sn.ang : 0.0f;
+#if HALO_VR_DEV
+            if (eye_index == 0 && sn.valid && g_pane_is_eye_image.load(std::memory_order_acquire)) {
+                Vec3 dir{tgt.x - mono_view_pos.x, tgt.y - mono_view_pos.y, tgt.z - mono_view_pos.z};
+                const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+                if (len > 1e-3f) {
+                    dir = Vec3{dir.x / len, dir.y / len, dir.z / len};
+                    frame_trace_step(g_tgt_tick[s].load(std::memory_order_relaxed), dir,
+                                     Vec3{g_rig_fx.load(std::memory_order_relaxed),
+                                          g_rig_fy.load(std::memory_order_relaxed),
+                                          g_rig_fz.load(std::memory_order_relaxed)},
+                                     view_yaw, view_pitch, view_roll);
+                }
+            }
+#endif
         }
         // Second extent, through the SAME cm_per_m compute_pose used for the first -- read back off
         // size_m rather than re-deriving, so the two axes cannot end up on different scales if the

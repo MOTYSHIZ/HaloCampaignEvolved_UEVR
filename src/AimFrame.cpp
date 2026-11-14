@@ -3,6 +3,7 @@
 #include "AimFrameProj.hpp"
 #include "Config.hpp"
 #include "DevTools.hpp"
+#include "MotionAimControl.hpp"   // desired_aim_now: the aim the hand asks for at this instant
 #include "Rig.hpp"          // RIG_PARAM_BUF, call_ret_vec3
 #include "XrLayer.hpp"
 #include "core/WorldScale.hpp"
@@ -14,6 +15,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#if HALO_VR_DEV
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+#include <vector>
+#endif
 
 using namespace uevr;
 
@@ -46,6 +53,68 @@ std::atomic<bool>  s_engaged{false};
 std::atomic<float> s_aim_f{1.0f}, s_aim_r{0.0f}, s_aim_u{0.0f};
 std::atomic<bool>  s_view_from_rig{true};
 std::atomic<float> s_world_x{1.0f}, s_world_y{0.0f}, s_world_z{0.0f};
+// THE FRAME FOLLOWS THE HAND AT RENDER RATE. The weapon rig is posed from the hand on the game tick
+// (~32 Hz) and only its parent's motion is recomposed per rendered frame, so a frame re-anchored to
+// the rig stood still between ticks while the hand moved and then jumped: about 32 steps a second
+// whenever the aim moved ("the frame movement is jittery ... how it moves when positioning itself").
+// So the tick keeps only what the hand cannot give, the turn from the aim the hand asks for to the
+// look at the hit (degrees, yaw and pitch), and every rendered frame rebuilds the look from the hand's
+// aim at that instant (desired_aim_now) plus that turn.
+std::atomic<float> s_off_yaw{0.0f}, s_off_pitch{0.0f};
+std::atomic<bool>  s_off_valid{false};
+std::atomic<float> s_frame_dist_atomic{0.0f};   // the frame's distance from the eye, UE cm
+
+float wrap180f(float a) {
+    while (a > 180.0f) a -= 360.0f;
+    while (a < -180.0f) a += 360.0f;
+    return a;
+}
+
+#if HALO_VR_DEV
+// THE FRAME'S AIM PER TICK, RECORDED (scopeframetrace, with XrLayer's per-frame half): the aim ray, the
+// look the frame took and the traced hit's distance, written to aimframe_trace_ticks.csv once the
+// per-frame half has filled. Times are steady_clock microseconds, the same clock as the frames file.
+struct TickTraceRow {
+    int64_t  us;
+    uint32_t tick;
+    float    dx, dy, dz;   // the aim ray (world)
+    float    lx, ly, lz;   // the look the frame took (world)
+    float    hit_cm;       // the hit from the eye (0 = no fresh hit)
+};
+std::vector<TickTraceRow> s_ttrace;
+
+void tick_trace_write(std::vector<TickTraceRow> rows) {
+    char path[MAX_PATH] = {0};
+    const char* appdata = std::getenv("APPDATA");
+    if (appdata == nullptr) return;
+    _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\UnrealVRMod\\HaloCampaignEvolved\\aimframe_trace_ticks.csv",
+                appdata);
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "w") != 0 || f == nullptr) return;
+    std::fprintf(f, "us,tick,dx,dy,dz,lx,ly,lz,hit_cm\n");
+    for (const TickTraceRow& r : rows) {
+        std::fprintf(f, "%lld,%u,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.1f\n", (long long)r.us, r.tick, r.dx, r.dy, r.dz,
+                     r.lx, r.ly, r.lz, r.hit_cm);
+    }
+    std::fclose(f);
+}
+
+void tick_trace_step(uint32_t tick, const Vec3& dir, const Vec3& look, float hit_cm) {
+    static bool s_done = false;
+    const int want = g_cfg.scope_frame_trace;
+    if (want <= 0) { s_ttrace.clear(); s_done = false; return; }
+    if (s_done) return;
+    const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch()).count();
+    s_ttrace.push_back(TickTraceRow{us, tick, dir.x, dir.y, dir.z, look.x, look.y, look.z, hit_cm});
+    // About a third as many ticks as rendered frames covers the same stretch; a margin for slow frames.
+    if ((int)s_ttrace.size() >= want / 2) {
+        s_done = true;
+        std::thread(tick_trace_write, std::move(s_ttrace)).detach();
+        s_ttrace.clear();
+    }
+}
+#endif
 
 #if HALO_VR_DEV
 // THE SHOT PROBE: what the game actually fires along, against the aim line and the frame's centre, per
@@ -186,6 +255,8 @@ void disengage(const char* why) {
     if (!s_engaged.exchange(false, std::memory_order_acq_rel)) return;
     aimframeproj_set(0.0f);
     s_applied_tan = 0.0f;
+    s_off_valid.store(false, std::memory_order_release);
+    xrlayer_clear_frame_render_dir();
     xrlayer_set_pane_is_eye_image(false);
     xrlayer_retire_quad(XRLAYER_SLOT_PANE);
     API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: DOWN (%s)", why);
@@ -299,12 +370,28 @@ void aimframe_tick(uint32_t tick) {
         if (norm3(&to_hit)) look = to_hit;
     }
 #if HALO_VR_DEV
+    {
+        const float hx = s_focus.x - eye.x, hy = s_focus.y - eye.y, hz = s_focus.z - eye.z;
+        tick_trace_step(tick, s_dir, look, focus_fresh ? std::sqrt(hx * hx + hy * hy + hz * hz) : 0.0f);
+    }
+#endif
+#if HALO_VR_DEV
     if ((tick % 32) == 0) {
         const float dx = s_focus.x - eye.x, dy = s_focus.y - eye.y, dz = s_focus.z - eye.z;
         const float c = dot3(look, s_dir);
         API::get()->log_info("[Halo-CampE-UEVR] Aim Frame aim: look is %.2f deg off the aim ray, hit %.0f cm from "
                              "the eye, focus %s", std::acos(c < 1.0f ? c : 1.0f) / kDeg2Rad,
                              std::sqrt(dx * dx + dy * dy + dz * dz), focus_fresh ? "fresh" : "STALE");
+        // The look rebuilt from the hand at render rate (THE FRAME FOLLOWS THE HAND) against this tick's look:
+        // near 0 with a still hand; a large value is a convention error, not hand motion.
+        const Vec3 drawn{s_drawn_x.load(std::memory_order_relaxed), s_drawn_y.load(std::memory_order_relaxed),
+                         s_drawn_z.load(std::memory_order_relaxed)};
+        const float cd = dot3(look, drawn);
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame follow: hand path %s, last drawn look %.3f deg from the "
+                             "tick's look, turn to the hit %.2f yaw %.2f pitch",
+                             s_off_valid.load(std::memory_order_relaxed) ? "on" : "OFF",
+                             std::acos(cd < 1.0f ? (cd > -1.0f ? cd : -1.0f) : 1.0f) / kDeg2Rad,
+                             s_off_yaw.load(std::memory_order_relaxed), s_off_pitch.load(std::memory_order_relaxed));
         // Where the game's camera is against the eye, in the frame's own axes. A shot leaving it that has
         // not converged lands this far off: a fixed distance, so a shrinking angle with range.
         auto* dev_pc = API::get()->get_player_controller(0);
@@ -335,6 +422,20 @@ void aimframe_tick(uint32_t tick) {
     s_aim_f.store(dot3(look, rig_f), std::memory_order_relaxed);
     s_aim_r.store(dot3(look, rig_r), std::memory_order_relaxed);
     s_aim_u.store(dot3(look, rig_u), std::memory_order_relaxed);
+    {
+        // The turn from the hand's asked-for aim to the look, against the asked-for aim of this same tick
+        // (not the game's aim angles, which already carry the convergence bend).
+        float want_yaw = 0.0f, want_pitch = 0.0f;
+        const bool hand = desired_aim_now(&want_yaw, &want_pitch) && std::isfinite(want_yaw) &&
+                          std::isfinite(want_pitch);
+        if (hand) {
+            const float look_yaw = std::atan2(look.y, look.x) / kDeg2Rad;
+            const float look_pitch = std::atan2(look.z, std::sqrt(look.x * look.x + look.y * look.y)) / kDeg2Rad;
+            s_off_yaw.store(wrap180f(look_yaw - want_yaw), std::memory_order_relaxed);
+            s_off_pitch.store(look_pitch - want_pitch, std::memory_order_relaxed);
+        }
+        s_off_valid.store(hand, std::memory_order_release);
+    }
 
     // Level with the world: a learned or head up would turn the frame with the head.
     Vec3 right = cross3(Vec3{0.0f, 0.0f, 1.0f}, look);
@@ -343,6 +444,7 @@ void aimframe_tick(uint32_t tick) {
     (void)norm3(&up);
 
     const float dist = kFrameDistM * uevr_cm_per_metre_cached();
+    s_frame_dist_atomic.store(dist, std::memory_order_relaxed);
     const Vec3 centre{eye.x + look.x * dist, eye.y + look.y * dist, eye.z + look.z * dist};
     const float width = 2.0f * dist * std::tan(g_cfg.scope_frame_size * 0.5f * kDeg2Rad);
 
@@ -375,7 +477,16 @@ bool aimframe_view_rotation(float* pitch_deg, float* yaw_deg) {
     Vec3 d{s_world_x.load(std::memory_order_relaxed), s_world_y.load(std::memory_order_relaxed),
            s_world_z.load(std::memory_order_relaxed)};
     Vec3 pos{}, f{}, r{}, u{};
-    if (s_view_from_rig.load(std::memory_order_relaxed) && xrlayer_rig_frame(&pos, &f, &r, &u)) {
+    float want_yaw = 0.0f, want_pitch = 0.0f;
+    if (s_off_valid.load(std::memory_order_acquire) && desired_aim_now(&want_yaw, &want_pitch) &&
+        std::isfinite(want_yaw) && std::isfinite(want_pitch)) {
+        // The hand's aim at this instant plus the tick's turn to the hit (THE FRAME FOLLOWS THE HAND).
+        float yaw = (want_yaw + s_off_yaw.load(std::memory_order_relaxed)) * kDeg2Rad;
+        float pitch = want_pitch + s_off_pitch.load(std::memory_order_relaxed);
+        pitch = (pitch > 89.0f ? 89.0f : pitch < -89.0f ? -89.0f : pitch) * kDeg2Rad;
+        d = Vec3{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+        xrlayer_set_frame_render_dir(d, s_frame_dist_atomic.load(std::memory_order_relaxed));
+    } else if (s_view_from_rig.load(std::memory_order_relaxed) && xrlayer_rig_frame(&pos, &f, &r, &u)) {
         const float a = s_aim_f.load(std::memory_order_relaxed);
         const float b = s_aim_r.load(std::memory_order_relaxed);
         const float c = s_aim_u.load(std::memory_order_relaxed);

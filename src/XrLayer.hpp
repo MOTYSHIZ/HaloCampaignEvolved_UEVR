@@ -368,6 +368,13 @@ void xrlayer_note_rig(const Vec3& pos, const Vec3& fwd, const Vec3& right, const
 // THE AIM FRAME. While on, the pane slot shows the frame's own eye image and the app's HUD instead of its
 // atlas cell, and no marker is drawn. xrlayer_rig_frame reads the rig as last noted, from any thread.
 void xrlayer_set_pane_is_eye_image(bool on);
+// RENDER THREAD, before xrlayer_note_eye in the same frame: the Aim Frame's direction from the eye for
+// this rendered frame (UE world, unit) and its distance (UE cm), built from the hand's aim at this instant
+// (AimFrame.cpp, THE FRAME FOLLOWS THE HAND). While it is fresh the frame's quad is placed along it and
+// the reticule is turned onto it, instead of riding the rig, which is posed only on the game tick.
+void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm);
+// Any thread: forget it (the frame came down).
+void xrlayer_clear_frame_render_dir();
 void xrlayer_set_frame_hud_width(float multiple);
 bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up);
 
