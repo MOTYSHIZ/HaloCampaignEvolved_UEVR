@@ -35,9 +35,11 @@ void Model::sample(uint32_t id, const Sim& sim, const Traits& traits) {
     r->traits = traits;
     r->capacity = sim.capacity;
     if (r->traits.feed == Feed::PerRound) r->mag_in = true;
+    // No chamber: a round counted there before (an older record, the table edited live) goes back to the magazine.
+    if (!r->traits.chamber && r->chamber > 0) { r->mag += r->chamber; r->chamber = 0; }
     if (made) {
         // First sight: the gun as the game has it.
-        r->chamber = sim.loaded > 0 ? 1 : 0;
+        r->chamber = (sim.loaded > 0 && r->traits.chamber) ? 1 : 0;
         r->mag = clamp0(sim.loaded - r->chamber);
         r->mag_in = true;
     } else if (!returning && r->last_loaded >= 0 && sim.loaded < r->last_loaded) {
@@ -49,7 +51,11 @@ void Model::sample(uint32_t id, const Sim& sim, const Traits& traits) {
 
 void Model::fire(Record& r, int shots) {
     for (int i = 0; i < shots; ++i) {
-        if (r.chamber > 0) {
+        if (!r.traits.chamber) {
+            // Straight from the magazine.
+            if (r.mag_in && r.mag > 0) { --r.mag; ++last_shots_; }
+            else ++last_unbacked_;
+        } else if (r.chamber > 0) {
             r.chamber = 0;
             if (r.traits.cycle == Cycle::Auto && r.mag_in && r.mag > 0) { --r.mag; r.chamber = 1; }
             ++last_shots_;
@@ -81,7 +87,7 @@ bool Model::reseat_dropped() {
     // chamber, and a burst past ours took the shown reserve down with it.
     r.mag = clamp0(min2(r.dropped, min2(r.capacity - r.chamber, total() - r.chamber)));
     r.dropped = 0;
-    if (r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
+    if (r.traits.chamber && r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
     return true;
 }
 
@@ -92,14 +98,14 @@ bool Model::seat_mag(bool from_game) {
     r.dropped = 0;
     r.mag = clamp0(min2(r.capacity - r.chamber, total() - r.chamber));
     if (from_game) r.mag = clamp0(min2(r.mag, sim_.loaded - r.chamber));
-    if (r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
+    if (r.traits.chamber && r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
     return true;
 }
 
 bool Model::rack() {
     if (held_ == nullptr) return false;
     Record& r = *held_;
-    if (r.chamber > 0 || !r.mag_in || r.mag <= 0) return false;
+    if (!r.traits.chamber || r.chamber > 0 || !r.mag_in || r.mag <= 0) return false;
     --r.mag;
     r.chamber = 1;
     return true;
@@ -137,7 +143,10 @@ int Model::shown_reserve() const { return held_ != nullptr ? clamp0(total() - lo
 
 int Model::behind() const { return held_ != nullptr ? clamp0(loaded() - sim_.loaded) : 0; }
 
-bool Model::trigger_ok() const { return held_ != nullptr && held_->chamber > 0 && sim_.loaded >= loaded(); }
+bool Model::trigger_ok() const {
+    if (held_ == nullptr || sim_.loaded < loaded()) return false;
+    return held_->traits.chamber ? held_->chamber > 0 : (held_->mag_in && held_->mag > 0);
+}
 
 bool Model::game_can_reload() const {
     return held_ != nullptr && sim_.loaded < sim_.capacity && sim_.reserve > 0;

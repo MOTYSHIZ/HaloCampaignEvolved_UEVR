@@ -101,6 +101,7 @@ bool am_press_wanted(const char* why);
 void am_note_press();
 void am_on_rack();
 int  am_chamber();                          // the player's chambered round (0/1), -1 = no count this tick
+int  am_loaded();                           // the player's loaded rounds (magazine + chamber), -1 = no count this tick
 bool am_mag_this_tick(MagazineRead* out);   // this tick's game magazine read, if the count took one
 bool am_game_reloading();                   // the game's own reload is running (this tick's read)
 #if HALO_VR_DEV
@@ -290,8 +291,9 @@ bool slide_weapon_ok() { return weapon_in_list(g_cfg.slide_weapons) && (rw_manua
 bool g_slide_rack_found = false;
 std::atomic<bool> g_slide_rack_work{false};   // the rack has work now (slide_update); read by the two-hand gate
 bool slide_rack_available() { return g_slide_rack_found; }
-// The pistol rules (lock-back, phantom round, rack-fired reload) apply only to these.
-bool slide_chamber_ok() { return weapon_in_list(g_cfg.slide_chamber_weapons); }
+// The pistol rules (lock-back, phantom round, rack-fired reload) apply only to these, and never to a weapon without a
+// chamber (halo_vr_reloads.json "chamber": false -- it fires from the magazine, so nothing is chambered or racked).
+bool slide_chamber_ok() { return rw_held().chamber && weapon_in_list(g_cfg.slide_chamber_weapons); }
 void slide_haptic(float dur, float amp) {
     reload_haptic_raw(reload_gun_hand() ? 0 : 1, dur, amp);   // the off hand
 }
@@ -642,7 +644,7 @@ void slide_update(const Vec3& head) {
     // chambered. With none, the two-handed grip goes first: on the Magnum and the SMG the rack zone reached the
     // spot the support hand cups the grip, and two-handing took the slide instead (user 2026-11-12).
     const bool rack_work = s_sl_lock_pending || s_sl_locked_back || s_true_empty || s_reload != ReloadState::Idle ||
-                           (am_counting() && am_chamber() == 0);
+                           (am_counting() && rw_held().chamber && am_chamber() == 0);
     g_slide_rack_work.store(rack_work, std::memory_order_relaxed);
     if (g_cfg.slide_log) {
         static uint32_t s_n = 0;
@@ -1190,7 +1192,8 @@ int held_rounds() {
 // a rack forced, the game's reload pressed at the drop.
 bool weapon_empty_now() {
     if (s_true_empty) return true;
-    if (const int c = am_chamber(); c >= 0) return c == 0;
+    if (!rw_held().chamber) { if (const int l = am_loaded(); l >= 0) return l == 0; }   // no chamber: the magazine's pool
+    else if (const int c = am_chamber(); c >= 0) return c == 0;
     const int r = held_rounds();
     if (r >= 0) return r == 0;
     return slide_ammo_frame() == 0;

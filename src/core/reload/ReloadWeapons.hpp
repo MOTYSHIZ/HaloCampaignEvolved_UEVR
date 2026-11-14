@@ -150,6 +150,9 @@ struct Weapon {
     bool  use_charge_handle = true;
     // No two-handed grip while the magazine is out (the Spike Rifle: its support grip IS the magazine).
     bool  two_hand_needs_mag = false;
+    // Whether the weapon has a chamber (user 2026-11-14). False = it fires straight from the magazine's pool: no
+    // chambered round, nothing to rack, no shot with the magazine out (the Fuel Rod, the Spike Rifle, the Needle Rifle).
+    bool  chamber = true;
     MagAnim mag;
     Feed  feed = Feed::Magazine;
     bool  reload_button = true;       // the reload button starts a reload (drops the magazine)

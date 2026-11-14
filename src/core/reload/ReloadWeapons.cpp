@@ -116,6 +116,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     if (!fallback) o += std::string("      \"enabled\": ") + (w.enabled ? "true" : "false") + ",\n";
     o += std::string("      \"useChargeHandle\": ") + (w.use_charge_handle ? "true" : "false") + ",\n";
     o += std::string("      \"twoHandNeedsMagazine\": ") + (w.two_hand_needs_mag ? "true" : "false") + ",\n";
+    o += std::string("      \"chamber\": ") + (w.chamber ? "true" : "false") + ",\n";
     o += std::string("      \"feed\": \"") + feed_name(w.feed) + "\",\n";
     o += std::string("      \"reloadButton\": ") + (w.reload_button ? "true" : "false") + ",\n";
     o += "      \"pouchPart\": \"" + esc(w.pouch_part) + "\",\n";
@@ -401,6 +402,7 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
         else if (k == "enabled") { if (!read_bool(c, e, where, w.enabled)) return false; }
         else if (k == "useChargeHandle") { if (!read_bool(c, e, where, w.use_charge_handle)) return false; }
         else if (k == "twoHandNeedsMagazine") { if (!read_bool(c, e, where, w.two_hand_needs_mag)) return false; }
+        else if (k == "chamber") { if (!read_bool(c, e, where, w.chamber)) return false; }
         else if (k == "magazine") { if (!read_mag(c, e, where, w.mag)) return false; }
         else if (k == "feed") {
             if (e.is_null()) continue;
@@ -594,6 +596,7 @@ Table default_table() {
     { const float p[3] = {-2.3f, -10.5f, 18.0f}; for (int i = 0; i < 3; ++i) fuel.mag.pull[i] = p[i]; }
     fuel.mag.pull_needs_release = false;
     fuel.mag.grab_radius = 14.0f;
+    fuel.chamber = false;
     t.weapons.push_back(fuel);
     Weapon ar = weapon("AssaultRifle", "Ejector_L");
     ar.rack.hand = Hand::Handle;     // its empty reload pulls this handle: the grip is read off that animation
@@ -626,6 +629,7 @@ Table default_table() {
     Weapon spiker = weapon("SpikeRifle", "Hammer_M");
     spiker.rack.parts.push_back("HammerPin_M");
     spiker.two_hand_needs_mag = true;
+    spiker.chamber = false;
     spiker.mag.eject_button = EjectButton::Unlock;
     spiker.mag.unlock = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.633f, 0.700f, 1.0f};
     spiker.mag.pull_out = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.700f, 0.767f, 1.0f};
@@ -654,6 +658,7 @@ Table default_table() {
     // hinges close (54-56): that plays as it goes in. The animation opens and shuts the hinges itself, so the charge handle
     // (the hinges by hand, a 60 degree open of its own on top) is not used.
     needle.use_charge_handle = false;
+    needle.chamber = false;
     needle.mag.eject = AnimRange{"A_NeedleRifle_first_person_reload_empty", 0.0f, 0.333f, 1.0f};
     needle.mag.hide_on_eject_end = {"magazineJnt_M"};
     needle.mag.insert = AnimRange{"A_NeedleRifle_first_person_reload_empty", 1.233f, 1.867f, 1.0f};
@@ -804,6 +809,8 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // WHAT VERSION 7 ADDED (the magazine by animation, the charge handle switch, the two-hand rule): from the built-in
         // entry of the same name, so a calibrated file gets the Covenant weapons' behaviour without being rewritten.
         if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
+        // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
+        if (b != nullptr) w.chamber = b->chamber;
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);
