@@ -146,6 +146,7 @@ void ma_on_state(ReloadState prev, ReloadState next);
 int  ma_held(bool grip, bool have_left, const Vec3& hand_l);
 bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q);
 bool ma_hand_follows();
+bool ma_hand_busy();
 void ma_tick();
 bool ma_fire_blocked();
 bool ma_two_hand_blocked();

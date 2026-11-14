@@ -415,6 +415,16 @@ void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float 
     }
 }
 
+// THE HAND TOOK SOMETHING ELSE (the magazine on the gun): a rack hold it had is let go WITHOUT a rack -- nothing chambers,
+// the part goes home as from any release.
+void slide_drop_hold(const char* why) {
+    if (!s_sl_held) return;
+    s_sl_release_pull = g_slide_pull.load(std::memory_order_relaxed);
+    s_sl_release_at = now_ticks();
+    s_sl_held = false; s_sl_racked = false; s_sl_th = false;
+    if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE let go without a rack (%s)", why);
+}
+
 void slide_update(const Vec3& head) {
     auto release = [&](const char* why) {
         if (s_sl_held) {
@@ -673,7 +683,11 @@ void slide_update(const Vec3& head) {
     const int trim_ms = rw_held().shot_anim_trim_ms;
     const bool pump_waits = g_cfg.shot_pump_wait && trim_ms > 0 && last_shot != 0 &&
                             since_fire >= 0 && since_fire < ms_to_ticks(trim_ms);
-    if (!s_sl_held && grip && !s_grip_carried && rack_live && !pump_waits && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= zone_r * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
+    // A HAND ON A MAGAZINE NEVER TAKES THE RACK (user 2026-11-14, the Spike Rifle: "I should not be able to grab the slide
+    // while I am holding a mag"): its grab zone, or a magazine it is pulling, pushing or holding on the gun. One grip press
+    // used to start both, the rack first (this runs before the magazine's tick), and the pull dragged the hammer back.
+    const bool mag_hand = ma_hand_busy();
+    if (!s_sl_held && grip && !s_grip_carried && rack_live && !pump_waits && !mag_hand && (support_racks || g_sl_zone_pump.load(std::memory_order_relaxed)) && dist_m <= zone_r * 1.5f && s_reload == ReloadState::Idle && !holster_offhand_busy()) {
         s_sl_held = true; s_sl_th = true; s_sl_racked = false; s_sl_grab_ue = hp; s_sl_release_at = 0;
         slide_haptic(0.04f, 0.5f);
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE grabbed by the support hand (two-hand hold) at %.0fcm", dist_m * 100.0f);
@@ -682,14 +696,14 @@ void slide_update(const Vec3& head) {
         if (pressed && dist_m <= zone_r && rack_live && (rack_work || !two_hand_support_in_zone())) {
             const bool th   = two_hand_latched();
             const bool busy = holster_offhand_busy();
-            if (s_reload == ReloadState::Idle && !th && !busy && !pump_waits) {
+            if (s_reload == ReloadState::Idle && !th && !busy && !pump_waits && !mag_hand) {
                 s_sl_held = true; s_sl_racked = false; s_sl_grab_ue = hp; s_sl_release_at = 0;
                 slide_haptic(0.04f, 0.5f);
                 if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE grabbed at %.0fcm", dist_m * 100.0f);
             } else if (g_cfg.slide_log) {
                 // A grip inside the zone that did not take: name the gate, do not guess it.
-                API::get()->log_info("[Halo-CampE-UEVR] SLIDE grab REFUSED at %.0fcm: reload=%s twohand=%d offhand-busy=%d",
-                                     dist_m * 100.0f, state_name(s_reload), (int)th, (int)busy);
+                API::get()->log_info("[Halo-CampE-UEVR] SLIDE grab REFUSED at %.0fcm: reload=%s twohand=%d offhand-busy=%d magazine-hand=%d",
+                                     dist_m * 100.0f, state_name(s_reload), (int)th, (int)busy, (int)mag_hand);
             }
         }
         return;
