@@ -2815,7 +2815,14 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     const pa::Quat tcomp = pa::normalized(tk.stage_rotation);
                     const pa::Mat3 g_tick = xr_rotation_to_blam_basis(
                         pa::normalized(tcomp * tk.aim_grip_rotation));
-                    if (tk.valid && pa::valid_basis(g_tick)) {
+                    // ...and only while the TURN this build places the hand with is the one the tick sampled: the
+                    // controller comes from the tick, the hand from this build's stage, so through a snap or smooth
+                    // turn the two disagree by the turn since the tick -- steady through a smooth turn, so it held
+                    // still long enough to be learned (drift mark 2026-11-13 17:08: settled at 22 cm forward and up
+                    // a second after a 90 deg turn, no reload or animation playing).
+                    const pa::Quat bcomp = pa::normalized(tracking.stage_rotation);
+                    const float turn_agree = std::fabs(tcomp.x * bcomp.x + tcomp.y * bcomp.y + tcomp.z * bcomp.z + tcomp.w * bcomp.w);
+                    if (tk.valid && pa::valid_basis(g_tick) && turn_agree > 0.99999f) {
                         const pa::Mat3 sinv = pa::transpose(stage_basis);
                         const pa::Mat3 ginv = pa::transpose(g_tick);
                         const pa::Vec3 c_stage =
