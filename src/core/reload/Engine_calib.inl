@@ -208,7 +208,9 @@ void cal_panel(const std::string& md, bool closing) {
     xrtext_show(md, xrtext_default_placement(), t);
 }
 
+void cal_panel_ma();   // the magazine-by-animation calibrations' panel (below)
 void cal_panel_now() {
+    if (s_cal_mode >= 7) { cal_panel_ma(); s_cal_panel_at = now_ticks(); s_cal_panel_owed = false; return; }
     const std::string side = off_side();
     if (s_cal_mode == 1) {
         std::string md = "# Magazine hold: " + cal_weapon_name(s_cal_weapon) + "\n";
@@ -276,16 +278,20 @@ void cal_panel_soon() {
     else s_cal_panel_owed = true;
 }
 
+const char* cal_ma_name(int mode);
+std::string s_cal_saved_md;   // the magazine-by-animation calibrations' closing panel
 void cal_end(bool saved, const char* why) {
     const int was = s_cal_mode;
+    if (was == 7 && s_ma == Ma::None) ma_release("calibration ended");   // the gun back to the game
     s_cal_mode = 0;
     s_cal_mode_pub.store(0, std::memory_order_relaxed);
     s_cal_frozen = false; s_cal_belt_held = false;
     s_cal_last_ok = false; s_cal_pend_hold_ok = false; s_cal_pend_ctrl_ok = false;
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s %s (%s)", was == 6 ? "magazine hand offset" : was == 5 ? "hand pose capture" : was == 2 ? "belt spot" : (was == 3 ? "slide grab" : "magazine hold"),
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s %s (%s)", was >= 7 ? cal_ma_name(was) : was == 6 ? "magazine hand offset" : was == 5 ? "hand pose capture" : was == 2 ? "belt spot" : (was == 3 ? "slide grab" : "magazine hold"),
                          saved ? "saved" : "ended", why);
     if (saved && was == 5) cal_panel("# Hand pose saved\n## " + s_cal_cap_saved + "\n*It is in halo_vr_handposes.json: rename or edit it there, and name it as a "
                                      "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.*\n", true);
+    else if (saved && was >= 7) cal_panel(s_cal_saved_md, true);
     else if (saved && was == 6) cal_panel("# Magazine hand offset saved\n## " + cal_weapon_name(s_cal_weapon) + "\n", true);
     else if (saved) cal_panel(was == 2 ? std::string("# Belt spot saved\n*Your magazines and shells hang here now.*\n")
                                   : std::string(was == 3 ? "# Slide grab saved\n## " : "# Magazine hold saved\n## ") + cal_weapon_name(s_cal_weapon) + "\n", true);
@@ -300,6 +306,351 @@ bool cal_off_grip() {
     if (grip == nullptr) return false;
     return API::VR::is_action_active(grip, g_cfg.aim_left_hand ? API::VR::get_right_joystick_source()
                                                                : API::VR::get_left_joystick_source());
+}
+
+
+// ---- THE MAGAZINE-BY-ANIMATION CALIBRATIONS (user 2026-11-13), all on the weapon in hand, all saved to its entry in
+// halo_vr_reloads.json (an entry is made, switched off, if it has none). The off hand's buttons: the TRIGGER confirms,
+// the face buttons are eaten while these run (Y cancels, X replays), the STICK scrubs and picks.
+//
+// THE ANIMATION RANGE (mode 7, one button per use: the eject, the unlock, the insert, the pull-out, the push-in): the gun
+// is posed live from one of its own animations. Stick left / right scrubs the time (a slight tilt creeps a frame at a
+// time, a full tilt sweeps), up / down picks another of the weapon's animations. The trigger marks the START, then the
+// END; saved as { anim, from, to }.
+//
+// THE PULL-OUT END (mode 8): the off hand put where the magazine is fully out; the trigger saves the line from the
+// magazine to the hand, in the gun's frame. The hand's pull is measured along that line, so it can be rough (a vaguely
+// upward motion pulls the Fuel Rod's rods; a vaguely downward one would pull a pistol's magazine).
+//
+// THE UNLOCK SOUND (mode 9): stick up / down chooses where the sounds come from (this weapon, every weapon, the player,
+// everything), left / right flips through them, each playing as it comes up; X plays it again, the trigger saves it.
+const char* const kCalRangeName[5] = {"Eject animation", "Unlock animation", "Insert animation", "Magazine pull-out animation", "Magazine push-in animation"};
+const char* const kCalRangeKey[5]  = {"ejectAnim", "unlockAnim", "insertAnim", "pullOutAnim", "pushInAnim"};
+int   s_cal_rng = 0;                  // mode 7: which range (the order of kCalRangeName)
+int   s_cal_stage = 0;                // mode 7: 0 = the start is being chosen, 1 = the end
+struct CalSeq { std::string name; float len; };
+std::vector<CalSeq> s_cal_seqs;       // mode 7: the weapon's animations
+int   s_cal_seq = 0;
+float s_cal_t = 0.0f, s_cal_from = 0.0f;
+struct CalSound { std::string name; TrackedObject obj; };
+std::vector<CalSound> s_cal_snd_all;  // mode 9: every loaded sound that plays something
+std::vector<int> s_cal_snd;           // ...those from the source chosen
+int   s_cal_snd_src = 0, s_cal_snd_i = 0;
+const char* const kCalSndSrc[4] = {"this weapon", "every weapon", "the player", "everything"};
+bool  s_cal_bx_prev = false, s_cal_by_prev = false;   // the off hand's X (lower face button) and Y (upper)
+long long s_cal_live_at = 0;          // mode 8: the distance on the panel, refreshed now and then
+
+// The table written whole and taken into use (a calibration's save, the menu's per-weapon switch).
+bool rw_write(rw::Table& t, const char* what) {
+    if (s_rw_path[0] == 0 || !rw_replace_file(s_rw_path, rw::table_to_json(t, false))) {
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: could not write %s (%s)", s_rw_path, what);
+        cal_panel("# Could not save\n*halo_vr_reloads.json could not be written.*\n", true);
+        return false;
+    }
+    s_rw_table = std::move(t);
+    ++s_rw_rev;
+    s_rw_stamp = rw_file_stamp(s_rw_path);
+    return true;
+}
+const char* cal_ma_name(int mode) {
+    return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 4)] : mode == 8 ? "magazine pull-out end" : "magazine unlock sound";
+}
+rw::AnimRange* cal_range_of(rw::MagAnim& m, int which) {
+    switch (which) { case 0: return &m.eject; case 1: return &m.unlock; case 2: return &m.insert; case 3: return &m.pull_out; default: return &m.push_in; }
+}
+// The off hand's two face buttons, read as the runtime's actions (the pad's masks do not follow their labels here).
+void cal_face_buttons(bool* x, bool* y) {
+    static UEVR_ActionHandle ax = nullptr, ay = nullptr, bx = nullptr, by = nullptr;
+    if (ax == nullptr) ax = API::VR::get_action_handle("/actions/default/in/AButtonLeft");
+    if (ay == nullptr) ay = API::VR::get_action_handle("/actions/default/in/BButtonLeft");
+    if (bx == nullptr) bx = API::VR::get_action_handle("/actions/default/in/AButtonRight");
+    if (by == nullptr) by = API::VR::get_action_handle("/actions/default/in/BButtonRight");
+    const bool right = g_cfg.aim_left_hand;
+    const auto src = right ? API::VR::get_right_joystick_source() : API::VR::get_left_joystick_source();
+    const UEVR_ActionHandle hx = right ? bx : ax, hy = right ? by : ay;
+    *x = hx != nullptr && API::VR::is_action_active(hx, src);
+    *y = hy != nullptr && API::VR::is_action_active(hy, src);
+}
+
+// The weapon's own animations: every loaded sequence whose name carries one of the weapon's names (its mesh stem, its
+// entry's name and match words, and the prefix of a sequence it already uses). One walk, at arming.
+void cal_list_seqs(const rw::Weapon& w) {
+    s_cal_seqs.clear();
+    std::vector<std::string> toks;
+    auto add = [&](std::string t) {
+        std::string o; for (char ch : t) if (ch != '_' && ch != ' ') o.push_back((char)tolower((unsigned char)ch));
+        if (o.size() >= 4 && std::find(toks.begin(), toks.end(), o) == toks.end()) toks.push_back(o);
+    };
+    add(weapon_stem_lc_for(s_cal_weapon)); add(w.name);
+    for (const std::string& m : w.match) add(m);
+    for (const rw::AnimRange* r : {&w.mag.eject, &w.mag.unlock, &w.mag.insert, &w.mag.pull_out, &w.mag.push_in}) {
+        if (!r->set()) continue;
+        std::string a = r->anim; const size_t fp = a.find("_first_person");
+        if (fp != std::string::npos) a = a.substr(0, fp);
+        if (a.rfind("A_", 0) == 0 || a.rfind("a_", 0) == 0) a = a.substr(2);
+        add(a);
+    }
+    auto* arr = API::get()->get_uobject_array();
+    if (arr == nullptr) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<CalSeq> all_fp;
+    const int32_t nn = arr->get_object_count();
+    for (int32_t i = 0; i < nn; ++i) {
+        auto* o = static_cast<API::UObject*>(arr->get_object(i));
+        if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
+        if (!walk_is(o, s_wc_anim_seq)) continue;
+        const auto* fn = o->get_fname();
+        if (fn == nullptr) continue;
+        const std::wstring wn = fn->to_string();
+        std::string nm, flat;
+        for (wchar_t ch : wn) nm.push_back((char)ch);
+        for (char ch : nm) if (ch != '_') flat.push_back((char)tolower((unsigned char)ch));
+        float len = 0.0f;
+        if (auto* pl = o->get_property_data<float>(L"SequenceLength")) if (!IsBadReadPtr(pl, sizeof(float))) len = *pl;
+        bool hit = false;
+        for (const std::string& t : toks) if (flat.find(t) != std::string::npos) { hit = true; break; }
+        if (hit) s_cal_seqs.push_back(CalSeq{nm, len});
+        else if (flat.find("firstperson") != std::string::npos) all_fp.push_back(CalSeq{nm, len});
+    }
+    if (s_cal_seqs.empty()) s_cal_seqs = std::move(all_fp);
+    std::sort(s_cal_seqs.begin(), s_cal_seqs.end(), [](const CalSeq& a, const CalSeq& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+    std::string tl; for (const std::string& t : toks) tl += (tl.empty() ? "" : ",") + t;
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %d animation(s) of %s (by %s) in %.1f ms", (int)s_cal_seqs.size(),
+                         s_cal_weapon.c_str(), tl.c_str(), walk_ms_since(t0));
+}
+void cal_pose_now() {
+    if (s_cal_seqs.empty()) return;
+    const CalSeq& q = s_cal_seqs[(size_t)s_cal_seq];
+    rw::AnimRange r; r.anim = q.name; r.from = 0.0f; r.to = 1.0f;
+    ma_pose(r, s_cal_t);
+}
+
+// Every loaded sound that plays something, once; then the chosen source's list.
+void cal_list_sounds() {
+    s_cal_snd_all.clear();
+    auto* arr = API::get()->get_uobject_array();
+    if (arr == nullptr) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    const int32_t nn = arr->get_object_count();
+    for (int32_t i = 0; i < nn; ++i) {
+        auto* o = static_cast<API::UObject*>(arr->get_object(i));
+        if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
+        if (!walk_is(o, s_wc_ak_event)) continue;
+        const auto* fn = o->get_fname();
+        if (fn == nullptr) continue;
+        const std::wstring wn = fn->to_string();
+        if (wn.size() < 6 || _wcsnicmp(wn.c_str(), L"play_", 5) != 0) continue;
+        CalSound s; for (wchar_t ch : wn) s.name.push_back((char)ch); s.obj.set_at(o, i);
+        s_cal_snd_all.push_back(std::move(s));
+    }
+    std::sort(s_cal_snd_all.begin(), s_cal_snd_all.end(), [](const CalSound& a, const CalSound& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %d sound(s) loaded (%.1f ms)", (int)s_cal_snd_all.size(), walk_ms_since(t0));
+}
+void cal_sound_source(int src) {
+    s_cal_snd.clear();
+    std::string tok;
+    if (src == 0) {
+        const std::string stem = weapon_stem_lc_for(s_cal_weapon);
+        const char* t = ak_weapon_token(stem);
+        tok = t != nullptr ? std::string(t) : stem;
+        while (!tok.empty() && tok.back() == '_') tok.pop_back();
+    }
+    for (int i = 0; i < (int)s_cal_snd_all.size(); ++i) {
+        std::string lo = s_cal_snd_all[(size_t)i].name;
+        for (auto& ch : lo) ch = (char)tolower((unsigned char)ch);
+        const bool hit = src == 3 || (src == 0 && !tok.empty() && lo.find(tok) != std::string::npos) ||
+                         (src == 1 && (lo.find("wea") != std::string::npos || lo.find("wep") != std::string::npos)) ||
+                         (src == 2 && lo.find("player") != std::string::npos);
+        if (hit) s_cal_snd.push_back(i);
+    }
+    s_cal_snd_src = src;
+    s_cal_snd_i = 0;
+}
+void cal_sound_play() {
+    if (s_cal_snd.empty()) return;
+    CalSound& s = s_cal_snd_all[(size_t)s_cal_snd[(size_t)s_cal_snd_i]];
+    if (auto* o = s.obj.get()) ak_post_event_obj(o, s.name, "chooser");
+}
+
+// Arming: the weapon in hand, nothing in progress, the magazine's own state at rest.
+bool cal_arm_ma(int mode, int which) {
+    if (!reload_manual_available()) { cal_panel("# Calibration needs manual reload\n*Switch on Manual reload first.*\n", true); return false; }
+    if (s_reload != ReloadState::Idle || s_ma != Ma::None) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
+    const std::string key = weapon_key();
+    if (key.empty()) { cal_panel("# Hold a weapon first\n*This is set for the weapon in your hand.*\n", true); return false; }
+    s_cal_weapon = key;
+    const rw::Weapon& w = rw_held_entry();
+    s_cal_rng = std::clamp(which, 0, 4);
+    if (mode == 7) {
+        cal_list_seqs(w);
+        if (s_cal_seqs.empty()) { cal_panel("# No animations found\n*None of this weapon's animations is loaded.*\n", true); return false; }
+        const rw::AnimRange& cur = *cal_range_of(const_cast<rw::MagAnim&>(w.mag), s_cal_rng);
+        s_cal_seq = 0; s_cal_t = 0.0f; s_cal_from = 0.0f;
+        bool found = false;
+        for (int i = 0; i < (int)s_cal_seqs.size(); ++i)
+            if (cur.set() && _stricmp(s_cal_seqs[(size_t)i].name.c_str(), cur.anim.c_str()) == 0) { s_cal_seq = i; s_cal_t = cur.from; found = true; break; }
+        if (!found) for (int i = 0; i < (int)s_cal_seqs.size(); ++i) {
+            std::string lo = s_cal_seqs[(size_t)i].name; for (auto& ch : lo) ch = (char)tolower((unsigned char)ch);
+            if (lo.find("reload") != std::string::npos) { s_cal_seq = i; break; }
+        }
+        s_cal_stage = 0;
+        cal_pose_now();
+    } else if (mode == 9) {
+        cal_list_sounds();
+        if (s_cal_snd_all.empty()) { cal_panel("# No sounds loaded\n", true); return false; }
+        int src = 0;
+        for (; src < 4; ++src) { cal_sound_source(src); if (!s_cal_snd.empty()) break; }
+        if (!w.mag.unlock_sound.empty()) {
+            for (int i = 0; i < (int)s_cal_snd.size(); ++i)
+                if (_stricmp(s_cal_snd_all[(size_t)s_cal_snd[(size_t)i]].name.c_str(), w.mag.unlock_sound.c_str()) == 0) { s_cal_snd_i = i; break; }
+        }
+        cal_sound_play();
+    }
+    if (two_hand_latched()) two_hand_reset("reload calibration");
+    cal_face_buttons(&s_cal_bx_prev, &s_cal_by_prev);   // a button already down is not a press
+    s_cal_frozen = false; s_cal_last_ok = false; s_cal_moved = false;
+    s_cal_grip_prev = cal_off_grip();
+    s_cal_trig_prev = s_cal_trig.load(std::memory_order_relaxed);
+    s_scrub_next = 0; s_scrub_dir = 0;
+    s_cal_mode = mode;
+    s_cal_mode_pub.store(mode, std::memory_order_relaxed);
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s for %s", cal_ma_name(mode), s_cal_weapon.c_str());
+    cal_panel_now();
+    return true;
+}
+
+template <typename F>
+bool cal_save_ma(F&& put, const std::string& what, const std::string& closing) {
+    rw::Table t = s_rw_table;
+    bool made = false;
+    rw::Weapon& e = rw::entry_for_weapon(t, s_cal_weapon, weapon_stem_lc_for(s_cal_weapon), &made);
+    put(e);
+    const std::string name = e.name; const bool on = e.enabled;
+    if (!rw_write(t, what.c_str())) return false;
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s saved for '%s'%s", what.c_str(), name.c_str(), made ? " (a new entry, switched off)" : "");
+    s_cal_saved_md = closing + (made || !on ? "*Manual reload is off for this weapon until you switch it on in the menu.*\n" : "");
+    cal_end(true, "trigger");
+    return true;
+}
+
+void cal_panel_ma() {
+    const std::string side = off_side();
+    const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
+    const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
+    char b[256];
+    if (s_cal_mode == 7) {
+        std::string md = std::string("# ") + kCalRangeName[s_cal_rng] + ": " + cal_weapon_name(s_cal_weapon) + "\n";
+        if (s_cal_stage == 0) md += "## Choose where it STARTS\n";
+        else { sprintf_s(b, sizeof(b), "## Now where it ENDS (it starts at %.2f s)\n", s_cal_from); md += b; }
+        if (!s_cal_seqs.empty()) {
+            const CalSeq& q = s_cal_seqs[(size_t)s_cal_seq];
+            sprintf_s(b, sizeof(b), "- *%s* (%d of %d): **%.2f s**, frame %d of %d\n", q.name.c_str(), s_cal_seq + 1, (int)s_cal_seqs.size(),
+                      s_cal_t, (int)std::lround(s_cal_t * 30.0f), (int)std::lround(q.len * 30.0f));
+            md += b;
+        }
+        md += "- **" + Side + " stick left / right**: scrub (a slight tilt creeps a frame at a time, a full tilt sweeps); **up / down**: another of its animations\n";
+        md += "- **" + Side + " trigger**: " + (s_cal_stage == 0 ? "this is the start" : "this is the end: save") + "\n";
+        md += "- **" + fy + "**: cancel, nothing saved\n";
+        cal_panel(md, false);
+    } else if (s_cal_mode == 8) {
+        std::string md = "# Magazine pull-out end: " + cal_weapon_name(s_cal_weapon) + "\n";
+        md += "## Put your " + side + " hand where the magazine is fully out\n";
+        md += "- The pull is measured along the line from the magazine in the gun to this point: a rough line is fine\n";
+        Vec3 hw{}, gp{}; float r = 0.0f;
+        if (ma_off_hand_world(&hw) && ma_grab_point(&gp, &r)) {
+            XformD gx{}; const double sc = ma_gun_world(&gx) && gx.sx > 1e-6 ? gx.sx : 1.0;
+            const float dx = hw.x - gp.x, dy = hw.y - gp.y, dz = hw.z - gp.z;
+            sprintf_s(b, sizeof(b), "- *Now %.1f cm from the magazine*\n", std::sqrt(dx * dx + dy * dy + dz * dz) / (float)sc);
+            md += b;
+        }
+        md += "- **" + Side + " trigger**: save\n- **" + fy + "**: cancel, nothing saved\n";
+        cal_panel(md, false);
+    } else if (s_cal_mode == 9) {
+        std::string md = "# Magazine unlock sound: " + cal_weapon_name(s_cal_weapon) + "\n";
+        if (s_cal_snd.empty()) { sprintf_s(b, sizeof(b), "## No sounds from %s\n", kCalSndSrc[s_cal_snd_src]); md += b; }
+        else {
+            md += "## " + s_cal_snd_all[(size_t)s_cal_snd[(size_t)s_cal_snd_i]].name + "\n";
+            sprintf_s(b, sizeof(b), "- %d of %d from **%s**\n", s_cal_snd_i + 1, (int)s_cal_snd.size(), kCalSndSrc[s_cal_snd_src]);
+            md += b;
+        }
+        md += "- **" + Side + " stick left / right**: the next sound (each plays); **up / down**: where they come from\n";
+        md += "- **" + fx + "**: play it again; **" + Side + " trigger**: save; **" + fy + "**: cancel, nothing saved\n";
+        cal_panel(md, false);
+    }
+}
+
+void cal_tick_ma(bool tpress) {
+    { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
+    bool bx = false, by = false;
+    cal_face_buttons(&bx, &by);
+    const bool xpress = bx && !s_cal_bx_prev, ypress = by && !s_cal_by_prev;
+    s_cal_bx_prev = bx; s_cal_by_prev = by;
+    if (ypress) { cal_end(false, "cancelled (Y)"); return; }
+    if (s_cal_mode == 7) {
+        const int step = cal_scrub_step(), push = cal_clip_push();
+        if (push != 0 && !s_cal_seqs.empty()) {
+            const int n = (int)s_cal_seqs.size();
+            s_cal_seq = ((s_cal_seq - push) % n + n) % n;   // up = the one before in the list
+            if (s_cal_stage == 0) s_cal_t = 0.0f;
+            else s_cal_t = std::clamp(s_cal_t, 0.0f, s_cal_seqs[(size_t)s_cal_seq].len);
+            cal_pose_now(); cal_panel_soon();
+        } else if (step != 0 && !s_cal_seqs.empty()) {
+            const float len = s_cal_seqs[(size_t)s_cal_seq].len;
+            s_cal_t = std::clamp(s_cal_t + (float)step / 30.0f, 0.0f, len > 0.0f ? len : 600.0f);
+            cal_pose_now(); cal_panel_soon();
+        }
+        if (tpress && !s_cal_seqs.empty()) {
+            if (s_cal_stage == 0) {
+                s_cal_from = s_cal_t; s_cal_stage = 1;
+                API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s: start %.3f s of %s", kCalRangeName[s_cal_rng], s_cal_from, s_cal_seqs[(size_t)s_cal_seq].name.c_str());
+                cal_panel_now();
+            } else if (std::fabs(s_cal_t - s_cal_from) < 0.5f / 30.0f) {
+                cal_panel("# The end is the start\n*Scrub to another frame for the end. Still calibrating.*\n", false);
+            } else {
+                const rw::AnimRange r{s_cal_seqs[(size_t)s_cal_seq].name, s_cal_from, s_cal_t, 1.0f};
+                const int which = s_cal_rng;
+                char b[160];
+                sprintf_s(b, sizeof(b), "## %s, %.2f s to %.2f s\n", r.anim.c_str(), r.from, r.to);
+                cal_save_ma([&](rw::Weapon& e) { *cal_range_of(e.mag, which) = r; },
+                            kCalRangeKey[which], std::string("# ") + kCalRangeName[which] + " saved\n" + b);
+            }
+        }
+    } else if (s_cal_mode == 8) {
+        if (now_ticks() - s_cal_live_at > ms_to_ticks(300)) { s_cal_live_at = now_ticks(); cal_panel_now(); }
+        if (tpress) {
+            Vec3 hw{}, gp{}; float r = 0.0f; XformD gx{};
+            if (!ma_off_hand_world(&hw) || !ma_grab_point(&gp, &r) || !ma_gun_world(&gx)) {
+                cal_panel("# Cannot see the magazine or your hand\n*Still calibrating.*\n", false);
+                return;
+            }
+            const double sc = gx.sx > 1e-6 ? gx.sx : 1.0;
+            const double d[3] = {hw.x - gp.x, hw.y - gp.y, hw.z - gp.z};
+            double l[3]; qd_rot(qd_conj(QD{gx.qx, gx.qy, gx.qz, gx.qw}), d, l);
+            const float v[3] = {(float)(l[0] / sc), (float)(l[1] / sc), (float)(l[2] / sc)};
+            const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (n < 3.0f) { cal_panel("# Too close to the magazine\n*Put your hand where it is fully out. Still calibrating.*\n", false); return; }
+            char b[160];
+            sprintf_s(b, sizeof(b), "## %.1f cm: forward %.1f, right %.1f, up %.1f\n", n, v[0], v[1], v[2]);
+            cal_save_ma([&](rw::Weapon& e) { e.mag.have_pull = true; for (int i = 0; i < 3; ++i) e.mag.pull[i] = v[i]; },
+                        "pullOut", std::string("# Magazine pull-out end saved\n") + b);
+        }
+    } else if (s_cal_mode == 9) {
+        const int step = cal_scrub_step(), push = cal_clip_push();
+        if (push != 0) {
+            int src = s_cal_snd_src;
+            for (int k = 0; k < 4; ++k) { src = ((src - push) % 4 + 4) % 4; cal_sound_source(src); if (!s_cal_snd.empty()) break; }
+            cal_sound_play(); cal_panel_soon();
+        } else if (step != 0 && !s_cal_snd.empty()) {
+            const int n = (int)s_cal_snd.size();
+            s_cal_snd_i = ((s_cal_snd_i + (step > 0 ? 1 : -1)) % n + n) % n;   // one sound a step, whatever the tilt
+            cal_sound_play(); cal_panel_soon();
+        }
+        if (xpress) cal_sound_play();
+        if (tpress && !s_cal_snd.empty()) {
+            const std::string name = s_cal_snd_all[(size_t)s_cal_snd[(size_t)s_cal_snd_i]].name;
+            cal_save_ma([&](rw::Weapon& e) { e.mag.unlock_sound = name; }, "unlockSound", "# Magazine unlock sound saved\n## " + name + "\n");
+        }
+    }
 }
 
 bool cal_arm(int mode) {
@@ -744,6 +1095,7 @@ void cal_tick() {
             cal_panel(std::string("# Could not save\n*") + why + ". Still capturing.*\n", false);
         }
     }
+    else if (s_cal_mode >= 7) cal_tick_ma(tpress);
     if (s_cal_mode != 0 && s_cal_panel_owed && now_ticks() - s_cal_panel_at >= ms_to_ticks(150)) cal_panel_now();
 }
 
@@ -797,18 +1149,82 @@ bool reload_engine_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const 
     return true;
 }
 
+// ---- MANUAL RELOAD PER WEAPON, FROM THE MENU (user 2026-11-13). The player has no idea what a custom weapon is called, so
+// the menu makes its entry: named after the weapon in hand, matched by its own key, a copy of "default", switched OFF
+// until they switch it on -- a weapon half set up can never trap them in a reload it cannot finish.
+void rw_menu_weapon(int what) {   // 0 create, 1 switch on, 2 switch off
+    const std::string key = weapon_key();
+    if (key.empty()) { cal_panel("# Hold a weapon first\n*Its manual reload is set for the weapon in your hand.*\n", true); return; }
+    rw::Table t = s_rw_table;
+    bool made = false;
+    rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key), &made);
+    if (what == 0 && !made) {
+        cal_panel("# " + cal_weapon_name(key) + " already has an entry\n## '" + e.name + "' in halo_vr_reloads.json\n", true);
+        return;
+    }
+    if (what == 1) e.enabled = true;
+    if (what == 2) e.enabled = false;
+    const std::string name = e.name; const bool on = e.enabled;
+    if (!rw_write(t, what == 0 ? "entry created" : "switched")) return;
+    API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: %s -> entry '%s' %s, manual reload %s", key.c_str(), name.c_str(),
+                         made ? "created" : "kept", on ? "ON" : "OFF");
+    cal_panel(std::string(made ? "# Reload entry created\n" : "# Manual reload ") + (made ? "" : (on ? "on\n" : "off\n")) +
+              "## " + cal_weapon_name(key) + " ('" + name + "')\n" +
+              (on ? "*Its reload is yours now. Set it up with the calibrations; its entry is in halo_vr_reloads.json.*\n"
+                  : "*It reloads the game's own way until you switch it on. Set it up first with the calibrations; its entry is in "
+                    "halo_vr_reloads.json.*\n"), true);
+}
+// A magazine-by-animation field of the weapon in hand cleared (the menu's X beside its calibration).
+void rw_menu_clear(const std::string& field) {
+    const std::string key = weapon_key();
+    if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return; }
+    rw::Table t = s_rw_table;
+    rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
+    rw::MagAnim& m = e.mag;
+    const char* label = nullptr;
+    if (field == "eject") { m.eject = rw::AnimRange{}; label = "Eject animation"; }
+    else if (field == "unlock") { m.unlock = rw::AnimRange{}; label = "Unlock animation"; }
+    else if (field == "insert") { m.insert = rw::AnimRange{}; label = "Insert animation"; }
+    else if (field == "pullout") { m.pull_out = rw::AnimRange{}; label = "Pull-out animation"; }
+    else if (field == "pushin") { m.push_in = rw::AnimRange{}; label = "Push-in animation"; }
+    else if (field == "pullend") { m.have_pull = false; for (float& v : m.pull) v = 0.0f; label = "Magazine pull-out end"; }
+    else if (field == "sound") { m.unlock_sound.clear(); label = "Magazine unlock sound"; }
+    if (label == nullptr) return;
+    if (!rw_write(t, "cleared")) return;
+    if (s_ma != Ma::None) ma_reset("its magazine was changed from the menu");
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s cleared for '%s'", label, e.name.c_str());
+    cal_panel(std::string("# ") + label + " cleared\n## " + cal_weapon_name(key) + "\n", true);
+}
+
 bool reload_engine_menu_command(const std::string& line) {
+    if (line == "reloadweapon:create") { rw_menu_weapon(0); return true; }
+    if (line == "reloadweapon:on") { rw_menu_weapon(1); return true; }
+    if (line == "reloadweapon:off") { rw_menu_weapon(2); return true; }
+    if (line.rfind("reloadcal:clear:", 0) == 0) { rw_menu_clear(line.substr(16)); return true; }
     if (line == "reloadcal:hold") { if (s_cal_mode != 1) cal_arm(1); return true; }
     if (line == "reloadcal:belt") { if (s_cal_mode != 2) cal_arm(2); return true; }
     if (line == "reloadcal:grip") { if (s_cal_mode != 3) cal_arm(3); return true; }
     if (line == "reloadcal:capture") { if (s_cal_mode != 5) cal_arm(5); return true; }
     if (line == "reloadcal:item") { if (s_cal_mode != 6) cal_arm(6); return true; }
     if (line == "reloadcal:clearitem") { cal_clear_item_offset(); return true; }
+    if (line.rfind("reloadcal:anim:", 0) == 0) { const int w = atoi(line.c_str() + 15); if (!(s_cal_mode == 7 && s_cal_rng == w)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(7, w); } return true; }
+    if (line == "reloadcal:pullend") { if (s_cal_mode != 8) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(8, 0); } return true; }
+    if (line == "reloadcal:sound") { if (s_cal_mode != 9) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(9, 0); } return true; }
     if (line == "reloadcal:off")  { if (s_cal_mode != 0) cal_end(false, "cancelled from the menu"); return true; }
     return false;
 }
 
-std::string reload_engine_menu_status_line() { return "reloadcal=" + std::to_string(s_cal_mode); }
+// The calibration armed, and the weapon in hand: reloadwpn 0 = none in hand, 1 = no entry of its own, 2 = its entry is
+// switched off, 3 = on; its entry's name last on the line (the menu reads to the end of it).
+std::string reload_engine_menu_status_line() {
+    std::string s = "reloadcal=" + std::to_string(s_cal_mode) + " reloadcaltgt=" + std::to_string(s_cal_mode == 7 ? s_cal_rng : 0);
+    const std::string key = weapon_key();
+    const rw::Weapon& e = rw_held_entry();
+    const int st = key.empty() ? 0 : (&e == &s_rw_table.fallback ? 1 : (e.enabled ? 3 : 2));
+    s += " reloadwpn=" + std::to_string(st);
+    if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
+    return s;
+}
 
 int  reload_engine_cal_mode() { return s_cal_mode_pub.load(std::memory_order_relaxed); }
 
@@ -831,7 +1247,7 @@ void reload_engine_cal_hand_offset_note(const float note[12]) {
 bool reload_engine_off_grip_owned() { return s_cal_mode != 0; }
 
 bool reload_engine_support_hand_busy() {
-    return s_cal_mode != 0 || (reload_manual_available() && s_reload == ReloadState::MagHeld);
+    return s_cal_mode != 0 || (reload_manual_available() && (s_reload == ReloadState::MagHeld || ma_two_hand_blocked()));
 }
 
 void reload_engine_cal_input(bool trigger, float stick_x, float stick_y) {

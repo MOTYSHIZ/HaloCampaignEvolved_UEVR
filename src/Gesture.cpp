@@ -120,8 +120,10 @@ std::atomic<bool>       s_reload_passing{false};// hold threshold crossed: stop 
 std::atomic<bool>       s_reload_tap{false};    // a completed tap, waiting for the tick to consume
 }
 
+std::atomic<bool> g_reload_weapon_off{false};
+
 void reload_note_buttons(unsigned short buttons) {
-    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0) {
+    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0 || g_reload_weapon_off.load(std::memory_order_relaxed)) {
         s_reload_down_at.store(0, std::memory_order_relaxed);
         s_reload_passing.store(false, std::memory_order_relaxed);
         return;
@@ -156,7 +158,7 @@ void reload_note_buttons(unsigned short buttons) {
 }
 
 bool reload_swallow_reload_button() {
-    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0) return false;
+    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0 || g_reload_weapon_off.load(std::memory_order_relaxed)) return false;
     // Withhold only while the press is still short enough to be a tap.
     return s_reload_down_at.load(std::memory_order_relaxed) != 0 &&
            !s_reload_passing.load(std::memory_order_relaxed);
@@ -275,10 +277,15 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
     }
 
     case ReloadState::MagHeld: {
+        // A magazine on the gun under the hand (pulled out or pushed in along the weapon's own animation) is the
+        // engine's: 1 = it handled this tick, 2 = the grip is ours as always but the seat is the engine's.
+        const int ma = features_reload_ma_held(grip_held, have_left, hand_l);
+        if (ma == 1) break;
         if (!grip_held) {
             set_state(ReloadState::MagOut, "grip released, dropped it");
             break;
         }
+        if (ma == 2) break;
         if (features_reload_seat(have_left, hand_l, hand_r, head)) break;
         if (!have_left || hand_r == nullptr) break;
         // Hand to hand, not hand to weapon: the gun is a separate actor whose grip point moves

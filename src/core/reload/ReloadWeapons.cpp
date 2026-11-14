@@ -83,10 +83,39 @@ std::string hold_json(const char* key, bool have, const float h[7]) {
     return o + "],\n";
 }
 
+std::string range_json(const AnimRange& r) {
+    if (r.anim.empty()) return "null";
+    return "{ \"anim\": \"" + esc(r.anim) + "\", \"from\": " + num(r.from) + ", \"to\": " + num(r.to) + ", \"rate\": " + num(r.rate) + " }";
+}
+std::string vec3_json(bool have, const float v[3]) {
+    if (!have) return "null";
+    return "[" + num(v[0]) + ", " + num(v[1]) + ", " + num(v[2]) + "]";
+}
+std::string mag_json(const MagAnim& m) {
+    std::string o = "{\n";
+    o += "        \"ejectButton\": \"" + std::string(eject_button_name(m.eject_button)) + "\",\n";
+    o += "        \"ejectAnim\": " + range_json(m.eject) + ",\n";
+    o += "        \"hideOnEjectEnd\": " + (m.hide_on_eject_end.empty() ? std::string("[]") : str_list(m.hide_on_eject_end)) + ",\n";
+    o += "        \"unlockAnim\": " + range_json(m.unlock) + ",\n";
+    o += "        \"unlockSound\": " + (m.unlock_sound.empty() ? std::string("null") : "\"" + esc(m.unlock_sound) + "\"") + ",\n";
+    o += std::string("        \"pullNeedsRelease\": ") + (m.pull_needs_release ? "true" : "false") + ",\n";
+    o += "        \"pullOutAnim\": " + range_json(m.pull_out) + ",\n";
+    o += "        \"pullOut\": " + vec3_json(m.have_pull, m.pull) + ",\n";
+    o += "        \"pushInAnim\": " + range_json(m.push_in) + ",\n";
+    o += "        \"insertAnim\": " + range_json(m.insert) + ",\n";
+    o += "        \"grabOffset\": " + vec3_json(true, m.grab_off) + ",\n";
+    o += "        \"grabRadius\": " + (m.grab_radius < 0.0f ? std::string("null") : num(m.grab_radius)) + "\n";
+    o += "      }";
+    return o;
+}
+
 // One entry, every field written, so the file is the whole table and nothing in it is hidden.
 std::string weapon_json(const Weapon& w, bool fallback) {
     std::string o = "{\n";
     if (!fallback) o += "      \"match\": " + str_list(w.match) + ",\n";
+    if (!fallback) o += std::string("      \"enabled\": ") + (w.enabled ? "true" : "false") + ",\n";
+    o += std::string("      \"useChargeHandle\": ") + (w.use_charge_handle ? "true" : "false") + ",\n";
+    o += std::string("      \"twoHandNeedsMagazine\": ") + (w.two_hand_needs_mag ? "true" : "false") + ",\n";
     o += std::string("      \"feed\": \"") + feed_name(w.feed) + "\",\n";
     o += std::string("      \"reloadButton\": ") + (w.reload_button ? "true" : "false") + ",\n";
     o += "      \"pouchPart\": \"" + esc(w.pouch_part) + "\",\n";
@@ -108,6 +137,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     else { o += "["; for (int i = 0; i < 10; ++i) o += (i ? ", " : "") + num(w.port[i]); o += "],\n"; }
     o += "      \"loadPushMs\": " + (w.load_push_ms < 0 ? std::string("null") : std::to_string(w.load_push_ms)) + ",\n";
     o += "      \"loadHoldMs\": " + (w.load_hold_ms < 0 ? std::string("null") : std::to_string(w.load_hold_ms)) + ",\n";
+    o += "      \"magazine\": " + mag_json(w.mag) + ",\n";
     const Rack& r = w.rack;
     o += "      \"chargeHandle\": {\n";
     o += "        \"part\": " + (r.parts.empty() ? std::string("\"\"") : str_list(r.parts)) + ",\n";
@@ -286,6 +316,80 @@ bool read_hold(Ctx& c, const Value& e, const std::string& where, bool& have, flo
     return true;
 }
 
+bool read_range(Ctx& c, const Value& e, const std::string& where, AnimRange& r) {
+    if (e.is_null()) { r = AnimRange{}; return true; }
+    if (!e.is_obj()) return c.fail(e, where + " must be null or { \"anim\": name, \"from\": seconds, \"to\": seconds }");
+    AnimRange o;
+    for (std::size_t i = 0; i < e.keys.size(); ++i) {
+        const std::string& k = e.keys[i];
+        const Value& x = e.items[i];
+        const std::string w = where + "." + k;
+        if (!k.empty() && k[0] == '_') continue;
+        if (k == "anim") {
+            if (x.is_null()) { o.anim.clear(); continue; }
+            if (!x.is_str()) return c.fail(x, w + " must be a name");
+            o.anim = x.s;
+        }
+        else if (k == "from" || k == "to" || k == "rate") {
+            if (!x.is_num() || !std::isfinite(x.n) || x.n < 0.0 || x.n > 600.0) return c.fail(x, w + " must be a number of seconds (0 to 600)");
+            (k == "from" ? o.from : k == "to" ? o.to : o.rate) = static_cast<float>(x.n);
+        }
+        else c.ignored.push_back(w);
+    }
+    if (!(o.rate > 0.0f)) o.rate = 1.0f;
+    r = o;
+    return true;
+}
+bool read_vec3(Ctx& c, const Value& e, const std::string& where, bool& have, float out[3], const char* what) {
+    if (e.is_null()) { have = false; out[0] = out[1] = out[2] = 0.0f; return true; }
+    if (!e.is_arr() || e.items.size() != 3) return c.fail(e, where + " must be null or 3 numbers: " + what);
+    float v[3];
+    for (std::size_t j = 0; j < 3; ++j) {
+        if (!e.items[j].is_num() || !std::isfinite(e.items[j].n)) return c.fail(e.items[j], where + " must hold numbers");
+        v[j] = static_cast<float>(e.items[j].n);
+    }
+    have = true;
+    for (int j = 0; j < 3; ++j) out[j] = v[j];
+    return true;
+}
+bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
+    if (v.is_null()) { m = MagAnim{}; return true; }
+    if (!v.is_obj()) return c.fail(v, where + " must be an object");
+    for (std::size_t i = 0; i < v.keys.size(); ++i) {
+        const std::string& k = v.keys[i];
+        const Value& e = v.items[i];
+        const std::string w = where + "." + k;
+        if (!k.empty() && k[0] == '_') continue;
+        if (k == "ejectAnim") { if (!read_range(c, e, w, m.eject)) return false; }
+        else if (k == "unlockAnim") { if (!read_range(c, e, w, m.unlock)) return false; }
+        else if (k == "insertAnim") { if (!read_range(c, e, w, m.insert)) return false; }
+        else if (k == "pullOutAnim") { if (!read_range(c, e, w, m.pull_out)) return false; }
+        else if (k == "pushInAnim") { if (!read_range(c, e, w, m.push_in)) return false; }
+        else if (k == "ejectButton") {
+            if (!e.is_str()) return c.fail(e, w + " must be \"drop\" or \"unlock\"");
+            const std::string s = lower(e.s);
+            if (s == "drop") m.eject_button = EjectButton::Drop;
+            else if (s == "unlock") m.eject_button = EjectButton::Unlock;
+            else return c.fail(e, w + " must be \"drop\" or \"unlock\"");
+        }
+        else if (k == "pullNeedsRelease") { if (!read_bool(c, e, w, m.pull_needs_release)) return false; }
+        else if (k == "pullOut") { if (!read_vec3(c, e, w, m.have_pull, m.pull, "forward, right, up (cm)")) return false; }
+        else if (k == "grabOffset") {
+            bool have = false;
+            if (!read_vec3(c, e, w, have, m.grab_off, "forward, right, up (cm)")) return false;
+        }
+        else if (k == "grabRadius") { if (!read_num(c, e, w, m.grab_radius, true, -1.0f)) return false; }
+        else if (k == "hideOnEjectEnd") { if (!read_str_list(c, e, w, m.hide_on_eject_end)) return false; }
+        else if (k == "unlockSound") {
+            if (e.is_null()) { m.unlock_sound.clear(); continue; }
+            if (!e.is_str()) return c.fail(e, w + " must be null or a sound's name");
+            m.unlock_sound = e.s;
+        }
+        else c.ignored.push_back(w);
+    }
+    return true;
+}
+
 bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
     if (!v.is_obj()) return c.fail(v, name + " must be an object");
     for (std::size_t i = 0; i < v.keys.size(); ++i) {
@@ -294,6 +398,10 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
         const std::string where = name + "." + k;
         if (!k.empty() && k[0] == '_') continue;
         if (k == "match") { if (!read_str_list(c, e, where, w.match)) return false; }
+        else if (k == "enabled") { if (!read_bool(c, e, where, w.enabled)) return false; }
+        else if (k == "useChargeHandle") { if (!read_bool(c, e, where, w.use_charge_handle)) return false; }
+        else if (k == "twoHandNeedsMagazine") { if (!read_bool(c, e, where, w.two_hand_needs_mag)) return false; }
+        else if (k == "magazine") { if (!read_mag(c, e, where, w.mag)) return false; }
         else if (k == "feed") {
             if (e.is_null()) continue;
             if (!e.is_str()) return c.fail(e, where + " must be \"magazine\" or \"shell\"");
@@ -374,6 +482,7 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
 } // namespace
 
 const char* feed_name(Feed f) { return f == Feed::Shell ? "shell" : "magazine"; }
+const char* eject_button_name(EjectButton b) { return b == EjectButton::Unlock ? "unlock" : "drop"; }
 
 const char* hand_name(Hand h) {
     switch (h) {
@@ -470,8 +579,19 @@ Table default_table() {
     br.rack.hand = Hand::Handle;
     br.rack.hand_pose = "br-handle:11902";
     t.weapons.push_back(br);
+    // THE FUEL ROD (user 2026-11-13): nothing racks; the rods are taken out of the top and put back by hand. Read off its
+    // own empty reload (decoded off disk, 30 frames a second): the pack lifts out of its slot over frames 23-26, ~21 cm up
+    // and to the left (Magazine_M (-40, 0, 31) -> (-42, -10.5, 49) in the gun's frame), and a fresh one drops back in over
+    // frames 53-62. The eject button with the hand elsewhere plays that lift and lets the pack fall.
     Weapon fuel = weapon("FuelRodCannon", "Slider_M");
     fuel.match = {"FuelRod"};        // BP_FP_FlakCannon renders it: the mesh stem says fuelrodcannon
+    fuel.use_charge_handle = false;
+    fuel.mag.pull_out = AnimRange{"A_FuelRod_first_person_reload_empty", 0.767f, 0.867f, 1.0f};
+    fuel.mag.push_in = AnimRange{"A_FuelRod_first_person_reload_empty", 1.767f, 2.067f, 1.0f};
+    fuel.mag.have_pull = true;
+    { const float p[3] = {-2.3f, -10.5f, 18.0f}; for (int i = 0; i < 3; ++i) fuel.mag.pull[i] = p[i]; }
+    fuel.mag.pull_needs_release = false;
+    fuel.mag.grab_radius = 14.0f;
     t.weapons.push_back(fuel);
     Weapon ar = weapon("AssaultRifle", "Ejector_L");
     ar.rack.hand = Hand::Handle;     // its empty reload pulls this handle: the grip is read off that animation
@@ -497,8 +617,20 @@ Table default_table() {
     smg.rack.hand = Hand::Handle;
     smg.rack.hand_pose = "smg-handle:12984";   // its own empty reload's grip (recorded 2026-11-13), not the rifle's
     t.weapons.push_back(smg);
+    // THE SPIKE RIFLE (user 2026-11-13): its support grip IS the magazine, under the gun. The eject button unlocks it (its
+    // empty reload's frames 19-21: it drops ~3 cm) and the hand on it pulls it out down and to the left (frames 21-23,
+    // Magazine_M (21.6, -0.7, -9.1) -> (21.8, -14.6, -23)); the fresh one swings back in over frames 49-52. Pressed while
+    // two-handing, the support hand takes the magazine at once. With it out there is nothing to grip two-handed.
     Weapon spiker = weapon("SpikeRifle", "Hammer_M");
     spiker.rack.parts.push_back("HammerPin_M");
+    spiker.two_hand_needs_mag = true;
+    spiker.mag.eject_button = EjectButton::Unlock;
+    spiker.mag.unlock = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.633f, 0.700f, 1.0f};
+    spiker.mag.pull_out = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.700f, 0.767f, 1.0f};
+    spiker.mag.push_in = AnimRange{"A_SpikeRifle_first_person_reload_empty", 1.633f, 1.733f, 1.0f};
+    spiker.mag.have_pull = true;
+    { const float p[3] = {-0.2f, -14.6f, -16.0f}; for (int i = 0; i < 3; ++i) spiker.mag.pull[i] = p[i]; }
+    spiker.mag.grab_radius = 14.0f;
     t.weapons.push_back(spiker);
     // Its hinges, not EnergyRotatorJnt_M, which never moves in any of its animations (decoded off disk 2026-11-13): the
     // game swings the three hinges open together, 64 deg about each part's own roll axis -- the axis and direction the
@@ -514,6 +646,15 @@ Table default_table() {
     needle.rack.zone_back = -0.02f;
     needle.rack.zone_up = 0.11f;
     needle.rack.zone_right = -0.05f;
+    // ITS SPENT MAGAZINE EJECTS BY ANIMATION (user 2026-11-13): its empty reload swings the hinges open (frames 0-6) and
+    // throws the magazine up out of the top (7-10), where it floats above the gun off screen; so the eject button plays
+    // frames 0-10, the gun stays open, and the floating magazine is hidden. A fresh one seats over frames 37-50 and the
+    // hinges close (54-56): that plays as it goes in. The animation opens and shuts the hinges itself, so the charge handle
+    // (the hinges by hand, a 60 degree open of its own on top) is not used.
+    needle.use_charge_handle = false;
+    needle.mag.eject = AnimRange{"A_NeedleRifle_first_person_reload_empty", 0.0f, 0.333f, 1.0f};
+    needle.mag.hide_on_eject_end = {"magazineJnt_M"};
+    needle.mag.insert = AnimRange{"A_NeedleRifle_first_person_reload_empty", 1.233f, 1.867f, 1.0f};
     t.weapons.push_back(needle);
     Weapon rocket = weapon("RocketLauncher", "Upperpart_R");
     rocket.rack.hinge = true;
@@ -526,7 +667,7 @@ Table default_table() {
 
 std::string table_to_json(const Table& t, bool stamp) {
     std::string o = "{\n";
-    o += "  \"version\": 6,\n";
+    o += "  \"version\": 7,\n";
     o += "  \"_about\": \"How each weapon reloads by hand. A weapon takes the entry with the longest 'match' found in its "
          "name; 'default' takes the rest, and a field an entry leaves out comes from 'default'. feed: magazine or shell "
          "(one at a time, no magazine). reloadButton: the reload button drops the magazine. pouchPart: the part you take "
@@ -569,6 +710,19 @@ std::string table_to_json(const Table& t, bool stamp) {
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
          "handHoldOffset: cm the magazine or shell sits from where its hold puts it, in the wrist's frame, on top of any hold or "
          "pose override; set by Calibrate magazine hand offset (its X clears it); null = none. "
+         "enabled: manual reload runs for this weapon (a weapon with no entry of its own, or one with false, reloads the game's "
+         "own way; the menu's 'Create reload entry for held weapon' adds one, switched off, and its toggle switches it on). "
+         "useChargeHandle: false = no rack whatever chargeHandle says. twoHandNeedsMagazine: no two-handed grip while the "
+         "magazine is out. magazine: the magazine by the weapon's own animation -- each *Anim is null or { anim: the "
+         "AnimSequence's name, from, to: seconds into it, rate }. ejectButton: drop (ejectAnim plays, else pullOutAnim plays "
+         "and the magazine falls, else it just drops) or unlock (unlockAnim plays and unlockSound sounds; the hand pulls it "
+         "out). hideOnEjectEnd: parts hidden when ejectAnim ends, shown again when a magazine goes in. pullNeedsRelease: the "
+         "hand can pull the magazine only after the eject button (false = a grab on it pulls it any time). pullOutAnim: "
+         "scrubbed by the hand pulling the magazine out, along pullOut ([forward, right, up] cm in the gun's frame, set by "
+         "Calibrate magazine pull-out end). pushInAnim: scrubbed by the hand pushing one in from the end of the pull (null = "
+         "pullOutAnim backwards). insertAnim: plays as a magazine seats. grabOffset / grabRadius: where the hand takes the "
+         "magazine, cm from its part (null radius = 12). The menu's Calibrate ... animation buttons scrub the gun's own "
+         "animations and save these. "
          "Delete this file to get the built-in table back.\",\n";
     o += "  \"weapons\": {\n";
     for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";
@@ -604,10 +758,11 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     Ctx c{text, {}, {}};
     if (!root.is_obj()) { c.fail(root, "the file must be one object"); res.error = c.err; return res; }
     const Value* ver = root.get("version");
-    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 6.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 6"); res.error = c.err; return res; }
+    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 7.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 7"); res.error = c.err; return res; }
     const bool before_v4 = ver != nullptr && ver->n < 4.0;
     const bool v1 = ver != nullptr && ver->n == 1.0;
     const bool before_v3 = ver != nullptr && ver->n < 3.0;
+    const bool before_v7 = ver == nullptr || ver->n < 7.0;
     for (std::size_t i = 0; i < root.keys.size(); ++i) {
         const std::string& k = root.keys[i];
         if (k == "version" || k == "weapons" || (!k.empty() && k[0] == '_')) continue;
@@ -631,6 +786,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         Weapon w = t.fallback;
         w.name = k;
         w.match = {k};
+        w.enabled = true;   // an entry is on unless it says otherwise; "default" never switches anything on
         // WHAT VERSION 2 ADDED, for a file that predates it (a calibrated file is never rewritten by a build, so
         // without this a player who calibrated once would never get them): the load port and the locked-back pull
         // come from the built-in entry of the same name, and version 1's free Magnum hand becomes the grip.
@@ -643,6 +799,9 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         }
         if (before_v3 && b != nullptr) w.shot_anim_trim_ms = b->shot_anim_trim_ms;
         if (before_v4 && b != nullptr) w.rack.zone_radius = b->rack.zone_radius;
+        // WHAT VERSION 7 ADDED (the magazine by animation, the charge handle switch, the two-hand rule): from the built-in
+        // entry of the same name, so a calibrated file gets the Covenant weapons' behaviour without being rewritten.
+        if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);
@@ -670,17 +829,22 @@ const Weapon& match_weapon(const Table& t, const std::string& key, const std::st
     return best != nullptr ? *best : t.fallback;
 }
 
-Weapon& entry_for_weapon(Table& t, const std::string& key, const std::string& stem) {
+bool manual_on(const Table& t, const Weapon& w) { return &w != &t.fallback && w.enabled; }
+
+Weapon& entry_for_weapon(Table& t, const std::string& key, const std::string& stem, bool* made) {
+    if (made != nullptr) *made = false;
     const Weapon& m = match_weapon(t, key, stem);
     if (&m != &t.fallback) {
         for (Weapon& w : t.weapons) if (&w == &m) return w;
     }
+    if (made != nullptr) *made = true;
     // Only the default reaches it: a new entry for this weapon, matched by its own key.
     std::string name = key.empty() ? stem : key;
     if (name.rfind("FP_", 0) == 0) name.erase(0, 3);
     Weapon w = t.fallback;
     w.name = name;
     w.match = {name};
+    w.enabled = false;   // off until the player switches it on (user 2026-11-13)
     t.weapons.push_back(w);
     return t.weapons.back();
 }

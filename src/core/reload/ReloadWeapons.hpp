@@ -93,9 +93,64 @@ struct Rack {
     std::string hand_pose_override;
 };
 
+// A STRETCH OF THE WEAPON'S OWN ANIMATION (the "magazine" section): an AnimSequence of the gun by name and two times in it,
+// played on the gun mesh (or scrubbed by the hand) in place of a magazine that simply leaves or arrives. Pure data: the
+// engine finds the sequence by name, so a weapon the game adds later (or another Halo's) needs only its names here.
+struct AnimRange {
+    std::string anim;                 // the AnimSequence's name, e.g. "A_NeedleRifle_first_person_reload_empty"; empty = unset
+    float from = 0.0f, to = 0.0f;     // seconds into it; to < from plays it backwards
+    float rate = 1.0f;                // speed when it plays by itself (1 = the animation's own)
+    bool set() const { return !anim.empty() && to != from; }
+};
+
+// What the eject (reload) button does on a weapon whose magazine has its own animation.
+enum class EjectButton : uint8_t {
+    Drop = 0,     // it leaves: ejectAnim plays (else pullOutAnim plays by itself and it falls), else it just drops
+    Unlock = 1,   // it unlocks (unlockAnim plays, unlockSound sounds) and stays in until the hand pulls it out
+};
+
+// THE MAGAZINE BY ANIMATION (user 2026-11-13: the Needle Rifle's ejection, the Fuel Rod's rods pulled out by hand, the
+// Spike Rifle's magazine taken off at the support grip). Every field is optional; a weapon with none behaves as before.
+struct MagAnim {
+    AnimRange eject;      // plays on the eject button; the gun stays where it ends (the port open) until a magazine is in
+    AnimRange unlock;     // plays on the eject button with ejectButton "unlock": the magazine pops out a little
+    AnimRange insert;     // plays as a magazine seats (after pushInAnim, if any); the gun goes back to the game at its end
+    AnimRange pull_out;   // the hand on the magazine scrubs it out, along `pull`
+    AnimRange push_in;    // a magazine at the mouth is pushed in by the hand, along -`pull`; unset = pullOutAnim backwards
+    EjectButton eject_button = EjectButton::Drop;
+    // The hand can take the magazine out only after the eject button (the Spike Rifle: the support grip is ON it, so
+    // gripping it is two-handing until the button says otherwise). False = a grab on it pulls it whenever (the Fuel Rod).
+    bool  pull_needs_release = true;
+    // THE PULL: cm in the gun mesh's frame (forward, right, up) the hand travels from the grab to fully out. The hand's
+    // motion is projected onto it, so a vaguely-right motion still works. Set by "Calibrate magazine pull-out end".
+    bool  have_pull = false;
+    float pull[3] = {0.0f, 0.0f, 0.0f};
+    // Where the hand takes the magazine: cm (forward, right, up, the gun's frame) from the magazine part's own pivot, and
+    // how near it must be (cm; < 0 = 12).
+    float grab_off[3] = {0.0f, 0.0f, 0.0f};
+    float grab_radius = -1.0f;
+    // Parts (by socket, as chargeHandle.part) hidden once ejectAnim ends -- the Needle Rifle's spent magazine flies up and
+    // stays above the gun -- and shown again as soon as a magazine goes in.
+    std::vector<std::string> hide_on_eject_end;
+    // A sound (a Wwise event's name) at the unlock, for a weapon whose animation carries none. Chosen with "Choose
+    // magazine unlock sound"; empty = none.
+    std::string unlock_sound;
+    bool any() const { return eject.set() || unlock.set() || insert.set() || pull_out.set() || push_in.set(); }
+};
+
 struct Weapon {
     std::string name;                 // the entry's key in the file
     std::vector<std::string> match;   // case-insensitive substrings of the weapon's class key or mesh stem
+    // MANUAL RELOAD FOR THIS WEAPON (user 2026-11-13: off unless an entry says otherwise, so a weapon nobody set up -- a
+    // custom one, another game's -- can never trap the player in a reload it cannot finish). A weapon only "default"
+    // reaches reloads the game's own way; an entry with "enabled": false does too, kept while it is being worked on.
+    bool  enabled = true;
+    // Whether the charge handle (chargeHandle) is part of the reload at all. False = no rack, whatever chargeHandle says
+    // (the Fuel Rod: the rods are taken out and put in, nothing is racked).
+    bool  use_charge_handle = true;
+    // No two-handed grip while the magazine is out (the Spike Rifle: its support grip IS the magazine).
+    bool  two_hand_needs_mag = false;
+    MagAnim mag;
     Feed  feed = Feed::Magazine;
     bool  reload_button = true;       // the reload button starts a reload (drops the magazine)
     std::string pouch_part;           // the weapon part fetched from the belt; empty = its magazine
@@ -184,7 +239,13 @@ const char* shape_name(HandShape s);
 
 // The entry a calibration of this weapon writes into: its own entry, or -- when it only reaches the
 // "default" -- a new entry named after the weapon (a copy of "default"), so one weapon's calibration never
-// moves every other weapon's magazine.
-Weapon& entry_for_weapon(Table& t, const std::string& key, const std::string& stem);
+// moves every other weapon's magazine. A new entry starts with "enabled": false: calibrating a weapon does not
+// switch its manual reload on (the menu's toggle does). `made` says whether it was made.
+Weapon& entry_for_weapon(Table& t, const std::string& key, const std::string& stem, bool* made = nullptr);
+
+// The weapon has an entry of its own that is enabled: its manual reload runs.
+bool manual_on(const Table& t, const Weapon& w);
+
+const char* eject_button_name(EjectButton b);
 
 } // namespace halo::reloadweapons

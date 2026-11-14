@@ -491,6 +491,9 @@ void features_gesture_reset() {
         if (f->gesture_reset != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_TICK_IN); f->gesture_reset(); }
 }
 void features_reload_ticks(bool poses_ok, const Vec3& hpos) { if (reload_engine_active()) reload_engine_ticks(poses_ok, hpos); }
+int  features_reload_ma_held(bool grip, bool have_left, const Vec3& hand_l) {
+    return reload_manual_available() ? reload_engine_ma_held(grip, have_left, hand_l) : 0;
+}
 bool features_two_hand_support_blocked() {
     return reload_engine_active() && ((g_slide_zone_hot.load(std::memory_order_relaxed) && reload_engine_rack_has_work()) ||
                                       reload_engine_support_hand_busy());

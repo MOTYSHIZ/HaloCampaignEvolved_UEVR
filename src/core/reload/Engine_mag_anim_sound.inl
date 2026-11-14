@@ -162,6 +162,7 @@ void mag_hide_enforce() {
     if (!g_cfg.mag_hide || g_cfg.mag_hide_name[0] == 0) return;
     if (g_cfg.reload_state_id == 0 || g_cfg.reload_state_hide == 0) return;
     if (s_reload == ReloadState::Idle) return;
+    if (ma_owns_mag_hide()) return;   // the eject animation is still showing it
     auto* actor = fp_weapon_actor();
     if (actor == nullptr) return;   // nothing renders the weapon this tick
     const int mode = g_cfg.reload_state_hide;
@@ -215,6 +216,7 @@ void mag_hide_enforce() {
 // same instant instead of against poses read later in the tick.
 bool mag_well_world_now(Vec3* loc, Vec3* rot, bool* rot_ok) {
     if (rot_ok != nullptr) *rot_ok = false;
+    if (ma_well_override(loc, rot, rot_ok)) return true;   // the gun posed by its animation: the magazine's rest
     auto* mc = s_mag_hidden.get();
     if (mc == nullptr) return false;
     if (!call_ret_vec3(mc, L"K2_GetComponentLocation", loc)) return false;
@@ -1622,12 +1624,19 @@ void ak_set_rtpc(API::UObject* actor, float value, const char* why) {
     cdo->call_function(L"SetRTPCValue", p);
     if (g_cfg.reload_vr_log || g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] AKRTPC '%s' = %.1f on %ls (%s)", nm.c_str(), value, actor ? class_name_of(actor).c_str() : L"GLOBAL", why);
 }
+void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* step);
 void ak_step_sound(const char* step) {
     std::string ev;
     if (s_sl_empty_at_drop) ev = ak_step_event((std::string(step) + "empty").c_str());
     if (ev.empty()) ev = ak_step_event(step);
     if (ev.empty()) return;
-    auto* evo = ak_find_event(ev);
+    ak_post_event_obj(ak_find_event(ev), ev, step);
+}
+// ANY EVENT BY NAME (the magazine's unlock sound, halo_vr_reloads.json magazine.unlockSound): posted the way the step
+// sounds are, so it lands wherever they do. A full event name ("Play_..."); a bare step name gets the reload prefix.
+void ak_post_event_named(const std::string& ev, const char* step) { if (!ev.empty()) ak_post_event_obj(ak_find_event(ev), ev, step); }
+// ...and one already in hand (the sound chooser lists the loaded events once and posts them as it flips).
+void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* step) {
     auto* wpn = fp_weapon_actor();
     auto* cls = API::get()->find_uobject<API::UClass>(L"Class /Script/AkAudio.AkGameplayStatics");
     auto* fn = cls ? cls->find_function(L"PostEvent") : nullptr;
