@@ -435,6 +435,15 @@ bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Qu
     return false;
 }
 
+// How far the hand has the magazine along its pull or push, now and then (reloadvrlog).
+void ma_log_progress(const char* what) {
+    if (!g_cfg.reload_vr_log) return;
+    static long long s_at = 0;
+    if (now_ticks() - s_at < ms_to_ticks(300)) return;
+    s_at = now_ticks();
+    API::get()->log_info("[Halo-CampE-UEVR] MAGANIM %s %.0f%% (%.2f s of '%s')", what, s_ma_u * 100.0f, s_ma_t, s_ma_range.anim.c_str());
+}
+
 void ma_seat_now(const char* why) {
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine home (%s)%s", why, s_ma_spent ? ", the spent one: its rounds as they were" : "");
     ma_set(Ma::Open, "home");   // ma_on_seat (from the seat below) decides what follows
@@ -463,6 +472,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             const float d = ((hw.x - s_ma_hand0.x) * s_ma_dir.x + (hw.y - s_ma_hand0.y) * s_ma_dir.y + (hw.z - s_ma_hand0.z) * s_ma_dir.z) / s_ma_len;
             s_ma_u = std::clamp(d, 0.0f, 1.0f);
             ma_pose(s_ma_range, s_ma_p0 + (s_ma_p1 - s_ma_p0) * s_ma_u);
+            ma_log_progress("pull");
             if (s_ma_u >= 0.97f) {
                 ma_pose(s_ma_range, s_ma_p1);
                 s_ma_unblend_at = now_ticks();
@@ -490,6 +500,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             }
             s_ma_u = std::clamp(d, 0.0f, 1.0f);
             ma_pose(s_ma_range, s_ma_p0 + (s_ma_p1 - s_ma_p0) * s_ma_u);
+            ma_log_progress("push");
             if (s_ma_u >= 0.97f) ma_seat_now("pushed home");
         }
         return 1;
@@ -506,7 +517,17 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const float dx = s_held_draw.x - mouth.x, dy = s_held_draw.y - mouth.y, dz = s_held_draw.z - mouth.z;
     float radius = 12.0f;
     { XformD gx{}; if (ma_gun_world(&gx)) radius = (float)((m.grab_radius > 0.0f ? m.grab_radius : 12.0f) * (gx.sx > 1e-6 ? gx.sx : 1.0)); }
-    if (dx * dx + dy * dy + dz * dz > radius * radius) return 2;
+    if (dx * dx + dy * dy + dz * dz > radius * radius) {
+        if (g_cfg.reload_vr_log && dx * dx + dy * dy + dz * dz < 9.0f * radius * radius) {
+            static long long s_at = 0;
+            if (now_ticks() - s_at > ms_to_ticks(500)) {
+                s_at = now_ticks();
+                API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine %.1f cm from the mouth (it goes on within %.1f)",
+                                     std::sqrt(dx * dx + dy * dy + dz * dz), radius);
+            }
+        }
+        return 2;
+    }
     const rw::AnimRange r = m.push_in.set() ? m.push_in : rw::AnimRange{m.pull_out.anim, m.pull_out.to, m.pull_out.from, m.pull_out.rate};
     if (!ma_pose(r, r.from)) return 2;
     s_ma_range = r; s_ma_p0 = r.from; s_ma_p1 = r.to;
@@ -560,7 +581,12 @@ void ma_tick() {
     Vec3 hw{}, gp{}; float radius = 0.0f;
     if (!ma_off_hand_world(&hw) || !ma_grab_point(&gp, &radius)) return;
     const float dx = hw.x - gp.x, dy = hw.y - gp.y, dz = hw.z - gp.z;
-    if (dx * dx + dy * dy + dz * dz > radius * radius) return;
+    if (dx * dx + dy * dy + dz * dz > radius * radius) {
+        if (g_cfg.reload_vr_log)
+            API::get()->log_info("[Halo-CampE-UEVR] MAGANIM grip %.1f cm from the magazine's grab point (reach %.1f): not taken",
+                                 std::sqrt(dx * dx + dy * dy + dz * dz), radius);
+        return;
+    }
     if (m.pull_out.set()) {
         float from = m.pull_out.from;
         if (s_ma == Ma::Unlocked && _stricmp(m.unlock.anim.c_str(), m.pull_out.anim.c_str()) == 0 && m.unlock.set()) {
