@@ -290,6 +290,9 @@ bool slide_weapon_ok() { return weapon_in_list(g_cfg.slide_weapons) && (rw_manua
 // finish its reload.
 bool g_slide_rack_found = false;
 std::atomic<bool> g_slide_rack_work{false};   // the rack has work now (slide_update); read by the two-hand gate
+// THE PUMP HANDS ITS GRIP TO THE TWO-HANDED HOLD: until then (steady-clock ticks, 0 = not), a grip still closed on the pump
+// as its stroke finished may latch the two-handed hold although it is older than the hold's grab window.
+std::atomic<long long> g_sl_two_hand_handover_until{0};
 bool slide_rack_available() { return g_slide_rack_found; }
 // The pistol rules (lock-back, phantom round, rack-fired reload) apply only to these, and never to a weapon without a
 // chamber (halo_vr_reloads.json "chamber": false -- it fires from the magazine, so nothing is chambered or racked).
@@ -715,7 +718,15 @@ void slide_update(const Vec3& head) {
         ak_step_sound("rackback");
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE racked (%.1fcm)", pull_cm);
     } else if (!at_end && s_sl_racked && pull_cm < travel_cm * (s_sl_th ? 0.15f : 0.5f)) {
-        if (s_sl_th) { release("pump returned"); return; }   // back all the way, then FORWARD all the way: the cycle
+        if (s_sl_th) {   // back all the way, then FORWARD all the way: the cycle
+            // The hand is still closed on the pump: it stays there as the two-handed hold, as it does when the pump was
+            // worked from a hold already latched. A pump grabbed for a rack the hold could not take (a shell just loaded,
+            // the rack had work) left the grip too old for the hold's grab window, and the hand fell off the gun at the
+            // end of the stroke (user 2026-11-14, the shotgun: full, shot, a shell loaded, then racked).
+            if (!two_hand_latched()) g_sl_two_hand_handover_until.store(now_ticks() + ms_to_ticks(300), std::memory_order_relaxed);
+            release("pump returned");
+            return;
+        }
         s_sl_racked = false;
     }
 }

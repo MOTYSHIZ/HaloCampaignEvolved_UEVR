@@ -498,6 +498,7 @@ bool features_two_hand_support_blocked() {
     return reload_engine_active() && ((g_slide_zone_hot.load(std::memory_order_relaxed) && reload_engine_rack_has_work()) ||
                                       reload_engine_support_hand_busy());
 }
+bool features_two_hand_handover() { return reload_engine_active() && reload_engine_two_hand_handover(); }
 bool features_off_grip_owned() { return reload_engine_active() && reload_engine_off_grip_owned(); }
 int  features_reload_cal_mode() { return reload_engine_active() ? reload_engine_cal_mode() : 0; }
 uevr::API::UObject* features_holster_mag_mesh(int* out_rank) { return reload_manual_available() ? reload_engine_mag_mesh(out_rank) : nullptr; }

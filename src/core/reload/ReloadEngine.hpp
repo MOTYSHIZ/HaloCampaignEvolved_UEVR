@@ -136,6 +136,9 @@ struct ReloadHandNow {
 ReloadHandNow reload_engine_hand_now();
 // The rack has work now (a lock waiting, a slide locked back, an empty gun, a reload, nothing chambered). Any thread.
 bool reload_engine_rack_has_work();
+// A pump stroke just ended with the support grip still closed on it: the two-handed hold may take that grip although it is
+// older than the hold's grab window (palettearm/TwoHand.cpp, via features_two_hand_handover).
+bool reload_engine_two_hand_handover();
 // The hold calibration's freeze, from the Player IK build: where the frozen wrist sits on the controller now
 // (palette units and axes): position, then forward, left, up. Any thread.
 void reload_engine_cal_hand_offset_note(const float note[12]);
