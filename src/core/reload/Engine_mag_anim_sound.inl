@@ -623,13 +623,15 @@ bool net_is_coop();
 uint8_t       s_sh_idle = 0;
 int           s_sh_reasserts = 0, s_sh_ticks = 0;
 API::UObject* reload_weapon_default_comp() {
-    // Memoised per weapon actor for 8 ms: the tick asks for this component eight or more times,
-    // and each walk built two strings per component (perf audit, 2026-09-06). The actor itself is
-    // validated by fp_weapon_actor(), so a component of a live actor is live.
+    // Memoised per weapon actor: the tick asks for this component eight or more times, and each walk
+    // built two strings per component (perf audit, 2026-09-06). The actor itself is validated by
+    // fp_weapon_actor(), so a component of a live actor is live. 8 ms shared the walk within a tick
+    // but expired before the next one (~31 ms), so anything asking once a tick walked every tick;
+    // 250 ms keeps it to a few walks a second while the same actor is in hand.
     static API::UObject* s_memo_actor = nullptr; static API::UObject* s_memo = nullptr; static long long s_memo_at = 0;
     auto* actor = fp_weapon_actor();
     const long long nowt = now_ticks();
-    if (actor != nullptr && actor == s_memo_actor && s_memo != nullptr && nowt - s_memo_at < ms_to_ticks(8)) return s_memo;
+    if (actor != nullptr && actor == s_memo_actor && s_memo != nullptr && nowt - s_memo_at < ms_to_ticks(250)) return s_memo;
     API::UObject* wcomp = nullptr;
     weapon_components([&](API::UObject* c) {
         const auto* fn = c->get_fname();
