@@ -471,6 +471,7 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why) {
     s_ma_lock_t = (s_ma == Ma::Unlocked && _stricmp(m.unlock.anim.c_str(), m.pull_out.anim.c_str()) == 0) ? m.unlock.from : m.pull_out.from;
     s_ma_weapon = weapon_key();
     if (two_hand_latched()) two_hand_reset("magazine pulled");
+    slide_drop_hold("the hand took the magazine");
     reload_engine_press_accepted();   // whose magazine, and whether the gun was empty as it left
     s_grab_pos = s_snap.off; s_grab_live = true;
     s_ma_spent = true; s_ma_blend_at = 0; s_ma_unblend_at = 0;
@@ -553,6 +554,9 @@ bool ma_on_gun() { return s_ma == Ma::Pull || s_ma == Ma::Push || (s_ma == Ma::P
 // The drawn hand is following the magazine (ma_held_place places it): on the gun, or easing back to the hand after.
 // While it does, the hand the magazine is measured from must be the controller's, not the drawn wrist the follow moves.
 bool ma_hand_follows() { return ma_on_gun() || s_ma_unblend_at != 0; }
+// The off hand belongs to a magazine: in the grab zone of one it may take (last tick's test), or on one on the gun or just
+// off it. The rack takes no grip then (slide_update).
+bool ma_hand_busy() { return s_ma_zone_hot || ma_on_gun() || s_ma == Ma::Open; }
 
 // THE DRAWN MAGAZINE WHILE IT IS ON THE GUN (reload_engine_mag_in_hand): where the animation has the part, eased from or
 // to the hand. False = the hand carries it as always.
