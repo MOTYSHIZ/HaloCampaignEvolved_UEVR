@@ -108,16 +108,37 @@ void ma_hold_after_release() {
         reload_state_hold_begin();
     }
 }
+// THE AMMUNITION POSE ACROSS THE HAND-BACK. The new instance starts with PrimaryAmmunition_ExplicitFrame at 0 -- an empty
+// gun -- and the game writes it only when its count changes, so after an insert the Needle Rifle showed no needles until
+// the next shot (user 2026-11-14: "they all disappear once I've inserted the new mag"). Read on the old instance as the gun
+// is first posed: on the Needle Rifle the frame IS the round count (FA: frame 15 at 15 rounds, each shot one less); on the
+// pistols it is two-state (0 slide back, anything else forward). So the new instance is given what the game would write:
+// the count shown now where the frame was the count, else the frame it had.
+int32_t s_ma_frame_before = -1;   // the frame as the gun was first posed (-1 = none)
+int     s_ma_rounds_before = -1;  // ...and the count shown then
+int32_t* ma_ammo_frame_ptr() {
+    auto* animbp = reload_weapon_anim_instance();
+    if (animbp == nullptr) return nullptr;
+    auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame");
+    return (p == nullptr || IsBadWritePtr(p, sizeof(int32_t))) ? nullptr : p;
+}
+int32_t ma_ammo_frame() { const int32_t* p = ma_ammo_frame_ptr(); return p != nullptr ? *p : -1; }
+int ma_shown_rounds() { return s_am_have ? s_am.loaded() : held_rounds(); }
+void ma_ammo_frame_restore() {
+    int32_t* p = ma_ammo_frame_ptr();
+    if (p == nullptr || *p != 0 || s_ma_frame_before < 0 || s_true_empty) return;
+    const bool counts = s_ma_frame_before == s_ma_rounds_before;
+    const int now = ma_shown_rounds();
+    const int32_t f = counts ? (int32_t)now : s_ma_frame_before;
+    if (f <= 0) return;
+    *p = f;
+    if (g_cfg.reload_vr_log)
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM ammunition frame %d on the new animation (%s; it was %d at %d rounds)",
+                             (int)f, counts ? "the count" : "as it was", (int)s_ma_frame_before, s_ma_rounds_before);
+}
 #if HALO_VR_DEV
-int32_t s_ma_frame_before = -1;   // the ammunition frame on the gun's animation as it was first posed (reloadvrlog)
 long long s_ma_frame_watch_until = 0;
 int32_t s_ma_frame_last = -2;
-int32_t ma_ammo_frame() {
-    auto* animbp = reload_weapon_anim_instance();
-    if (animbp == nullptr) return -1;
-    auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame");
-    return (p == nullptr || IsBadReadPtr(p, sizeof(int32_t))) ? -1 : *p;
-}
 #endif
 
 void ma_release(const char* why) {
@@ -126,12 +147,9 @@ void ma_release(const char* why) {
         ma_set_mode(c, 0);   // EAnimationMode::AnimationBlueprint: the game's own again
         if (s_ma_tick_opt != 0xFF) { alignas(16) uint8_t p[64] = {0}; p[0] = s_ma_tick_opt; c->call_function(L"SetVisibilityBasedAnimTickOption", p); }
         ma_hold_after_release();
+        ma_ammo_frame_restore();
 #if HALO_VR_DEV
-        if (g_cfg.reload_vr_log) {
-            API::get()->log_info("[Halo-CampE-UEVR] MAGANIM ammunition frame %d before the pose, %d on the new instance (rounds %d)",
-                                 (int)s_ma_frame_before, (int)ma_ammo_frame(), held_rounds());
-            s_ma_frame_watch_until = now_ticks() + ms_to_ticks(4000); s_ma_frame_last = -2;
-        }
+        if (g_cfg.reload_vr_log) { s_ma_frame_watch_until = now_ticks() + ms_to_ticks(4000); s_ma_frame_last = -2; }
 #endif
     }
     s_ma_posed = false; s_ma_comp = TrackedObject{}; s_ma_cur = TrackedObject{}; s_ma_tick_opt = 0xFF;
@@ -147,9 +165,7 @@ bool ma_pose(const rw::AnimRange& r, float t) {
     if (s_ma_posed && s_ma_comp.get() != comp) ma_release("the weapon's mesh changed");
     if (!s_ma_posed || s_ma_cur.get() != seq) {
         if (!s_ma_posed) {
-#if HALO_VR_DEV
-            s_ma_frame_before = ma_ammo_frame();
-#endif
+            s_ma_frame_before = ma_ammo_frame(); s_ma_rounds_before = ma_shown_rounds();
             auto* po = comp->get_property_data<uint8_t>(L"VisibilityBasedAnimTickOption");
             s_ma_tick_opt = (po != nullptr && !IsBadReadPtr(po, 1)) ? *po : 0xFF;
             // Posed whether or not the mesh itself is drawn: the visible parts ride its bones.
