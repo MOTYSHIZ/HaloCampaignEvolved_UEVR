@@ -117,6 +117,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("      \"useChargeHandle\": ") + (w.use_charge_handle ? "true" : "false") + ",\n";
     o += std::string("      \"twoHandNeedsMagazine\": ") + (w.two_hand_needs_mag ? "true" : "false") + ",\n";
     o += std::string("      \"chamber\": ") + (w.chamber ? "true" : "false") + ",\n";
+    o += "      \"chamberRounds\": " + std::to_string(w.chamber_rounds) + ",\n";
     o += std::string("      \"feed\": \"") + feed_name(w.feed) + "\",\n";
     o += std::string("      \"reloadButton\": ") + (w.reload_button ? "true" : "false") + ",\n";
     o += "      \"pouchPart\": \"" + esc(w.pouch_part) + "\",\n";
@@ -403,6 +404,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
         else if (k == "useChargeHandle") { if (!read_bool(c, e, where, w.use_charge_handle)) return false; }
         else if (k == "twoHandNeedsMagazine") { if (!read_bool(c, e, where, w.two_hand_needs_mag)) return false; }
         else if (k == "chamber") { if (!read_bool(c, e, where, w.chamber)) return false; }
+        else if (k == "chamberRounds") {
+            if (e.is_null()) continue;
+            if (!e.is_num() || !std::isfinite(e.n) || e.n < 1.0 || e.n > 10.0) return c.fail(e, where + " must be a number of rounds from 1 to 10");
+            w.chamber_rounds = static_cast<int>(e.n + 0.5);
+        }
         else if (k == "magazine") { if (!read_mag(c, e, where, w.mag)) return false; }
         else if (k == "feed") {
             if (e.is_null()) continue;
@@ -578,6 +584,7 @@ Table default_table() {
 
     // Its own empty reload works the operating handle by hand (recorded 2026-11-13): the grip is that reload's.
     Weapon br = weapon("BattleRifle", "Ophandle_M");
+    br.chamber_rounds = 3;           // a 3-round burst: the burst is in the gun with the magazine out
     br.rack.hand = Hand::Handle;
     br.rack.hand_pose = "br-handle:11902";
     t.weapons.push_back(br);
@@ -810,7 +817,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // entry of the same name, so a calibrated file gets the Covenant weapons' behaviour without being rewritten.
         if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
-        if (b != nullptr) w.chamber = b->chamber;
+        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);

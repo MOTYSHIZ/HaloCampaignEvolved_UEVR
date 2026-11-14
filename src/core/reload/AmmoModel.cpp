@@ -5,6 +5,15 @@ namespace halo::ammo {
 namespace {
 int clamp0(int v) { return v < 0 ? 0 : v; }
 int min2(int a, int b) { return a < b ? a : b; }
+// How many rounds this weapon's chamber holds: 0 without one.
+int chamber_cap(const Traits& t) { return t.chamber ? (t.chamber_rounds > 1 ? t.chamber_rounds : 1) : 0; }
+// Fill the chamber from the magazine, up to what it holds.
+void top_up(Record& r) {
+    if (!r.mag_in) return;
+    const int want = chamber_cap(r.traits) - r.chamber;
+    const int n = min2(want, r.mag);
+    if (n > 0) { r.mag -= n; r.chamber += n; }
+}
 } // namespace
 
 Record* Model::find_or_make(uint32_t id, bool* made) {
@@ -35,11 +44,12 @@ void Model::sample(uint32_t id, const Sim& sim, const Traits& traits) {
     r->traits = traits;
     r->capacity = sim.capacity;
     if (r->traits.feed == Feed::PerRound) r->mag_in = true;
-    // No chamber: a round counted there before (an older record, the table edited live) goes back to the magazine.
-    if (!r->traits.chamber && r->chamber > 0) { r->mag += r->chamber; r->chamber = 0; }
+    // A chamber holding fewer than before (none at all, or the table edited live): what no longer fits goes back to the
+    // magazine.
+    if (r->chamber > chamber_cap(r->traits)) { r->mag += r->chamber - chamber_cap(r->traits); r->chamber = chamber_cap(r->traits); }
     if (made) {
         // First sight: the gun as the game has it.
-        r->chamber = (sim.loaded > 0 && r->traits.chamber) ? 1 : 0;
+        r->chamber = min2(clamp0(sim.loaded), chamber_cap(r->traits));
         r->mag = clamp0(sim.loaded - r->chamber);
         r->mag_in = true;
     } else if (!returning && r->last_loaded >= 0 && sim.loaded < r->last_loaded) {
@@ -56,8 +66,10 @@ void Model::fire(Record& r, int shots) {
             if (r.mag_in && r.mag > 0) { --r.mag; ++last_shots_; }
             else ++last_unbacked_;
         } else if (r.chamber > 0) {
-            r.chamber = 0;
-            if (r.traits.cycle == Cycle::Auto && r.mag_in && r.mag > 0) { --r.mag; r.chamber = 1; }
+            // The round goes from the chamber; a self-loader brings the next one up behind it, so a burst weapon keeps
+            // its burst in the gun until the magazine runs dry. A pump or bolt leaves the chamber empty for the rack.
+            if (r.traits.cycle == Cycle::Manual) r.chamber = 0;
+            else { --r.chamber; top_up(r); }
             ++last_shots_;
         } else if (r.mag_in && r.mag > 0) {
             // The game fired a round the trigger gate should have held back: it was still one of ours.
@@ -87,7 +99,7 @@ bool Model::reseat_dropped() {
     // chamber, and a burst past ours took the shown reserve down with it.
     r.mag = clamp0(min2(r.dropped, min2(r.capacity - r.chamber, total() - r.chamber)));
     r.dropped = 0;
-    if (r.traits.chamber && r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
+    if (r.traits.chamber && r.traits.chamber_on_seat && r.chamber == 0) top_up(r);
     return true;
 }
 
@@ -98,16 +110,15 @@ bool Model::seat_mag(bool from_game) {
     r.dropped = 0;
     r.mag = clamp0(min2(r.capacity - r.chamber, total() - r.chamber));
     if (from_game) r.mag = clamp0(min2(r.mag, sim_.loaded - r.chamber));
-    if (r.traits.chamber && r.traits.chamber_on_seat && r.chamber == 0 && r.mag > 0) { --r.mag; r.chamber = 1; }
+    if (r.traits.chamber && r.traits.chamber_on_seat && r.chamber == 0) top_up(r);
     return true;
 }
 
 bool Model::rack() {
     if (held_ == nullptr) return false;
     Record& r = *held_;
-    if (!r.traits.chamber || r.chamber > 0 || !r.mag_in || r.mag <= 0) return false;
-    --r.mag;
-    r.chamber = 1;
+    if (r.chamber >= chamber_cap(r.traits) || !r.mag_in || r.mag <= 0) return false;
+    top_up(r);
     return true;
 }
 
@@ -128,7 +139,7 @@ void Model::clamp_to_game() {
     Record& r = *held_;
     int over = (r.mag + r.chamber) - clamp0(sim_.loaded);
     while (over > 0 && r.mag > 0) { --r.mag; --over; }
-    if (over > 0 && r.chamber > 0) { r.chamber = 0; --over; }
+    while (over > 0 && r.chamber > 0) { --r.chamber; --over; }
 }
 
 void Model::forget_all() {
