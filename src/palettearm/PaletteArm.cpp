@@ -551,11 +551,18 @@ std::atomic_bool           s_rigw_frozen{false};// a calibration hold is pinning
 // first real measurement is EASED onto it. Without it the hand spent the first half second of every
 // session in the old convention and then popped, and a weapon whose idle never holds still enough
 // to latch would have kept the old convention for good.
+// THE OFFSET STAYS NEAR THE BAKED ONE (kOffsetReachM). The aim wrist's place on its controller carries the WEAPON FIT
+// (wpnoff and the per-weapon fits put the gun, and so the authored hand, where the player calibrated it), which says
+// nothing about where an EMPTY support hand sits on its own controller. Mirrored whole, a fit that carries the gun 18 cm
+// forward put the free left hand 18 cm off its controller (drift mark 2026-11-14 15:06, the Battle Rifle: base
+// (-7 1 9) -> (18 10 21) cm, the basis within a degree of the default). The turn is learned in full.
 struct GripRelation {
+    static constexpr float kOffsetReachM = 0.05f;
+    static pa::Vec3 default_offset() { return pa::Vec3{ -0.002f / 304.8f, -7.553f / 304.8f, 6.262f / 304.8f }; }   // cm -> Blam units
     pa::Mat3 basis{ pa::Vec3{0.07812f, -0.98184f, -0.17286f},
                     pa::Vec3{0.31734f,  0.18886f, -0.92931f},
                     pa::Vec3{0.94509f,  0.01774f,  0.32633f} };
-    pa::Vec3 offset{ -0.002f / 304.8f, -7.553f / 304.8f, 6.262f / 304.8f };   // cm -> Blam units
+    pa::Vec3 offset = default_offset();
     bool     have = true;
     pa::Mat3 cand_basis{};
     pa::Vec3 cand_offset{};
@@ -570,10 +577,17 @@ struct GripRelation {
         const float moved = pa::length(o - cand_offset) * pa::kMetresPerBlamUnit;
         if (align > 0.99990f && moved < 0.004f) {            // ~0.8 deg, 4 mm
             if (++stable >= 30) {
-                if (!have) { basis = cand_basis; offset = cand_offset; have = true; }
+                pa::Vec3 o = cand_offset;
+                {
+                    const pa::Vec3 d0 = default_offset();
+                    const pa::Vec3 d = o - d0;
+                    const float dm = pa::length(d) * pa::kMetresPerBlamUnit;
+                    if (dm > kOffsetReachM) o = d0 + d * (kOffsetReachM / dm);
+                }
+                if (!have) { basis = cand_basis; offset = o; have = true; }
                 else {
                     basis  = pa::blend_basis(basis, cand_basis, 0.15f);
-                    offset = offset + (cand_offset - offset) * 0.15f;
+                    offset = offset + (o - offset) * 0.15f;
                 }
                 if (stable > 1000000) stable = 30;
 #if HALO_VR_DEV
@@ -2807,8 +2821,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // somewhere else for half a second (the shotgun's shell loads, its reload's end) was learned
                 // as the grip, and the free support hand, mirroring it, sat 30 cm off its controller (the
                 // drift probe's mark 2026-11-13: base (-2 7 13) -> (14 27 21) -> (30 2 30) cm, no takeover).
+                // ...and never while the manual reload has the gun or the hands (a magazine pushed along the weapon's
+                // own reload animation was learned as the grip: drift mark 2026-11-14 15:03, 18 cm in one settle).
                 if (!access.is_capture_bank && g_cfg.pa_support_mirror && s_rigw_used.load() &&
-                    aim_on_grip && s_action.weight <= 0.0f &&
+                    aim_on_grip && s_action.weight <= 0.0f && !::halo::features_pa_reload_owns_hands() &&
                     !s_rigw_frozen.load(std::memory_order_relaxed) &&
                     ::halo::two_hand_hold_weight() <= 0.0f) {
                     const TrackingSnapshot tk = s_tracking;          // the TICK's sample, see GripRelation
