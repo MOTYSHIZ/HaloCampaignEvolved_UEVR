@@ -16,8 +16,11 @@
 #include <cmath>
 #include <cstring>
 #if HALO_VR_DEV
+#include "Reticule.hpp"     // reticule_hosted_widget: the crosshair widget probe
+#include "UeObject.hpp"     // uobject_slot_valid, class_name_of
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
 #include <vector>
 #endif
@@ -100,6 +103,69 @@ void tick_trace_write(std::vector<TickTraceRow> rows) {
                      r.lx, r.ly, r.lz, r.hit_cm);
     }
     std::fclose(f);
+}
+
+// THE CROSSHAIR WIDGET AGAINST THE ZOOM. Hit and kill markers are a child of the hosted crosshair
+// (WidgetTree.Hitmarkers) and show everywhere but while the frame is up, while the crosshair's own art
+// still does. So something in that widget changes with the zoom: this logs the hosted crosshair's
+// widget tree (panels' slots and nested user widgets' trees) with each widget's visibility and opacity,
+// whenever any of them or the frame changes. Capped, since animated parts change while firing.
+std::string narrow(const std::wstring& w) { return std::string(w.begin(), w.end()); }
+
+API::UObject* retwidget_ptr(API::UObject* o, const wchar_t* name) {
+    auto* const* pp = o->get_property_data<API::UObject*>(name);
+    if (pp == nullptr || IsBadReadPtr(pp, sizeof(void*))) return nullptr;
+    API::UObject* v = *pp;
+    return (v != nullptr && uobject_slot_valid(v)) ? v : nullptr;
+}
+
+// One widget and, through panel slots and nested user widgets' trees, everything under it. Each entry
+// is name(class) visibility opacity; nesting is shown by '>' per level. Bounded by depth and count.
+void retwidget_describe(API::UObject* w, int depth, int* budget, std::string* out) {
+    if (w == nullptr || depth > 8 || *budget <= 0) return;
+    --*budget;
+    const auto* fn = w->get_fname();
+    const auto* vis = w->get_property_data<uint8_t>(L"Visibility");
+    const auto* op = w->get_property_data<float>(L"RenderOpacity");
+    char b[200];
+    snprintf(b, sizeof(b), " %.*s%s(%s) v%d o%.2f", depth, ">>>>>>>>>", fn != nullptr ? narrow(fn->to_string()).c_str() : "?",
+             narrow(class_name_of(w)).c_str(), vis != nullptr ? (int)*vis : -1, op != nullptr ? *op : -1.0f);
+    *out += b;
+    // A user widget: its own tree.
+    if (API::UObject* tree = retwidget_ptr(w, L"WidgetTree")) {
+        retwidget_describe(retwidget_ptr(tree, L"RootWidget"), depth + 1, budget, out);
+        return;
+    }
+    // A panel: each slot's content.
+    struct RawArray { API::UObject** data; int32_t num; int32_t max; };
+    const auto* slots = w->get_property_data<RawArray>(L"Slots");
+    if (slots == nullptr || IsBadReadPtr(slots, sizeof(RawArray)) || slots->num <= 0 || slots->num > 64 ||
+        IsBadReadPtr(slots->data, sizeof(void*) * (size_t)slots->num)) {
+        return;
+    }
+    for (int32_t i = 0; i < slots->num; ++i) {
+        API::UObject* s = slots->data[i];
+        if (s == nullptr || !uobject_slot_valid(s)) continue;
+        retwidget_describe(retwidget_ptr(s, L"Content"), depth + 1, budget, out);
+    }
+}
+
+void retwidget_probe(uint32_t tick, bool up) {
+    static std::string s_last;
+    static bool s_last_up = false;
+    if ((tick & 7) != 0 && up == s_last_up) return;
+    API::UObject* w = reticule_hosted_widget();
+    if (w == nullptr) return;
+    std::string sig;
+    int budget = 120;
+    retwidget_describe(w, 0, &budget, &sig);
+    if (sig == s_last && up == s_last_up) return;
+    s_last = sig;
+    s_last_up = up;
+    static int s_lines = 0;
+    if (++s_lines > 300) return;
+    API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET frame=%s %s:%s", up ? "UP" : "down",
+                         narrow(class_name_of(w)).c_str(), sig.c_str());
 }
 
 void tick_trace_step(uint32_t tick, const Vec3& dir, const Vec3& look, float hit_cm) {
@@ -313,6 +379,9 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
 }
 
 void aimframe_tick(uint32_t tick) {
+#if HALO_VR_DEV
+    if (g_cfg.scope_frame) retwidget_probe(tick, s_engaged.load(std::memory_order_relaxed));
+#endif
     if (!aimframe_owns_zoom()) {
         disengage("the frame is off or cannot run");
         return;
