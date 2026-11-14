@@ -68,6 +68,10 @@ float features_pa_shot_recoil_gain();
 // drive_palette, while a reload calibration holds the support hand still: where the wrist sits on the controller
 // now (palette units and axes, the controller's own frame): position, then the forward, left and up axes.
 void features_pa_hand_offset_note(const float note[12]);
+// drive_palette, the aim relation the free support hand mirrors: true = a manual reload has the gun or the hands now
+// (a reload under way, a magazine posing the gun, the reload's pose hold, a rack held, a calibration), so the aim
+// wrist is not on its grip as the player holds it and must not be learned.
+bool features_pa_reload_owns_hands();
 // The slide-grab calibration's "your own hand": the free support wrist on the gun, marker frame (PaletteArm).
 void features_pa_grip_note(const float note[12]);
 // drive_palette, the support-hand drift probe (dev builds): true once after the settings menu's "Mark: the hand

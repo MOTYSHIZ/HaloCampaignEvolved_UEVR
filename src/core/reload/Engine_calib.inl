@@ -1432,6 +1432,14 @@ void reload_engine_cal_hand_offset_note(const float note[12]) {
 
 bool reload_engine_off_grip_owned() { return s_cal_mode != 0; }
 
+bool reload_engine_owns_hands() {
+    if (s_cal_mode != 0) return true;
+    if (!reload_manual_available() && !reload_rack_available()) return false;
+    const long long nowt = std::chrono::steady_clock::now().time_since_epoch().count();
+    return s_reload != ReloadState::Idle || s_ma != Ma::None || s_ma_posed || s_sl_held ||
+           g_reload_pose_hold_until.load(std::memory_order_relaxed) > nowt;
+}
+
 bool reload_engine_support_hand_busy() {
     return s_cal_mode != 0 || (reload_manual_available() && (s_reload == ReloadState::MagHeld || ma_two_hand_blocked()));
 }
