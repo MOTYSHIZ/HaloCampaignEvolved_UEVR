@@ -159,6 +159,7 @@ ammo::Traits am_traits() {
     // halo_vr_reloads.json "feed": a weapon loaded by the shell takes one round at a time into its tube.
     t.feed = (rw_held().feed == rw::Feed::Shell) ? ammo::Feed::PerRound : ammo::Feed::Magazine;
     t.chamber = rw_held().chamber;
+    t.chamber_rounds = rw_held().chamber_rounds;
     return t;
 }
 
@@ -456,14 +457,15 @@ void am_tick() {
     g_am_block.store(!s_am.trigger_ok(), std::memory_order_relaxed);
     if (!shell) am_bullets_tick(s_am.mag_in() && s_am.mag() > 0);
 
-    // LOADED, NOTHING CHAMBERED: rounds in the magazine (or the tube) and an empty chamber the player
-    // must rack. The counter shows the rounds; the tint says the gun will not fire yet.
+    // THE CHAMBER IS EMPTY: the tint says the gun will not fire, whatever the magazine holds or whether it is in at all
+    // (user 2026-11-14: the last chambered round fired with the magazine out tints it after that shot). A weapon without
+    // a chamber has nothing to show here.
     {
-        const bool tint = g_cfg.reload_show_ours && rw_held().chamber && am_rack_workable() && s_am.mag_in() && s_am.mag() > 0 && s_am.chamber() == 0;
+        const bool tint = g_cfg.reload_show_ours && rw_held().chamber && s_am.chamber() == 0;
         if (tint != s_am_tint) {
             s_am_tint = tint;
             magazine_hud_tint(tint);
-            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] AMMO counter tint %s", tint ? "ON: loaded, nothing chambered" : "off");
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] AMMO counter tint %s", tint ? "ON: the chamber is empty" : "off");
         }
     }
 

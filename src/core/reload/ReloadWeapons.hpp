@@ -153,6 +153,9 @@ struct Weapon {
     // Whether the weapon has a chamber (user 2026-11-14). False = it fires straight from the magazine's pool: no
     // chambered round, nothing to rack, no shot with the magazine out (the Fuel Rod, the Spike Rifle, the Needle Rifle).
     bool  chamber = true;
+    // How many rounds the chamber holds (user 2026-11-14): what stays in the gun, and on the counter, with the magazine
+    // out. 1 for a rifle or a pistol; the Battle Rifle keeps its 3-round burst. Ignored with "chamber": false.
+    int   chamber_rounds = 1;
     MagAnim mag;
     Feed  feed = Feed::Magazine;
     bool  reload_button = true;       // the reload button starts a reload (drops the magazine)

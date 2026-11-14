@@ -59,6 +59,8 @@ struct Traits {
     // The weapon has a chamber at all. False = it fires straight from the magazine: the chamber stays 0, a shot
     // takes a round from the magazine, and with the magazine out nothing fires (halo_vr_reloads.json "chamber").
     bool  chamber = true;
+    // How many rounds the chamber holds (a burst weapon keeps its burst). Used only with `chamber`.
+    int   chamber_rounds = 1;
 };
 
 enum class Insert : uint8_t {
