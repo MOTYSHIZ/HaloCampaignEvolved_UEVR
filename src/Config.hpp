@@ -3285,6 +3285,9 @@ struct Config {
     // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
     // on-foot aim, so the plane, the layers and the HUD can be seen headless. 0 = off.
     float scope_frame_force = 0.0f;
+    // [dev build] Records the frame's placement for this many rendered frames while it is up, then writes
+    // aimframe_trace_frames.csv / aimframe_trace_ticks.csv to the profile folder. 0 = off.
+    int   scope_frame_trace = 0;
     int   scope_capture_src = 2;     // ESceneCaptureSource byte; 0 = SCS_SceneColorHDR (linear,
                                      // exposure-free -- pairs with the HDR RT + emissive lens;
                                      // 2 = FinalColorLDR was measured orders-of-magnitude dark
