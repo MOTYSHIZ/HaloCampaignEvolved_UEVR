@@ -781,6 +781,10 @@ void reload_state_hold_tick() {
     auto* p = animbp->get_property_data<uint8_t>(L"FirstPersonState");
     if (p == nullptr || IsBadWritePtr(p, 1)) return;
     ++s_sh_ticks;
+    // A SHOT'S STATE IS THE PLAYER'S: held to idle, a shot fired while the hold ran played no animation at all, and the
+    // gun had no kick (user 2026-11-13: "sometimes the trimmed shot anim doesn't play"; SHOTTRIM logged "0 tick(s)").
+    // The shot trim cuts the shot short where the weapon asks for that.
+    if (*p == (uint8_t)g_cfg.slide_fire_state) return;
     if (*p != s_sh_idle) { ++s_sh_reasserts; if (reload_state_value(*p)) s_sh_game_reload_seen = nowt; *p = s_sh_idle; }
 }
 

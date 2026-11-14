@@ -1829,10 +1829,24 @@ void reload_hold_window_publish() {
     // s_true_empty and starts the press window above, so the two meet.
     // ...and on through the tail of that reload: a shell weapon's lock ends at the first shell, the game's reload does not.
     const bool dry_hidden = reload_hidden_mode() && (s_true_empty || s_dry_tail);
+    // ...and THE GAME'S OWN RELOAD for as long as it runs: the shotgun loads shell by shell for seconds after the press
+    // that started it, and once the press window closed its rumble reached the off hand (user 2026-11-13: "I still feel
+    // the hidden reload triggering haptics on my left hand").
+    // A SHOT ENDS IT until the next press: the shot cuts the game's reload short, so nothing is left to hide, and the
+    // shot's own kick and rumble are the player's (user 2026-11-13: "it's like I don't have recoil at times"). A dry
+    // shot's hidden reload is its own window (dry_hidden), not cut by the shot that starts it.
+    static long long s_cut_shot = 0, s_cut_press = 0;
+    static bool s_cut = false;
+    if (const long long shot = am_last_shot_at(); shot != s_cut_shot) {
+        s_cut_shot = shot;
+        if (shot != 0) { s_cut = true; s_cut_press = pressed; }
+    }
+    if (s_cut && pressed != s_cut_press) s_cut = false;
     const bool want = reload_manual_available()
                    && (dry_hidden
-                       || (pressed != 0 && age_ms >= 0
-                           && (age_ms < g_cfg.reload_gun_hold_ms || (reload_gestures_busy() && age_ms < g_cfg.reload_gun_hold_ms + 6000))));
+                       || (!s_cut && (am_game_reloading()
+                           || (pressed != 0 && age_ms >= 0
+                               && (age_ms < g_cfg.reload_gun_hold_ms || (reload_gestures_busy() && age_ms < g_cfg.reload_gun_hold_ms + 6000))))));
     if (want == s_rh_busy.load(std::memory_order_relaxed)) return;
     s_rh_edge.store(std::chrono::steady_clock::now().time_since_epoch().count(),
                     std::memory_order_relaxed);
