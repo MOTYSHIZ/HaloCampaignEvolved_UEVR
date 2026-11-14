@@ -32,6 +32,9 @@ int pose_find(const char* name) {
         const PoseFrame& f = kPoseFrames[i];
         if (f.src == src && std::strlen(f.clip) == clen && std::strncmp(f.clip, name, clen) == 0) return i;
     }
+    // A frame of the old recorded library (saved in a player's halo_vr_reloads.json): the decoded frame it now means.
+    for (const PoseAlias* a = kPoseAliases; a->name != nullptr; ++a)
+        if (std::strcmp(a->name, name) == 0) return (a->frame >= 0 && a->frame < kCount) ? a->frame : -1;
     return -1;
 }
 
