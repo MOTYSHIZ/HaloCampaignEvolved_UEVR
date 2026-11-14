@@ -154,6 +154,10 @@ bool ma_take_spent();
 void ma_reset(const char* why);
 void ma_weapon_arrived();
 bool cal_running();   // a reload calibration runs (below the calibration state)
+// THE ZONE CALIBRATION (mode 10, Engine_calib.inl): the zone being moved, read live by the rack and the magazine.
+bool cal_zone_rack(float* back, float* up, float* right, float* radius);
+void cal_zone_rack_axes(const Vec3& f, const Vec3& r, const Vec3& u);
+bool cal_zone_mag(float off[3], float* radius);
 
 #include "core/reload/Engine_weapons.inl"   // halo_vr_reloads.json: how each weapon reloads by hand
 

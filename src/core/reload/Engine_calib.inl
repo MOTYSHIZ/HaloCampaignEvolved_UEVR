@@ -352,7 +352,9 @@ bool rw_write(rw::Table& t, const char* what) {
     s_rw_stamp = rw_file_stamp(s_rw_path);
     return true;
 }
+int s_cz_tgt_name = 0;
 const char* cal_ma_name(int mode) {
+    if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : "magazine grab zone";
     return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 4)] : mode == 8 ? "magazine pull-out end" : "magazine unlock sound";
 }
 rw::AnimRange* cal_range_of(rw::MagAnim& m, int which) {
@@ -533,7 +535,9 @@ bool cal_save_ma(F&& put, const std::string& what, const std::string& closing) {
     return true;
 }
 
+void cal_panel_zone();
 void cal_panel_ma() {
+    if (s_cal_mode == 10) { cal_panel_zone(); return; }
     const std::string side = off_side();
     const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
     const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
@@ -579,7 +583,9 @@ void cal_panel_ma() {
     }
 }
 
+void cal_tick_zone();
 void cal_tick_ma(bool tpress) {
+    if (s_cal_mode == 10) { cal_tick_zone(); return; }
     { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
     bool bx = false, by = false;
     cal_face_buttons(&bx, &by);
@@ -651,6 +657,168 @@ void cal_tick_ma(bool tpress) {
             cal_save_ma([&](rw::Weapon& e) { e.mag.unlock_sound = name; }, "unlockSound", "# Magazine unlock sound saved\n## " + name + "\n");
         }
     }
+}
+
+
+// ---- THE GRAB ZONE, MOVED BY HAND (mode 10; user 2026-11-14: "axis-locked transforming of the zone"). One button per
+// zone: the charge handle's (chargeHandle.grabOffset / grabRadius) and the magazine's (magazine.grabOffset / grabRadius).
+// The zone is drawn (as Show grab zones draws it) and moves only along ONE of the gun's axes at a time, by the button
+// held while the off hand moves: X = forward (Unreal's X), Y = right (Y), the off hand's trigger = up (Z). The hand's
+// motion is projected onto that axis, so the zone cannot drift off it. Stick up / down grows and shrinks the reach. The
+// AIM hand's trigger saves (it never fires the gun); cancel from the menu.
+int   s_cz_tgt = 0;                       // 0 the charge handle's zone, 1 the magazine's
+float s_cz[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // rack: back, up, right (m), reach (m); magazine: forward, right, up (cm), reach (cm)
+int   s_cz_axis = -1;                     // the axis being dragged (0 X forward, 1 Y right, 2 Z up), -1 none
+float s_cz_base = 0.0f;                   // its value when the drag began
+Vec3  s_cz_hand0{};                       // the hand when the drag began (room metres for the rack, world cm for the magazine)
+Vec3  s_cz_rf{}, s_cz_rr{}, s_cz_ru{};    // the rack zone's own axes (room), published by its tick
+unsigned s_cz_rtick = 0;
+std::atomic<bool> s_cal_trig_aim{false};  // the aim hand's trigger (the XInput hook, eaten there): saves
+bool  s_cz_aim_prev = false;
+long long s_cz_stick_at = 0;
+
+bool cal_zone_rack(float* back, float* up, float* right, float* radius) {
+    if (s_cal_mode != 10 || s_cz_tgt != 0) return false;
+    *back = s_cz[0]; *up = s_cz[1]; *right = s_cz[2]; *radius = s_cz[3];
+    return true;
+}
+void cal_zone_rack_axes(const Vec3& f, const Vec3& r, const Vec3& u) { s_cz_rf = f; s_cz_rr = r; s_cz_ru = u; s_cz_rtick = s_engine_tick; }
+bool cal_zone_mag(float off[3], float* radius) {
+    if (s_cal_mode != 10 || s_cz_tgt != 1) return false;
+    for (int i = 0; i < 3; ++i) off[i] = s_cz[i];
+    *radius = s_cz[3];
+    return true;
+}
+
+bool cal_arm_zone(int tgt) {
+    if (!reload_manual_available()) { cal_panel("# Calibration needs manual reload\n*Switch on Manual reload first.*\n", true); return false; }
+    if (s_reload != ReloadState::Idle || s_ma != Ma::None) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
+    const std::string key = weapon_key();
+    if (key.empty()) { cal_panel("# Hold a weapon first\n*The grab zone is set for the weapon in your hand.*\n", true); return false; }
+    s_cal_weapon = key;
+    s_cz_tgt = tgt;
+    const rw::Weapon& w = rw_held_entry();
+    if (tgt == 0) {
+        const char* why = w.rack.parts.empty() || !w.use_charge_handle ? "This weapon has no charge handle."
+                        : !reload_rack_available() ? "Switch on the rack first." : nullptr;
+        if (why != nullptr) { cal_panel(std::string("# No charge handle zone for this weapon\n*") + why + "*\n", true); return false; }
+        s_cz[0] = w.rack.zone_back; s_cz[1] = w.rack.zone_up; s_cz[2] = w.rack.zone_right;
+        s_cz[3] = w.rack.zone_radius > 0.0f ? w.rack.zone_radius : g_cfg.slide_radius;
+    } else {
+        if (ma_mag_comp() == nullptr) { cal_panel("# No magazine found on this weapon\n", true); return false; }
+        for (int i = 0; i < 3; ++i) s_cz[i] = w.mag.grab_off[i];
+        s_cz[3] = w.mag.grab_radius > 0.0f ? w.mag.grab_radius : 12.0f;
+    }
+    if (two_hand_latched()) two_hand_reset("reload calibration");
+    cal_face_buttons(&s_cal_bx_prev, &s_cal_by_prev);
+    s_cz_axis = -1; s_cz_stick_at = 0;
+    s_cz_aim_prev = s_cal_trig_aim.load(std::memory_order_relaxed);
+    s_cal_trig_prev = s_cal_trig.load(std::memory_order_relaxed);
+    s_cal_grip_prev = cal_off_grip();
+    s_cal_moved = false;
+    s_cal_mode = 10;
+    s_cal_mode_pub.store(10, std::memory_order_relaxed);
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s grab zone for %s", tgt == 0 ? "charge handle" : "magazine", key.c_str());
+    cal_panel_now();
+    return true;
+}
+
+// The hand now, in the zone's own space, and the axis the drag runs along there.
+bool cal_zone_hand(Vec3* hand) {
+    if (!s_snap.poses_ok) return false;
+    *hand = s_cz_tgt == 0 ? s_snap.off : reload_hand_world(s_snap.off, s_snap.head);
+    return true;
+}
+bool cal_zone_axis(int axis, Vec3* v, float* per_unit) {
+    if (s_cz_tgt == 0) {
+        if (s_engine_tick - s_cz_rtick > 3u) return false;   // the rack is not placing its zone this tick
+        *v = axis == 0 ? s_cz_rf : axis == 1 ? s_cz_rr : s_cz_ru;
+        *per_unit = 1.0f;                                    // room metres in, metres out
+        return true;
+    }
+    XformD gx{};
+    if (!ma_gun_world(&gx)) return false;
+    const float e[3] = {axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f};
+    const Vec3 w = ma_gun_vec(gx, e);
+    const float n = std::sqrt(w.x * w.x + w.y * w.y + w.z * w.z);
+    if (!(n > 1e-6f)) return false;
+    *v = Vec3{w.x / n, w.y / n, w.z / n};
+    *per_unit = 1.0f / n;                                    // world cm in, gun cm out
+    return true;
+}
+
+void cal_tick_zone() {
+    { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
+    bool bx = false, by = false;
+    cal_face_buttons(&bx, &by);
+    s_cal_bx_prev = bx; s_cal_by_prev = by;
+    const bool bz = s_cal_trig.load(std::memory_order_relaxed);
+    const int want = bx ? 0 : by ? 1 : bz ? 2 : -1;          // the first held wins: X, then Y, then the trigger
+    Vec3 hand{};
+    const bool have_hand = cal_zone_hand(&hand);
+    // Index of the value each axis moves: the rack keeps back (minus forward), up, right; the magazine forward, right, up.
+    auto slot = [](int axis) { return s_cz_tgt == 0 ? (axis == 0 ? 0 : axis == 1 ? 2 : 1) : axis; };
+    if (want != s_cz_axis) {
+        if (s_cz_axis >= 0) { s_cal_moved = true; cal_panel_now(); }
+        s_cz_axis = (want >= 0 && have_hand) ? want : -1;
+        if (s_cz_axis >= 0) { s_cz_hand0 = hand; s_cz_base = s_cz[slot(s_cz_axis)]; cal_panel_now(); }
+    }
+    if (s_cz_axis >= 0 && have_hand) {
+        Vec3 v{}; float per = 1.0f;
+        if (cal_zone_axis(s_cz_axis, &v, &per)) {
+            const float d = ((hand.x - s_cz_hand0.x) * v.x + (hand.y - s_cz_hand0.y) * v.y + (hand.z - s_cz_hand0.z) * v.z) * per;
+            s_cz[slot(s_cz_axis)] = (s_cz_tgt == 0 && s_cz_axis == 0) ? s_cz_base - d : s_cz_base + d;   // the rack's is "back"
+            cal_panel_soon();
+        }
+    }
+    // The reach on the stick: half its range a second at full tilt.
+    const float sy = s_cal_stick_y.load(std::memory_order_relaxed);
+    const long long nowt = now_ticks();
+    if (std::fabs(sy) > 0.2f) {
+        if (s_cz_stick_at != 0) {
+            float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_cz_stick_at)).count();
+            if (dt > 0.1f) dt = 0.1f;
+            const float lo = s_cz_tgt == 0 ? 0.02f : 2.0f, hi = s_cz_tgt == 0 ? 0.5f : 50.0f;
+            s_cz[3] = std::clamp(s_cz[3] + sy * dt * (hi - lo) * 0.5f, lo, hi);
+            s_cal_moved = true;
+            cal_panel_soon();
+        }
+        s_cz_stick_at = nowt;
+    } else s_cz_stick_at = 0;
+    const bool aim = s_cal_trig_aim.load(std::memory_order_relaxed);
+    const bool save = aim && !s_cz_aim_prev;
+    s_cz_aim_prev = aim;
+    if (!save) return;
+    float v[4] = {s_cz[0], s_cz[1], s_cz[2], s_cz[3]};
+    char b[200];
+    if (s_cz_tgt == 0)
+        sprintf_s(b, sizeof(b), "## grabOffset [%.1f, %.1f, %.1f] cm, grabRadius %.1f cm\n", -v[0] * 100.0f, v[2] * 100.0f, v[1] * 100.0f, v[3] * 100.0f);
+    else
+        sprintf_s(b, sizeof(b), "## grabOffset [%.1f, %.1f, %.1f] cm, grabRadius %.1f cm\n", v[0], v[1], v[2], v[3]);
+    const int tgt = s_cz_tgt;
+    cal_save_ma([&](rw::Weapon& e) {
+        if (tgt == 0) { e.rack.zone_back = v[0]; e.rack.zone_up = v[1]; e.rack.zone_right = v[2]; e.rack.zone_radius = v[3]; }
+        else { for (int i = 0; i < 3; ++i) e.mag.grab_off[i] = v[i]; e.mag.grab_radius = v[3]; }
+    }, tgt == 0 ? "chargeHandle.grabOffset" : "magazine.grabOffset",
+       std::string(tgt == 0 ? "# Charge handle grab zone saved\n" : "# Magazine grab zone saved\n") + b);
+}
+
+void cal_panel_zone() {
+    const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
+    const std::string Aim = g_cfg.aim_left_hand ? "Left" : "Right";
+    const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
+    const char* ax[3] = {"forward / back", "right / left", "up / down"};
+    std::string md = std::string("# ") + (s_cz_tgt == 0 ? "Charge handle" : "Magazine") + " grab zone: " + cal_weapon_name(s_cal_weapon) + "\n";
+    md += s_cz_axis >= 0 ? std::string("## Moving it ") + ax[s_cz_axis] + " only\n" : (s_cal_moved ? "## Moved. Again, or save\n" : "## Hold a button and move your hand\n");
+    char b[160];
+    if (s_cz_tgt == 0) sprintf_s(b, sizeof(b), "- *Now: forward %.1f, right %.1f, up %.1f cm; reach %.1f cm*\n", -s_cz[0] * 100.0f, s_cz[2] * 100.0f, s_cz[1] * 100.0f, s_cz[3] * 100.0f);
+    else sprintf_s(b, sizeof(b), "- *Now: forward %.1f, right %.1f, up %.1f cm; reach %.1f cm*\n", s_cz[0], s_cz[1], s_cz[2], s_cz[3]);
+    md += b;
+    md += "- **Hold " + fx + "**: along the gun (forward / back); **hold " + fy + "**: across it (right / left); **hold " + Side + " trigger**: up / down\n";
+    md += "- **" + Side + " stick up / down**: grow / shrink the reach\n";
+    md += "- **" + Aim + " trigger**: save (it does not fire)\n";
+    md += "\n*Cancel from the settings menu. Saved for this weapon only, in halo_vr_reloads.json.*\n";
+    cal_panel(md, false);
 }
 
 bool cal_arm(int mode) {
@@ -1209,6 +1377,24 @@ bool reload_engine_menu_command(const std::string& line) {
     if (line == "reloadcal:clearitem") { cal_clear_item_offset(); return true; }
     if (line.rfind("reloadcal:anim:", 0) == 0) { const int w = atoi(line.c_str() + 15); if (!(s_cal_mode == 7 && s_cal_rng == w)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(7, w); } return true; }
     if (line == "reloadcal:pullend") { if (s_cal_mode != 8) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(8, 0); } return true; }
+    if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1") {
+        const int t = line.back() - '0';
+        if (!(s_cal_mode == 10 && s_cz_tgt == t)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); s_cz_tgt_name = t; cal_arm_zone(t); }
+        return true;
+    }
+    if (line == "reloadcal:clear:handlezone" || line == "reloadcal:clear:magzone") {
+        const std::string key = weapon_key();
+        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
+        const bool rack = line.find("handlezone") != std::string::npos;
+        rw::Table t = s_rw_table;
+        rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
+        const rw::Table def = rw::default_table();
+        const rw::Weapon& d = rw::match_weapon(def, key, weapon_stem_lc_for(key));   // back to the built-in entry's zone
+        if (rack) { e.rack.zone_back = d.rack.zone_back; e.rack.zone_up = d.rack.zone_up; e.rack.zone_right = d.rack.zone_right; e.rack.zone_radius = d.rack.zone_radius; }
+        else { for (int i = 0; i < 3; ++i) e.mag.grab_off[i] = d.mag.grab_off[i]; e.mag.grab_radius = d.mag.grab_radius; }
+        if (rw_write(t, "zone reset")) cal_panel(std::string(rack ? "# Charge handle grab zone reset\n" : "# Magazine grab zone reset\n") + "## " + cal_weapon_name(key) + "\n", true);
+        return true;
+    }
     if (line == "reloadcal:sound") { if (s_cal_mode != 9) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(9, 0); } return true; }
     if (line == "reloadcal:off")  { if (s_cal_mode != 0) cal_end(false, "cancelled from the menu"); return true; }
     return false;
@@ -1217,7 +1403,7 @@ bool reload_engine_menu_command(const std::string& line) {
 // The calibration armed, and the weapon in hand: reloadwpn 0 = none in hand, 1 = no entry of its own, 2 = its entry is
 // switched off, 3 = on; its entry's name last on the line (the menu reads to the end of it).
 std::string reload_engine_menu_status_line() {
-    std::string s = "reloadcal=" + std::to_string(s_cal_mode) + " reloadcaltgt=" + std::to_string(s_cal_mode == 7 ? s_cal_rng : 0);
+    std::string s = "reloadcal=" + std::to_string(s_cal_mode) + " reloadcaltgt=" + std::to_string(s_cal_mode == 7 ? s_cal_rng : s_cal_mode == 10 ? s_cz_tgt : 0);
     const std::string key = weapon_key();
     const rw::Weapon& e = rw_held_entry();
     const int st = key.empty() ? 0 : (&e == &s_rw_table.fallback ? 1 : (e.enabled ? 3 : 2));
@@ -1250,6 +1436,7 @@ bool reload_engine_support_hand_busy() {
     return s_cal_mode != 0 || (reload_manual_available() && (s_reload == ReloadState::MagHeld || ma_two_hand_blocked()));
 }
 
+void reload_engine_cal_input_aim(bool trigger) { s_cal_trig_aim.store(trigger, std::memory_order_relaxed); }
 void reload_engine_cal_input(bool trigger, float stick_x, float stick_y) {
     s_cal_trig.store(trigger, std::memory_order_relaxed);
     s_cal_stick.store(std::isfinite(stick_x) ? stick_x : 0.0f, std::memory_order_relaxed);

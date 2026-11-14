@@ -73,6 +73,8 @@ void gesture_render_tick();
 void reload_engine_tick_begin(float dt, bool active);   // restore windows always, the ticks while active
 // The MagHeld hook (the magazine by animation): 0 = not ours, 1 = handled this tick, 2 = the seat is ours.
 int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l);
+// The AIM hand's trigger, for the grab-zone calibration's save (the XInput hook eats it while that runs).
+void reload_engine_cal_input_aim(bool trigger);
 void reload_engine_disabled();
 void reload_engine_update_begin();
 void reload_engine_timed_out();
