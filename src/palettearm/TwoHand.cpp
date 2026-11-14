@@ -96,7 +96,8 @@ TwoHandState TwoHandHold::update(const TwoHandInput& input, const TwoHandTuning&
 
         // Acquisition needs the zone; retention needs the button -- and the hand still near the gun.
         latched = input.support_grip_held &&
-                  ((was_latched && !broke_away) || (in_zone && fresh_grip && !features_two_hand_support_blocked()));
+                  ((was_latched && !broke_away) ||
+                   (in_zone && (fresh_grip || features_two_hand_handover()) && !features_two_hand_support_blocked()));
         if (!latched) m_far_s = 0.0f;
 
         // Remember the line while it is good, so a tracking drop mid-hold can ease out along it

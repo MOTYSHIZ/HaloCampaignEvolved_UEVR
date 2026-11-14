@@ -1851,6 +1851,10 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
 
 bool reload_engine_reload_busy() { return reload_engine_active() && reload_gestures_busy(); }
 bool reload_engine_rack_has_work() { return g_slide_rack_work.load(std::memory_order_relaxed); }
+bool reload_engine_two_hand_handover() {
+    const long long until = g_sl_two_hand_handover_until.load(std::memory_order_relaxed);
+    return until != 0 && now_ticks() < until && holster_grip_held(g_cfg.aim_left_hand);
+}
 
 float reload_engine_shot_recoil_gain() {
     const long long cut = g_shot_cut_at.load(std::memory_order_relaxed);
