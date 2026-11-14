@@ -473,7 +473,21 @@ Table default_table() {
     Weapon spiker = weapon("SpikeRifle", "Hammer_M");
     spiker.rack.parts.push_back("HammerPin_M");
     t.weapons.push_back(spiker);
-    t.weapons.push_back(weapon("NeedleRifle", "EnergyRotatorJnt_M"));
+    // Its hinges, not EnergyRotatorJnt_M, which never moves in any of its animations (decoded off disk 2026-11-13): the
+    // game swings the three hinges open together, 64 deg about each part's own roll axis -- the axis and direction the
+    // rocket's top uses, and the 60 deg default open angle within 4 -- and the left hand pushes them shut from above.
+    // The grab zone is where the decoded hand meets the open hinge: 2 cm forward of its pivot, 5 cm left, 11 cm up.
+    // Unchecked in the game: whether the hinges are separate parts the rack can move (the SLIDEPART line says).
+    Weapon needle = weapon("NeedleRifle", "hinge2Jnt_M");
+    needle.rack.parts.push_back("hinge1Jnt_M");
+    needle.rack.parts.push_back("hinge3Jnt_M");
+    needle.rack.hinge = true;
+    needle.rack.motion = Motion::PullDown;
+    needle.rack.only_when_needed = true;
+    needle.rack.zone_back = -0.02f;
+    needle.rack.zone_up = 0.11f;
+    needle.rack.zone_right = -0.05f;
+    t.weapons.push_back(needle);
     Weapon rocket = weapon("RocketLauncher", "Upperpart_R");
     rocket.rack.hinge = true;
     rocket.rack.motion = Motion::PullDown;
