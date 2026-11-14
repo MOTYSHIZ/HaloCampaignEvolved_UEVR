@@ -108,14 +108,21 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
 // every save (user 2026-11-12). So it stays eaten until it is let go.
 void reload_vr_xinput_cal(_XINPUT_STATE* state) {
     static bool s_eat_trig = false;
+    static bool s_eat_face = false;
     if (state == nullptr) return;
-    const bool cal = reload_engine_cal_mode() != 0;
-    if (!cal && !s_eat_trig) return;
+    const int calm = reload_engine_cal_mode();
+    const bool cal = calm != 0;
+    if (!cal && !s_eat_trig && !s_eat_face) return;
     const bool left = !g_cfg.aim_left_hand;
     BYTE&  trig = left ? state->Gamepad.bLeftTrigger : state->Gamepad.bRightTrigger;
+    const WORD face = (WORD)(left ? 0xA000 : 0x5000);
     if (!cal) {
         if (trig < 30) s_eat_trig = false;   // let go: the trigger is the game's again from the next pull
         else trig = 0;
+        // ...and the face button that ended a calibration (Y cancels): its press began inside it, so the rest of it
+        // is not the game's either -- Y is the weapon switch (FA 2026-11-13: a cancel swapped the weapon).
+        if ((state->Gamepad.wButtons & face) == 0) s_eat_face = false;
+        else state->Gamepad.wButtons &= (WORD)~face;
         return;
     }
     SHORT& sx   = left ? state->Gamepad.sThumbLX : state->Gamepad.sThumbRX;
@@ -126,7 +133,7 @@ void reload_vr_xinput_cal(_XINPUT_STATE* state) {
     // THE MAGAZINE-BY-ANIMATION CALIBRATIONS (modes 7-9) take the off hand's face buttons too (X replays, Y cancels; they
     // are read as the runtime's actions), so the game never sees them -- Y is its weapon switch, which would end the
     // calibration. As the pad reports them on this profile: left X 0x2000, left Y 0x8000; right A 0x1000, right B 0x4000.
-    if (reload_engine_cal_mode() >= 7) state->Gamepad.wButtons &= (WORD)~(left ? 0xA000 : 0x5000);
+    if (calm >= 7) { state->Gamepad.wButtons &= (WORD)~face; s_eat_face = true; }
 }
 
 bool reload_vr_menu_command(const std::string& line) { return reload_engine_menu_command(line); }

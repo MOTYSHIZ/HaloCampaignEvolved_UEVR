@@ -444,6 +444,21 @@ void ma_log_progress(const char* what) {
     API::get()->log_info("[Halo-CampE-UEVR] MAGANIM %s %.0f%% (%.2f s of '%s')", what, s_ma_u * 100.0f, s_ma_t, s_ma_range.anim.c_str());
 }
 
+// The pull's end, checked (reloadvrlog): where the animation has the magazine against where the rest and pullOut put it.
+// A large gap means pullOut points the wrong way for this gun's frame (or the range ends elsewhere).
+void ma_check_pull_end(const char* when) {
+    if (!g_cfg.reload_vr_log || !s_ma_rest_ok) return;
+    Vec3 mp{}, rp{}, dir{}; float len = 0.0f;
+    if (!ma_mag_world(&mp, nullptr) || !ma_rest_world(&rp, nullptr) || !ma_pull_dir(&dir, &len)) return;
+    const float ex = rp.x + dir.x * len - mp.x, ey = rp.y + dir.y * len - mp.y, ez = rp.z + dir.z * len - mp.z;
+    const float ax = mp.x - rp.x, ay = mp.y - rp.y, az = mp.z - rp.z;
+    const float an = std::sqrt(ax * ax + ay * ay + az * az);
+    const float cosang = an > 1e-3f ? (ax * dir.x + ay * dir.y + az * dir.z) / an : 0.0f;
+    API::get()->log_info("[Halo-CampE-UEVR] MAGANIM %s: the animation moved the magazine %.1f cm; pullOut is %.1f cm long, "
+                         "%.0f deg off that line, its end %.1f cm from the magazine", when, an, len,
+                         std::acos(std::clamp(cosang, -1.0f, 1.0f)) * 57.29578f, std::sqrt(ex * ex + ey * ey + ez * ez));
+}
+
 void ma_seat_now(const char* why) {
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine home (%s)%s", why, s_ma_spent ? ", the spent one: its rounds as they were" : "");
     ma_set(Ma::Open, "home");   // ma_on_seat (from the seat below) decides what follows
@@ -475,6 +490,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             ma_log_progress("pull");
             if (s_ma_u >= 0.97f) {
                 ma_pose(s_ma_range, s_ma_p1);
+                ma_check_pull_end("pulled out by hand");
                 s_ma_unblend_at = now_ticks();
                 ma_set(Ma::Open, "pulled out");
                 reload_haptic_step("pulled", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
@@ -513,14 +529,17 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     if (!s_ma_rest_ok || s_ma_rest_weapon != weapon_key()) { if (s_ma != Ma::None || !ma_capture_rest()) return 2; }
     Vec3 rp{}, dir{}; float len = 0.0f;
     if (!ma_rest_world(&rp, nullptr) || !ma_pull_dir(&dir, &len)) return 2;
-    const Vec3 mouth{rp.x + dir.x * len, rp.y + dir.y * len, rp.z + dir.z * len};
+    // THE MOUTH: where the magazine is when the gun is open at the end of its pull -- the animation's own part, read
+    // off the gun as it is posed now. Only with the gun at rest is it worked out, from the rest and pullOut.
+    Vec3 mouth{rp.x + dir.x * len, rp.y + dir.y * len, rp.z + dir.z * len};
+    if (s_ma == Ma::Open) { Vec3 mp{}; if (ma_mag_world(&mp, nullptr)) mouth = mp; }
     const float dx = s_held_draw.x - mouth.x, dy = s_held_draw.y - mouth.y, dz = s_held_draw.z - mouth.z;
     float radius = 12.0f;
     { XformD gx{}; if (ma_gun_world(&gx)) radius = (float)((m.grab_radius > 0.0f ? m.grab_radius : 12.0f) * (gx.sx > 1e-6 ? gx.sx : 1.0)); }
     if (dx * dx + dy * dy + dz * dz > radius * radius) {
-        if (g_cfg.reload_vr_log && dx * dx + dy * dy + dz * dz < 9.0f * radius * radius) {
+        if (g_cfg.reload_vr_log) {
             static long long s_at = 0;
-            if (now_ticks() - s_at > ms_to_ticks(500)) {
+            if (now_ticks() - s_at > ms_to_ticks(1000)) {
                 s_at = now_ticks();
                 API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine %.1f cm from the mouth (it goes on within %.1f)",
                                      std::sqrt(dx * dx + dy * dy + dz * dz), radius);
@@ -561,6 +580,7 @@ void ma_tick() {
                 ma_set(Ma::Open, "ejected");
                 break;
             case MaWhy::AutoPull:
+                ma_check_pull_end("pulled out by itself");
                 mag_hide_apply(true);
                 if (!slide_parts_mag_drop()) mag_drop_spawn();
                 ma_set(Ma::Open, "pulled out by itself, dropped");
