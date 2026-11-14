@@ -3011,6 +3011,170 @@ void pane_submit_pending() {
 // span is one eye. Separate swapchains: the same width from the frustum, taken from the wider tangent of the view.
 // The left image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below). If no
 // projection arrives the cell stays, which is at worst a frame of the scope's old art.
+// THE LARGEST projection layer is the eye image. UEVR can submit a second one first, a few pixels of
+// dummy swapchain for Virtual Desktop and SteamVR's overlay; the first one there gave a black frame.
+const XrCompositionLayerProjection* eye_projection(const XrFrameEndInfo* info) {
+    const XrCompositionLayerProjection* proj = nullptr;
+    int64_t best_area = 0;
+    for (uint32_t i = 0; i < info->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+        if (p->views == nullptr || p->viewCount < 1) continue;
+        const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
+        const int64_t area = (int64_t)e.width * e.height;
+        if (area > best_area) {
+            best_area = area;
+            proj = p;
+        }
+    }
+    return proj;
+}
+
+// THE FRAME'S QUAD MUST COME FROM THE SAME RENDERED FRAME AS ITS PICTURE. Both are placed along the aim
+// sampled in the view callback of one frame, but the submit thread takes the newest snapshot, and the game
+// thread can already have published the next frame's by then, or not yet: a coin toss each frame. While
+// the aim moves, the picture then jumps against its own quad by about one frame of aim travel, back and
+// forth, which reads as a lower framerate only while aiming. So each frame's pane and reticule placements
+// are kept with the head pose they were computed from, and the submit picks the one whose head pose
+// matches the head pose the submitted image was rendered from. UEVR exposes no frame number to plugins;
+// the head pose is the shared key, located once per frame and carried into that frame's submit.
+struct FramePair {
+    XrPosef  head{};
+    Snapshot pane{}, ret{};
+    uint64_t at_ms = 0;
+};
+constexpr uint32_t    kPairRing = 4;
+FramePair             g_pair[kPairRing];
+std::atomic<uint32_t> g_pair_seq[kPairRing]{};   // per entry: odd = being written, 0 = never written
+std::atomic<uint32_t> g_pair_next{0};
+
+// Game thread (the view callback).
+void pair_publish(const XrPosef& head, const Snapshot& pane, const Snapshot& ret) {
+    const uint32_t n = g_pair_next.load(std::memory_order_relaxed);
+    const uint32_t i = n % kPairRing;
+    const uint32_t seq = g_pair_seq[i].load(std::memory_order_relaxed);
+    g_pair_seq[i].store(seq + 1, std::memory_order_release);
+    std::atomic_thread_fence(std::memory_order_release);
+    g_pair[i].head = head;
+    g_pair[i].pane = pane;
+    g_pair[i].ret = ret;
+    g_pair[i].at_ms = GetTickCount64();
+    std::atomic_thread_fence(std::memory_order_release);
+    g_pair_seq[i].store(seq + 2, std::memory_order_release);
+    g_pair_next.store(n + 1, std::memory_order_release);
+}
+
+bool pair_read(uint32_t i, FramePair* out) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const uint32_t a = g_pair_seq[i].load(std::memory_order_acquire);
+        if (a == 0) return false;
+        if ((a & 1u) != 0u) continue;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        *out = g_pair[i];
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (g_pair_seq[i].load(std::memory_order_acquire) == a) return true;
+    }
+    return false;
+}
+
+// Game thread: the head pose compute_pose() places quads against, in the space they are submitted in.
+bool head_pose_layer_space(XrPosef* out) {
+    const Mirror m = mirror_load();
+    if (m.space == 2) return false;
+    auto* p = API::get()->param();
+    if (p == nullptr || p->vr == nullptr) return false;
+    UEVR_Vector3f hp{};
+    UEVR_Quaternionf hq{};
+    p->vr->get_pose(p->vr->get_hmd_index(), &hp, &hq);
+    XrQuaternionf q{hq.x, hq.y, hq.z, hq.w};
+    XrVector3f pos{hp.x, hp.y, hp.z};
+    if (m.space == 1) {
+        UEVR_Vector3f so{};
+        UEVR_Quaternionf ro{};
+        p->vr->get_standing_origin(&so);
+        p->vr->get_rotation_offset(&ro);
+        const XrQuaternionf inv{-ro.x, -ro.y, -ro.z, ro.w};
+        q = xr_mul(inv, q);
+        pos = xr_rotate(inv, pos);
+        pos.x += so.x; pos.y += so.y; pos.z += so.z;
+    }
+    out->orientation = q;
+    out->position = pos;
+    return true;
+}
+
+// Submit thread: replace the pane's and the reticule's placements with the ones made for the frame this
+// image was rendered in. No match close enough leaves the newest, as before.
+void frame_match_pane(const XrFrameEndInfo* info, Frame* fr) {
+    const XrCompositionLayerProjection* proj = eye_projection(info);
+    if (proj == nullptr) return;
+    // The image's head: the views' midpoint, and their orientations averaged (equal unless the panels
+    // are canted, where the average is the head's).
+    XrVector3f hp = proj->views[0].pose.position;
+    XrQuaternionf hq = proj->views[0].pose.orientation;
+    if (proj->viewCount >= 2) {
+        const XrPosef& b = proj->views[1].pose;
+        hp = XrVector3f{0.5f * (hp.x + b.position.x), 0.5f * (hp.y + b.position.y), 0.5f * (hp.z + b.position.z)};
+        const float s = (hq.x * b.orientation.x + hq.y * b.orientation.y + hq.z * b.orientation.z +
+                         hq.w * b.orientation.w) < 0.0f ? -1.0f : 1.0f;
+        hq = XrQuaternionf{hq.x + s * b.orientation.x, hq.y + s * b.orientation.y, hq.z + s * b.orientation.z,
+                           hq.w + s * b.orientation.w};
+        const float l = std::sqrt(hq.x * hq.x + hq.y * hq.y + hq.z * hq.z + hq.w * hq.w);
+        if (l < 1e-6f) return;
+        hq = XrQuaternionf{hq.x / l, hq.y / l, hq.z / l, hq.w / l};
+    }
+    const uint64_t now = GetTickCount64();
+    const uint32_t next = g_pair_next.load(std::memory_order_acquire);
+    int best_age = -1;
+    float best_cost = 1e9f, best_dpos = 0.0f, best_dang = 0.0f;
+    FramePair best{};
+    for (uint32_t age = 0; age < kPairRing && age < next; ++age) {
+        FramePair e{};
+        if (!pair_read((next - 1u - age) % kPairRing, &e) || now - e.at_ms > 200) continue;
+        const float dx = e.head.position.x - hp.x, dy = e.head.position.y - hp.y, dz = e.head.position.z - hp.z;
+        const float dpos = std::sqrt(dx * dx + dy * dy + dz * dz);
+        float c = std::fabs(e.head.orientation.x * hq.x + e.head.orientation.y * hq.y +
+                            e.head.orientation.z * hq.z + e.head.orientation.w * hq.w);
+        c = c > 1.0f ? 1.0f : c;
+        const float dang = 2.0f * std::acos(c);
+        const float cost = dpos + dang;   // a centimetre against a hundredth of a radian: one frame of either
+        if (cost < best_cost) {
+            best_cost = cost;
+            best_age = (int)age;
+            best_dpos = dpos;
+            best_dang = dang;
+            best = e;
+        }
+    }
+    const bool matched = best_age >= 0 && best_dpos < 0.03f && best_dang < 0.05f;
+    if (matched) {
+        if (best.pane.valid) fr->slot[XRLAYER_SLOT_PANE] = best.pane;
+        if (best.ret.valid) fr->slot[XRLAYER_SLOT_RETICULE] = best.ret;
+    }
+#if HALO_VR_DEV
+    // Which frame the image matched, by age (0 = the newest placement), every ~5 s while the frame is up.
+    static uint32_t s_by_age[kPairRing + 1] = {0};
+    static float s_worst_dpos = 0.0f, s_worst_dang = 0.0f;
+    static uint64_t s_said = 0;
+    ++s_by_age[matched ? (uint32_t)best_age : kPairRing];
+    if (matched) {
+        if (best_dpos > s_worst_dpos) s_worst_dpos = best_dpos;
+        if (best_dang > s_worst_dang) s_worst_dang = best_dang;
+    }
+    if (s_said == 0) s_said = now;
+    if (now - s_said > 5000) {
+        s_said = now;
+        logf("AIM FRAME pairing: image matched placement age 0:%u 1:%u 2:%u 3:%u none:%u; worst match %.2f mm "
+             "%.4f deg (age 0 = newest; any other age is a frame the newest-only placement would have got wrong)",
+             s_by_age[0], s_by_age[1], s_by_age[2], s_by_age[3], s_by_age[kPairRing], s_worst_dpos * 1000.0f,
+             s_worst_dang * 57.29578f);
+        for (uint32_t& v : s_by_age) v = 0;
+        s_worst_dpos = s_worst_dang = 0.0f;
+    }
+#endif
+}
+
 void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub) {
 #if HALO_VR_DEV
     // WHAT THE FRAME'S QUAD IS GIVEN, about every 2 s while it is up: the answer when the frame is black.
@@ -3030,22 +3194,7 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
              kinds, (int)XR_TYPE_COMPOSITION_LAYER_PROJECTION, (int)XR_TYPE_COMPOSITION_LAYER_QUAD);
     }
 #endif
-    // THE LARGEST projection layer is the eye image. UEVR can submit a second one first, a few pixels of
-    // dummy swapchain for Virtual Desktop and SteamVR's overlay; the first one there gave a black frame.
-    const XrCompositionLayerProjection* proj = nullptr;
-    int64_t best_area = 0;
-    for (uint32_t i = 0; i < info->layerCount; ++i) {
-        const XrCompositionLayerBaseHeader* base = info->layers[i];
-        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
-        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
-        if (p->views == nullptr || p->viewCount < 1) continue;
-        const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
-        const int64_t area = (int64_t)e.width * e.height;
-        if (area > best_area) {
-            best_area = area;
-            proj = p;
-        }
-    }
+    const XrCompositionLayerProjection* proj = eye_projection(info);
     if (proj != nullptr) {
         XrSwapchainSubImage out = proj->views[0].subImage;
         if (proj->viewCount >= 2 && proj->views[1].subImage.swapchain == out.swapchain) {
@@ -3182,6 +3331,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const uint32_t game_tick = g_game_tick.load(std::memory_order_relaxed);
 
     const bool eye_frame = g_pane_is_eye_image.load(std::memory_order_acquire);
+    if (eye_frame) frame_match_pane(info, &fr);
 
     struct Draw { int slot; float ang; int prio; };
     Draw draw[XRLAYER_SLOTS];
@@ -4738,6 +4888,12 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         sn.size_h_m = (cm_h > 0.0f && cm_w > 0.0f) ? (sn.size_m * (cm_h / cm_w)) : 0.0f;
     }
     publish(f);
+    // This frame's pane and reticule placements, keyed by the head pose they were made against, for the
+    // submit to pair with this frame's image (frame_match_pane).
+    if (g_pane_is_eye_image.load(std::memory_order_acquire) && f.slot[XRLAYER_SLOT_PANE].valid) {
+        XrPosef head{};
+        if (head_pose_layer_space(&head)) pair_publish(head, f.slot[XRLAYER_SLOT_PANE], f.slot[XRLAYER_SLOT_RETICULE]);
+    }
 }
 
 // The publish-gate breadcrumb, rendered. Kept next to the reporter because the two only make sense
