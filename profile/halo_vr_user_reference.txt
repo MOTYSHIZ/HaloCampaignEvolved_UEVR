@@ -526,13 +526,14 @@
 #reloadroomanchor=1
 
 # ------------------------------------------------------------------------ RACK THE SLIDE (slidevr)
-# Rack grab reach. How close your other hand must be to the slide, pump or handle to grab it, in
-# metres. A weapon can set its own in halo_vr_reloads.json (zoneRadius; the Magnum and the SMG use 0.08).
-# While the gun is loaded and chambered, a grip inside the two-handed zone takes the gun, not the rack.
-#slideradius=0.16
-# Show the rack grab zone. 1 draws a sphere the size of the reach on the slide, pump or handle: red, green
-# while your hand is in it. For setting the zone by eye (zoneBack, zoneUp, zoneRight, zoneRadius in
-# halo_vr_reloads.json).
+# Charge handle grab reach. How close your other hand must be to the slide, pump or handle to grab it, in
+# cm. A weapon can set its own in halo_vr_reloads.json (chargeHandle.grabRadius; the Magnum and the SMG use 8).
+# While the gun is loaded and chambered, a grip inside the two-handed zone takes the gun, not the charge handle.
+# (Was slideradius, in metres; that name still works.)
+#chargehandleradius=16
+# Show the charge handle's grab zone. 1 draws a sphere the size of the reach on the slide, pump or handle: red,
+# green while your hand is in it. For setting the zone by eye (chargeHandle.grabOffset [forward, right, up] and
+# chargeHandle.grabRadius, in cm, in halo_vr_reloads.json).
 #slidemarker=0
 # Rack grab zone opacity. How see-through the zone sphere is: 0 invisible, 1 solid. Changes as you edit it.
 #slidemarkeralpha=0.35

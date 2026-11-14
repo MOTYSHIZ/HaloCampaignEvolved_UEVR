@@ -112,7 +112,8 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "slidechamberweapons") == 0) { strncpy_s(g_cfg.slide_chamber_weapons, val, _TRUNCATE); return true; }
     if (_stricmp(key, "reloadskipweapons")   == 0) { strncpy_s(g_cfg.reload_skip_weapons, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slidetravel")    == 0) { g_cfg.slide_travel = clampf((float)v, 0.001f, 0.2f); return true; }
-    if (_stricmp(key, "slideradius")    == 0) { g_cfg.slide_radius = clampf((float)v, 0.02f, 0.5f); return true; }
+    if (_stricmp(key, "chargehandleradius") == 0) { g_cfg.slide_radius = clampf((float)v / 100.0f, 0.02f, 0.5f); return true; }   // cm
+    if (_stricmp(key, "slideradius")    == 0) { g_cfg.slide_radius = clampf((float)v, 0.02f, 0.5f); return true; }   // metres, the old name
     if (_stricmp(key, "slidesign")      == 0) { g_cfg.slide_sign = (v < 0.0) ? -1.0f : 1.0f; return true; }
     if (_stricmp(key, "slideoff")       == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.slide_off[0], &g_cfg.slide_off[1], &g_cfg.slide_off[2]); return true; }
     if (_stricmp(key, "slidezone")      == 0) { g_cfg.slide_zone = (int)clampf((float)v, 0.0f, 3.0f); return true; }
