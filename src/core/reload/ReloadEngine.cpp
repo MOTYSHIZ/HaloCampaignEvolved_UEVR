@@ -1181,6 +1181,8 @@ std::atomic<float> s_hn_hgrip[12];
 // entry's grip zone. The gun mesh's frame is the marker's with x and y swapped (handrec README).
 // with_zone false: the part itself. A grip recorded from the game's animation is the wrist from the PART (the part
 // recorder, or the part's rest for a clip it never saw); adding the zone moved it by the zone (3 cm on the Magnum).
+void ma_body_uncomp(XformD* gx);          // the body lock taken back out (Engine_mag_anim.inl)
+void ma_body_apply_point(double p[3]);
 bool rack_grip_anchor(const reloadweapons::Weapon& w, float out[3], bool with_zone = true) {
     if (!s_np_have || s_np_count <= 0) return false;
     auto* src = s_np_src.get();
@@ -1191,6 +1193,7 @@ bool rack_grip_anchor(const reloadweapons::Weapon& w, float out[3], bool with_zo
     double o[3];
     qd_rot(q, s_np_parts[0].orig, o);
     double p[3] = {x.tx + o[0], x.ty + o[1], x.tz + o[2]};
+    ma_body_apply_point(p);   // a gun posed with its body held: the part where it is drawn
     if (with_zone) { p[0] -= (double)w.rack.zone_back * 100.0; p[1] += (double)w.rack.zone_right * 100.0; p[2] += (double)w.rack.zone_up * 100.0; }
     if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return false;
     out[0] = (float)(p[1] / 304.8); out[1] = (float)(p[0] / 304.8); out[2] = (float)(p[2] / 304.8);
@@ -1711,6 +1714,7 @@ static bool hand_follow_gun_frame(const double wp[3], const QD& wq, float out[12
     if (src == nullptr) src = reload_weapon_default_comp();
     XformD gx{};
     if (src == nullptr || !sc_component_world(src, &gx)) return false;
+    ma_body_uncomp(&gx);   // the gun's frame before a body lock moved its mesh
     const QD gi = qd_conj(QD{gx.qx, gx.qy, gx.qz, gx.qw});
     const double sc = gx.sx > 1e-6 ? gx.sx : 1.0;
     const double d[3] = {wp[0] - gx.tx, wp[1] - gx.ty, wp[2] - gx.tz};

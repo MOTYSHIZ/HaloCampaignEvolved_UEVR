@@ -142,10 +142,96 @@ long long s_ma_frame_watch_until = 0;
 int32_t s_ma_frame_last = -2;
 #endif
 
+// ---- THE GUN'S BODY HELD IN THE HAND (halo_vr_reloads.json bodyBone). Posed from a raw animation the gun loses what its
+// animation blueprint does to it, and the Magnum sank ~7 cm in the hand the moment a push began, coming back only when the
+// gun was handed back (user 2026-11-15): in the game its mesh rides 6.49 cm up from the weapon marker (FPANIM findings;
+// not in its skeleton, mesh or Blueprint), and its reload moves the body 2.5 cm more. So the named bone is read as the
+// game's animation has it the moment the gun is first posed, and every posed tick the mesh is moved (its relative
+// transform, about its parent) so that bone is back there: D = rest * inverse(posed), in the component's frame. The parts
+// keep moving relative to the body exactly as the animation has them. The posed bone lands a tick after its time is set,
+// so the first tick still reads the old pose (D = identity) and the next one is right.
+// Everything that reads the gun's component as "the gun's frame" (the magazine's line and rest, the hand on the
+// magazine, the rack grip) takes D back out, so their frame is the one the gun had before it was posed.
+API::FName s_mb_bone{};
+bool   s_mb_on = false, s_mb_d_ok = false, s_mb_said = false;
+XformD s_mb_rest{};
+double s_mb_r0_loc[3] = {0.0, 0.0, 0.0}, s_mb_r0_rot[3] = {0.0, 0.0, 0.0};
+QD     s_mb_dq{0.0, 0.0, 0.0, 1.0};
+double s_mb_dt[3] = {0.0, 0.0, 0.0};
+void ma_body_begin(API::UObject* comp) {
+    s_mb_on = false; s_mb_d_ok = false; s_mb_said = false;
+    const std::string& b = rw_held().body_bone;
+    if (b.empty() || comp == nullptr) return;
+    const std::wstring wb(b.begin(), b.end());
+    s_mb_bone = make_fname(wb.c_str());
+    auto* pl = comp->get_property_data<double>(L"RelativeLocation");
+    auto* pr = comp->get_property_data<double>(L"RelativeRotation");
+    if (pl == nullptr || pr == nullptr || IsBadReadPtr(pl, 24) || IsBadReadPtr(pr, 24)) return;
+    if (!sp_socket_component(comp, s_mb_bone, &s_mb_rest)) {
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM body lock: no bone '%s' on this gun -- bodyBone names the wrong bone", b.c_str());
+        return;
+    }
+    for (int i = 0; i < 3; ++i) { s_mb_r0_loc[i] = pl[i]; s_mb_r0_rot[i] = pr[i]; }
+    s_mb_on = true;
+}
+void ma_body_tick(API::UObject* comp) {
+    if (!s_mb_on || comp == nullptr) return;
+    XformD p{};
+    if (!sp_socket_component(comp, s_mb_bone, &p)) return;
+    const QD qr{s_mb_rest.qx, s_mb_rest.qy, s_mb_rest.qz, s_mb_rest.qw}, qp{p.qx, p.qy, p.qz, p.qw};
+    const QD dq = qd_mul(qr, qd_conj(qp));
+    const double tp[3] = {p.tx, p.ty, p.tz};
+    double rt[3]; qd_rot(dq, tp, rt);
+    const double dt[3] = {s_mb_rest.tx - rt[0], s_mb_rest.ty - rt[1], s_mb_rest.tz - rt[2]};
+    for (int i = 0; i < 3; ++i) if (!std::isfinite(dt[i])) return;
+    // The mesh's relative transform R0 * D (its relative scale is 1 on these guns).
+    const QD q0 = rot_to_qd(s_mb_r0_rot);
+    const QD q = qd_mul(q0, dq);
+    double o[3]; qd_rot(q0, dt, o);
+    const double loc[3] = {s_mb_r0_loc[0] + o[0], s_mb_r0_loc[1] + o[1], s_mb_r0_loc[2] + o[2]};
+    float pd = 0.0f, yd = 0.0f, rd = 0.0f;
+    quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
+    const double rot[3] = {pd, yd, rd};
+    np_set_rel(comp, loc, rot);
+    s_mb_dq = dq; for (int i = 0; i < 3; ++i) s_mb_dt[i] = dt[i];
+    s_mb_d_ok = true;
+    const double cm = std::sqrt(dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2]);
+    if (!s_mb_said && g_cfg.reload_vr_log && cm > 0.05) {
+        s_mb_said = true;
+        const double deg = 2.0 * std::acos((std::min)(1.0, std::fabs(dq.w))) * 57.29578;
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM body lock: the gun moved %.1f cm and %.0f deg to keep %s where the game's animation had it",
+                             cm, deg, rw_held().body_bone.c_str());
+    }
+}
+void ma_body_end(API::UObject* comp) {
+    if (s_mb_on && comp != nullptr) np_set_rel(comp, s_mb_r0_loc, s_mb_r0_rot);
+    s_mb_on = false; s_mb_d_ok = false;
+}
+// The gun's world frame as it was before the lock moved it: gx * inverse(D).
+void ma_body_uncomp(XformD* gx) {
+    if (!s_mb_d_ok || gx == nullptr) return;
+    const QD di = qd_conj(s_mb_dq);
+    double ti[3]; qd_rot(di, s_mb_dt, ti);
+    const QD gq{gx->qx, gx->qy, gx->qz, gx->qw};
+    const double sc = gx->sx > 1e-6 ? gx->sx : 1.0;
+    const double l[3] = {-ti[0] * sc, -ti[1] * sc, -ti[2] * sc};
+    double o[3]; qd_rot(gq, l, o);
+    gx->tx += o[0]; gx->ty += o[1]; gx->tz += o[2];
+    const QD q = qd_mul(gq, di);
+    gx->qx = q.x; gx->qy = q.y; gx->qz = q.z; gx->qw = q.w;
+}
+// A point of the posed mesh (component space) in that same frame: D * p.
+void ma_body_apply_point(double p[3]) {
+    if (!s_mb_d_ok) return;
+    double r[3]; qd_rot(s_mb_dq, p, r);
+    for (int i = 0; i < 3; ++i) p[i] = r[i] + s_mb_dt[i];
+}
+
 void ma_hide_ammo_parts(const std::vector<std::string>& names);   // the parts that show the rounds (below)
 void ma_unhide_ammo_parts();
 void ma_release(const char* why) {
     if (!s_ma_posed) return;
+    ma_body_end(s_ma_comp.get());   // the mesh back where it sat
     if (auto* c = s_ma_comp.get()) {
         ma_set_mode(c, 0);   // EAnimationMode::AnimationBlueprint: the game's own again
         if (s_ma_tick_opt != 0xFF) { alignas(16) uint8_t p[64] = {0}; p[0] = s_ma_tick_opt; c->call_function(L"SetVisibilityBasedAnimTickOption", p); }
@@ -180,6 +266,7 @@ bool ma_pose(const rw::AnimRange& r, float t) {
             s_ma_tick_opt = (po != nullptr && !IsBadReadPtr(po, 1)) ? *po : 0xFF;
             // Posed whether or not the mesh itself is drawn: the visible parts ride its bones.
             { alignas(16) uint8_t p[64] = {0}; p[0] = 0; comp->call_function(L"SetVisibilityBasedAnimTickOption", p); }
+            ma_body_begin(comp);    // the body as the game's animation has it, before that animation is taken away
             ma_set_mode(comp, 1);   // EAnimationMode::AnimationSingleNode
         }
         { alignas(16) uint8_t p[64] = {0}; *reinterpret_cast<API::UObject**>(p) = seq; comp->call_function(L"SetAnimation", p); }
@@ -192,6 +279,7 @@ bool ma_pose(const rw::AnimRange& r, float t) {
     p[4] = 0;   // bFireNotifies: no; the game's reload sounds come from its simulation, not from notifies
     comp->call_function(L"SetPosition", p);
     s_ma_t = t;
+    ma_body_tick(comp);
     return true;
 }
 
@@ -232,7 +320,9 @@ bool ma_mag_world(Vec3* p, Quat* q) {
 }
 bool ma_gun_world(XformD* gx) {
     auto* g = reload_weapon_default_comp();
-    return g != nullptr && sc_component_world(g, gx);
+    if (g == nullptr || !sc_component_world(g, gx)) return false;
+    ma_body_uncomp(gx);   // the frame the gun had before the body lock moved it
+    return true;
 }
 Vec3 ma_gun_vec(const XformD& gx, const float v[3]) {   // cm in the gun's frame -> world
     const double sc = gx.sx > 1e-6 ? gx.sx : 1.0;

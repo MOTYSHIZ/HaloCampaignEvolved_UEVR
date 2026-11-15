@@ -203,6 +203,12 @@ struct Weapon {
     // could be grabbing it without looking"): a Wwise event's name, chosen with the menu's Choose magazine grab sound; empty
     // = none. The grab also pulses the hand (reloadhaptic).
     std::string grab_sound;
+    // THE GUN'S BODY, HELD IN THE HAND while one of the weapon's own animations poses it (the magazine or charge handle by
+    // animation): a bone the gun's mesh is moved to keep where the game's animation had it. Posed from a raw animation the
+    // gun loses what its animation blueprint does to it, and the Magnum sank ~7 cm in the hand (user 2026-11-15) -- its
+    // mesh rides 6.49 cm up from the weapon marker in the game, and its reload moves the body 2.5 cm more. The parts still
+    // move relative to the body as the animation has them. Empty = the mesh is not moved (the weapons that sit right).
+    std::string body_bone;
     // WHERE THE HAND SITS ON THE CONTROLLER while it holds this weapon's magazine or shell, under Player IK: cm along
     // the controller's own forward, left and up, then a rotation (quaternion). Set by the hold calibration. Unset =
     // the hand where the controller puts it, as for an empty hand.
