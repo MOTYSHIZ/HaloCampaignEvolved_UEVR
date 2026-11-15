@@ -153,7 +153,8 @@ int32_t s_ma_frame_last = -2;
 // animation and time are set, so the tick that poses the gun reads the OLD pose and measured D as identity -- and that
 // frame drew the gun sunk. A tick that has just set a new animation does not measure: it applies the D last measured for
 // this weapon and animation (kept for the session), or holds the D it already has. Only the first pose of a weapon's
-// animation in a session can still dip.
+// animation in a session can still dip -- and since the measurements are kept on disk too (halo_vr_bodylock.txt, user
+// 2026-11-15: "make it persist between launches"), only the very first pose of a weapon's animation ever can.
 // Everything that reads the gun's component as "the gun's frame" (the magazine's line and rest, the hand on the
 // magazine, the rack grip) takes D back out, so their frame is the one the gun had before it was posed.
 API::FName s_mb_bone{};
@@ -167,9 +168,62 @@ std::string s_mb_key;               // weapon/animation the lock is measured for
 struct MbSeen { std::string key; QD dq; double dt[3]; };
 MbSeen s_mb_seen[16];
 int    s_mb_nseen = 0;
+// ON DISK: halo_vr_bodylock.txt beside halo_vr_reloads.json, a cache the mod writes, not a setting. Read once, the first
+// time the lock needs it; written when a posing ends with a measurement that changed (never per tick). A stale entry (a
+// game update moved the bone) costs one tick: the next tick measures and the file is rewritten. Deleting it is safe.
+bool   s_mb_loaded = false, s_mb_dirty = false;
+void mb_seen_path(char* out, size_t n) {
+    out[0] = 0;
+    if (s_rw_path[0] == 0) return;
+    strncpy_s(out, n, s_rw_path, _TRUNCATE);
+    char* slash = strrchr(out, '\\');
+    if (slash == nullptr) { out[0] = 0; return; }
+    *(slash + 1) = 0;
+    strncat_s(out, n, "halo_vr_bodylock.txt", _TRUNCATE);
+}
+void mb_seen_load() {
+    if (s_mb_loaded) return;
+    s_mb_loaded = true;
+    char path[MAX_PATH]; mb_seen_path(path, sizeof(path));
+    std::string text;
+    if (path[0] == 0 || !rw_read_file(path, text)) return;
+    std::size_t at = 0;
+    int n = 0;
+    while (at < text.size() && s_mb_nseen < 16) {
+        std::size_t nl = text.find('\n', at); if (nl == std::string::npos) nl = text.size();
+        const std::string line = text.substr(at, nl - at);
+        at = nl + 1;
+        if (line.empty() || line[0] == '#') continue;
+        char key[256] = {0};
+        double v[7];
+        if (sscanf_s(line.c_str(), "%255s %lf %lf %lf %lf %lf %lf %lf", key, (unsigned)sizeof(key), &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) != 8) continue;
+        bool ok = true; for (double x : v) if (!std::isfinite(x)) ok = false;
+        if (!ok) continue;
+        MbSeen& e = s_mb_seen[s_mb_nseen++];
+        e.key = key; e.dq = QD{v[0], v[1], v[2], v[3]}; e.dt[0] = v[4]; e.dt[1] = v[5]; e.dt[2] = v[6];
+        ++n;
+    }
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM body lock: %d correction(s) from the last launches", n);
+}
+void mb_seen_save() {
+    if (!s_mb_dirty) return;
+    s_mb_dirty = false;
+    char path[MAX_PATH]; mb_seen_path(path, sizeof(path));
+    if (path[0] == 0) return;
+    std::string o = "# halo_vr_bodylock.txt -- written by the mod, NOT a setting: how far each gun is moved to keep its body\r\n"
+                    "# in the hand while posed from its own animation (bodyBone). Safe to delete; it is measured again.\r\n";
+    char b[400];
+    for (int i = 0; i < s_mb_nseen; ++i) {
+        const MbSeen& e = s_mb_seen[i];
+        sprintf_s(b, sizeof(b), "%s %.6f %.6f %.6f %.6f %.4f %.4f %.4f\r\n", e.key.c_str(), e.dq.x, e.dq.y, e.dq.z, e.dq.w, e.dt[0], e.dt[1], e.dt[2]);
+        o += b;
+    }
+    if (!rw_replace_file(path, o)) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM body lock: could not write %s", path);
+}
 // This weapon and animation, else another animation of the same weapon: most of the Magnum's D is its blueprint's
 // constant lift, so a sibling's is far nearer than nothing.
 const MbSeen* mb_seen_find(const std::string& k) {
+    mb_seen_load();
     for (int i = 0; i < s_mb_nseen; ++i) if (s_mb_seen[i].key == k) return &s_mb_seen[i];
     const std::size_t slash = k.find('/');
     if (slash == std::string::npos) return nullptr;
@@ -178,9 +232,14 @@ const MbSeen* mb_seen_find(const std::string& k) {
     return nullptr;
 }
 void mb_seen_keep(const std::string& k, const QD& dq, const double dt[3]) {
+    mb_seen_load();
     MbSeen* e = nullptr;
     for (int i = 0; i < s_mb_nseen; ++i) if (s_mb_seen[i].key == k) e = &s_mb_seen[i];
-    if (e == nullptr) e = &s_mb_seen[s_mb_nseen < 16 ? s_mb_nseen++ : 15];
+    if (e == nullptr) { e = &s_mb_seen[s_mb_nseen < 16 ? s_mb_nseen++ : 15]; e->key.clear(); }
+    // Changed enough to be worth the disk: new, or 0.02 cm / ~0.01 deg from what is kept.
+    const bool changed = e->key != k || std::fabs(e->dt[0] - dt[0]) > 0.02 || std::fabs(e->dt[1] - dt[1]) > 0.02 ||
+                         std::fabs(e->dt[2] - dt[2]) > 0.02 || std::fabs(e->dq.x * dq.x + e->dq.y * dq.y + e->dq.z * dq.z + e->dq.w * dq.w) < 0.99999999;
+    if (changed) s_mb_dirty = true;
     e->key = k; e->dq = dq; for (int i = 0; i < 3; ++i) e->dt[i] = dt[i];
 }
 // The animation just set (ma_pose): the next lock tick applies what is known rather than measuring a stale bone.
@@ -242,6 +301,7 @@ void ma_body_tick(API::UObject* comp) {
 void ma_body_end(API::UObject* comp) {
     if (s_mb_on && comp != nullptr) np_set_rel(comp, s_mb_r0_loc, s_mb_r0_rot);
     s_mb_on = false; s_mb_d_ok = false;
+    mb_seen_save();   // once a posing, and only if a measurement changed
 }
 // The gun's world frame as it was before the lock moved it: gx * inverse(D).
 void ma_body_uncomp(XformD* gx) {
