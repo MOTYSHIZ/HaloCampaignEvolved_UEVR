@@ -2753,13 +2753,16 @@ void np_teardown() {
 void np_tick() {
     auto* c = s_np_slide.get();
     if (c == nullptr) return;
-    const float pull_cm = g_slide_pull.load(std::memory_order_relaxed) * 304.8f;
+    // THE PART BY ANIMATION (chargeHandle.anim): the gun's own animation moves it on its socket, so none of the offsets
+    // below are put on it, and a part held still lets go of its rest while the animation has the gun.
+    const bool by_anim = rw_held().rack.anim.set();
+    const float pull_cm = by_anim ? 0.0f : g_slide_pull.load(std::memory_order_relaxed) * 304.8f;
     const double along = -(double)(pull_cm * g_cfg.slide_part_sign) - (double)g_cfg.slide_part_test;
     double gun_axis[3] = {0, 0, 0}; gun_axis[g_cfg.slide_part_axis] = along;   // in the gun mesh's frame
     // HELD STILL (halo_vr_reloads.json "holdStill", the shotgun): the game's shot animates the pump's socket
     // through a pump the hand is about to do (user 2026-11-12: two pumps a shot). The part leaves that
     // socket for the gun's own frame, at the socket's RESTING pose, and only the hand's pull moves it.
-    const bool hold = !s_np_rot && rw_held().rack.hold_still;
+    const bool hold = !s_np_rot && rw_held().rack.hold_still && !rk_posed();
     for (int i = 0; i < s_np_count; ++i) {
         auto* pc = s_np_parts[i].comp.get();
         if (pc == nullptr) continue;
@@ -2835,7 +2838,7 @@ void np_tick() {
         }
         double loc[3] = {s_np_parts[i].orig[0], s_np_parts[i].orig[1], s_np_parts[i].orig[2]};
         double rot[3] = {s_np_parts[i].orig_rot[0], s_np_parts[i].orig_rot[1], s_np_parts[i].orig_rot[2]};
-        if (s_np_rot) {
+        if (s_np_rot && !by_anim) {
             // A HINGE (the rocket launcher's clamp): on the reload press it swings OPEN and the
             // lock holds it there after the seat; the rack closes it (pull fraction 0 -> 1 = open
             // -> closed). Outside a reload the pull just swings it by degrees per cm.

@@ -133,6 +133,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("      \"handShape\": \"") + shape_name(w.shape) + "\",\n";
     o += "      \"handPose\": " + (w.hand_pose.empty() ? std::string("null") : "\"" + esc(w.hand_pose) + "\"") + ",\n";
     o += "      \"handPoseOverride\": " + (w.hand_pose_override.empty() ? std::string("null") : "\"" + esc(w.hand_pose_override) + "\"") + ",\n";
+    o += "      \"grabSound\": " + (w.grab_sound.empty() ? std::string("null") : "\"" + esc(w.grab_sound) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
     o += "      \"shotAnimReturnMs\": " + (w.shot_anim_return_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_return_ms)) + ",\n";
     o += "      \"loadPort\": ";
@@ -162,6 +163,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     if (!r.have_hand_pose_off) o += "null,\n";
     else { o += "["; for (int i = 0; i < 3; ++i) o += (i ? ", " : "") + num(r.hand_pose_off[i]); o += "],\n"; }
     o += "        \"handPoseOverride\": " + (r.hand_pose_override.empty() ? std::string("null") : "\"" + esc(r.hand_pose_override) + "\"") + ",\n";
+    o += "        \"anim\": " + range_json(r.anim) + ",\n";
     o += "        \"handPose\": " + (r.hand_pose.empty() ? std::string("null") : "\"" + esc(r.hand_pose) + "\"") + "\n";
     o += "      }\n    }";
     return o;
@@ -228,6 +230,7 @@ bool read_pose(Ctx& c, const Value& e, const std::string& where, std::string& ou
 }
 
 bool read_hold(Ctx& c, const Value& e, const std::string& where, bool& have, float out[7]);
+bool read_range(Ctx& c, const Value& e, const std::string& where, AnimRange& r);
 bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
     if (v.is_null()) return true;
     if (!v.is_obj()) return c.fail(v, where + " must be an object");
@@ -282,6 +285,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
             r.zone_back = -g[0] / 100.0f; r.zone_right = g[1] / 100.0f; r.zone_up = g[2] / 100.0f;
         }
         else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
+        else if (k == "anim") { if (!read_range(c, e, w, r.anim)) return false; }
         else if (k == "handGrip") { if (!read_hold(c, e, w, r.have_hand_grip, r.hand_grip)) return false; }
         else if (k == "handPoseOverride") {
             if (e.is_null()) { r.hand_pose_override.clear(); continue; }
@@ -455,6 +459,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             if (e.is_null()) { w.hand_pose_override.clear(); continue; }
             if (!e.is_str() || e.s.empty() || e.s.size() > 47) return c.fail(e, where + " must be null or the name of a pose in halo_vr_handposes.json (1-47 characters)");
             w.hand_pose_override = e.s;
+        }
+        else if (k == "grabSound") {
+            if (e.is_null()) { w.grab_sound.clear(); continue; }
+            if (!e.is_str()) return c.fail(e, where + " must be null or a sound's name");
+            w.grab_sound = e.s;
         }
         else if (k == "shotAnimTrimMs" || k == "shotAnimReturnMs") {
             int& out = (k == "shotAnimTrimMs") ? w.shot_anim_trim_ms : w.shot_anim_return_ms;
@@ -723,9 +732,14 @@ std::string table_to_json(const Table& t, bool stamp) {
          "marker frame; set by Calibrate slide grab while holding the grip. handPoseOverride / chargeHandle.handPoseOverride: a "
          "pose by name from halo_vr_handposes.json (one of yours, e.g. made by Capture a hand pose, or a tuned one such as "
          "'fist') over the fingers holding the magazine or shell / working the part; where the hand sits is unchanged; "
-         "null = none. "
+         "null = none. grabSound: a sound (a Wwise event's name) as a magazine or shell is taken from your belt, chosen with "
+         "the menu's Choose magazine grab sound; null = none (the grab still pulses your hand). "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
          "hand, its stick scrubbing through the reload; Calibrate slide grab writes chargeHandle.handPose. "
+         "chargeHandle.anim: null, or { anim, from, to, rate } -- while your hand works the part the whole gun is posed from that "
+         "stretch of its own animation, your pull choosing the time (from = the part at rest, to = fully worked), so everything "
+         "the gun moves with it stays in step; let go and it plays back to from at rate. null = the part is moved by the pull "
+         "(and the offsets) as before. The menu's Calibrate charge handle animation sets it. "
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
          "handHoldOffset: cm the magazine or shell sits from where its hold puts it, in the wrist's frame, on top of any hold or "
          "pose override; set by Calibrate magazine hand offset (its X clears it); null = none. "

@@ -57,6 +57,16 @@ enum class HandShape : uint8_t {
     Fist = 3,       // the assault rifle's grip on its charging handle
 };
 
+// A STRETCH OF THE WEAPON'S OWN ANIMATION (the "magazine" section): an AnimSequence of the gun by name and two times in it,
+// played on the gun mesh (or scrubbed by the hand) in place of a magazine that simply leaves or arrives. Pure data: the
+// engine finds the sequence by name, so a weapon the game adds later (or another Halo's) needs only its names here.
+struct AnimRange {
+    std::string anim;                 // the AnimSequence's name, e.g. "A_NeedleRifle_first_person_reload_empty"; empty = unset
+    float from = 0.0f, to = 0.0f;     // seconds into it; to < from plays it backwards
+    float rate = 1.0f;                // speed when it plays by itself (1 = the animation's own)
+    bool set() const { return !anim.empty() && to != from; }
+};
+
 struct Rack {
     std::vector<std::string> parts;   // the weapon parts (sockets) that move together; empty = no rack
     Motion motion = Motion::Slide;
@@ -91,17 +101,14 @@ struct Rack {
     // THE POSE OVERRIDE on the hand working the part: a pose by name from halo_vr_handposes.json over the grip's fingers
     // (where the hand sits stays the grip's). Empty = the grip's own fingers.
     std::string hand_pose_override;
+    // THE PART BY THE WEAPON'S OWN ANIMATION (user 2026-11-15): while the hand works it, the whole gun is posed from this
+    // stretch of one of its animations, the pull picking the time -- `from` where the part rests, `to` where it is fully
+    // worked -- so the slide, hammer, bolt and anything else the gun moves with it stay together, and the hand rides the
+    // part. Let go, it plays back to `from` at `rate` (or stays at `to` on a slide still locked back) and the gun goes
+    // back to its own animation. Unset = the part is moved by the pull as before (with every offset option above).
+    AnimRange anim;
 };
 
-// A STRETCH OF THE WEAPON'S OWN ANIMATION (the "magazine" section): an AnimSequence of the gun by name and two times in it,
-// played on the gun mesh (or scrubbed by the hand) in place of a magazine that simply leaves or arrives. Pure data: the
-// engine finds the sequence by name, so a weapon the game adds later (or another Halo's) needs only its names here.
-struct AnimRange {
-    std::string anim;                 // the AnimSequence's name, e.g. "A_NeedleRifle_first_person_reload_empty"; empty = unset
-    float from = 0.0f, to = 0.0f;     // seconds into it; to < from plays it backwards
-    float rate = 1.0f;                // speed when it plays by itself (1 = the animation's own)
-    bool set() const { return !anim.empty() && to != from; }
-};
 
 // What the eject (reload) button does on a weapon whose magazine has its own animation.
 enum class EjectButton : uint8_t {
@@ -192,6 +199,10 @@ struct Weapon {
     // THE POSE OVERRIDE on the hand holding the magazine or shell: a pose by name from halo_vr_handposes.json over the
     // fingers (where the item sits stays the hold's). Empty = handPose's fingers, or the shape's.
     std::string hand_pose_override;
+    // THE SOUND OF A MAGAZINE (or shell) TAKEN FROM THE BELT (user 2026-11-15: "so they know they actually got it -- they
+    // could be grabbing it without looking"): a Wwise event's name, chosen with the menu's Choose magazine grab sound; empty
+    // = none. The grab also pulses the hand (reloadhaptic).
+    std::string grab_sound;
     // WHERE THE HAND SITS ON THE CONTROLLER while it holds this weapon's magazine or shell, under Player IK: cm along
     // the controller's own forward, left and up, then a rotation (quaternion). Set by the hold calibration. Unset =
     // the hand where the controller puts it, as for an empty hand.
