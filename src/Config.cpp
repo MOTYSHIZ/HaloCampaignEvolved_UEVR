@@ -1526,6 +1526,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "twohand")        == 0) { g_cfg.two_hand      = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "twohandaim")     == 0) { g_cfg.two_hand_aim  = (v != 0.0); return true; }
     if (_stricmp(key, "twohandrig")     == 0) { g_cfg.two_hand_rig  = (v != 0.0); return true; }
+    if (_stricmp(key, "twohandlive")    == 0) { g_cfg.two_hand_live = (v != 0.0); return true; }
     if (_stricmp(key, "twohandlog")     == 0) { g_cfg.two_hand_log  = (v != 0.0); return true; }
     // base 0 so the mask can be written 0x0100 (readable) or 256 (not), as elsewhere in this file.
     if (_stricmp(key, "bindtwohand")    == 0) { g_cfg.bind_two_hand = (int)strtol(val, nullptr, 0); return true; }

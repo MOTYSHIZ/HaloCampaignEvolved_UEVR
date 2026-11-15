@@ -68,6 +68,11 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick);
 // The quaternion form is for a controller ORIENTATION in raw VR space, applied before any frame
 // conversion. The forward form is for a direction already extracted in that same space.
 bool two_hand_bend_orientation(Quat* q);
+// The same bend for an AIM consumer read at any instant: during a full hold the swing is rebuilt from
+// both hands now (twohandlive), not the tick's swing on a newer pose. The rendered weapon keeps
+// two_hand_bend_orientation(), whose swing two_hand_unbend_rig_forward() must take back out exactly.
+// two_hand_bend_forward() below does the same for a direction.
+bool two_hand_bend_orientation_live(Quat* q);
 bool two_hand_bend_forward(Vec3* fwd);
 
 // The inverse of the RIG's bend, for a direction in raw VR space: removes exactly the swing that

@@ -93,6 +93,14 @@ struct Swing {
     bool  valid = false;
     bool  latched = false;
     float blend = 0.0f;
+    // A FULL HOLD IS REBUILT FROM THE HANDS AT EACH READ (live_swing). With the line's full authority
+    // the swing is just "the barrel onto the hand-to-hand line", and both ends of that can be read
+    // again at any instant. These keep, in the aim pose's own frame, what the tick added to the raw
+    // poses: the direction being bent (the barrel in gun mode) and the handle offset taken off the
+    // support hand. Both are rigid with the aim hand, so a wrist turn since the tick carries them.
+    bool  live = false;
+    Vec3  c_local{};
+    Vec3  shift_local{};
 };
 
 // For the palette support hand -- see two_hand_hold_weight(). Plain atomics: one float and two
@@ -245,6 +253,40 @@ bool swing_between(const pa::Vec3& from, const pa::Vec3& to, Quat* out) {
     *out = Quat{q.x / n, q.y / n, q.z / n, q.w / n};
     return std::isfinite(out->x) && std::isfinite(out->y) &&
            std::isfinite(out->z) && std::isfinite(out->w);
+}
+
+// THE SWING FOR THIS INSTANT, during a full hold (Swing::live). The tick's swing is fixed for the
+// whole tick, while its readers apply it to the aim hand's pose read NOW: turning the primary grip
+// in place then turned the aim with the wrist between ticks and each tick pulled it back onto the
+// hands' line, a ~32 Hz back-and-forth on the reticle and in the Aim Frame. Rebuilt here from the
+// hands at this instant, the barrel goes onto the line as it is now, so a wrist turn moves nothing.
+// At the tick's own instant this equals the tick's swing. False = use the tick's swing.
+bool live_swing(const Swing& s, Quat* out) {
+    if (!s.live || !g_cfg.two_hand_live) return false;
+    const int32_t aim_idx     = g_cfg.aim_left_hand ? API::VR::get_left_controller_index()
+                                                    : API::VR::get_right_controller_index();
+    const int32_t support_idx = g_cfg.aim_left_hand ? API::VR::get_right_controller_index()
+                                                    : API::VR::get_left_controller_index();
+    if (aim_idx < 0 || support_idx < 0) return false;
+    Vec3 ap{}, sp{};
+    Quat ag{}, sq{};
+    if (!get_pose(aim_idx, &ap, &ag, /*use_aim=*/false)) return false;
+    if (!get_pose(support_idx, &sp, &sq, /*use_aim=*/false)) return false;
+    Quat cr = ag;   // the same source the tick took the canonical direction from
+    if (g_cfg.aim_src != 1) {
+        Vec3 p{};
+        Quat q{};
+        if (get_pose(aim_idx, &p, &q, /*use_aim=*/true)) cr = q;
+    }
+    const Vec3 shift = quat_rotate(cr, s.shift_local);
+    const pa::Vec3 line{sp.x - shift.x - ap.x, sp.y - shift.y - ap.y, sp.z - shift.z - ap.z};
+    if (pa::length_squared(line) < 1.0e-6f) return false;
+    const pa::Vec3 c = to_pa(quat_rotate(cr, s.c_local));
+    if (pa::dot(pa::normalized(c), pa::normalized(line)) > 0.999999f) {
+        *out = Quat{0.0f, 0.0f, 0.0f, 1.0f};   // already on the line
+        return true;
+    }
+    return swing_between(c, line, out);
 }
 
 } // namespace
@@ -424,11 +466,23 @@ bool two_hand_bend_orientation(Quat* q) {
     return true;
 }
 
+bool two_hand_bend_orientation_live(Quat* q) {
+    if (q == nullptr || !g_cfg.two_hand_rig) return false;
+    Swing s{};
+    if (!read_swing(&s) || !s.valid) return false;
+    Quat r = s.r;
+    (void)live_swing(s, &r);
+    *q = quat_mul(r, *q);
+    return true;
+}
+
 bool two_hand_bend_forward(Vec3* fwd) {
     if (fwd == nullptr || !g_cfg.two_hand_aim) return false;
     Swing s{};
     if (!read_swing(&s) || !s.valid) return false;
-    *fwd = quat_rotate(s.r, *fwd);
+    Quat r = s.r;
+    (void)live_swing(s, &r);
+    *fwd = quat_rotate(r, *fwd);
     return true;
 }
 
@@ -869,6 +923,22 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     // bit-identical to one-handed. See the deny note further up.
     out.valid   = !deny_aim && swing_between(canonical.forward, blended.forward, &out.r);
     if (!out.valid) out.r = Quat{0.0f, 0.0f, 0.0f, 1.0f};
+    // FULL AUTHORITY: the bent forward IS the hand-to-hand line (blend, separation and agreement all
+    // at 1), so readers can rebuild the swing from the hands at their own instant (live_swing). While
+    // the hold is still fading in, or the line is short or the support hand untracked, the forward is
+    // a mix the poses alone cannot give, and the tick's swing stands.
+    if (out.valid && st.latched && support_tracked) {
+        const pa::Vec3 line = pa::normalized(in.support_grip_position - in.aim_grip_position);
+        if (pa::length_squared(line) > 0.8f && pa::dot(line, pa::normalized(blended.forward)) > 0.99996f) {
+            const Quat inv = quat_conj(canonical_rot);
+            const Vec3 c{canonical.forward.x, canonical.forward.y, canonical.forward.z};
+            const Vec3 shift{support_pos.x - in.support_grip_position.x, support_pos.y - in.support_grip_position.y,
+                             support_pos.z - in.support_grip_position.z};
+            out.c_local = quat_rotate(inv, c);
+            out.shift_local = quat_rotate(inv, shift);
+            out.live = true;
+        }
+    }
     publish(out);
 
 #if HALO_VR_DEV

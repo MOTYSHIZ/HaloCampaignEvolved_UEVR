@@ -1209,9 +1209,9 @@ void shotpoint_publish_trim() {
 static Quat shotpoint_gun_quat(const Quat& cq, const Quat& gq, bool have_grip,
                                const Quat& q_ro, bool two_hand) {
     Quat bcq = cq, bgq = gq;
-    if (two_hand) {                       // the SAME swing the rig applies to the rendered weapon
-        two_hand_bend_orientation(&bcq);
-        two_hand_bend_orientation(&bgq);
+    if (two_hand) {   // the rig's swing, rebuilt from the hands at this instant during a full hold
+        two_hand_bend_orientation_live(&bcq);
+        two_hand_bend_orientation_live(&bgq);
     }
     // Grip pose * rotation_offset when the grip pose is available (as the rig does), else the aim
     // pose. rotation_offset is composed in VR space, before the conversion -- matching the rig.
