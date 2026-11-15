@@ -4672,6 +4672,10 @@ struct Config {
     bool  two_hand_aim    = true;
     bool  two_hand_rig    = true;
     bool  two_hand_log    = false;
+    // Dev: during a full hold the aim's swing is rebuilt from the hands at each read (live_swing in
+    // TwoHandAim.cpp) instead of the tick's swing applied to the aim hand's newer pose, which turned the
+    // aim with the wrist between ticks. 0 = the tick's swing everywhere, as before.
+    bool  two_hand_live   = true;
 
     // Which bone to hide. Shoulder_L takes the whole arm; Elbow_L leaves the upper arm in place
     // and takes forearm downwards; Wrist_L takes just the hand. Configurable because which one
