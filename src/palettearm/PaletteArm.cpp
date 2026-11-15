@@ -640,6 +640,10 @@ bool  s_rh_anchor_ok = false;                   // place 2: the gripped point of
 pa::Vec3 s_rh_anchor{};
 pa::Vec3 s_rh_rel_pos{};                        // place 4: the wrist on the magazine going into the well
 pa::Mat3 s_rh_rel_basis{};
+bool     s_rh_gun_rel_ok = false;               // place 4 on a magazine on the gun: the wrist in the marker's frame
+pa::Vec3 s_rh_gun_rel_pos{};
+pa::Mat3 s_rh_gun_rel_basis{};
+int      s_rh_gun_verdict = 0;                  // this follow: 0 = not yet checked, 1 = the gun frame agrees, -1 = refused
 pa::SupportHandAsk s_rh_ask{};                  // this build's ask, for the hold offset and the freeze below
 float    s_rh_hoff_w = 0.0f;                    // the hold offset's eased weight, and the last offset (kept while it fades)
 pa::Vec3 s_rh_hoff_pos{};
@@ -1804,6 +1808,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 if (s_rh_hgrip_ok) { s_rh_hgrip_pos = ask.hand_grip_pos; s_rh_hgrip_basis = ask.hand_grip_basis; }
             }
             if (ask.place == 4 && pa::finite(ask.rel_pos) && pa::valid_basis(ask.rel_basis)) { s_rh_rel_pos = ask.rel_pos; s_rh_rel_basis = ask.rel_basis; }
+            s_rh_gun_rel_ok = ask.place == 4 && ask.gun_rel_ok && pa::finite(ask.gun_rel_pos) && pa::valid_basis(ask.gun_rel_basis);
+            if (s_rh_gun_rel_ok) { s_rh_gun_rel_pos = ask.gun_rel_pos; s_rh_gun_rel_basis = ask.gun_rel_basis; }
+            else s_rh_gun_verdict = 0;   // the next follow on a magazine is checked afresh
             // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
             s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
                             ? std::clamp(ask.push_u, 0.0f, 1.0f) : (ask.shape == pa::HeldShape::None ? s_rh_push : 0.0f);
@@ -3047,6 +3054,30 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 if (place == 4) {
                     on_pos   = pre_pos + pa::transform_vector(pre_basis, rel_pos);
                     on_basis = pa::multiply(pre_basis, rel_basis);
+                    // ON THE GUN (a magazine on the gun): the wrist placed on the drawn gun, as the rack grip is, so turning
+                    // the controller cannot slide it off the magazine. TRUSTED ONLY ONCE IT AGREES with the controller
+                    // placement above on the follow's first frame -- 12 cm, 30 deg -- since a frame mistake here once put a
+                    // hand 50 cm off its gun; refused, the follow keeps the controller placement and says why, once.
+                    if (s_rh_gun_rel_ok && s_rh_gun_verdict >= 0) {
+                        const pa::Vec3 gp = gun_eff_pos + pa::transform_vector(gun_eff_basis, s_rh_gun_rel_pos);
+                        const pa::Mat3 gb = pa::multiply(gun_eff_basis, s_rh_gun_rel_basis);
+                        const pa::Vec3 g_pos   = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, gp);
+                        const pa::Mat3 g_basis = pa::multiply(wpn_delta_basis, gb);
+                        if (pa::valid_basis(g_basis) && pa::finite(g_pos)) {
+                            if (s_rh_gun_verdict == 0) {
+                                const float off_m = pa::length(g_pos - on_pos) * pa::kMetresPerBlamUnit;
+                                const float cf = std::clamp(pa::dot(g_basis.forward, on_basis.forward), -1.0f, 1.0f);
+                                const float cu = std::clamp(pa::dot(g_basis.up, on_basis.up), -1.0f, 1.0f);
+                                const float ang = std::acos((std::min)(cf, cu)) * 57.29578f;
+                                s_rh_gun_verdict = (off_m < 0.12f && ang < 30.0f) ? 1 : -1;
+                                if (s_rh_gun_verdict < 0 || g_cfg.reload_vr_log)
+                                    uevr::API::get()->log_info("[Halo-CampE-UEVR] RELOAD hand on the magazine: the gun's frame %s (%.1f cm, %.0f deg from the controller placement)",
+                                                               s_rh_gun_verdict > 0 ? "agrees, the hand rides the gun" : "DISAGREES, the hand stays on the controller",
+                                                               off_m * 100.0f, ang);
+                            }
+                            if (s_rh_gun_verdict > 0) { on_pos = g_pos; on_basis = g_basis; }
+                        }
+                    }
                 } else {
                     rel_pos.y -= s_rh_pull;
                     const pa::Vec3 rp = gun_eff_pos + pa::transform_vector(gun_eff_basis, rel_pos);
