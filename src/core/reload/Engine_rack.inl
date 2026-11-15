@@ -2648,6 +2648,32 @@ QD rot_to_qd(const double r[3]) {
 NpPart s_np_parts[4]; int s_np_count = 0; bool s_np_rot = false;
 TrackedObject s_np_slide, s_np_src; API::FName s_np_bone; std::wstring s_np_bone_w; std::wstring s_np_stem; double s_np_orig[3] = {0, 0, 0}; bool s_np_have = false;
 bool s_np_quiet = false;   // slide_part_tick: the listing line is off after the second failed try
+// THE SPEC'S OPTIONS ("Bone@rot@back=0.03"): the grab zone's place, the hinge and the rack's flags, read into the globals
+// the rack uses; `spec` is left with the bone names. Re-read whenever halo_vr_reloads.json changes (slide_part_tick), not
+// only when the part is found: the charge handle grab zone calibration saved its new place and the zone went straight
+// back to the old one until the weapon was drawn again (user 2026-11-15).
+void np_parse_options(std::wstring& spec) {
+    s_np_rot = false;
+    g_sl_zone_back.store(0.0f, std::memory_order_relaxed); g_sl_zone_up.store(0.0f, std::memory_order_relaxed); g_sl_zone_right.store(0.0f, std::memory_order_relaxed); g_sl_zone_reload_only.store(false, std::memory_order_relaxed); g_sl_zone_every_shot.store(false, std::memory_order_relaxed); g_sl_zone_pump.store(false, std::memory_order_relaxed); g_sl_zone_pull_down.store(false, std::memory_order_relaxed); g_sl_insert.store(-1.0f, std::memory_order_relaxed);
+    size_t at = spec.find(L'@');
+    std::wstring opts = (at != std::wstring::npos) ? spec.substr(at + 1) : L"";
+    if (at != std::wstring::npos) spec = spec.substr(0, at);
+    size_t pos = 0;
+    while (pos < opts.size()) {
+        size_t nx = opts.find(L'@', pos); if (nx == std::wstring::npos) nx = opts.size();
+        std::wstring o = opts.substr(pos, nx - pos);
+        if (o == L"rot") s_np_rot = true;
+        else if (o == L"reloadonly") g_sl_zone_reload_only.store(true, std::memory_order_relaxed);
+        else if (o == L"everyshot") g_sl_zone_every_shot.store(true, std::memory_order_relaxed);
+        else if (o == L"pump") g_sl_zone_pump.store(true, std::memory_order_relaxed);
+        else if (o == L"pulldown") g_sl_zone_pull_down.store(true, std::memory_order_relaxed);
+        else if (o.rfind(L"insert=", 0) == 0) g_sl_insert.store((float)_wtof(o.c_str() + 7), std::memory_order_relaxed);
+        else if (o.rfind(L"back=", 0) == 0) g_sl_zone_back.store((float)_wtof(o.c_str() + 5), std::memory_order_relaxed);
+        else if (o.rfind(L"up=", 0) == 0) g_sl_zone_up.store((float)_wtof(o.c_str() + 3), std::memory_order_relaxed);
+        else if (o.rfind(L"right=", 0) == 0) g_sl_zone_right.store((float)_wtof(o.c_str() + 6), std::memory_order_relaxed);
+        pos = nx + 1;
+    }
+}
 bool np_spawn(API::UObject* src) {
     s_np_have = false; s_np_slide = TrackedObject{};
     API::UObject* mesh = nullptr;
@@ -2662,28 +2688,7 @@ bool np_spawn(API::UObject* src) {
     // The spec: "Bone" | "BoneA+BoneB" | "Bone@rot" | "Bone@back=0.03". Several parts move
     // together; @rot hinges; @back pushes this weapon's grab zone back along the barrel (metres).
     std::wstring spec = sp_rack_bone_for(stem);
-    s_np_rot = false;
-    g_sl_zone_back.store(0.0f, std::memory_order_relaxed); g_sl_zone_up.store(0.0f, std::memory_order_relaxed); g_sl_zone_right.store(0.0f, std::memory_order_relaxed); g_sl_zone_reload_only.store(false, std::memory_order_relaxed); g_sl_zone_every_shot.store(false, std::memory_order_relaxed); g_sl_zone_pump.store(false, std::memory_order_relaxed); g_sl_zone_pull_down.store(false, std::memory_order_relaxed); g_sl_insert.store(-1.0f, std::memory_order_relaxed);
-    {
-        size_t at = spec.find(L'@');
-        std::wstring opts = (at != std::wstring::npos) ? spec.substr(at + 1) : L"";
-        if (at != std::wstring::npos) spec = spec.substr(0, at);
-        size_t pos = 0;
-        while (pos < opts.size()) {
-            size_t nx = opts.find(L'@', pos); if (nx == std::wstring::npos) nx = opts.size();
-            std::wstring o = opts.substr(pos, nx - pos);
-            if (o == L"rot") s_np_rot = true;
-            else if (o == L"reloadonly") g_sl_zone_reload_only.store(true, std::memory_order_relaxed);
-            else if (o == L"everyshot") g_sl_zone_every_shot.store(true, std::memory_order_relaxed);
-            else if (o == L"pump") g_sl_zone_pump.store(true, std::memory_order_relaxed);
-            else if (o == L"pulldown") g_sl_zone_pull_down.store(true, std::memory_order_relaxed);
-            else if (o.rfind(L"insert=", 0) == 0) g_sl_insert.store((float)_wtof(o.c_str() + 7), std::memory_order_relaxed);
-            else if (o.rfind(L"back=", 0) == 0) g_sl_zone_back.store((float)_wtof(o.c_str() + 5), std::memory_order_relaxed);
-            else if (o.rfind(L"up=", 0) == 0) g_sl_zone_up.store((float)_wtof(o.c_str() + 3), std::memory_order_relaxed);
-            else if (o.rfind(L"right=", 0) == 0) g_sl_zone_right.store((float)_wtof(o.c_str() + 6), std::memory_order_relaxed);
-            pos = nx + 1;
-        }
-    }
+    np_parse_options(spec);
     std::vector<std::wstring> bones;
     { size_t pos = 0; while (pos <= spec.size()) { size_t plus = spec.find(L'+', pos); if (plus == std::wstring::npos) plus = spec.size(); if (plus > pos) bones.push_back(spec.substr(pos, plus - pos)); if (plus >= spec.size()) break; pos = plus + 1; } }
     const std::wstring bone = bones.empty() ? spec : bones[0];
@@ -3009,6 +3014,12 @@ void slide_part_tick() {
                 if (!np_spawn(src)) { ++s_np_fails; return; }
                 s_np_fails = 0;
                 s_np_key = key; s_np_src = src; s_sp_mode = 7;
+            }
+            // The table changed (a calibration saved, the file was edited): its options again, the part kept.
+            static uint32_t s_np_rev = 0;
+            if (s_np_rev != s_rw_rev) {
+                if (s_np_rev != 0) { std::wstring sp = sp_rack_bone_for(s_np_stem); np_parse_options(sp); }
+                s_np_rev = s_rw_rev;
             }
             np_tick();
             return;
