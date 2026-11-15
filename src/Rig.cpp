@@ -1246,6 +1246,34 @@ bool shotpoint_aim_angles(int32_t ridx, const Quat& cq, bool two_hand,
     const float turn = g_cfg.aim_turn * g_turn_offset.load() + g_calib_frame_yaw.load();
     if (out_yaw)   *out_yaw   = wrap180(std::atan2(bore.y, bore.x) * RAD2DEG + turn);
     if (out_pitch) *out_pitch = std::asin(clampf(bore.z, -1.0f, 1.0f)) * RAD2DEG;
+#if HALO_VR_DEV
+    // TWOHANDPROBE (twohandprobe=N): every Nth two-handed aim computation, while the hold is latched.
+    // roll = the aim grip's twist about its own forward (swing-twist, well-conditioned at any pitch);
+    // dlive = the live swing against the tick's; out = the aim this call produced.
+    if (two_hand && g_cfg.two_hand_probe > 0) {
+        static std::atomic<uint32_t> s_n{0};
+        TwoHandProbe pr{};
+        if ((s_n.fetch_add(1, std::memory_order_relaxed) % (uint32_t)g_cfg.two_hand_probe) == 0 &&
+            two_hand_probe(&pr) && pr.latched) {
+            Vec3 gp{}; Quat g{};
+            float roll = 0.0f;
+            if (get_pose(ridx, &gp, &g, /*use_aim=*/false)) {
+                const Vec3 gf = quat_rotate(g, Vec3{0.0f, 0.0f, -1.0f});
+                const float d = g.x * gf.x + g.y * gf.y + g.z * gf.z;
+                roll = 2.0f * std::atan2(std::fabs(d), std::fabs(g.w)) * RAD2DEG;
+                if ((d < 0.0f) != (g.w < 0.0f)) roll = -roll;
+            }
+            const float qd = std::fabs(pr.tick_r.x * pr.live_r.x + pr.tick_r.y * pr.live_r.y +
+                                       pr.tick_r.z * pr.live_r.z + pr.tick_r.w * pr.live_r.w);
+            const float dlive = 2.0f * std::acos(clampf(qd, 0.0f, 1.0f)) * RAD2DEG;
+            API::get()->log_info("[Halo-CampE-UEVR] TWOHANDPROBE aim tid=%lu roll=%.2f live=%d used=%d "
+                                 "blend=%.2f dlive=%.3f out=(y%.3f,p%.3f) grip=(%.1f,%.1f,%.1f)cm",
+                                 (unsigned long)GetCurrentThreadId(), roll, (int)pr.live, (int)pr.live_used,
+                                 pr.blend, dlive, out_yaw ? *out_yaw : 0.0f, out_pitch ? *out_pitch : 0.0f,
+                                 gp.x * 100.0f, gp.y * 100.0f, gp.z * 100.0f);
+        }
+    }
+#endif
     return true;
 }
 

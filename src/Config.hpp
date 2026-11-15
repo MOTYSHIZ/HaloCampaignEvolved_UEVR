@@ -4685,6 +4685,9 @@ struct Config {
     // TwoHandAim.cpp) instead of the tick's swing applied to the aim hand's newer pose, which turned the
     // aim with the wrist between ticks. 0 = the tick's swing everywhere, as before.
     bool  two_hand_live   = true;
+    // Dev: TWOHANDPROBE -- during a two-handed hold, log every Nth aim computation (sim thread) and
+    // reticle ray (game tick): grip roll, live swing on/used, live-vs-tick swing, aim out. 0 = off.
+    int   two_hand_probe  = 0;
 
     // Which bone to hide. Shoulder_L takes the whole arm; Elbow_L leaves the upper arm in place
     // and takes forearm downwards; Wrist_L takes just the hand. Configurable because which one

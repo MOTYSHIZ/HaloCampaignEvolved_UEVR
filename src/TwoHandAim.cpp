@@ -476,6 +476,24 @@ bool two_hand_bend_orientation_live(Quat* q) {
     return true;
 }
 
+#if HALO_VR_DEV
+bool two_hand_probe(TwoHandProbe* out) {
+    if (out == nullptr) return false;
+    Swing s{};
+    if (!read_swing(&s) || !s.valid) return false;
+    out->latched = s.latched;
+    out->live = s.live;
+    out->blend = s.blend;
+    out->tick_r = s.r;
+    Quat r = s.r;
+    out->live_used = live_swing(s, &r);
+    out->live_r = r;
+    return true;
+}
+#else
+bool two_hand_probe(TwoHandProbe*) { return false; }
+#endif
+
 bool two_hand_bend_forward(Vec3* fwd) {
     if (fwd == nullptr || !g_cfg.two_hand_aim) return false;
     Swing s{};

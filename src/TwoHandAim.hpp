@@ -73,6 +73,13 @@ bool two_hand_bend_orientation(Quat* q);
 // two_hand_bend_orientation(), whose swing two_hand_unbend_rig_forward() must take back out exactly.
 // two_hand_bend_forward() below does the same for a direction.
 bool two_hand_bend_orientation_live(Quat* q);
+// Dev (twohandprobe): the published hold as a reader sees it now. False = no valid swing.
+struct TwoHandProbe {
+    bool  latched = false, live = false, live_used = false;
+    float blend = 0.0f;
+    Quat  tick_r{0.0f, 0.0f, 0.0f, 1.0f}, live_r{0.0f, 0.0f, 0.0f, 1.0f};
+};
+bool two_hand_probe(TwoHandProbe* out);
 bool two_hand_bend_forward(Vec3* fwd);
 
 // The inverse of the RIG's bend, for a direction in raw VR space: removes exactly the swing that
