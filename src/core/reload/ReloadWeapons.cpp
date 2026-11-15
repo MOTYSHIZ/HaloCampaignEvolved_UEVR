@@ -97,6 +97,7 @@ std::string mag_json(const MagAnim& m) {
     o += "        \"ejectAnim\": " + range_json(m.eject) + ",\n";
     o += "        \"hideOnEjectEnd\": " + (m.hide_on_eject_end.empty() ? std::string("[]") : str_list(m.hide_on_eject_end)) + ",\n";
     o += "        \"ammoParts\": " + (m.ammo_parts.empty() ? std::string("[]") : str_list(m.ammo_parts)) + ",\n";
+    o += "        \"ammoShowAt\": " + (m.ammo_show_at < 0.0f ? std::string("null") : num(m.ammo_show_at)) + ",\n";
     o += "        \"unlockAnim\": " + range_json(m.unlock) + ",\n";
     o += "        \"unlockSound\": " + (m.unlock_sound.empty() ? std::string("null") : "\"" + esc(m.unlock_sound) + "\"") + ",\n";
     o += std::string("        \"pullNeedsRelease\": ") + (m.pull_needs_release ? "true" : "false") + ",\n";
@@ -393,6 +394,7 @@ bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
         else if (k == "grabRadius") { if (!read_num(c, e, w, m.grab_radius, true, -1.0f)) return false; }
         else if (k == "hideOnEjectEnd") { if (!read_str_list(c, e, w, m.hide_on_eject_end)) return false; }
         else if (k == "ammoParts") { if (!read_str_list(c, e, w, m.ammo_parts)) return false; }
+        else if (k == "ammoShowAt") { if (!read_num(c, e, w, m.ammo_show_at, true, -1.0f)) return false; }
         else if (k == "unlockSound") {
             if (e.is_null()) { m.unlock_sound.clear(); continue; }
             if (!e.is_str()) return c.fail(e, w + " must be null or a sound's name");
@@ -763,8 +765,10 @@ std::string table_to_json(const Table& t, bool stamp) {
          "AnimSequence's name, from, to: seconds into it, rate }. ejectButton: drop (ejectAnim plays, else pullOutAnim plays "
          "and the magazine falls, else it just drops) or unlock (unlockAnim plays and unlockSound sounds; the hand pulls it "
          "out). hideOnEjectEnd: parts hidden when ejectAnim ends, shown again when a magazine goes in. ammoParts: parts that "
-         "show the rounds (the Needle Rifle's needles), hidden while one of these animations has the gun and shown again "
-         "when it goes back to its own animation; a file without the key takes the built-in entry's. pullNeedsRelease: the "
+         "show the rounds (the Needle Rifle's needles), held as the game showed them while one of these animations has the gun, "
+         "and put back at ammoShowAt (seconds into the insert animation, where its effects show them coming out; null = when "
+         "the gun goes back to its own animation), set by Calibrate needles' return; a file without the keys takes the built-in "
+         "entry's. pullNeedsRelease: the "
          "hand can pull the magazine only after the eject button (false = a grab on it pulls it any time). pullOutAnim: "
          "scrubbed by the hand pulling the magazine out, along pullOut ([forward, right, up] cm in the gun's frame, set by "
          "Calibrate magazine pull-out end). pushInAnimEmpty / pushInAnimFull: scrubbed by the hand pushing one in from the end of "
@@ -853,7 +857,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // entry of the same name, so a calibrated file gets the Covenant weapons' behaviour without being rewritten.
         if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
-        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.body_bone = b->body_bone; }
+        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);

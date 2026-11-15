@@ -324,11 +324,13 @@ bool cal_off_grip() {
 //
 // THE UNLOCK SOUND (mode 9): stick up / down chooses where the sounds come from (this weapon, every weapon, the player,
 // everything), left / right flips through them, each playing as it comes up; X plays it again, the trigger saves it.
-const char* const kCalRangeName[8] = {"Eject animation", "Unlock animation", "Insert animation (empty gun)", "Magazine pull-out animation",
+const char* const kCalRangeName[9] = {"Eject animation", "Unlock animation", "Insert animation (empty gun)", "Magazine pull-out animation",
                                       "Magazine push-in animation (empty gun)", "Charge handle animation", "Insert animation (full gun)",
-                                      "Magazine push-in animation (full gun)"};
-const char* const kCalRangeKey[8]  = {"ejectAnim", "unlockAnim", "insertAnimEmpty", "pullOutAnim", "pushInAnimEmpty", "chargeHandle.anim",
-                                      "insertAnimFull", "pushInAnimFull"};
+                                      "Magazine push-in animation (full gun)", "Ammunition parts' return"};
+const char* const kCalRangeKey[9]  = {"ejectAnim", "unlockAnim", "insertAnimEmpty", "pullOutAnim", "pushInAnimEmpty", "chargeHandle.anim",
+                                      "insertAnimFull", "pushInAnimFull", "ammoShowAt"};
+// Range 8 is one MOMENT, not a range: where in the insert the parts that show the rounds come back (ammoShowAt).
+constexpr int kCalAmmoShow = 8;
 int   s_cal_rng = 0;                  // mode 7: which range (the order of kCalRangeName)
 int   s_cal_stage = 0;                // mode 7: 0 = the start is being chosen, 1 = the end
 struct CalSeq { std::string name; float len; };
@@ -359,13 +361,15 @@ bool rw_write(rw::Table& t, const char* what) {
 int s_cz_tgt_name = 0;
 const char* cal_ma_name(int mode) {
     if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : "magazine grab zone";
-    return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 7)] : mode == 8 ? "magazine pull-out end"
+    return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 8)] : mode == 8 ? "magazine pull-out end"
          : s_cal_snd_tgt == 1 ? "magazine grab sound" : "magazine unlock sound";
 }
 rw::AnimRange* cal_range_of(rw::Weapon& w, int which) {
     rw::MagAnim& m = w.mag;
     switch (which) { case 0: return &m.eject; case 1: return &m.unlock; case 2: return &m.insert; case 3: return &m.pull_out;
-                     case 5: return &w.rack.anim; case 6: return &m.insert_full; case 7: return &m.push_in_full; default: return &m.push_in; }
+                     case 5: return &w.rack.anim; case 6: return &m.insert_full; case 7: return &m.push_in_full;
+                     case kCalAmmoShow: return m.insert.set() ? &m.insert : &m.insert_full;   // only to start on the insert
+                     default: return &m.push_in; }
 }
 // The off hand's two face buttons, read as the runtime's actions (the pad's masks do not follow their labels here).
 void cal_face_buttons(bool* x, bool* y) {
@@ -489,7 +493,7 @@ bool cal_arm_ma(int mode, int which) {
     if (key.empty()) { cal_panel("# Hold a weapon first\n*This is set for the weapon in your hand.*\n", true); return false; }
     s_cal_weapon = key;
     const rw::Weapon& w = rw_held_entry();
-    s_cal_rng = std::clamp(which, 0, 7);
+    s_cal_rng = std::clamp(which, 0, 8);
     if (mode == 7) {
         cal_list_seqs(w);
         if (s_cal_seqs.empty()) { cal_panel("# No animations found\n*None of this weapon's animations is loaded.*\n", true); return false; }
@@ -497,7 +501,11 @@ bool cal_arm_ma(int mode, int which) {
         s_cal_seq = 0; s_cal_t = 0.0f; s_cal_from = 0.0f;
         bool found = false;
         for (int i = 0; i < (int)s_cal_seqs.size(); ++i)
-            if (cur.set() && _stricmp(s_cal_seqs[(size_t)i].name.c_str(), cur.anim.c_str()) == 0) { s_cal_seq = i; s_cal_t = cur.from; found = true; break; }
+            if (cur.set() && _stricmp(s_cal_seqs[(size_t)i].name.c_str(), cur.anim.c_str()) == 0) {
+                s_cal_seq = i; s_cal_t = cur.from; found = true;
+                if (s_cal_rng == kCalAmmoShow && w.mag.ammo_show_at >= 0.0f) s_cal_t = w.mag.ammo_show_at;
+                break;
+            }
         if (!found) for (int i = 0; i < (int)s_cal_seqs.size(); ++i) {
             std::string lo = s_cal_seqs[(size_t)i].name; for (auto& ch : lo) ch = (char)tolower((unsigned char)ch);
             if (lo.find("reload") != std::string::npos) { s_cal_seq = i; break; }
@@ -553,7 +561,8 @@ void cal_panel_ma() {
     char b[256];
     if (s_cal_mode == 7) {
         std::string md = std::string("# ") + kCalRangeName[s_cal_rng] + ": " + cal_weapon_name(s_cal_weapon) + "\n";
-        if (s_cal_stage == 0) md += "## Choose where it STARTS\n";
+        if (s_cal_rng == kCalAmmoShow) md += "## Choose the moment its effects show them coming out\n";
+        else if (s_cal_stage == 0) md += "## Choose where it STARTS\n";
         else { sprintf_s(b, sizeof(b), "## Now where it ENDS (it starts at %.2f s)\n", s_cal_from); md += b; }
         if (!s_cal_seqs.empty()) {
             const CalSeq& q = s_cal_seqs[(size_t)s_cal_seq];
@@ -562,7 +571,7 @@ void cal_panel_ma() {
             md += b;
         }
         md += "- **" + Side + " stick left / right**: scrub (a slight tilt creeps a frame at a time, a full tilt sweeps); **up / down**: another of its animations\n";
-        md += "- **" + Side + " trigger**: " + (s_cal_stage == 0 ? "this is the start" : "this is the end: save") + "\n";
+        md += "- **" + Side + " trigger**: " + (s_cal_rng == kCalAmmoShow ? "this is the moment: save" : s_cal_stage == 0 ? "this is the start" : "this is the end: save") + "\n";
         md += "- **" + fy + "**: cancel, nothing saved\n";
         cal_panel(md, false);
     } else if (s_cal_mode == 8) {
@@ -614,7 +623,12 @@ void cal_tick_ma(bool tpress) {
             s_cal_t = std::clamp(s_cal_t + (float)step / 30.0f, 0.0f, len > 0.0f ? len : 600.0f);
             cal_pose_now(); cal_panel_soon();
         }
-        if (tpress && !s_cal_seqs.empty()) {
+        if (tpress && !s_cal_seqs.empty() && s_cal_rng == kCalAmmoShow) {
+            const float at = s_cal_t;
+            char b[160];
+            sprintf_s(b, sizeof(b), "## %.2f s into %s\n", at, s_cal_seqs[(size_t)s_cal_seq].name.c_str());
+            cal_save_ma([&](rw::Weapon& e) { e.mag.ammo_show_at = at; }, "ammoShowAt", std::string("# The parts that show the rounds come back here\n") + b);
+        } else if (tpress && !s_cal_seqs.empty()) {
             if (s_cal_stage == 0) {
                 s_cal_from = s_cal_t; s_cal_stage = 1;
                 API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s: start %.3f s of %s", kCalRangeName[s_cal_rng], s_cal_from, s_cal_seqs[(size_t)s_cal_seq].name.c_str());
@@ -1364,6 +1378,7 @@ void rw_menu_clear(const std::string& field) {
     else if (field == "unlock") { m.unlock = rw::AnimRange{}; label = "Unlock animation"; }
     else if (field == "insert") { m.insert = rw::AnimRange{}; label = "Insert animation (empty gun)"; }
     else if (field == "insertfull") { m.insert_full = rw::AnimRange{}; label = "Insert animation (full gun)"; }
+    else if (field == "ammoshow") { m.ammo_show_at = -1.0f; label = "Ammunition parts' return"; }
     else if (field == "pullout") { m.pull_out = rw::AnimRange{}; label = "Pull-out animation"; }
     else if (field == "pushin") { m.push_in = rw::AnimRange{}; label = "Push-in animation (empty gun)"; }
     else if (field == "pushinfull") { m.push_in_full = rw::AnimRange{}; label = "Push-in animation (full gun)"; }
