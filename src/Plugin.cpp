@@ -5905,6 +5905,10 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
         // and the aim have to be built from ONE piece of geometry.
         //
         // Leashed, delta is ~0 and this is the same point as before.
+        //
+        // The camera feeds the moving shooter's lead first (AimConverge.hpp): this location is the
+        // drawn camera with no eye offset in it, which is the frame the lead is measured against.
+        if (have_origin) halo::aim_converge_note_camera(origin, g_last_dt.load());
         bool conv = halo::aim_converge_engaged();
         if (have_origin && conv) {
             Vec3 eye_d{};
@@ -6118,6 +6122,21 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                         float cp2 = halo::g_desired_pitch.load();
                         const float iy = cy, ip = cp2;
                         const bool bent = halo::aim_converge_apply(&cy, &cp2);
+                        {
+                            Vec3 ld{};
+                            float lag_ms = 0.0f, tot_ms = 0.0f;
+                            bool meas = false;
+                            const bool have_l = halo::aim_converge_lead(&ld, &lag_ms, &tot_ms, &meas);
+                            // Sideways part of the lead: the only part that moves a shot off the
+                            // line. Positive = to the right of the sightline.
+                            const Vec3 rgt{-fwd.y, fwd.x, 0.0f};
+                            const float rl = std::sqrt(rgt.x * rgt.x + rgt.y * rgt.y);
+                            const float side = rl > 1e-4f ? (ld.x * rgt.x + ld.y * rgt.y) / rl : 0.0f;
+                            API::get()->log_info(
+                                "[Halo-CampE-UEVR] AIMCONV lead=%d (%.1f,%.1f,%.1f)cm side=%.1fcm "
+                                "renderlag=%.1fms measured=%d total=%.1fms",
+                                (int)have_l, ld.x, ld.y, ld.z, side, lag_ms, (int)meas, tot_ms);
+                        }
                         API::get()->log_info(
                             "[Halo-CampE-UEVR] AIMCONV eng=%d offset=(%.1f,%.1f,%.1f)cm "
                             "|off|=%.1f have=%d | hit=%d h=%.0f drawn=%.0f range=%.0fcm "

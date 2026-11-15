@@ -1635,6 +1635,10 @@ void parse_config_key_2(const char* key, const char* val, double v) {
         if (parse_xrlayer_key(key, v)) return;
         if (parse_holster_key(key, val, v)) return;
         if (features_parse_key(key, val, v)) return;
+        // Flat links, not else-if rungs (C1061): the moving shooter's lead (AimConverge.hpp).
+        if (_stricmp(key, "aimmovelead")       == 0) { g_cfg.aim_move_lead = (v != 0.0); return; }
+        if (_stricmp(key, "aimmoveleadms")     == 0) { g_cfg.aim_move_lead_ms = clampf((float)v, -1.0f, 200.0f); return; }
+        if (_stricmp(key, "aimmoveleadstepms") == 0) { g_cfg.aim_move_lead_step_ms = clampf((float)v, 0.0f, 100.0f); return; }
         if (_stricmp(key, "attachpermanent") == 0) g_cfg.attach_permanent = (v != 0.0);
         else if (_stricmp(key, "gainadapt")   == 0) g_cfg.gain_adapt    = (v != 0.0);
         else if (_stricmp(key, "huddump")    == 0) g_cfg.hud_dump      = (v != 0.0);
