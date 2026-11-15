@@ -148,8 +148,12 @@ int32_t s_ma_frame_last = -2;
 // not in its skeleton, mesh or Blueprint), and its reload moves the body 2.5 cm more. So the named bone is read as the
 // game's animation has it the moment the gun is first posed, and every posed tick the mesh is moved (its relative
 // transform, about its parent) so that bone is back there: D = rest * inverse(posed), in the component's frame. The parts
-// keep moving relative to the body exactly as the animation has them. The posed bone lands a tick after its time is set,
-// so the first tick still reads the old pose (D = identity) and the next one is right.
+// keep moving relative to the body exactly as the animation has them.
+// THE FIRST TICK OF A POSE (user 2026-11-15: "the one-tick dip still does show"): the posed bone lands a tick after its
+// animation and time are set, so the tick that poses the gun reads the OLD pose and measured D as identity -- and that
+// frame drew the gun sunk. A tick that has just set a new animation does not measure: it applies the D last measured for
+// this weapon and animation (kept for the session), or holds the D it already has. Only the first pose of a weapon's
+// animation in a session can still dip.
 // Everything that reads the gun's component as "the gun's frame" (the magazine's line and rest, the hand on the
 // magazine, the rack grip) takes D back out, so their frame is the one the gun had before it was posed.
 API::FName s_mb_bone{};
@@ -158,6 +162,42 @@ XformD s_mb_rest{};
 double s_mb_r0_loc[3] = {0.0, 0.0, 0.0}, s_mb_r0_rot[3] = {0.0, 0.0, 0.0};
 QD     s_mb_dq{0.0, 0.0, 0.0, 1.0};
 double s_mb_dt[3] = {0.0, 0.0, 0.0};
+bool   s_mb_stale = false;          // the animation was just set: the bones still show the pose before it
+std::string s_mb_key;               // weapon/animation the lock is measured for now
+struct MbSeen { std::string key; QD dq; double dt[3]; };
+MbSeen s_mb_seen[16];
+int    s_mb_nseen = 0;
+// This weapon and animation, else another animation of the same weapon: most of the Magnum's D is its blueprint's
+// constant lift, so a sibling's is far nearer than nothing.
+const MbSeen* mb_seen_find(const std::string& k) {
+    for (int i = 0; i < s_mb_nseen; ++i) if (s_mb_seen[i].key == k) return &s_mb_seen[i];
+    const std::size_t slash = k.find('/');
+    if (slash == std::string::npos) return nullptr;
+    for (int i = s_mb_nseen - 1; i >= 0; --i)
+        if (s_mb_seen[i].key.compare(0, slash + 1, k, 0, slash + 1) == 0) return &s_mb_seen[i];
+    return nullptr;
+}
+void mb_seen_keep(const std::string& k, const QD& dq, const double dt[3]) {
+    MbSeen* e = nullptr;
+    for (int i = 0; i < s_mb_nseen; ++i) if (s_mb_seen[i].key == k) e = &s_mb_seen[i];
+    if (e == nullptr) e = &s_mb_seen[s_mb_nseen < 16 ? s_mb_nseen++ : 15];
+    e->key = k; e->dq = dq; for (int i = 0; i < 3; ++i) e->dt[i] = dt[i];
+}
+// The animation just set (ma_pose): the next lock tick applies what is known rather than measuring a stale bone.
+void ma_body_new_anim(const std::string& anim) { s_mb_stale = true; s_mb_key = weapon_key() + "/" + anim; }
+// The mesh's relative transform R0 * D (its relative scale is 1 on these guns).
+void ma_body_apply_d(API::UObject* comp, const QD& dq, const double dt[3]) {
+    const QD q0 = rot_to_qd(s_mb_r0_rot);
+    const QD q = qd_mul(q0, dq);
+    double o[3]; qd_rot(q0, dt, o);
+    const double loc[3] = {s_mb_r0_loc[0] + o[0], s_mb_r0_loc[1] + o[1], s_mb_r0_loc[2] + o[2]};
+    float pd = 0.0f, yd = 0.0f, rd = 0.0f;
+    quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
+    const double rot[3] = {pd, yd, rd};
+    np_set_rel(comp, loc, rot);
+    s_mb_dq = dq; for (int i = 0; i < 3; ++i) s_mb_dt[i] = dt[i];
+    s_mb_d_ok = true;
+}
 void ma_body_begin(API::UObject* comp) {
     s_mb_on = false; s_mb_d_ok = false; s_mb_said = false;
     const std::string& b = rw_held().body_bone;
@@ -176,6 +216,11 @@ void ma_body_begin(API::UObject* comp) {
 }
 void ma_body_tick(API::UObject* comp) {
     if (!s_mb_on || comp == nullptr) return;
+    if (s_mb_stale) {
+        s_mb_stale = false;
+        if (const MbSeen* e = mb_seen_find(s_mb_key)) ma_body_apply_d(comp, e->dq, e->dt);
+        return;   // nothing known: the D it has (identity on a first pose) stands for this one tick
+    }
     XformD p{};
     if (!sp_socket_component(comp, s_mb_bone, &p)) return;
     const QD qr{s_mb_rest.qx, s_mb_rest.qy, s_mb_rest.qz, s_mb_rest.qw}, qp{p.qx, p.qy, p.qz, p.qw};
@@ -184,17 +229,8 @@ void ma_body_tick(API::UObject* comp) {
     double rt[3]; qd_rot(dq, tp, rt);
     const double dt[3] = {s_mb_rest.tx - rt[0], s_mb_rest.ty - rt[1], s_mb_rest.tz - rt[2]};
     for (int i = 0; i < 3; ++i) if (!std::isfinite(dt[i])) return;
-    // The mesh's relative transform R0 * D (its relative scale is 1 on these guns).
-    const QD q0 = rot_to_qd(s_mb_r0_rot);
-    const QD q = qd_mul(q0, dq);
-    double o[3]; qd_rot(q0, dt, o);
-    const double loc[3] = {s_mb_r0_loc[0] + o[0], s_mb_r0_loc[1] + o[1], s_mb_r0_loc[2] + o[2]};
-    float pd = 0.0f, yd = 0.0f, rd = 0.0f;
-    quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
-    const double rot[3] = {pd, yd, rd};
-    np_set_rel(comp, loc, rot);
-    s_mb_dq = dq; for (int i = 0; i < 3; ++i) s_mb_dt[i] = dt[i];
-    s_mb_d_ok = true;
+    ma_body_apply_d(comp, dq, dt);
+    mb_seen_keep(s_mb_key, dq, dt);
     const double cm = std::sqrt(dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2]);
     if (!s_mb_said && g_cfg.reload_vr_log && cm > 0.05) {
         s_mb_said = true;
@@ -271,6 +307,7 @@ bool ma_pose(const rw::AnimRange& r, float t) {
         }
         { alignas(16) uint8_t p[64] = {0}; *reinterpret_cast<API::UObject**>(p) = seq; comp->call_function(L"SetAnimation", p); }
         { alignas(16) uint8_t p[64] = {0}; comp->call_function(L"SetPlayRate", p); }   // 0: the time is ours
+        ma_body_new_anim(r.anim);
         s_ma_comp.set(comp); s_ma_cur.set(seq); s_ma_posed = true;
         if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM gun posed from '%s' (%.2f s long)", r.anim.c_str(), len);
     }
