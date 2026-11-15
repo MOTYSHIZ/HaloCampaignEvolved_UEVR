@@ -134,6 +134,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"handPose\": " + (w.hand_pose.empty() ? std::string("null") : "\"" + esc(w.hand_pose) + "\"") + ",\n";
     o += "      \"handPoseOverride\": " + (w.hand_pose_override.empty() ? std::string("null") : "\"" + esc(w.hand_pose_override) + "\"") + ",\n";
     o += "      \"grabSound\": " + (w.grab_sound.empty() ? std::string("null") : "\"" + esc(w.grab_sound) + "\"") + ",\n";
+    o += "      \"bodyBone\": " + (w.body_bone.empty() ? std::string("null") : "\"" + esc(w.body_bone) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
     o += "      \"shotAnimReturnMs\": " + (w.shot_anim_return_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_return_ms)) + ",\n";
     o += "      \"loadPort\": ";
@@ -460,6 +461,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             if (!e.is_str() || e.s.empty() || e.s.size() > 47) return c.fail(e, where + " must be null or the name of a pose in halo_vr_handposes.json (1-47 characters)");
             w.hand_pose_override = e.s;
         }
+        else if (k == "bodyBone") {
+            if (e.is_null()) { w.body_bone.clear(); continue; }
+            if (!e.is_str()) return c.fail(e, where + " must be null or a bone's name");
+            w.body_bone = e.s;
+        }
         else if (k == "grabSound") {
             if (e.is_null()) { w.grab_sound.clear(); continue; }
             if (!e.is_str()) return c.fail(e, where + " must be null or a sound's name");
@@ -542,6 +548,7 @@ Table default_table() {
 
     Weapon magnum = weapon("Magnum", "Slide_M");
     magnum.rack.zone_back = 0.03f;   // the serrations sit behind the slide's centre
+    magnum.body_bone = "Body_M";      // posed from its own animation it sank ~7 cm in the hand without this
     // Locked back after the last round, the slide is already back: the release is a short pull and let go
     // (user 2026-11-12: a full pull from there took it twice as far back as a slide can go).
     magnum.rack.locked_pull = 0.015f;
@@ -733,7 +740,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "pose by name from halo_vr_handposes.json (one of yours, e.g. made by Capture a hand pose, or a tuned one such as "
          "'fist') over the fingers holding the magazine or shell / working the part; where the hand sits is unchanged; "
          "null = none. grabSound: a sound (a Wwise event's name) as a magazine or shell is taken from your belt, chosen with "
-         "the menu's Choose magazine grab sound; null = none (the grab still pulses your hand). "
+         "the menu's Choose magazine grab sound; null = none (the grab still pulses your hand). bodyBone: while the gun is posed "
+         "from one of its own animations, the bone kept where the game's animation had it, so the gun does not shift in your "
+         "hand (the Magnum's Body_M); null = the gun is not moved; a file without the key takes the built-in entry's. "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
          "hand, its stick scrubbing through the reload; Calibrate slide grab writes chargeHandle.handPose. "
          "chargeHandle.anim: null, or { anim, from, to, rate } -- while your hand works the part the whole gun is posed from that "
@@ -838,7 +847,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // entry of the same name, so a calibrated file gets the Covenant weapons' behaviour without being rewritten.
         if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
-        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; }
+        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.body_bone = b->body_bone; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);
