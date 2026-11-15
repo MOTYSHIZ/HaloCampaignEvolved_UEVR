@@ -10737,7 +10737,19 @@ void update() {
                         // hold measures from the gun as the aim hand alone would hold it. Normalised
                         // because rig_to_vr also removes rig_scale.
                         {
-                            Vec3 ax = rig_to_vr(quat_rotate(qg, Vec3{1.0f, 0.0f, 0.0f}));
+                            // FORWARD = THE BORE, not the frame's +X: the swing puts this onto the
+                            // hands' line, and a twist of the grip turns the gun about it. Any
+                            // other axis circles the line as the grip turns, by its angle to the
+                            // bore (~5 deg on the shotgun and plasma rifle; F is in this frame,
+                            // see shotpoint_aim_angles).
+                            Vec3 bore_local{1.0f, 0.0f, 0.0f};
+                            {
+                                Vec3 F{};
+                                const float fl = halo::shotpoint_bore_local(&F)
+                                    ? std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z) : 0.0f;
+                                if (fl > 0.5f && std::isfinite(fl)) bore_local = Vec3{F.x / fl, F.y / fl, F.z / fl};
+                            }
+                            Vec3 ax = rig_to_vr(quat_rotate(qg, bore_local));
                             Vec3 ay = rig_to_vr(quat_rotate(qg, Vec3{0.0f, 1.0f, 0.0f}));
                             Vec3 az = rig_to_vr(quat_rotate(qg, Vec3{0.0f, 0.0f, 1.0f}));
                             halo::two_hand_unbend_rig_forward(&ax);

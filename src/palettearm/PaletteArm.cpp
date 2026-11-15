@@ -1215,12 +1215,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
         s_drive_stage = "no tracking snapshot"; return false;
     }
     TrackingSnapshot tracking = s_tracking;
+    bool tracking_fresh = false;   // re-read here, not the tick's snapshot (see the two-hand bend)
     // The aim hand on its grip with the gun at rest, this build: the only state the support hand's mirror relation
     // may learn in (s_aim_relation, below).
     bool aim_on_grip = false;
     if (s_fresh_poses && !access.is_capture_bank) {
         TrackingSnapshot fresh{};
-        if (capture_tracking_into(fresh)) tracking = fresh;
+        if (capture_tracking_into(fresh)) { tracking = fresh; tracking_fresh = true; }
     }
 
     // THE AIM THE PALETTE IS CORRECTED AGAINST. Default: the lock delta and camera pitch as the
@@ -1699,7 +1700,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
 
     ::halo::Quat aim_q{tracking.aim_aim_rotation.x, tracking.aim_aim_rotation.y,
                        tracking.aim_aim_rotation.z, tracking.aim_aim_rotation.w};
-    ::halo::two_hand_bend_orientation(&aim_q);
+    // The two-handed swing FOR THE POSE IT IS APPLIED TO. The tick's swing belongs to the tick's
+    // poses; applied to poses re-read here, later, it turned the hand with the wrist between ticks
+    // and pulled it back onto the hands' line at each tick, so turning the aim grip during a
+    // two-handed hold rocked the hand at the tick rate. Re-read poses take the swing rebuilt from
+    // the hands now; the tick's snapshot keeps the tick's swing.
+    if (tracking_fresh) ::halo::two_hand_bend_orientation_live(&aim_q);
+    else                ::halo::two_hand_bend_orientation(&aim_q);
 
     HandPlan plans[2] = {
         { &aim_arm,     pa::Quat{aim_q.x, aim_q.y, aim_q.z, aim_q.w},
