@@ -1074,6 +1074,12 @@ local function draw_reload_calibration()
     ma("reloadcal:anim:2", 7, 2, "Calibrate insert animation, empty gun (weapon in hand)", "Cancel insert (empty) calibration", "insert",
        "What plays as a magazine seats in an empty gun (the Needle Rifle closing over its new magazine)." .. either .. scrub,
        "Clear the empty gun's insert animation of the weapon in your hand.")
+    ma("reloadcal:anim:8", 7, 8, "Calibrate needles' return (weapon in hand)", "Cancel needles' return calibration", "ammoshow",
+       "Where in the insert animation the parts that show the rounds (the Needle Rifle's needles) come back: the moment\n" ..
+       "its effects show them coming out of their holes. Until then they stay as the game showed them when the reload\n" ..
+       "began. Press it, close this menu: the gun is posed from its insert. Left stick left/right scrubs (a slight tilt\n" ..
+       "creeps a frame at a time); the left trigger saves this moment. Y cancels. Saved for that weapon only.",
+       "Clear it: they come back when the insert has finished.")
     ma("reloadcal:anim:6", 7, 6, "Calibrate insert animation, full gun (weapon in hand)", "Cancel insert (full) calibration", "insertfull",
        "What plays as a magazine seats in a gun that still had a round in it." .. either .. scrub,
        "Clear the full gun's insert animation of the weapon in your hand.")

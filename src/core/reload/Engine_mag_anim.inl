@@ -31,6 +31,52 @@ struct MaSeq { std::string name; TrackedObject obj; float len = 0.0f; long long 
 MaSeq s_ma_seqs[24];
 int   s_ma_nseqs = 0;
 
+// DEV: THE SEQUENCE'S OWN EVENTS (UAnimSequenceBase.Notifies), once when it is first found: time, name, the notify's class.
+// The Needle Rifle's needles come out of their holes on effects the insert animation fires (user 2026-11-15), and their
+// time is what ammoShowAt wants -- read off the game's data rather than by eye. Read-only reflection.
+#if HALO_VR_DEV
+API::FProperty* ma_prop_in(API::UStruct* s, const wchar_t* n) {
+    for (int hop = 0; s != nullptr && hop < 8; s = s->get_super_struct(), ++hop) if (auto* p = s->find_property(n)) return p;
+    return nullptr;
+}
+void ma_log_notifies(API::UObject* seq, const std::string& name) {
+    if (!g_cfg.reload_vr_log || seq == nullptr) return;
+    auto* prop = ma_prop_in(seq->get_class(), L"Notifies");
+    if (prop == nullptr || prop->get_class() == nullptr || prop->get_class()->get_name() != L"ArrayProperty") return;
+    auto* inner = static_cast<API::FArrayProperty*>(prop)->get_inner();
+    if (inner == nullptr || inner->get_class() == nullptr || inner->get_class()->get_name() != L"StructProperty") return;
+    auto* st = static_cast<API::FStructProperty*>(inner)->get_struct();
+    if (st == nullptr) return;
+    const int32_t stride = st->get_struct_size();
+    auto* pt = ma_prop_in(st, L"LinkValue"); auto* pn = ma_prop_in(st, L"NotifyName");
+    auto* po = ma_prop_in(st, L"Notify"); auto* ps = ma_prop_in(st, L"NotifyStateClass"); auto* pd = ma_prop_in(st, L"Duration");
+    struct TArr { uint8_t* data; int32_t num; int32_t max; };
+    const auto* a = reinterpret_cast<const TArr*>(reinterpret_cast<uint8_t*>(seq) + prop->get_offset());
+    if (stride <= 0 || a->data == nullptr || a->num <= 0 || a->num > 256 || IsBadReadPtr(a->data, (size_t)a->num * (size_t)stride)) {
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM events of '%s': none", name.c_str());
+        return;
+    }
+    for (int32_t i = 0; i < a->num; ++i) {
+        const uint8_t* e = a->data + (size_t)i * (size_t)stride;
+        const float t = pt ? *reinterpret_cast<const float*>(e + pt->get_offset()) : -1.0f;
+        const float d = pd ? *reinterpret_cast<const float*>(e + pd->get_offset()) : 0.0f;
+        std::wstring nm = pn ? reinterpret_cast<const API::FName*>(e + pn->get_offset())->to_string() : L"";
+        std::wstring cls;
+        for (auto* pp : {po, ps}) {
+            if (pp == nullptr) continue;
+            auto* obj = *reinterpret_cast<API::UObject* const*>(e + pp->get_offset());
+            if (obj == nullptr || IsBadReadPtr(obj, sizeof(void*))) continue;
+            auto* oc = (pp == ps) ? obj : static_cast<API::UObject*>(obj->get_class());
+            if (oc != nullptr && oc->get_fname() != nullptr) cls += (cls.empty() ? L"" : L"/") + oc->get_fname()->to_string();
+        }
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM event of '%s' at %.3f s (frame %d), %.3f s long: %ls [%ls]",
+                             name.c_str(), t, (int)std::lround(t * 30.0f), d, nm.c_str(), cls.c_str());
+    }
+}
+#else
+void ma_log_notifies(API::UObject*, const std::string&) {}
+#endif
+
 API::UObject* ma_seq(const std::string& name, float* len) {
     if (len != nullptr) *len = 0.0f;
     if (name.empty()) return nullptr;
@@ -64,6 +110,7 @@ API::UObject* ma_seq(const std::string& name, float* len) {
         slot->obj.set_at(o, i); slot->found = true;
         if (auto* pl = o->get_property_data<float>(L"SequenceLength")) if (!IsBadReadPtr(pl, sizeof(float))) slot->len = *pl;
         API::get()->log_info("[Halo-CampE-UEVR] MAGANIM sequence '%s' found (%.2f s long) in %.1f ms", name.c_str(), slot->len, walk_ms_since(t0));
+        ma_log_notifies(o, name);
         if (len != nullptr) *len = slot->len;
         return o;
     }
@@ -336,8 +383,8 @@ void ma_body_apply_point(double p[3]) {
     for (int i = 0; i < 3; ++i) p[i] = r[i] + s_mb_dt[i];
 }
 
-void ma_hide_ammo_parts(const std::vector<std::string>& names);   // the parts that show the rounds (below)
-void ma_unhide_ammo_parts();
+void ma_freeze_ammo_parts(const std::vector<std::string>& names, API::UObject* mesh);   // the parts that show the rounds (below)
+void ma_unfreeze_ammo_parts(const char* why);
 void ma_release(const char* why) {
     if (!s_ma_posed) return;
     ma_body_end(s_ma_comp.get());   // the mesh back where it sat
@@ -354,7 +401,7 @@ void ma_release(const char* why) {
         if (g_cfg.reload_vr_log) { s_ma_frame_watch_until = now_ticks() + ms_to_ticks(4000); s_ma_frame_last = -2; }
 #endif
     }
-    ma_unhide_ammo_parts();   // the gun's own animation shows the count again
+    ma_unfreeze_ammo_parts("the gun went back to its own animation");   // which shows the count again
     s_ma_posed = false; s_ma_comp = TrackedObject{}; s_ma_cur = TrackedObject{}; s_ma_tick_opt = 0xFF;
     s_ma_frame_before = -1; s_ma_rounds_before = -1;   // belongs to this posing only
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM gun handed back to its animation (%s)", why);
@@ -370,7 +417,7 @@ bool ma_pose(const rw::AnimRange& r, float t) {
     if (!s_ma_posed || s_ma_cur.get() != seq) {
         if (!s_ma_posed) {
             s_ma_frame_before = ma_ammo_frame(); s_ma_rounds_before = ma_shown_rounds();
-            if (!s_rk_on) ma_hide_ammo_parts(rw_held().mag.ammo_parts);   // a rack leaves the count showing
+            if (!s_rk_on) ma_freeze_ammo_parts(rw_held().mag.ammo_parts, comp);   // as the game shows them now; a rack leaves them
             auto* po = comp->get_property_data<uint8_t>(L"VisibilityBasedAnimTickOption");
             s_ma_tick_opt = (po != nullptr && !IsBadReadPtr(po, 1)) ? *po : 0xFF;
             // Posed whether or not the mesh itself is drawn: the visible parts ride its bones.
@@ -513,19 +560,70 @@ int ma_hide_by_socket(const std::vector<std::string>& names, TrackedObject* slot
     });
     return n;
 }
-// ---- THE PARTS THAT SHOW THE ROUNDS (ammoParts), hidden while the gun is posed (ma_pose .. ma_release).
-TrackedObject s_ma_ammo_hid[24];
-int s_ma_nammo = 0;
-void ma_hide_ammo_parts(const std::vector<std::string>& names) {
-    if (names.empty() || s_ma_nammo > 0) return;
-    const int n = ma_hide_by_socket(names, s_ma_ammo_hid, 24, &s_ma_nammo);
+// ---- THE PARTS THAT SHOW THE ROUNDS (ammoParts): FROZEN as the game showed them while the gun is posed. Each is taken off
+// its socket onto the mesh itself, keeping its world transform (so whatever the ammunition pose did to it -- a spent
+// needle gone -- stays), and the raw animation can no longer bring it back. Put back on its socket, with the relative
+// transform it had there, at the insert's ammoShowAt or when the gun goes back to its own animation.
+// (A weapon with a bodyBone too would carry them by the body lock's move; none has both.)
+struct MaFrozen { TrackedObject c, parent; API::FName socket{}; double loc[3], rot[3], scl[3]; };
+MaFrozen s_ma_frz[24];
+int s_ma_nfrz = 0;
+bool s_ma_frz_fresh = false;   // the magazine going in is a fresh one: its parts come back at the insert's effects
+void ma_set_rel_scale(API::UObject* c, const double s[3]) {
+    for (const wchar_t* fn : {L"SetRelativeScale3D", L"K2_SetRelativeScale3D"}) {
+        if (auto* f = sc_fn(c, fn)) {
+            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true;
+            sm_put(f, p, sizeof(p), L"NewScale3D", s, 24, &ok);
+            if (ok) { f->call(c, p); return; }
+        }
+    }
+}
+void ma_freeze_ammo_parts(const std::vector<std::string>& names, API::UObject* mesh) {
+    if (names.empty() || s_ma_nfrz > 0 || mesh == nullptr) return;
+    int n = 0;
+    weapon_components([&](API::UObject* c) {
+        if (s_ma_nfrz >= 24) return false;
+        auto* sock = c->get_property_data<API::FName>(L"AttachSocketName");
+        auto** par = c->get_property_data<API::UObject*>(L"AttachParent");
+        auto* pl = c->get_property_data<double>(L"RelativeLocation");
+        auto* pr = c->get_property_data<double>(L"RelativeRotation");
+        auto* ps = c->get_property_data<double>(L"RelativeScale3D");
+        if (sock == nullptr || par == nullptr || pl == nullptr || pr == nullptr || ps == nullptr ||
+            IsBadReadPtr(sock, sizeof(API::FName)) || IsBadReadPtr(par, sizeof(void*)) || IsBadReadPtr(pl, 24) || IsBadReadPtr(pr, 24) || IsBadReadPtr(ps, 24))
+            return true;
+        const std::wstring s = sock->to_string();
+        for (const std::string& want : names) {
+            const std::wstring w(want.begin(), want.end());
+            if (_wcsicmp(s.c_str(), w.c_str()) != 0) continue;
+            MaFrozen& f = s_ma_frz[s_ma_nfrz++];
+            f.c.set(c); f.parent.set(*par); f.socket = *sock;
+            for (int i = 0; i < 3; ++i) { f.loc[i] = pl[i]; f.rot[i] = pr[i]; f.scl[i] = ps[i]; }
+            sp_attach(c, mesh, make_fname(L"None"), 1);   // KeepWorld: it stays exactly as it is shown
+            ++n;
+            break;
+        }
+        return true;
+    });
     if (g_cfg.reload_vr_log || n == 0)
-        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the parts that show the rounds: %d hidden of %d named while the gun is posed%s",
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the parts that show the rounds: %d held as shown of %d named while the gun is posed%s",
                              n, (int)names.size(), n == 0 ? " -- none rides those sockets, so ammoParts names the wrong parts" : "");
 }
-void ma_unhide_ammo_parts() {
-    for (int i = 0; i < s_ma_nammo; ++i) { if (auto* c = s_ma_ammo_hid[i].get()) mag_set_visible(c, true); s_ma_ammo_hid[i] = TrackedObject{}; }
-    s_ma_nammo = 0;
+void ma_unfreeze_ammo_parts(const char* why) {
+    if (s_ma_nfrz == 0) return;
+    int n = 0;
+    for (int i = 0; i < s_ma_nfrz; ++i) {
+        MaFrozen& f = s_ma_frz[i];
+        auto* c = f.c.get(); auto* parent = f.parent.get();
+        if (c != nullptr && parent != nullptr) {
+            sp_attach(c, parent, f.socket, 0);   // KeepRelative, then the relative transform it had on the socket
+            np_set_rel(c, f.loc, f.rot);
+            ma_set_rel_scale(c, f.scl);
+            ++n;
+        }
+        f = MaFrozen{};
+    }
+    s_ma_nfrz = 0;
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the parts that show the rounds back on their sockets (%d, %s)", n, why);
 }
 void ma_hide_parts(const std::vector<std::string>& names) {
     if (names.empty()) return;
@@ -750,6 +848,7 @@ bool ma_eject_on_drop() {
 // A MAGAZINE SEATS (reload_seat_complete, before the machine goes Idle): the parts come back and the insert plays.
 void ma_on_seat() {
     ma_unhide_parts();
+    s_ma_frz_fresh = !s_ma_spent;   // the spent magazine back in keeps its count until the gun is handed back
     s_ma_blend_at = 0; s_ma_unblend_at = 0;
     const auto& m = ma_w();
     const rw::AnimRange& ins = m.insert_for(s_sl_empty_at_drop);   // the empty gun's insert, or the full one's
@@ -1001,6 +1100,12 @@ void ma_tick_body() {
         const float span = s_ma_p1 - s_ma_p0;
         const bool done = dt >= std::fabs(span);
         ma_pose(s_ma_range, done ? s_ma_p1 : s_ma_p0 + (span >= 0.0f ? dt : -dt));
+        // THE PARTS THAT SHOW THE ROUNDS COME OUT where the insert's own effects show them (ammoShowAt): a fresh magazine's.
+        if (s_ma_why == MaWhy::Insert && s_ma_nfrz > 0 && s_ma_frz_fresh) {
+            const float at = ma_w().ammo_show_at;
+            const float lo = (std::min)(s_ma_p0, s_ma_p1), hi = (std::max)(s_ma_p0, s_ma_p1);
+            if (at >= 0.0f && at >= lo && at <= hi && (span >= 0.0f ? s_ma_t >= at : s_ma_t <= at)) ma_unfreeze_ammo_parts("the insert's effects");
+        }
         if (done) {
             switch (s_ma_why) {
             case MaWhy::Eject:
