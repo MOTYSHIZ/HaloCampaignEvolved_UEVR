@@ -1477,6 +1477,17 @@ void reticule_widget_ensure(API::UObject* rig) {
       auto* d = reinterpret_cast<double*>(p); d[0] = s; d[1] = s; d[2] = s;
       comp->call_function(L"SetWorldScale3D", p); }
 
+    // DETACHED FROM THE ACTOR'S ROOT. FinishAddComponent attached it there, and while the game is
+    // zoomed something hides that hierarchy with propagation: the component's own visibility read 0
+    // from the start of every zoom to its end (measured, the Aim Frame's RETWIDGET line), and a hidden
+    // UWidgetComponent stops drawing its target. The layer then showed a still picture of the
+    // crosshair, so hit and kill markers turned on in the widget and never reached the player while
+    // zoomed. Its transform is absolute and set every tick, so the parent never placed it anyway.
+    { alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+      p[0] = 1; p[1] = 1; p[2] = 1;   // EDetachmentRule::KeepWorld: location, rotation, scale
+      p[3] = 0;                        // bCallModify
+      comp->call_function(L"K2_DetachFromComponent", p); }
+
     host_widget(comp, w);
 
     // ---- TRANSLUCENT MATERIAL, BOUND TO THE COMPONENT'S OWN RENDER TARGET.
