@@ -7,6 +7,7 @@
 #include "WeaponOffset.hpp"
 #include "WeaponCalib.hpp"   // calib_hold_active(): stand down while a gesture owns the weapon              // weapon_offset_current_class()
 #include "palettearm/TwoHand.hpp"        // the hold itself: pure, unit-tested, shared with the arms
+#include "Rig.hpp"                       // shotpoint_bore_vr_raw: the barrel the gun mode swings
 
 #include "uevr/API.hpp"
 
@@ -724,7 +725,17 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     bool gun_mode = false;
     if (s_gun_mode != 0 && s_zone_meas.gun1_valid) {
         const pa::Mat3 ray_basis = in.aim_basis;
-        gun_mode = forward_basis(s_zone_meas.gun1_x, ray_basis, &in.aim_basis);
+        // THE BARREL FROM THIS INSTANT'S POSES. gun1_x is the rig's, posed from the hand earlier in
+        // the tick; set against canonical_rot read here, the hand's turn in between went into the
+        // swing and into the live swing's c_local. Twisting the aim grip at ~5 deg a frame made the
+        // aim jump 2-5 deg from frame to frame with no hand moving (TWOHANDPROBE, 2026-11-15). Built
+        // from the same poses as the shot, it is also exactly the direction the shot takes.
+        Vec3 barrel = s_zone_meas.gun1_x;
+        {
+            Vec3 b{};
+            if (shotpoint_bore_vr_raw(canonical_rot, aim_grip_rot, /*have_grip=*/true, &b)) barrel = b;
+        }
+        gun_mode = forward_basis(barrel, ray_basis, &in.aim_basis);
         // Out to the handle: the wpngrip y/z, game centimetres -> metres through rig_scale (the same
         // divisor the zone uses, and for the same reason). No entry = nothing to take off, which is
         // a rifle; gripfixaim=0 leaves the handle out of aim, as it always has.

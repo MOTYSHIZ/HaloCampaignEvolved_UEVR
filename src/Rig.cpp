@@ -1222,6 +1222,23 @@ static Quat shotpoint_gun_quat(const Quat& cq, const Quat& gq, bool have_grip,
     const Quat q_grip_dir = rotator_to_quat(trim.deg, trim.yaw, trim.roll);
     return quat_mul(ue, q_grip_dir);
 }
+bool shotpoint_bore_vr_raw(const Quat& cq, const Quat& gq, bool have_grip, Vec3* out) {
+    if (out == nullptr) return false;
+    Vec3 F{};
+    if (!shotpoint_bore_local(&F)) return false;
+    const auto ro = API::VR::get_rotation_offset();
+    Quat q_ro{ro.x, ro.y, ro.z, ro.w};
+    if (g_cfg.rig_view_yaw < 0.0f) q_ro = quat_conj(q_ro);   // as shotpoint_gun_quat_live
+    const Vec3 b = quat_rotate(shotpoint_gun_quat(cq, gq, have_grip, q_ro, /*two_hand=*/false), F);
+    // UE -> VR (the inverse of v_ue = (-v.z, v.x, v.y)), then the rotation offset taken back out:
+    // the hold's hand positions are raw VR space.
+    const Vec3 v = quat_rotate(quat_conj(q_ro), Vec3{b.y, b.z, -b.x});
+    const float n = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    if (!std::isfinite(n) || n < 1.0e-4f) return false;
+    *out = Vec3{v.x / n, v.y / n, v.z / n};
+    return true;
+}
+
 // Samples the grip pose + rotation offset for `ridx` and composes the gun quat. `cq` is the aim pose
 // the caller already sampled. The one place the rig_view_yaw sign convention on the offset lives.
 static Quat shotpoint_gun_quat_live(int32_t ridx, const Quat& cq, bool two_hand) {
@@ -1263,14 +1280,20 @@ bool shotpoint_aim_angles(int32_t ridx, const Quat& cq, bool two_hand,
                 roll = 2.0f * std::atan2(std::fabs(d), std::fabs(g.w)) * RAD2DEG;
                 if ((d < 0.0f) != (g.w < 0.0f)) roll = -roll;
             }
+            Vec3 sp{}; Quat sq{};
+            const int32_t sidx = g_cfg.aim_left_hand ? API::VR::get_right_controller_index()
+                                                     : API::VR::get_left_controller_index();
+            const bool have_sp = sidx >= 0 && get_pose(sidx, &sp, &sq, /*use_aim=*/false);
             const float qd = std::fabs(pr.tick_r.x * pr.live_r.x + pr.tick_r.y * pr.live_r.y +
                                        pr.tick_r.z * pr.live_r.z + pr.tick_r.w * pr.live_r.w);
             const float dlive = 2.0f * std::acos(clampf(qd, 0.0f, 1.0f)) * RAD2DEG;
             API::get()->log_info("[Halo-CampE-UEVR] TWOHANDPROBE aim tid=%lu roll=%.2f live=%d used=%d "
-                                 "blend=%.2f dlive=%.3f out=(y%.3f,p%.3f) grip=(%.1f,%.1f,%.1f)cm",
+                                 "blend=%.2f dlive=%.3f out=(y%.3f,p%.3f) grip=(%.1f,%.1f,%.1f)cm "
+                                 "support=(%.1f,%.1f,%.1f)cm%s",
                                  (unsigned long)GetCurrentThreadId(), roll, (int)pr.live, (int)pr.live_used,
                                  pr.blend, dlive, out_yaw ? *out_yaw : 0.0f, out_pitch ? *out_pitch : 0.0f,
-                                 gp.x * 100.0f, gp.y * 100.0f, gp.z * 100.0f);
+                                 gp.x * 100.0f, gp.y * 100.0f, gp.z * 100.0f,
+                                 sp.x * 100.0f, sp.y * 100.0f, sp.z * 100.0f, have_sp ? "" : " (support untracked)");
         }
     }
 #endif

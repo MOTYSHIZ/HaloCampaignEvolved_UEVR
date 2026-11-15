@@ -254,6 +254,10 @@ bool shotpoint_dir(Vec3* out_fwd);
 // then reconstructs it against the LIVE rig composition (see shotpoint_aim_angles). False -> caller
 // uses the live-bore bootstrap.
 bool shotpoint_bore_local(Vec3* out);
+// The held weapon's bore, UNSWUNG, as a direction in RAW VR space (no rotation offset), built from the
+// poses passed in exactly as the shot builds it (shotpoint_aim_angles). For the two-handed hold, which
+// must swing THIS direction onto the hands' line, from poses read at the hold's own instant.
+bool shotpoint_bore_vr_raw(const Quat& cq, const Quat& gq, bool have_grip, Vec3* out);
 // Reconstruct the held weapon's frozen bore to GAME-space yaw/pitch, on the SAME composition the rig
 // renders the weapon with -- so aim points where the barrel is DRAWN. Rotates the frozen constant by
 // the live controller pose + live grip trim (grip-independent: an End grip change is followed with
