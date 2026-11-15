@@ -693,6 +693,10 @@ Table default_table() {
     needle.mag.eject = AnimRange{"A_NeedleRifle_first_person_reload_empty", 0.0f, 0.333f, 1.0f};
     needle.mag.hide_on_eject_end = {"magazineJnt_M"};
     // The needles along its top show the rounds; the raw reload animation has them all out.
+    // They come back as the magazine seats, where the insert begins. The insert animation carries no event for the effects
+    // on their holes (its only one is NeedleRifle_MagazineEject, 0.163 s), so those effects are the weapon's own, fired
+    // as its count goes up -- which is the seat.
+    needle.mag.ammo_show_at = 1.2f;
     needle.mag.ammo_parts = {"Needle01Jnt_L", "Needle02Jnt_L", "Needle03Jnt_L", "Needle04Jnt_L", "Needle05Jnt_L", "Needle06Jnt_L",
                              "Needle01Jnt_R", "Needle02Jnt_R", "Needle03Jnt_R", "Needle04Jnt_R", "Needle05Jnt_R", "Needle06Jnt_R"};
     needle.mag.insert = AnimRange{"A_NeedleRifle_first_person_reload_empty", 1.233f, 1.867f, 1.0f};
