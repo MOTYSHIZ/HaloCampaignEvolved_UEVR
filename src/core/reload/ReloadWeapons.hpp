@@ -132,6 +132,11 @@ struct MagAnim {
     // Parts (by socket, as chargeHandle.part) hidden once ejectAnim ends -- the Needle Rifle's spent magazine flies up and
     // stays above the gun -- and shown again as soon as a magazine goes in.
     std::vector<std::string> hide_on_eject_end;
+    // THE PARTS THAT SHOW THE ROUNDS (by socket, as hideOnEjectEnd): hidden from the moment the gun is first posed by one
+    // of these animations until it goes back to its own animation. Posed from a raw animation the gun loses its ammunition
+    // pose, so the Needle Rifle's needles all came back the moment the eject button was pressed, before a magazine was in
+    // (user 2026-11-15). Back with the gun's own animation, they show the count again.
+    std::vector<std::string> ammo_parts;
     // A sound (a Wwise event's name) at the unlock, for a weapon whose animation carries none. Chosen with "Choose
     // magazine unlock sound"; empty = none.
     std::string unlock_sound;
