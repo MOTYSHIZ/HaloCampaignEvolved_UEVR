@@ -147,6 +147,7 @@ int  ma_held(bool grip, bool have_left, const Vec3& hand_l);
 bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q);
 bool ma_hand_follows();
 bool ma_hand_busy();
+bool ma_on_gun();
 void ma_tick();
 bool ma_fire_blocked();
 bool ma_two_hand_blocked();
@@ -216,6 +217,10 @@ bool      s_slide_rel_ok = false;
 Vec3      s_slide_rel_p{};
 Quat      s_slide_rel_q{0.0f, 0.0f, 0.0f, 1.0f};
 std::atomic<float> s_follow[12];
+// ...and, for a magazine on the gun (the magazine by animation), the same wrist ON THE GUN: where it sits in the weapon
+// marker's frame (palette units and axes), so the arm places it on the drawn gun rather than on the controller.
+std::atomic<float> s_follow_gun[12];
+std::atomic<bool>  s_follow_gun_ok{false};
 std::atomic<unsigned> s_follow_tick{0};
 std::atomic<bool> s_follow_ok{false};
 
@@ -1324,7 +1329,11 @@ ReloadHandNow reload_engine_hand_now() {
     n.path_u = s_hn_path.load(std::memory_order_relaxed);
     n.anchor_ok = s_hn_anchor_ok.load(std::memory_order_relaxed);
     n.anchor[0] = s_hn_ax.load(std::memory_order_relaxed); n.anchor[1] = s_hn_ay.load(std::memory_order_relaxed); n.anchor[2] = s_hn_az.load(std::memory_order_relaxed);
-    if (n.place == 4) for (int i = 0; i < 12; ++i) n.follow[i] = s_follow[i].load(std::memory_order_relaxed);
+    if (n.place == 4) {
+        for (int i = 0; i < 12; ++i) n.follow[i] = s_follow[i].load(std::memory_order_relaxed);
+        n.follow_gun_ok = s_follow_gun_ok.load(std::memory_order_relaxed);
+        if (n.follow_gun_ok) for (int i = 0; i < 12; ++i) n.follow_gun[i] = s_follow_gun[i].load(std::memory_order_relaxed);
+    }
     n.path_t0 = s_hn_path_t0.load(std::memory_order_relaxed);
     n.path_ms = port_ms(rw_held()); n.path_onto = kPortOnto;
     n.hoff_apply = s_hn_hoff_apply.load(std::memory_order_relaxed);
@@ -1676,7 +1685,37 @@ static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
 // its controller (FA 2026-11-13, PADRIFT target-base=(-29 -20 -34) cm): a delta needs no frame but the wrist's own.
 // Axes: the palette wrist's forward/left/up are the UE Wrist_L's X, -Y and Z (handrec README), so a move in the UE
 // wrist's frame is D * move and a turn is D * turn * D, D = diag(1, -1, 1); palette units of 304.8 cm, unscaled.
-static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, const Vec3& item_w, const Quat& item_q) {
+// THE SAME WRIST IN THE GUN'S FRAME (on_gun: a magazine on the gun, where the gun -- not the controller -- holds it). A
+// move relative to the controller is worked out on the tick and applied to the controller's pose at render rate, so any
+// gap between the two swings round as the controller turns: the hand slid off the magazine while the player turned the
+// gun during a push or pull (user 2026-11-14). The magazine is the gun's, so the wrist is given in the gun's frame and the
+// arm places it on the drawn gun. The frame is the one rack_grip_anchor uses (the gun mesh's own frame, x and y swapped,
+// palette units); the wrist's axes map as above (forward = Wrist_L X, left = -Y, up = Z). The arm checks it against the
+// controller placement before trusting it (PaletteArm, place 4).
+static bool hand_follow_gun_frame(const double wp[3], const QD& wq, float out[12]) {
+    API::UObject* src = s_np_src.get();
+    if (src == nullptr) src = reload_weapon_default_comp();
+    XformD gx{};
+    if (src == nullptr || !sc_component_world(src, &gx)) return false;
+    const QD gi = qd_conj(QD{gx.qx, gx.qy, gx.qz, gx.qw});
+    const double sc = gx.sx > 1e-6 ? gx.sx : 1.0;
+    const double d[3] = {wp[0] - gx.tx, wp[1] - gx.ty, wp[2] - gx.tz};
+    double l[3]; qd_rot(gi, d, l);
+    for (int i = 0; i < 3; ++i) l[i] /= sc;
+    const QD wl = qd_mul(gi, wq);   // the wrist, turned into the gun's frame
+    const double ex[3] = {1, 0, 0}, ey[3] = {0, -1, 0}, ez[3] = {0, 0, 1};
+    double F[3], L[3], U[3]; qd_rot(wl, ex, F); qd_rot(wl, ey, L); qd_rot(wl, ez, U);
+    const double u = 1.0 / 304.8;
+    const float f[12] = {(float)(l[1] * u), (float)(l[0] * u), (float)(l[2] * u),
+                         (float)F[1], (float)F[0], (float)F[2],
+                         (float)L[1], (float)L[0], (float)L[2],
+                         (float)U[1], (float)U[0], (float)U[2]};
+    for (int i = 0; i < 12; ++i) if (!std::isfinite(f[i])) return false;
+    for (int i = 0; i < 12; ++i) out[i] = f[i];
+    return true;
+}
+
+static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, const Vec3& item_w, const Quat& item_q, bool on_gun = false) {
     const auto& w = rw_held();
     if (!held_have_hold(w)) return;
     if (s_drawn_ws_tick != s_engine_tick) return;   // hand_hold_world read the wrist this tick
@@ -1692,6 +1731,12 @@ static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, co
     double p0[3], p1[3]; QD q0{}, q1{};
     wrist_of(carried_w, carried_q, p0, &q0);
     wrist_of(item_w, item_q, p1, &q1);
+    {
+        float g[12];
+        const bool gok = on_gun && hand_follow_gun_frame(p1, q1, g);
+        if (gok) for (int i = 0; i < 12; ++i) s_follow_gun[i].store(g[i], std::memory_order_relaxed);
+        s_follow_gun_ok.store(gok, std::memory_order_relaxed);
+    }
     const QD q0i = qd_conj(q0);
     const double dw[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
     double dl[3]; qd_rot(q0i, dw, dl);
@@ -1819,7 +1864,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
             quat_to_rotator(mq.x, mq.y, mq.z, mq.w, &p2, &y2, &r2);
             holster_marker_place_rot(m, mp, p2, y2, r2);
             marker_render_anchor_rot(m, holster_world_to_room(mp, hpos), p2, y2, r2);
-            if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq);
+            if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq, ma_on_gun());
             return true;
         }
     }

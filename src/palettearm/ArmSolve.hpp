@@ -298,6 +298,9 @@ struct SupportHandAsk {
     Vec3  anchor{};                     //   in the weapon marker's frame, palette units (else the rifle's own handle)
     Vec3  rel_pos{};                    // place 4: the slide's move of the wrist, in the wrist's own frame (palette units)
     Mat3  rel_basis{};
+    bool  gun_rel_ok{false};            // place 4 on a magazine on the gun: the wrist in the weapon marker's frame
+    Vec3  gun_rel_pos{};                //   (palette units, as anchor), placed on the drawn gun once checked
+    Mat3  gun_rel_basis{};
     // THE HAND WHILE IT HOLDS A MAGAZINE OR A SHELL: where the wrist sits on the controller (the weapon's calibrated
     // handOffset, in the controller's own palette axes and units), and the calibration's freeze (the hand stays
     // where it is while the controller moves).

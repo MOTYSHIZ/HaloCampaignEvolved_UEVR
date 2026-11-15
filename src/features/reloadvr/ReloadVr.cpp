@@ -62,6 +62,13 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
         a.rel_basis.forward = palettearm::Vec3{n.follow[3], n.follow[4], n.follow[5]};
         a.rel_basis.left    = palettearm::Vec3{n.follow[6], n.follow[7], n.follow[8]};
         a.rel_basis.up      = palettearm::Vec3{n.follow[9], n.follow[10], n.follow[11]};
+        a.gun_rel_ok = n.follow_gun_ok;
+        if (n.follow_gun_ok) {
+            a.gun_rel_pos = palettearm::Vec3{n.follow_gun[0], n.follow_gun[1], n.follow_gun[2]};
+            a.gun_rel_basis.forward = palettearm::Vec3{n.follow_gun[3], n.follow_gun[4], n.follow_gun[5]};
+            a.gun_rel_basis.left    = palettearm::Vec3{n.follow_gun[6], n.follow_gun[7], n.follow_gun[8]};
+            a.gun_rel_basis.up      = palettearm::Vec3{n.follow_gun[9], n.follow_gun[10], n.follow_gun[11]};
+        }
     }
     else if (n.place == 3) { a.place = 3; a.path_u = n.path_u; a.path_t0 = n.path_t0; a.path_ms = n.path_ms; a.path_onto = n.path_onto; }
     else if (n.place == 1) { a.place = 1; a.pull_u = n.on_rack ? n.pull_u : 0.0f; }
