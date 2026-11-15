@@ -644,6 +644,11 @@ bool     s_rh_gun_rel_ok = false;               // place 4 on a magazine on the 
 pa::Vec3 s_rh_gun_rel_pos{};
 pa::Mat3 s_rh_gun_rel_basis{};
 int      s_rh_gun_verdict = 0;                  // this follow: 0 = not yet checked, 1 = the gun frame agrees, -1 = refused
+uint32_t s_rh_gun_key = 0;                      // the weapon this follow's gun frame was worked out on
+uint32_t s_rh_gun_proven = 0;                   // the last weapon on which the gun frame agreed (0 = none yet)
+bool     s_rh_last_ok = false;                  // the support wrist as last drawn (the target the solve was given)
+pa::Vec3 s_rh_last_pos{};
+pa::Mat3 s_rh_last_basis{};
 pa::SupportHandAsk s_rh_ask{};                  // this build's ask, for the hold offset and the freeze below
 float    s_rh_hoff_w = 0.0f;                    // the hold offset's eased weight, and the last offset (kept while it fades)
 pa::Vec3 s_rh_hoff_pos{};
@@ -1809,7 +1814,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
             }
             if (ask.place == 4 && pa::finite(ask.rel_pos) && pa::valid_basis(ask.rel_basis)) { s_rh_rel_pos = ask.rel_pos; s_rh_rel_basis = ask.rel_basis; }
             s_rh_gun_rel_ok = ask.place == 4 && ask.gun_rel_ok && pa::finite(ask.gun_rel_pos) && pa::valid_basis(ask.gun_rel_basis);
-            if (s_rh_gun_rel_ok) { s_rh_gun_rel_pos = ask.gun_rel_pos; s_rh_gun_rel_basis = ask.gun_rel_basis; }
+            if (s_rh_gun_rel_ok) { s_rh_gun_rel_pos = ask.gun_rel_pos; s_rh_gun_rel_basis = ask.gun_rel_basis; s_rh_gun_key = ask.gun_rel_key; }
             else s_rh_gun_verdict = 0;   // the next follow on a magazine is checked afresh
             // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
             s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
@@ -3055,9 +3060,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     on_pos   = pre_pos + pa::transform_vector(pre_basis, rel_pos);
                     on_basis = pa::multiply(pre_basis, rel_basis);
                     // ON THE GUN (a magazine on the gun): the wrist placed on the drawn gun, as the rack grip is, so turning
-                    // the controller cannot slide it off the magazine. TRUSTED ONLY ONCE IT AGREES with the controller
-                    // placement above on the follow's first frame -- 12 cm, 30 deg -- since a frame mistake here once put a
-                    // hand 50 cm off its gun; refused, the follow keeps the controller placement and says why, once.
+                    // the controller cannot slide it off the magazine. TRUSTED ONLY ONCE IT AGREES -- 12 cm, 30 deg -- since
+                    // a frame mistake here once put a hand 50 cm off its gun; refused, the follow keeps the controller
+                    // placement and says why, once. It may agree with the controller placement above OR with where the
+                    // hand was drawn last frame: a two-handed hold has the hand on the gun's grip, away from the
+                    // controller, and the placement above then carries that gap (user 2026-11-15: every pull from a
+                    // two-handed Spike Rifle was refused at 7-14 cm and 13-63 deg while every other pull agreed). The
+                    // conversion depends only on the gun, so once it has agreed on a weapon it is trusted there.
                     if (s_rh_gun_rel_ok && s_rh_gun_verdict >= 0) {
                         const pa::Vec3 gp = gun_eff_pos + pa::transform_vector(gun_eff_basis, s_rh_gun_rel_pos);
                         const pa::Mat3 gb = pa::multiply(gun_eff_basis, s_rh_gun_rel_basis);
@@ -3065,15 +3074,27 @@ bool drive_palette(const pa::PaletteAccess& access) {
                         const pa::Mat3 g_basis = pa::multiply(wpn_delta_basis, gb);
                         if (pa::valid_basis(g_basis) && pa::finite(g_pos)) {
                             if (s_rh_gun_verdict == 0) {
-                                const float off_m = pa::length(g_pos - on_pos) * pa::kMetresPerBlamUnit;
-                                const float cf = std::clamp(pa::dot(g_basis.forward, on_basis.forward), -1.0f, 1.0f);
-                                const float cu = std::clamp(pa::dot(g_basis.up, on_basis.up), -1.0f, 1.0f);
-                                const float ang = std::acos((std::min)(cf, cu)) * 57.29578f;
-                                s_rh_gun_verdict = (off_m < 0.12f && ang < 30.0f) ? 1 : -1;
+                                auto gap = [&](const pa::Vec3& p, const pa::Mat3& b, float* cm, float* deg) {
+                                    *cm = pa::length(g_pos - p) * pa::kMetresPerBlamUnit * 100.0f;
+                                    const float cf = std::clamp(pa::dot(g_basis.forward, b.forward), -1.0f, 1.0f);
+                                    const float cu = std::clamp(pa::dot(g_basis.up, b.up), -1.0f, 1.0f);
+                                    *deg = std::acos((std::min)(cf, cu)) * 57.29578f;
+                                };
+                                float c_cm = 0.0f, c_deg = 0.0f, d_cm = 1e9f, d_deg = 180.0f;
+                                gap(on_pos, on_basis, &c_cm, &c_deg);
+                                if (s_rh_last_ok) gap(s_rh_last_pos, s_rh_last_basis, &d_cm, &d_deg);
+                                const bool by_ctrl  = c_cm < 12.0f && c_deg < 30.0f;
+                                const bool by_drawn = d_cm < 12.0f && d_deg < 30.0f;
+                                const bool proven   = s_rh_gun_key != 0 && s_rh_gun_key == s_rh_gun_proven;
+                                s_rh_gun_verdict = (by_ctrl || by_drawn || proven) ? 1 : -1;
+                                if ((by_ctrl || by_drawn) && s_rh_gun_key != 0) s_rh_gun_proven = s_rh_gun_key;
                                 if (s_rh_gun_verdict < 0 || g_cfg.reload_vr_log)
-                                    uevr::API::get()->log_info("[Halo-CampE-UEVR] RELOAD hand on the magazine: the gun's frame %s (%.1f cm, %.0f deg from the controller placement)",
-                                                               s_rh_gun_verdict > 0 ? "agrees, the hand rides the gun" : "DISAGREES, the hand stays on the controller",
-                                                               off_m * 100.0f, ang);
+                                    uevr::API::get()->log_info("[Halo-CampE-UEVR] RELOAD hand on the magazine: the gun's frame %s (%.1f cm, %.0f deg from the controller placement; %.1f cm, %.0f deg from the hand as last drawn)",
+                                                               by_ctrl ? "agrees with the controller, the hand rides the gun"
+                                                               : by_drawn ? "agrees with the drawn hand, the hand rides the gun"
+                                                               : proven ? "already proven on this weapon, the hand rides the gun"
+                                                               : "DISAGREES, the hand stays on the controller",
+                                                               c_cm, c_deg, d_cm < 1e8f ? d_cm : -1.0f, d_deg);
                             }
                             if (s_rh_gun_verdict > 0) { on_pos = g_pos; on_basis = g_basis; }
                         }
@@ -3111,6 +3132,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
         // for that hand only; the aim arm and every un-joined frame keep pastretch.
         pa::ArmTuning tune_this = tuning_w;
         if (!plan.is_aim && g_cfg.pa_join_stretch == 0 && join_w > 0.001f) tune_this.stretch_max = 1.0f;
+        if (!plan.is_aim && !access.is_capture_bank && pa::finite(wrist_target) && pa::valid_basis(desired_wrist)) {
+            s_rh_last_pos = wrist_target; s_rh_last_basis = desired_wrist; s_rh_last_ok = true;   // the gun frame's check, next frame
+        }
 #if HALO_VR_DEV
         const pa::Vec3 drift_final_target = wrist_target;
 #endif

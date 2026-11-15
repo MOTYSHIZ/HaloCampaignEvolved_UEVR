@@ -221,6 +221,7 @@ std::atomic<float> s_follow[12];
 // marker's frame (palette units and axes), so the arm places it on the drawn gun rather than on the controller.
 std::atomic<float> s_follow_gun[12];
 std::atomic<bool>  s_follow_gun_ok{false};
+std::atomic<uint32_t> s_follow_gun_key{0};   // the weapon it was worked out on (a hash of weapon_key)
 std::atomic<unsigned> s_follow_tick{0};
 std::atomic<bool> s_follow_ok{false};
 
@@ -1332,7 +1333,10 @@ ReloadHandNow reload_engine_hand_now() {
     if (n.place == 4) {
         for (int i = 0; i < 12; ++i) n.follow[i] = s_follow[i].load(std::memory_order_relaxed);
         n.follow_gun_ok = s_follow_gun_ok.load(std::memory_order_relaxed);
-        if (n.follow_gun_ok) for (int i = 0; i < 12; ++i) n.follow_gun[i] = s_follow_gun[i].load(std::memory_order_relaxed);
+        if (n.follow_gun_ok) {
+            for (int i = 0; i < 12; ++i) n.follow_gun[i] = s_follow_gun[i].load(std::memory_order_relaxed);
+            n.follow_gun_key = s_follow_gun_key.load(std::memory_order_relaxed);
+        }
     }
     n.path_t0 = s_hn_path_t0.load(std::memory_order_relaxed);
     n.path_ms = port_ms(rw_held()); n.path_onto = kPortOnto;
@@ -1734,7 +1738,10 @@ static void hand_follow_publish(const Vec3& carried_w, const Quat& carried_q, co
     {
         float g[12];
         const bool gok = on_gun && hand_follow_gun_frame(p1, q1, g);
-        if (gok) for (int i = 0; i < 12; ++i) s_follow_gun[i].store(g[i], std::memory_order_relaxed);
+        if (gok) {
+            for (int i = 0; i < 12; ++i) s_follow_gun[i].store(g[i], std::memory_order_relaxed);
+            s_follow_gun_key.store((uint32_t)std::hash<std::string>{}(weapon_key()), std::memory_order_relaxed);
+        }
         s_follow_gun_ok.store(gok, std::memory_order_relaxed);
     }
     const QD q0i = qd_conj(q0);

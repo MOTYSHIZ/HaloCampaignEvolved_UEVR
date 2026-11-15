@@ -118,6 +118,7 @@ struct ReloadHandNow {
     float anchor[3] = {0.0f, 0.0f, 0.0f};
     float follow[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};   // place 4: the wrist's move, its own frame
     bool  follow_gun_ok = false;   // place 4 on a magazine on the gun: the wrist in the weapon marker's frame (palette units)
+    uint32_t follow_gun_key = 0;   // ...worked out on this weapon (a hash of weapon_key)
     float follow_gun[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
     bool  hoff_apply = false;   // the held item's hand offset on the controller (handOffset), palette units and axes
     float hoff[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
