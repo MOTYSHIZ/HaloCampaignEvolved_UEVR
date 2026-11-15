@@ -147,7 +147,15 @@ struct MagAnim {
     // A sound (a Wwise event's name) at the unlock, for a weapon whose animation carries none. Chosen with "Choose
     // magazine unlock sound"; empty = none.
     std::string unlock_sound;
-    bool any() const { return eject.set() || unlock.set() || insert.set() || pull_out.set() || push_in.set(); }
+    // THE FULL GUN'S PUSH AND INSERT (user 2026-11-15: "reloading a magnum when it is empty is different from when it is
+    // full because of the slide lock"). `insert` and `push_in` above are the EMPTY gun's (the file's insertAnimEmpty and
+    // pushInAnimEmpty; insertAnim and pushInAnim before); these are the gun reloaded with a round still in it. Either one
+    // unset takes the other.
+    AnimRange insert_full;
+    AnimRange push_in_full;
+    const AnimRange& insert_for(bool empty) const { const AnimRange& a = empty ? insert : insert_full; return a.set() ? a : (empty ? insert_full : insert); }
+    const AnimRange& push_in_for(bool empty) const { const AnimRange& a = empty ? push_in : push_in_full; return a.set() ? a : (empty ? push_in_full : push_in); }
+    bool any() const { return eject.set() || unlock.set() || insert.set() || pull_out.set() || push_in.set() || insert_full.set() || push_in_full.set(); }
 };
 
 struct Weapon {

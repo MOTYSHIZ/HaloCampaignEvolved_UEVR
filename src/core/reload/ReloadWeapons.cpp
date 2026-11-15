@@ -102,8 +102,10 @@ std::string mag_json(const MagAnim& m) {
     o += std::string("        \"pullNeedsRelease\": ") + (m.pull_needs_release ? "true" : "false") + ",\n";
     o += "        \"pullOutAnim\": " + range_json(m.pull_out) + ",\n";
     o += "        \"pullOut\": " + vec3_json(m.have_pull, m.pull) + ",\n";
-    o += "        \"pushInAnim\": " + range_json(m.push_in) + ",\n";
-    o += "        \"insertAnim\": " + range_json(m.insert) + ",\n";
+    o += "        \"pushInAnimEmpty\": " + range_json(m.push_in) + ",\n";
+    o += "        \"pushInAnimFull\": " + range_json(m.push_in_full) + ",\n";
+    o += "        \"insertAnimEmpty\": " + range_json(m.insert) + ",\n";
+    o += "        \"insertAnimFull\": " + range_json(m.insert_full) + ",\n";
     o += "        \"grabOffset\": " + vec3_json(true, m.grab_off) + ",\n";
     o += "        \"grabRadius\": " + (m.grab_radius < 0.0f ? std::string("null") : num(m.grab_radius)) + "\n";
     o += "      }";
@@ -370,9 +372,11 @@ bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
         if (!k.empty() && k[0] == '_') continue;
         if (k == "ejectAnim") { if (!read_range(c, e, w, m.eject)) return false; }
         else if (k == "unlockAnim") { if (!read_range(c, e, w, m.unlock)) return false; }
-        else if (k == "insertAnim") { if (!read_range(c, e, w, m.insert)) return false; }
+        else if (k == "insertAnim" || k == "insertAnimEmpty") { if (!read_range(c, e, w, m.insert)) return false; }   // insertAnim: before 2026-11-15
+        else if (k == "insertAnimFull") { if (!read_range(c, e, w, m.insert_full)) return false; }
         else if (k == "pullOutAnim") { if (!read_range(c, e, w, m.pull_out)) return false; }
-        else if (k == "pushInAnim") { if (!read_range(c, e, w, m.push_in)) return false; }
+        else if (k == "pushInAnim" || k == "pushInAnimEmpty") { if (!read_range(c, e, w, m.push_in)) return false; }   // pushInAnim: before 2026-11-15
+        else if (k == "pushInAnimFull") { if (!read_range(c, e, w, m.push_in_full)) return false; }
         else if (k == "ejectButton") {
             if (!e.is_str()) return c.fail(e, w + " must be \"drop\" or \"unlock\"");
             const std::string s = lower(e.s);
@@ -763,8 +767,10 @@ std::string table_to_json(const Table& t, bool stamp) {
          "when it goes back to its own animation; a file without the key takes the built-in entry's. pullNeedsRelease: the "
          "hand can pull the magazine only after the eject button (false = a grab on it pulls it any time). pullOutAnim: "
          "scrubbed by the hand pulling the magazine out, along pullOut ([forward, right, up] cm in the gun's frame, set by "
-         "Calibrate magazine pull-out end). pushInAnim: scrubbed by the hand pushing one in from the end of the pull (null = "
-         "pullOutAnim backwards). insertAnim: plays as a magazine seats. grabOffset / grabRadius: where the hand takes the "
+         "Calibrate magazine pull-out end). pushInAnimEmpty / pushInAnimFull: scrubbed by the hand pushing one in from the end of "
+         "the pull, into a gun that was empty / still had a round in it when its magazine came out (one unset takes the other; "
+         "both null = pullOutAnim backwards; pushInAnim in older files is the empty one). insertAnimEmpty / insertAnimFull: plays "
+         "as a magazine seats, the same way (insertAnim in older files is the empty one). grabOffset / grabRadius: where the hand takes the "
          "magazine, cm from its part (null radius = 12). The menu's Calibrate ... animation buttons scrub the gun's own "
          "animations and save these. "
          "Delete this file to get the built-in table back.\",\n";
