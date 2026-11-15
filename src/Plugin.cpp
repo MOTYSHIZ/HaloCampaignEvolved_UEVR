@@ -6099,6 +6099,15 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                 }
                 float r_yaw = 0.0f, r_pitch = 0.0f;
                 reticule_ray_angles(ray_yaw, ray_pitch, &r_yaw, &r_pitch);
+#if HALO_VR_DEV
+                // TWOHANDPROBE, the reticle half: what the reticle is drawn along this tick.
+                if (g_cfg.two_hand_probe > 0 && halo::two_hand_hold_weight() > 0.0f) {
+                    API::get()->log_info("[Halo-CampE-UEVR] TWOHANDPROBE ret tick=%u conv=%d game=(y%.3f,p%.3f) "
+                                         "ray_in=(y%.3f,p%.3f) drawn=(y%.3f,p%.3f)",
+                                         tick, (int)conv, (float)aim_yaw, (float)aim_pitch,
+                                         (float)ray_yaw, (float)ray_pitch, r_yaw, r_pitch);
+                }
+#endif
                 const float cp = std::cos(r_pitch * DEG2RAD);
                 const Vec3 fwd{cp * std::cos(r_yaw * DEG2RAD),
                                cp * std::sin(r_yaw * DEG2RAD),
