@@ -1685,7 +1685,7 @@ static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
 // its controller (FA 2026-11-13, PADRIFT target-base=(-29 -20 -34) cm): a delta needs no frame but the wrist's own.
 // Axes: the palette wrist's forward/left/up are the UE Wrist_L's X, -Y and Z (handrec README), so a move in the UE
 // wrist's frame is D * move and a turn is D * turn * D, D = diag(1, -1, 1); palette units of 304.8 cm, unscaled.
-// THE SAME WRIST IN THE GUN'S FRAME (on_gun: a magazine on the gun, where the gun -- not the controller -- holds it). A
+// THE SAME WRIST IN THE GUN'S FRAME (on_gun: a magazine on the gun or sliding into its well). A
 // move relative to the controller is worked out on the tick and applied to the controller's pose at render rate, so any
 // gap between the two swings round as the controller turns: the hand slid off the magazine while the player turned the
 // gun during a push or pull (user 2026-11-14). The magazine is the gun's, so the wrist is given in the gun's frame and the
@@ -1896,7 +1896,10 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     }
     holster_marker_place_rot(m, place, pd, yd, rd);
     marker_render_anchor_rot(m, holster_world_to_room(place, hpos), pd, yd, rd);
-    if (s_slide_rel_ok && in_drawn_hand) hand_follow_publish(carried_p, carried_q, place, rotator_to_quat(pd, yd, rd));
+    // The slide into the well rides the gun's frame too: the magazine is drawn where this tick placed it, so a hand
+    // placed from the live controller swung off it whenever the controller turned between ticks (user 2026-11-15,
+    // Battle Rifle -- a weapon without animation ranges takes this path, not the one above).
+    if (s_slide_rel_ok && in_drawn_hand) hand_follow_publish(carried_p, carried_q, place, rotator_to_quat(pd, yd, rd), true);
     return true;
 }
 
