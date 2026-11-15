@@ -27,8 +27,17 @@
 // post-stereo callbacks, sampled at the source. Averaged across both eyes, so the correction is
 // anchored at the cyclopean eye and half an IPD does not read as a permanent aim bias.
 //
-// WHEN THE HEAD IS LEASHED (the default) delta is ~0 and every function here declines to act, so the
-// shipped configuration is bit-for-bit what it was. This is checked explicitly rather than left to
+// THE MOVING SHOOTER. C is not where the drawn camera is. The renderer draws the body interpolated
+// between sim states, so the camera trails the sim, and the shot leaves on the next sim tick, after
+// that tick has moved the body again: while moving, the shot origin runs about one to two sim ticks
+// AHEAD of the camera. Ignored, a shot is displaced along the direction of travel by that stride --
+// about a head's width at running speed, at every range -- and the player has to aim against their
+// motion to hit ("walking right, I aim left of the head"). So delta is taken against the shot
+// origin: eye delta minus the LEAD, the camera's velocity times that lag. The render half of the lag
+// is measured (the sim's own position against the camera, aim_converge_note_camera).
+//
+// WHEN THE HEAD IS LEASHED AND THE PLAYER STANDS STILL, delta is ~0 and every function here declines
+// to act. This is checked explicitly rather than left to
 // arithmetic that "should" come out as a no-op.
 
 #pragma once
@@ -69,8 +78,16 @@ float aim_converge_range();
 // so that the marker and the shot always describe the same geometry.
 bool aim_converge_engaged();
 
-// The measured eye-minus-shot-origin offset. False when it is not known yet.
+// The measured eye-minus-camera offset (no lead in it). False when it is not known yet.
 bool aim_converge_delta(Vec3* out);
+
+// ---- the moving shooter's lead -------------------------------------------------------------------
+// Once per game tick, on foot, with the drawn camera's world location (the arm rig's parent) BEFORE
+// any eye offset. Measures the camera's velocity and its lag behind the sim, and publishes the lead.
+void aim_converge_note_camera(const Vec3& cam_cm, float dt);
+// The lead in game-space cm (false and zero when off, stale or mounted), with the measured render
+// lag and the total lag it was built from, for the dev log.
+bool aim_converge_lead(Vec3* out, float* lag_ms, float* total_ms, bool* measured);
 
 // Bend a setpoint so a shot leaving the shot origin passes through the point the player's own
 // sightline hits. Angles in degrees, UE convention. Leaves them UNTOUCHED and returns false whenever

@@ -293,6 +293,15 @@ struct Config {
     // Sanity rail on the correction, degrees. Anything past this is a bad range or a bad offset, not
     // geometry -- and a confidently wrong large correction is a weapon that fires sideways.
     float aim_converge_max_deg = 30.0f;
+    // MOVING-SHOOTER LEAD (AimConverge.hpp). The shot leaves from where the sim has the body, which
+    // runs ahead of the drawn camera while moving; the correction aims from there. Off = the shot is
+    // displaced along the direction of travel by about a head's width at running speed.
+    bool  aim_move_lead = true;
+    // The lag in ms to build the lead from: <0 = measured render lag + one sim step (the default);
+    // >=0 = this fixed total instead (A/B and tuning).
+    float aim_move_lead_ms = -1.0f;
+    // One sim step in ms, added to the measured render lag: the shot leaves after the next tick moves.
+    float aim_move_lead_step_ms = 33.3f;
     // AIMCONV diagnostic: log the offset, the range and the resulting bend every N ticks. 0 = off.
     // Dev builds only.
     int   aim_conv_log = 0;
