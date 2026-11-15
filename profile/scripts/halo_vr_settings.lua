@@ -229,6 +229,8 @@ local HINTS = {
     reloadgunholdramp = { t = "drag", min = 0, max = 1000 },
     reloadgunholdlog  = { t = "bool" },
     reloadhaptic      = { t = "bool" },
+    slidemarker       = { t = "bool" },
+    slidemarkeralpha  = { t = "slider", min = 0, max = 1 },
     reloadhapticamp   = { t = "drag", min = 0, max = 2 },
     reloadhapticms    = { t = "drag", min = 0, max = 500 },
     reloadrumblemute  = { t = "enum", items = { "off", "cancel", "strength 0", "cancel + strength 0", "stop", "cancel + stop", "strength 0 + stop", "all three" }, values = { 0, 1, 2, 3, 4, 5, 6, 7 } },
