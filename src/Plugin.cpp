@@ -3011,7 +3011,12 @@ struct NavwCensus {
     uint32_t slotreuse;   // a slot freed THIS tick had to be re-let the same tick (starvation
                           // fallback). Non-zero means the one-tick deferral could not hold and
                           // the outgoing marker's art can still lag onto an incoming one.
+    uint32_t nopos;       // skipped: a slot the allocation bitmap calls live whose position chain
+                          // did not resolve. Counted because it was the one silent skip.
 };
+// WHY THE LAST WORLD MARKER WENT, for the flat-layer restore line (game thread only).
+char     g_navw_gone_why[256] = {};
+uint32_t g_navw_gone_tick = 0;
 NavwCensus g_navw_census = {};
 
 NavwKind navw_classify(const std::wstring& cn) {
@@ -4290,7 +4295,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // persistent slot, PLACE per slot. A given navpoint keeps one slot for its whole lifetime.
 
         // ---- PASS A: RESOLVE. Collect entries that read like a live navpoint the game is showing.
-        struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; };
+        struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; };
         NavwCand cand[16];
         int n_cand = 0, seen_entries = 0;
 
@@ -4337,7 +4342,10 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             // returns true) whenever the bitmap did not validate.
             if (!entry_live(s)) { ++g_navw_census.deadslot; continue; }
             Vec3 wp{};
-            if (!try_chain(elem, 0x20, 0x28, &wp) && !try_chain(elem, 0x28, 0x38, &wp)) continue;
+            if (!try_chain(elem, 0x20, 0x28, &wp) && !try_chain(elem, 0x28, 0x38, &wp)) {
+                ++g_navw_census.nopos;
+                continue;
+            }
             if (seen_entries >= pop_cap) { ++g_navw_census.beyond; continue; }
             ++seen_entries;
             ++g_navw_census.examined;
@@ -4578,7 +4586,68 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             if (ecls == nullptr) { ++g_navw_census.noclass; continue; }
 
             const int prio = (kind == NAVW_OBJECTIVE) ? 1 : 2;
-            cand[n_cand++] = NavwCand{ ident, prio, wp, ecls, -1 };
+            NavwCand nc{ ident, prio, wp, ecls, -1, s, {} };
+            {
+                size_t k = 0;
+                for (; k < ecn.size() && k + 1 < sizeof(nc.cls); ++k) {
+                    const wchar_t ch = ecn[k];
+                    nc.cls[k] = (ch > 31 && ch < 127) ? (char)ch : '?';
+                }
+                nc.cls[k] = '\0';
+            }
+            cand[n_cand++] = nc;
+        }
+
+        // ---- WHY DID THE LAST WORLD MARKER GO? Said once, on the tick the accepted set empties.
+        //
+        // An empty set is what hands the game's own flat (screen-space, aim-bound) navpoints back,
+        // and that handback is deliberate: a misplaced waypoint is visible, a missing one is not.
+        // But the handback has shown a navpoint the game was still drawing while this lane read
+        // nothing for it (a last-enemy marker, 2026-11-15), and a log of that session could not
+        // say whether the game had freed the entry or this lane had stopped reading it. So the
+        // entries accepted last tick are re-checked here: freed by the game, live with no
+        // position, or live with a position and dropped by a filter (the census deltas name it).
+        {
+            static int32_t    s_prev_s[16] = {};
+            static char       s_prev_cls[16][48] = {};
+            static int        s_prev_n = 0;
+            static NavwCensus s_prev_census = {};
+            if (n_cand == 0 && s_prev_n > 0) {
+                char buf[256]; buf[0] = '\0';
+                for (int i = 0; i < s_prev_n && i < 2; ++i) {
+                    const int32_t ps = s_prev_s[i];
+                    const char* why = "slot out of range";
+                    if (ps >= 0 && ps < scan_hi) {
+                        const uint8_t* pe = reinterpret_cast<const uint8_t*>(map->data) + (size_t)ps * stride;
+                        Vec3 pw{};
+                        if (IsBadReadPtr(pe, (size_t)stride))                                   why = "slot unreadable";
+                        else if (!entry_live(ps))                                               why = "the game FREED the entry";
+                        else if (!try_chain(pe, 0x20, 0x28, &pw) && !try_chain(pe, 0x28, 0x38, &pw)) why = "entry live, its POSITION no longer reads";
+                        else                                                                    why = "entry live with a position, dropped by a filter";
+                    }
+                    char one[128];
+                    _snprintf_s(one, sizeof(one), _TRUNCATE, "%s%s (slot %d): %s", i ? "; " : "",
+                                s_prev_cls[i][0] ? s_prev_cls[i] : "?", (int)ps, why);
+                    strncat_s(buf, sizeof(buf), one, _TRUNCATE);
+                }
+                const NavwCensus& c = g_navw_census;
+                API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: last world marker GONE -- %s | this tick "
+                                     "vis_sup+%u kind+%u noclass+%u nullpos+%u stale+%u beyond+%u nopos+%u "
+                                     "deadslot+%u (map num=%d, bitmap %s)",
+                                     buf, c.vis_sup - s_prev_census.vis_sup, c.kind_sup - s_prev_census.kind_sup,
+                                     c.noclass - s_prev_census.noclass, c.nullpos - s_prev_census.nullpos,
+                                     c.stale - s_prev_census.stale, c.beyond - s_prev_census.beyond,
+                                     c.nopos - s_prev_census.nopos, c.deadslot - s_prev_census.deadslot,
+                                     map->num, alloc_ok ? "resolved" : "NOT validated");
+                strncpy_s(g_navw_gone_why, sizeof(g_navw_gone_why), buf, _TRUNCATE);
+                g_navw_gone_tick = tick;
+            }
+            for (int i = 0; i < n_cand; ++i) {
+                s_prev_s[i] = cand[i].s;
+                memcpy(s_prev_cls[i], cand[i].cls, sizeof(s_prev_cls[i]));
+            }
+            s_prev_n = n_cand;
+            s_prev_census = g_navw_census;
         }
 
         // ---- PASS B: choose which candidates get a slot (top 8 by priority, then identity for
@@ -5074,6 +5143,60 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                                          n_containers, (int)want_vis,
                                          all_took ? "all took" : "AT LEAST ONE DID NOT TAKE",
                                          names);
+                    if (!want_hidden) {
+                        // What the restore hands back, and why this lane had nothing: the line the
+                        // 2026-11-15 last-enemy report needed and did not have.
+                        API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: restore follows %u tick(s) with no "
+                                             "world marker; last one gone: %s",
+                                             tick - g_navw_gone_tick,
+                                             g_navw_gone_why[0] ? g_navw_gone_why : "(not seen this session)");
+#if HALO_VR_DEV
+                        // The navpoints the game is SHOWING in the layer just handed back (leaves
+                        // two levels down: container -> pin container -> marker). Once per restore.
+                        char shown_buf[512]; shown_buf[0] = '\0';
+                        int n_shown = 0, n_seen = 0;
+                        auto kids = [&](API::UObject* cont, API::UObject** out, int cap) -> int {
+                            if (cont == nullptr) return 0;
+                            auto* cc = cont->get_class();
+                            if (cc == nullptr || cc->find_function(L"GetChildrenCount") == nullptr) return 0;
+                            alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+                            cont->call_function(L"GetChildrenCount", q);
+                            const int32_t cn = *reinterpret_cast<int32_t*>(q);
+                            int got = 0;
+                            for (int32_t ci = 0; ci < cn && ci < 32 && got < cap; ++ci) {
+                                alignas(16) uint8_t r[RIG_PARAM_BUF] = {0};
+                                *reinterpret_cast<int32_t*>(r) = ci;
+                                cont->call_function(L"GetChildAt", r);
+                                auto* ch = *reinterpret_cast<API::UObject**>(r + 8);
+                                if (ch != nullptr) out[got++] = ch;
+                            }
+                            return got;
+                        };
+                        for (int k = 0; k < n_containers; ++k) {
+                            API::UObject* pins[12] = {};
+                            const int np = kids(containers[k], pins, 12);
+                            for (int pi = 0; pi < np; ++pi) {
+                                API::UObject* leaves[12] = {};
+                                int nl = kids(pins[pi], leaves, 12);
+                                if (nl == 0) { leaves[0] = pins[pi]; nl = 1; }
+                                for (int li = 0; li < nl; ++li) {
+                                    ++n_seen;
+                                    int v = -1;
+                                    if (auto* vp = leaves[li]->get_property_data<uint8_t>(L"Visibility")) v = (int)*vp;
+                                    if (v == 1 || v == 2) continue;   // collapsed / hidden: not showing
+                                    if (n_shown++ >= 6) continue;
+                                    char one[96];
+                                    _snprintf_s(one, sizeof(one), _TRUNCATE, "%s%s vis=%d", n_shown > 1 ? ", " : "",
+                                                narrow(class_name_of(leaves[li])).c_str(), v);
+                                    strncat_s(shown_buf, sizeof(shown_buf), one, _TRUNCATE);
+                                }
+                            }
+                        }
+                        API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: the restored layer shows %d of %d "
+                                             "navpoint widget(s): %s", n_shown, n_seen,
+                                             n_shown ? shown_buf : "none");
+#endif
+                    }
                 }
             } else {
                 // THE SILENT PATH THAT WAS NOT THERE BEFORE. Finding no container at all means
@@ -5108,7 +5231,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                                  "positions (map num=%d max=%d, %d entr(ies) resolved, %d shown) | "
                                  "census visgate=%u/%u vis=0x%X kindmask=%u noclass=%u beyond=%u "
                                  "staleart=%u rehost=%u identfb=%u slotreuse=%u nullpos=%u deadslot=%u "
-                                 "stale=%u",
+                                 "stale=%u nopos=%u",
                                  placed_n, map->num, map->max, seen_entries, n_cand,
                                  g_navw_census.examined, g_navw_census.vis_sup,
                                  g_navw_census.vis_seen, g_navw_census.kind_sup,
@@ -5116,7 +5239,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                                  g_navw_census.staleart, g_navw_census.rehost,
                                  g_navw_census.identfb, g_navw_census.slotreuse,
                                  g_navw_census.nullpos, g_navw_census.deadslot,
-                                 g_navw_census.stale);
+                                 g_navw_census.stale, g_navw_census.nopos);
         }
         return;
     }
