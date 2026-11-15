@@ -63,6 +63,7 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
         a.rel_basis.left    = palettearm::Vec3{n.follow[6], n.follow[7], n.follow[8]};
         a.rel_basis.up      = palettearm::Vec3{n.follow[9], n.follow[10], n.follow[11]};
         a.gun_rel_ok = n.follow_gun_ok;
+        a.gun_rel_key = n.follow_gun_key;
         if (n.follow_gun_ok) {
             a.gun_rel_pos = palettearm::Vec3{n.follow_gun[0], n.follow_gun[1], n.follow_gun[2]};
             a.gun_rel_basis.forward = palettearm::Vec3{n.follow_gun[3], n.follow_gun[4], n.follow_gun[5]};
