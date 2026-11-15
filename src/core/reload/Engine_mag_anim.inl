@@ -141,6 +141,8 @@ long long s_ma_frame_watch_until = 0;
 int32_t s_ma_frame_last = -2;
 #endif
 
+void ma_hide_ammo_parts(const std::vector<std::string>& names);   // the parts that show the rounds (below)
+void ma_unhide_ammo_parts();
 void ma_release(const char* why) {
     if (!s_ma_posed) return;
     if (auto* c = s_ma_comp.get()) {
@@ -156,6 +158,7 @@ void ma_release(const char* why) {
         if (g_cfg.reload_vr_log) { s_ma_frame_watch_until = now_ticks() + ms_to_ticks(4000); s_ma_frame_last = -2; }
 #endif
     }
+    ma_unhide_ammo_parts();   // the gun's own animation shows the count again
     s_ma_posed = false; s_ma_comp = TrackedObject{}; s_ma_cur = TrackedObject{}; s_ma_tick_opt = 0xFF;
     s_ma_frame_before = -1; s_ma_rounds_before = -1;   // belongs to this posing only
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM gun handed back to its animation (%s)", why);
@@ -171,6 +174,7 @@ bool ma_pose(const rw::AnimRange& r, float t) {
     if (!s_ma_posed || s_ma_cur.get() != seq) {
         if (!s_ma_posed) {
             s_ma_frame_before = ma_ammo_frame(); s_ma_rounds_before = ma_shown_rounds();
+            ma_hide_ammo_parts(rw_held().mag.ammo_parts);
             auto* po = comp->get_property_data<uint8_t>(L"VisibilityBasedAnimTickOption");
             s_ma_tick_opt = (po != nullptr && !IsBadReadPtr(po, 1)) ? *po : 0xFF;
             // Posed whether or not the mesh itself is drawn: the visible parts ride its bones.
@@ -289,11 +293,11 @@ bool ma_gun_to_world(const double l[3], Vec3* w) {
 // ---- PARTS HIDDEN AT THE EJECT'S END (hideOnEjectEnd): the components riding those sockets.
 TrackedObject s_ma_hid[8];
 int s_ma_nhid = 0;
-void ma_hide_parts(const std::vector<std::string>& names) {
-    if (names.empty()) return;
+// Hides the components riding the named sockets into `slots` (cap entries); the number hidden.
+int ma_hide_by_socket(const std::vector<std::string>& names, TrackedObject* slots, int cap, int* used) {
     int n = 0;
     weapon_components([&](API::UObject* c) {
-        if (s_ma_nhid >= 8) return false;
+        if (*used >= cap) return false;
         auto* sock = c->get_property_data<API::FName>(L"AttachSocketName");
         if (sock == nullptr || IsBadReadPtr(sock, sizeof(API::FName))) return true;
         const std::wstring s = sock->to_string();
@@ -301,11 +305,30 @@ void ma_hide_parts(const std::vector<std::string>& names) {
             const std::wstring w(want.begin(), want.end());
             if (_wcsicmp(s.c_str(), w.c_str()) != 0) continue;
             mag_set_visible(c, false);
-            s_ma_hid[s_ma_nhid++].set(c); ++n;
+            slots[(*used)++].set(c); ++n;
             break;
         }
         return true;
     });
+    return n;
+}
+// ---- THE PARTS THAT SHOW THE ROUNDS (ammoParts), hidden while the gun is posed (ma_pose .. ma_release).
+TrackedObject s_ma_ammo_hid[24];
+int s_ma_nammo = 0;
+void ma_hide_ammo_parts(const std::vector<std::string>& names) {
+    if (names.empty() || s_ma_nammo > 0) return;
+    const int n = ma_hide_by_socket(names, s_ma_ammo_hid, 24, &s_ma_nammo);
+    if (g_cfg.reload_vr_log || n == 0)
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the parts that show the rounds: %d hidden of %d named while the gun is posed%s",
+                             n, (int)names.size(), n == 0 ? " -- none rides those sockets, so ammoParts names the wrong parts" : "");
+}
+void ma_unhide_ammo_parts() {
+    for (int i = 0; i < s_ma_nammo; ++i) { if (auto* c = s_ma_ammo_hid[i].get()) mag_set_visible(c, true); s_ma_ammo_hid[i] = TrackedObject{}; }
+    s_ma_nammo = 0;
+}
+void ma_hide_parts(const std::vector<std::string>& names) {
+    if (names.empty()) return;
+    const int n = ma_hide_by_socket(names, s_ma_hid, 8, &s_ma_nhid);
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM eject ended: %d part(s) hidden of %d named", n, (int)names.size());
 }
 void ma_unhide_parts() {

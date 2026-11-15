@@ -96,6 +96,7 @@ std::string mag_json(const MagAnim& m) {
     o += "        \"ejectButton\": \"" + std::string(eject_button_name(m.eject_button)) + "\",\n";
     o += "        \"ejectAnim\": " + range_json(m.eject) + ",\n";
     o += "        \"hideOnEjectEnd\": " + (m.hide_on_eject_end.empty() ? std::string("[]") : str_list(m.hide_on_eject_end)) + ",\n";
+    o += "        \"ammoParts\": " + (m.ammo_parts.empty() ? std::string("[]") : str_list(m.ammo_parts)) + ",\n";
     o += "        \"unlockAnim\": " + range_json(m.unlock) + ",\n";
     o += "        \"unlockSound\": " + (m.unlock_sound.empty() ? std::string("null") : "\"" + esc(m.unlock_sound) + "\"") + ",\n";
     o += std::string("        \"pullNeedsRelease\": ") + (m.pull_needs_release ? "true" : "false") + ",\n";
@@ -382,6 +383,7 @@ bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
         }
         else if (k == "grabRadius") { if (!read_num(c, e, w, m.grab_radius, true, -1.0f)) return false; }
         else if (k == "hideOnEjectEnd") { if (!read_str_list(c, e, w, m.hide_on_eject_end)) return false; }
+        else if (k == "ammoParts") { if (!read_str_list(c, e, w, m.ammo_parts)) return false; }
         else if (k == "unlockSound") {
             if (e.is_null()) { m.unlock_sound.clear(); continue; }
             if (!e.is_str()) return c.fail(e, w + " must be null or a sound's name");
@@ -668,6 +670,9 @@ Table default_table() {
     needle.chamber = false;
     needle.mag.eject = AnimRange{"A_NeedleRifle_first_person_reload_empty", 0.0f, 0.333f, 1.0f};
     needle.mag.hide_on_eject_end = {"magazineJnt_M"};
+    // The needles along its top show the rounds; the raw reload animation has them all out.
+    needle.mag.ammo_parts = {"Needle01Jnt_L", "Needle02Jnt_L", "Needle03Jnt_L", "Needle04Jnt_L", "Needle05Jnt_L", "Needle06Jnt_L",
+                             "Needle01Jnt_R", "Needle02Jnt_R", "Needle03Jnt_R", "Needle04Jnt_R", "Needle05Jnt_R", "Needle06Jnt_R"};
     needle.mag.insert = AnimRange{"A_NeedleRifle_first_person_reload_empty", 1.233f, 1.867f, 1.0f};
     t.weapons.push_back(needle);
     Weapon rocket = weapon("RocketLauncher", "Upperpart_R");
@@ -730,7 +735,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "magazine is out. magazine: the magazine by the weapon's own animation -- each *Anim is null or { anim: the "
          "AnimSequence's name, from, to: seconds into it, rate }. ejectButton: drop (ejectAnim plays, else pullOutAnim plays "
          "and the magazine falls, else it just drops) or unlock (unlockAnim plays and unlockSound sounds; the hand pulls it "
-         "out). hideOnEjectEnd: parts hidden when ejectAnim ends, shown again when a magazine goes in. pullNeedsRelease: the "
+         "out). hideOnEjectEnd: parts hidden when ejectAnim ends, shown again when a magazine goes in. ammoParts: parts that "
+         "show the rounds (the Needle Rifle's needles), hidden while one of these animations has the gun and shown again "
+         "when it goes back to its own animation; a file without the key takes the built-in entry's. pullNeedsRelease: the "
          "hand can pull the magazine only after the eject button (false = a grab on it pulls it any time). pullOutAnim: "
          "scrubbed by the hand pulling the magazine out, along pullOut ([forward, right, up] cm in the gun's frame, set by "
          "Calibrate magazine pull-out end). pushInAnim: scrubbed by the hand pushing one in from the end of the pull (null = "
@@ -817,7 +824,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // entry of the same name, so a calibrated file gets the Covenant weapons' behaviour without being rewritten.
         if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
-        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; }
+        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         t.weapons.push_back(w);
