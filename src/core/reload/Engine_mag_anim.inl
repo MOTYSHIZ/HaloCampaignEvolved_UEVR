@@ -163,7 +163,8 @@ XformD s_mb_rest{};
 double s_mb_r0_loc[3] = {0.0, 0.0, 0.0}, s_mb_r0_rot[3] = {0.0, 0.0, 0.0};
 QD     s_mb_dq{0.0, 0.0, 0.0, 1.0};
 double s_mb_dt[3] = {0.0, 0.0, 0.0};
-bool   s_mb_stale = false;          // the animation was just set: the bones still show the pose before it
+int    s_mb_stale = 0;              // ticks left before the bones show the animation just set (they lag; 2 to be sure)
+int    s_mb_logged = 0;             // dev: the first measurements of a posing, logged
 std::string s_mb_key;               // weapon/animation the lock is measured for now
 struct MbSeen { std::string key; QD dq; double dt[3]; };
 MbSeen s_mb_seen[16];
@@ -243,7 +244,10 @@ void mb_seen_keep(const std::string& k, const QD& dq, const double dt[3]) {
     e->key = k; e->dq = dq; for (int i = 0; i < 3; ++i) e->dt[i] = dt[i];
 }
 // The animation just set (ma_pose): the next lock tick applies what is known rather than measuring a stale bone.
-void ma_body_new_anim(const std::string& anim) { s_mb_stale = true; s_mb_key = weapon_key() + "/" + anim; }
+// TWO TICKS, NOT ONE (user 2026-11-15, after the first-tick fix: "a jitter when it starts, where the pistol might be going
+// back instead of down for a frame"): the freshly made single-node instance may not show the new animation on the first
+// tick after it either, and a measurement taken then moved the gun by a wrong correction for a tick.
+void ma_body_new_anim(const std::string& anim) { s_mb_stale = 2; s_mb_key = weapon_key() + "/" + anim; }
 // The mesh's relative transform R0 * D (its relative scale is 1 on these guns).
 void ma_body_apply_d(API::UObject* comp, const QD& dq, const double dt[3]) {
     const QD q0 = rot_to_qd(s_mb_r0_rot);
@@ -258,7 +262,8 @@ void ma_body_apply_d(API::UObject* comp, const QD& dq, const double dt[3]) {
     s_mb_d_ok = true;
 }
 void ma_body_begin(API::UObject* comp) {
-    s_mb_on = false; s_mb_d_ok = false; s_mb_said = false;
+    s_mb_on = false; s_mb_d_ok = false; s_mb_said = false; s_mb_logged = 0;
+    for (int i = 0; i < 3; ++i) s_mb_dt[i] = 0.0;
     const std::string& b = rw_held().body_bone;
     if (b.empty() || comp == nullptr) return;
     const std::wstring wb(b.begin(), b.end());
@@ -275,10 +280,10 @@ void ma_body_begin(API::UObject* comp) {
 }
 void ma_body_tick(API::UObject* comp) {
     if (!s_mb_on || comp == nullptr) return;
-    if (s_mb_stale) {
-        s_mb_stale = false;
+    if (s_mb_stale > 0) {
+        --s_mb_stale;
         if (const MbSeen* e = mb_seen_find(s_mb_key)) ma_body_apply_d(comp, e->dq, e->dt);
-        return;   // nothing known: the D it has (identity on a first pose) stands for this one tick
+        return;   // nothing known: the D it has (identity on a first pose) stands for these ticks
     }
     XformD p{};
     if (!sp_socket_component(comp, s_mb_bone, &p)) return;
@@ -288,6 +293,14 @@ void ma_body_tick(API::UObject* comp) {
     double rt[3]; qd_rot(dq, tp, rt);
     const double dt[3] = {s_mb_rest.tx - rt[0], s_mb_rest.ty - rt[1], s_mb_rest.tz - rt[2]};
     for (int i = 0; i < 3; ++i) if (!std::isfinite(dt[i])) return;
+#if HALO_VR_DEV
+    // The first measurements of a posing against what was applied before them: a correction that jumps here is the jitter.
+    if (g_cfg.reload_vr_log && s_mb_logged < 4) {
+        ++s_mb_logged;
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM body lock measured (%.2f %.2f %.2f) cm, applied before (%.2f %.2f %.2f) [%s]",
+                             dt[0], dt[1], dt[2], s_mb_dt[0], s_mb_dt[1], s_mb_dt[2], s_mb_key.c_str());
+    }
+#endif
     ma_body_apply_d(comp, dq, dt);
     mb_seen_keep(s_mb_key, dq, dt);
     const double cm = std::sqrt(dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2]);
@@ -739,7 +752,8 @@ void ma_on_seat() {
     ma_unhide_parts();
     s_ma_blend_at = 0; s_ma_unblend_at = 0;
     const auto& m = ma_w();
-    if (m.insert.set() && ma_play(m.insert, m.insert.from, m.insert.to, MaWhy::Insert)) return;
+    const rw::AnimRange& ins = m.insert_for(s_sl_empty_at_drop);   // the empty gun's insert, or the full one's
+    if (ins.set() && ma_play(ins, ins.from, ins.to, MaWhy::Insert)) return;
     ma_release("seated");
     ma_set(Ma::None, "seated");
     s_ma_rest_ok = false;
@@ -847,7 +861,7 @@ void ma_seat_now(const char* why) {
 // grip is the machine's as always but the seat is ours (a weapon pushed in along its animation).
 int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const auto& m = ma_w();
-    const bool push_path = m.pull_out.set() || m.push_in.set();
+    const bool push_path = m.pull_out.set() || m.push_in.set() || m.push_in_full.set();
     if (!push_path && s_ma != Ma::Pull && s_ma != Ma::Push && !(s_ma == Ma::Play && s_ma_why == MaWhy::Finish)) return 0;
     Vec3 hw{};
     const bool hand = have_left && s_snap.poses_ok;
@@ -942,7 +956,11 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
         }
         return 2;
     }
-    const rw::AnimRange r = m.push_in.set() ? m.push_in : rw::AnimRange{m.pull_out.anim, m.pull_out.to, m.pull_out.from, m.pull_out.rate};
+    const rw::AnimRange& pin = m.push_in_for(s_sl_empty_at_drop);   // the empty gun's push, or the full one's
+    const rw::AnimRange r = pin.set() ? pin : rw::AnimRange{m.pull_out.anim, m.pull_out.to, m.pull_out.from, m.pull_out.rate};
+    if (g_cfg.reload_vr_log)
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the %s gun's push: '%s' %.2f -> %.2f s", s_sl_empty_at_drop ? "empty" : "full",
+                             r.anim.c_str(), r.from, r.to);
     // The push runs the line back, from the mouth to the rest where the magazine seats, entered where the magazine is.
     if (!ma_line_begin(is, ie, hw, r.from, r.to, u0)) return 2;
     if (!ma_pose(r, r.from + (r.to - r.from) * u0)) return 2;
@@ -1055,7 +1073,7 @@ void ma_markers_tick() {
     const auto& m = ma_w();
     float czo[3] = {0.0f, 0.0f, 0.0f}, czr = 0.0f;
     const bool cal_mag = cal_zone_mag(czo, &czr);
-    const bool on = (g_cfg.slide_marker && s_snap.poses_ok && (m.pull_out.set() || m.push_in.set())) || (cal_mag && s_snap.poses_ok);
+    const bool on = (g_cfg.slide_marker && s_snap.poses_ok && (m.pull_out.set() || m.push_in.set() || m.push_in_full.set())) || (cal_mag && s_snap.poses_ok);
     // The grab zone: the magazine is in the gun and the hand may take it (always, while it is being calibrated).
     bool grab_shown = false;
     if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && (m.pull_out.set() || cal_mag)) {
@@ -1117,7 +1135,7 @@ bool ma_take_spent() { const bool s = s_ma_spent; s_ma_spent = false; return s; 
 // THE WEAPON IN HAND CHANGED: its sequences are looked up now, so no walk lands mid-reload.
 void ma_weapon_arrived() {
     const auto& m = ma_w();
-    for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in, &rw_held().rack.anim})
+    for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in, &m.insert_full, &m.push_in_full, &rw_held().rack.anim})
         if (r->set()) ma_seq(r->anim, nullptr);
 }
 

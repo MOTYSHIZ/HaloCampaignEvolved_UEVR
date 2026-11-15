@@ -1056,12 +1056,21 @@ local function draw_reload_calibration()
        "trigger. Your pull is measured along the line from the magazine to that point, so it can be rough.\n" ..
        "A magazine brought back to that point is pushed in along the same line. Y cancels.",
        "Clear the pull-out end of the weapon in your hand (it pulls straight up until set).")
-    ma("reloadcal:anim:4", 7, 4, "Calibrate magazine push-in animation (weapon in hand)", "Cancel push-in animation calibration", "pushin",
-       "What your hand scrubs as it pushes a magazine in from the pull-out end. Cleared, the pull-out plays backwards.\n" .. scrub,
-       "Clear the push-in animation of the weapon in your hand (the pull-out then plays backwards).")
-    ma("reloadcal:anim:2", 7, 2, "Calibrate insert animation (weapon in hand)", "Cancel insert animation calibration", "insert",
-       "What plays as a magazine seats (the Needle Rifle closing over its new magazine).\n" .. scrub,
-       "Clear the insert animation of the weapon in your hand.")
+    local either = "\nAn EMPTY gun is one whose magazine came out with nothing left to fire (the Magnum's slide locked back);\n" ..
+                   "a FULL gun still had a round in it. Either one left unset uses the other.\n"
+    ma("reloadcal:anim:4", 7, 4, "Calibrate magazine push-in animation, empty gun (weapon in hand)", "Cancel push-in (empty) calibration", "pushin",
+       "What your hand scrubs as it pushes a magazine in from the pull-out end, into an empty gun.\n" ..
+       "Both push-ins cleared, the pull-out plays backwards." .. either .. scrub,
+       "Clear the empty gun's push-in animation of the weapon in your hand.")
+    ma("reloadcal:anim:7", 7, 7, "Calibrate magazine push-in animation, full gun (weapon in hand)", "Cancel push-in (full) calibration", "pushinfull",
+       "What your hand scrubs as it pushes a magazine in from the pull-out end, into a gun that still had a round in it." .. either .. scrub,
+       "Clear the full gun's push-in animation of the weapon in your hand.")
+    ma("reloadcal:anim:2", 7, 2, "Calibrate insert animation, empty gun (weapon in hand)", "Cancel insert (empty) calibration", "insert",
+       "What plays as a magazine seats in an empty gun (the Needle Rifle closing over its new magazine)." .. either .. scrub,
+       "Clear the empty gun's insert animation of the weapon in your hand.")
+    ma("reloadcal:anim:6", 7, 6, "Calibrate insert animation, full gun (weapon in hand)", "Cancel insert (full) calibration", "insertfull",
+       "What plays as a magazine seats in a gun that still had a round in it." .. either .. scrub,
+       "Clear the full gun's insert animation of the weapon in your hand.")
     ma("reloadcal:anim:5", 7, 5, "Calibrate charge handle animation (weapon in hand)", "Cancel charge handle animation calibration", "chargeanim",
        "The stretch of the gun's own animation your hand scrubs as it works the slide, pump or charging handle: the\n" ..
        "START is the part at rest, the END fully back. Everything the animation moves with it (hammer, bolt, port)\n" ..
