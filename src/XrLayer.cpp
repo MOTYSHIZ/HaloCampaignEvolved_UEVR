@@ -2473,7 +2473,13 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
     // fallback above agrees (identity orientation, position at -Z). UEVR's own quad builder in
     // OverlayComponent.cpp reads the same way. If this sign is nonetheless wrong the reticule faces
     // away and vanishes -- check a composited capture, do not re-reason about it.
-    {
+    //
+    // ONLY FOR A QUAD WITH NO ORIENTATION OF ITS OWN. The swing is a rotation by however far the head
+    // points away from the quad, so composed under a caller's orientation it turned that orientation
+    // with the head: the Aim Frame, 100 degrees wide, tipped away at whichever corner the player turned
+    // to face. Every oriented quad (the frame, the scope pane, the wrist panels, the vehicle ring)
+    // carried it; head-on the swing is identity, so they look exactly as before when looked at.
+    if (orient == nullptr) {
         const XrVector3f to_head{head_p.x - out_pose->position.x,
                                  head_p.y - out_pose->position.y,
                                  head_p.z - out_pose->position.z};
@@ -2514,8 +2520,7 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
     // proven mapping and cannot disagree about the frame.
     //
     // The identity case is the self-check quoted in the header: feed the VIEW's own forward and up
-    // and the head-local basis is identity, so this reduces to head_q -- byte for byte the behaviour
-    // every slot had before the pane existed.
+    // and the head-local basis is identity, so this reduces to head_q (unswung: see the swing's note).
     out_pose->orientation = (orient != nullptr) ? xr_mul(head_q, *orient) : head_q;
     return true;
 }
