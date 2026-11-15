@@ -970,7 +970,7 @@ local function draw_reload_calibration()
     end
     -- One of the magazine-by-animation calibrations, with its X to clear what it set.
     local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
-        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10) or reload_cal_tgt == tgt)
+        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9) or reload_cal_tgt == tgt)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
         if armed then imgui.pop_style_color(1) end
@@ -1062,11 +1062,22 @@ local function draw_reload_calibration()
     ma("reloadcal:anim:2", 7, 2, "Calibrate insert animation (weapon in hand)", "Cancel insert animation calibration", "insert",
        "What plays as a magazine seats (the Needle Rifle closing over its new magazine).\n" .. scrub,
        "Clear the insert animation of the weapon in your hand.")
+    ma("reloadcal:anim:5", 7, 5, "Calibrate charge handle animation (weapon in hand)", "Cancel charge handle animation calibration", "chargeanim",
+       "The stretch of the gun's own animation your hand scrubs as it works the slide, pump or charging handle: the\n" ..
+       "START is the part at rest, the END fully back. Everything the animation moves with it (hammer, bolt, port)\n" ..
+       "moves too, and your hand rides the part. Let go and it plays back to the start. Pick a stretch where the\n" ..
+       "gun's body holds still (a shot animation's slide often does).\n" .. scrub,
+       "Clear the charge handle animation of the weapon in your hand (the part then moves by your pull, as before).")
     ma("reloadcal:sound", 9, 0, "Choose magazine unlock sound (weapon in hand)", "Cancel unlock sound choice", "sound",
        "The sound the magazine makes as it unlocks. Press it, close this menu: left stick up/down chooses\n" ..
        "where the sounds come from (this weapon, every weapon, the player, everything), left/right flips\n" ..
        "through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
        "Clear the unlock sound of the weapon in your hand.")
+    ma("reloadcal:sound:1", 9, 1, "Choose magazine grab sound (weapon in hand)", "Cancel grab sound choice", "grabsound",
+       "The sound as you take a magazine (or shell) from your belt, so you know you have it without looking; your\n" ..
+       "hand pulses too. Press it, close this menu: left stick up/down chooses where the sounds come from, left/right\n" ..
+       "flips through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
+       "Clear the grab sound of the weapon in your hand (the grab still pulses your hand).")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
         "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..

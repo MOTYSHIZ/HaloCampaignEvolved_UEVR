@@ -324,8 +324,9 @@ bool cal_off_grip() {
 //
 // THE UNLOCK SOUND (mode 9): stick up / down chooses where the sounds come from (this weapon, every weapon, the player,
 // everything), left / right flips through them, each playing as it comes up; X plays it again, the trigger saves it.
-const char* const kCalRangeName[5] = {"Eject animation", "Unlock animation", "Insert animation", "Magazine pull-out animation", "Magazine push-in animation"};
-const char* const kCalRangeKey[5]  = {"ejectAnim", "unlockAnim", "insertAnim", "pullOutAnim", "pushInAnim"};
+const char* const kCalRangeName[6] = {"Eject animation", "Unlock animation", "Insert animation", "Magazine pull-out animation", "Magazine push-in animation",
+                                      "Charge handle animation"};
+const char* const kCalRangeKey[6]  = {"ejectAnim", "unlockAnim", "insertAnim", "pullOutAnim", "pushInAnim", "chargeHandle.anim"};
 int   s_cal_rng = 0;                  // mode 7: which range (the order of kCalRangeName)
 int   s_cal_stage = 0;                // mode 7: 0 = the start is being chosen, 1 = the end
 struct CalSeq { std::string name; float len; };
@@ -336,6 +337,7 @@ struct CalSound { std::string name; TrackedObject obj; };
 std::vector<CalSound> s_cal_snd_all;  // mode 9: every loaded sound that plays something
 std::vector<int> s_cal_snd;           // ...those from the source chosen
 int   s_cal_snd_src = 0, s_cal_snd_i = 0;
+int   s_cal_snd_tgt = 0;              // mode 9: 0 = the magazine's unlock sound, 1 = the sound of one taken from the belt
 const char* const kCalSndSrc[4] = {"this weapon", "every weapon", "the player", "everything"};
 bool  s_cal_bx_prev = false, s_cal_by_prev = false;   // the off hand's X (lower face button) and Y (upper)
 long long s_cal_live_at = 0;          // mode 8: the distance on the panel, refreshed now and then
@@ -355,10 +357,13 @@ bool rw_write(rw::Table& t, const char* what) {
 int s_cz_tgt_name = 0;
 const char* cal_ma_name(int mode) {
     if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : "magazine grab zone";
-    return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 4)] : mode == 8 ? "magazine pull-out end" : "magazine unlock sound";
+    return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 5)] : mode == 8 ? "magazine pull-out end"
+         : s_cal_snd_tgt == 1 ? "magazine grab sound" : "magazine unlock sound";
 }
-rw::AnimRange* cal_range_of(rw::MagAnim& m, int which) {
-    switch (which) { case 0: return &m.eject; case 1: return &m.unlock; case 2: return &m.insert; case 3: return &m.pull_out; default: return &m.push_in; }
+rw::AnimRange* cal_range_of(rw::Weapon& w, int which) {
+    rw::MagAnim& m = w.mag;
+    switch (which) { case 0: return &m.eject; case 1: return &m.unlock; case 2: return &m.insert; case 3: return &m.pull_out;
+                     case 5: return &w.rack.anim; default: return &m.push_in; }
 }
 // The off hand's two face buttons, read as the runtime's actions (the pad's masks do not follow their labels here).
 void cal_face_buttons(bool* x, bool* y) {
@@ -385,7 +390,7 @@ void cal_list_seqs(const rw::Weapon& w) {
     };
     add(weapon_stem_lc_for(s_cal_weapon)); add(w.name);
     for (const std::string& m : w.match) add(m);
-    for (const rw::AnimRange* r : {&w.mag.eject, &w.mag.unlock, &w.mag.insert, &w.mag.pull_out, &w.mag.push_in}) {
+    for (const rw::AnimRange* r : {&w.mag.eject, &w.mag.unlock, &w.mag.insert, &w.mag.pull_out, &w.mag.push_in, &w.rack.anim}) {
         if (!r->set()) continue;
         std::string a = r->anim; const size_t fp = a.find("_first_person");
         if (fp != std::string::npos) a = a.substr(0, fp);
@@ -482,11 +487,11 @@ bool cal_arm_ma(int mode, int which) {
     if (key.empty()) { cal_panel("# Hold a weapon first\n*This is set for the weapon in your hand.*\n", true); return false; }
     s_cal_weapon = key;
     const rw::Weapon& w = rw_held_entry();
-    s_cal_rng = std::clamp(which, 0, 4);
+    s_cal_rng = std::clamp(which, 0, 5);
     if (mode == 7) {
         cal_list_seqs(w);
         if (s_cal_seqs.empty()) { cal_panel("# No animations found\n*None of this weapon's animations is loaded.*\n", true); return false; }
-        const rw::AnimRange& cur = *cal_range_of(const_cast<rw::MagAnim&>(w.mag), s_cal_rng);
+        const rw::AnimRange& cur = *cal_range_of(const_cast<rw::Weapon&>(w), s_cal_rng);
         s_cal_seq = 0; s_cal_t = 0.0f; s_cal_from = 0.0f;
         bool found = false;
         for (int i = 0; i < (int)s_cal_seqs.size(); ++i)
@@ -502,9 +507,11 @@ bool cal_arm_ma(int mode, int which) {
         if (s_cal_snd_all.empty()) { cal_panel("# No sounds loaded\n", true); return false; }
         int src = 0;
         for (; src < 4; ++src) { cal_sound_source(src); if (!s_cal_snd.empty()) break; }
-        if (!w.mag.unlock_sound.empty()) {
+        s_cal_snd_tgt = which == 1 ? 1 : 0;
+        const std::string& cur = s_cal_snd_tgt == 1 ? w.grab_sound : w.mag.unlock_sound;
+        if (!cur.empty()) {
             for (int i = 0; i < (int)s_cal_snd.size(); ++i)
-                if (_stricmp(s_cal_snd_all[(size_t)s_cal_snd[(size_t)i]].name.c_str(), w.mag.unlock_sound.c_str()) == 0) { s_cal_snd_i = i; break; }
+                if (_stricmp(s_cal_snd_all[(size_t)s_cal_snd[(size_t)i]].name.c_str(), cur.c_str()) == 0) { s_cal_snd_i = i; break; }
         }
         cal_sound_play();
     }
@@ -570,7 +577,7 @@ void cal_panel_ma() {
         md += "- **" + Side + " trigger**: save\n- **" + fy + "**: cancel, nothing saved\n";
         cal_panel(md, false);
     } else if (s_cal_mode == 9) {
-        std::string md = "# Magazine unlock sound: " + cal_weapon_name(s_cal_weapon) + "\n";
+        std::string md = std::string(s_cal_snd_tgt == 1 ? "# Magazine grab sound: " : "# Magazine unlock sound: ") + cal_weapon_name(s_cal_weapon) + "\n";
         if (s_cal_snd.empty()) { sprintf_s(b, sizeof(b), "## No sounds from %s\n", kCalSndSrc[s_cal_snd_src]); md += b; }
         else {
             md += "## " + s_cal_snd_all[(size_t)s_cal_snd[(size_t)s_cal_snd_i]].name + "\n";
@@ -617,7 +624,7 @@ void cal_tick_ma(bool tpress) {
                 const int which = s_cal_rng;
                 char b[160];
                 sprintf_s(b, sizeof(b), "## %s, %.2f s to %.2f s\n", r.anim.c_str(), r.from, r.to);
-                cal_save_ma([&](rw::Weapon& e) { *cal_range_of(e.mag, which) = r; },
+                cal_save_ma([&](rw::Weapon& e) { *cal_range_of(e, which) = r; },
                             kCalRangeKey[which], std::string("# ") + kCalRangeName[which] + " saved\n" + b);
             }
         }
@@ -654,7 +661,8 @@ void cal_tick_ma(bool tpress) {
         if (xpress) cal_sound_play();
         if (tpress && !s_cal_snd.empty()) {
             const std::string name = s_cal_snd_all[(size_t)s_cal_snd[(size_t)s_cal_snd_i]].name;
-            cal_save_ma([&](rw::Weapon& e) { e.mag.unlock_sound = name; }, "unlockSound", "# Magazine unlock sound saved\n## " + name + "\n");
+            if (s_cal_snd_tgt == 1) cal_save_ma([&](rw::Weapon& e) { e.grab_sound = name; }, "grabSound", "# Magazine grab sound saved\n## " + name + "\n");
+            else cal_save_ma([&](rw::Weapon& e) { e.mag.unlock_sound = name; }, "unlockSound", "# Magazine unlock sound saved\n## " + name + "\n");
         }
     }
 }
@@ -1355,8 +1363,10 @@ void rw_menu_clear(const std::string& field) {
     else if (field == "insert") { m.insert = rw::AnimRange{}; label = "Insert animation"; }
     else if (field == "pullout") { m.pull_out = rw::AnimRange{}; label = "Pull-out animation"; }
     else if (field == "pushin") { m.push_in = rw::AnimRange{}; label = "Push-in animation"; }
+    else if (field == "chargeanim") { e.rack.anim = rw::AnimRange{}; label = "Charge handle animation"; }
     else if (field == "pullend") { m.have_pull = false; for (float& v : m.pull) v = 0.0f; label = "Magazine pull-out end"; }
     else if (field == "sound") { m.unlock_sound.clear(); label = "Magazine unlock sound"; }
+    else if (field == "grabsound") { e.grab_sound.clear(); label = "Magazine grab sound"; }
     if (label == nullptr) return;
     if (!rw_write(t, "cleared")) return;
     if (s_ma != Ma::None) ma_reset("its magazine was changed from the menu");
@@ -1395,7 +1405,11 @@ bool reload_engine_menu_command(const std::string& line) {
         if (rw_write(t, "zone reset")) cal_panel(std::string(rack ? "# Charge handle grab zone reset\n" : "# Magazine grab zone reset\n") + "## " + cal_weapon_name(key) + "\n", true);
         return true;
     }
-    if (line == "reloadcal:sound") { if (s_cal_mode != 9) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(9, 0); } return true; }
+    if (line == "reloadcal:sound" || line == "reloadcal:sound:1") {
+        const int t = line == "reloadcal:sound:1" ? 1 : 0;
+        if (!(s_cal_mode == 9 && s_cal_snd_tgt == t)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(9, t); }
+        return true;
+    }
     if (line == "reloadcal:off")  { if (s_cal_mode != 0) cal_end(false, "cancelled from the menu"); return true; }
     return false;
 }
@@ -1403,7 +1417,7 @@ bool reload_engine_menu_command(const std::string& line) {
 // The calibration armed, and the weapon in hand: reloadwpn 0 = none in hand, 1 = no entry of its own, 2 = its entry is
 // switched off, 3 = on; its entry's name last on the line (the menu reads to the end of it).
 std::string reload_engine_menu_status_line() {
-    std::string s = "reloadcal=" + std::to_string(s_cal_mode) + " reloadcaltgt=" + std::to_string(s_cal_mode == 7 ? s_cal_rng : s_cal_mode == 10 ? s_cz_tgt : 0);
+    std::string s = "reloadcal=" + std::to_string(s_cal_mode) + " reloadcaltgt=" + std::to_string(s_cal_mode == 7 ? s_cal_rng : s_cal_mode == 10 ? s_cz_tgt : s_cal_mode == 9 ? s_cal_snd_tgt : 0);
     const std::string key = weapon_key();
     const rw::Weapon& e = rw_held_entry();
     const int st = key.empty() ? 0 : (&e == &s_rw_table.fallback ? 1 : (e.enabled ? 3 : 2));

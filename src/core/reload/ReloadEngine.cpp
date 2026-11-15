@@ -155,6 +155,9 @@ bool ma_well_override(Vec3* loc, Vec3* rot, bool* rot_ok);
 bool ma_owns_mag_hide();
 bool ma_take_spent();
 void ma_reset(const char* why);
+// THE CHARGE HANDLE BY ANIMATION (chargeHandle.anim, Engine_mag_anim.inl): the gun posed from the pull while the hand works it.
+void rk_tick();
+bool rk_posed();
 // Set by reload_release_all (the manual reload switched off) around its ma_reset: the gun's hand-back must not start a
 // hold of the game's reload animation then, because nothing would end it with the reload off.
 bool s_ma_switching_off = false;
@@ -509,6 +512,9 @@ bool reload_engine_belt_grab_ok(bool belt) {
 
 void reload_engine_grabbed(const Vec3& hand) {
     s_grab_pos = hand; s_grab_live = true;   // where the item left the belt: the travel gate measures from here
+    // THE HAND KNOWS IT HAS IT (user 2026-11-15): a pulse on the hand that took it, and the weapon's grab sound if it has one.
+    reload_haptic_step("grab", reload_gun_hand() ? 1 : 2, 0.05f, 0.7f);
+    if (!rw_held().grab_sound.empty()) ak_post_event_named(rw_held().grab_sound, "grab");
     if (rw_shell_feed()) { am_shell_grabbed(); return; }
     // reloadpresspartial 2: a partial magazine's reload goes to the game as the fresh one leaves the belt.
     if (g_cfg.reload_press_partial == 2) {
@@ -1214,6 +1220,9 @@ void reload_hand_publish() {
     // The rack part is in the support hand: a grab of the part, or the support grip on a foregrip that racks.
     bool on_rack = s_sl_held || (two_hand_latched() && w.rack.support_grip_racks && reload_rack_available());
     float pull = s_sl_held ? g_slide_pull.load(std::memory_order_relaxed) * g_cfg.slide_part_sign : 0.0f;
+    // A part posed by the weapon's animation (chargeHandle.anim) is already where the pull put it: its socket moved, and the
+    // grip anchor below is read off that socket. The pull added on top would carry the hand back twice as far.
+    if (rk_posed() && w.rack.hand == rw::Hand::Handle) pull = 0.0f;
     // THE FRAMES OF THE GAME'S OWN RELOADS the player chose (the pose library): the fingers on a held item, and the
     // hand on the rack part.
     s_hn_fpose.store(s_cal_mode == 5 ? s_cal_cap_pose : (held != 0 ? held_pose_now(w) : -1), std::memory_order_relaxed);
@@ -1386,6 +1395,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     ++s_engine_tick;
     cal_tick();
     ma_tick();   // the magazine by animation: plays advance, a grab on the magazine in the gun
+    rk_tick();   // the charge handle by animation: the gun posed from the pull, and played home after the release
     reload_hand_publish();
 }
 

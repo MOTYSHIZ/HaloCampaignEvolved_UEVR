@@ -75,6 +75,7 @@ API::UObject* ma_seq(const std::string& name, float* len) {
 // ---- POSING THE GUN
 TrackedObject s_ma_comp, s_ma_cur;
 bool    s_ma_posed = false;
+bool    s_rk_on = false;        // the gun is posed for the charge handle (chargeHandle.anim), not the magazine
 uint8_t s_ma_tick_opt = 0xFF;   // the mesh's VisibilityBasedAnimTickOption before it was taken (0xFF = unread)
 float   s_ma_t = 0.0f;          // the time it is posed at now
 
@@ -174,7 +175,7 @@ bool ma_pose(const rw::AnimRange& r, float t) {
     if (!s_ma_posed || s_ma_cur.get() != seq) {
         if (!s_ma_posed) {
             s_ma_frame_before = ma_ammo_frame(); s_ma_rounds_before = ma_shown_rounds();
-            ma_hide_ammo_parts(rw_held().mag.ammo_parts);
+            if (!s_rk_on) ma_hide_ammo_parts(rw_held().mag.ammo_parts);   // a rack leaves the count showing
             auto* po = comp->get_property_data<uint8_t>(L"VisibilityBasedAnimTickOption");
             s_ma_tick_opt = (po != nullptr && !IsBadReadPtr(po, 1)) ? *po : 0xFF;
             // Posed whether or not the mesh itself is drawn: the visible parts ride its bones.
@@ -929,7 +930,81 @@ bool ma_take_spent() { const bool s = s_ma_spent; s_ma_spent = false; return s; 
 // THE WEAPON IN HAND CHANGED: its sequences are looked up now, so no walk lands mid-reload.
 void ma_weapon_arrived() {
     const auto& m = ma_w();
-    for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in}) if (r->set()) ma_seq(r->anim, nullptr);
+    for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in, &rw_held().rack.anim})
+        if (r->set()) ma_seq(r->anim, nullptr);
+}
+
+// ---- THE CHARGE HANDLE BY ANIMATION (halo_vr_reloads.json chargeHandle.anim; user 2026-11-15: "turn the slide hand pose
+// into a frame range, so it animates according to how far we've pulled the slide ... the entire weapon too"). While the hand
+// works the part, the gun is posed from that stretch of its own animation exactly as a magazine on the gun is: the pull
+// picks the time, so the slide and everything the animation moves with it (the hammer, the bolt, the ejection port) stay
+// in step, and the hand rides the part (its grip anchor is read off the part's socket, which the animation moves). The
+// rack itself is decided as before, by the hand's travel; the animation only shows it. Let go, the gun plays from where it
+// was back to `from` at the range's rate -- the slide snapping home -- or holds `to` on a slide still locked back, and goes
+// back to its own animation (the ammunition pose and any hold of the game's reload carried across, as for a magazine).
+// The magazine has the gun first: a rack never takes a gun the magazine is posing, and gives it up if the magazine starts.
+std::string s_rk_weapon;
+std::string s_rk_failed;        // weapon/animation whose sequence would not load: not tried again on this weapon
+float       s_rk_t = 0.0f;      // where in the range the gun is posed now
+long long   s_rk_rel_at = 0;    // the hand let go: from here the gun plays to the range's end
+float       s_rk_t_rel = 0.0f, s_rk_t_end = 0.0f;
+
+bool rk_posed() { return s_rk_on; }
+
+void rk_end(const char* why, bool hand_back) {
+    if (!s_rk_on) return;
+    s_rk_on = false; s_rk_rel_at = 0; s_rk_weapon.clear();
+    const bool back = hand_back && s_ma == Ma::None && s_cal_mode == 0;   // a calibration armed meanwhile poses the gun itself
+    if (back) ma_release(why);
+    if (g_cfg.reload_vr_log || g_cfg.slide_log)
+        API::get()->log_info("[Halo-CampE-UEVR] RACKANIM ends (%s)%s", why, back ? "" : ", the gun stays with the magazine");
+}
+
+void rk_tick() {
+    const auto& rk = rw_held().rack;
+    const rw::AnimRange& r = rk.anim;
+    if (!s_rk_on && (!r.set() || !s_sl_held)) return;   // the idle tick: nothing more is read
+    const bool usable = r.set() && reload_rack_available() && slide_weapon_ok() && s_cal_mode == 0;
+    if (!s_rk_on) {
+        if (!usable) return;
+        if (s_ma != Ma::None || s_ma_posed) return;   // the magazine has the gun
+        const std::string k = weapon_key();
+        if (s_rk_failed == k + "/" + r.anim) return;
+        s_rk_on = true; s_rk_weapon = k; s_rk_rel_at = 0;
+        if (g_cfg.reload_vr_log || g_cfg.slide_log)
+            API::get()->log_info("[Halo-CampE-UEVR] RACKANIM begins: the gun follows the pull through '%s' %.2f -> %.2f s",
+                                 r.anim.c_str(), r.from, r.to);
+    }
+    if (!usable) { rk_end("unavailable", true); return; }
+    if (s_ma != Ma::None) { rk_end("the magazine took the gun", false); return; }
+    { const std::string k = weapon_key(); if (!k.empty() && k != s_rk_weapon) { rk_end("the weapon changed", true); return; } }
+    const float travel = g_cfg.slide_travel;
+    const float frac = travel > 0.0f ? std::clamp(g_slide_pull.load(std::memory_order_relaxed) / travel, 0.0f, 1.0f) : 0.0f;
+    // A slide already locked back shows the end of the range: the hand only releases it.
+    const bool locked = s_sl_lock_pending && !s_sl_rack_done;
+    float t;
+    if (s_sl_held) {
+        s_rk_rel_at = 0;
+        t = locked ? r.to : r.from + (r.to - r.from) * frac;
+    } else {
+        if (s_rk_rel_at == 0) { s_rk_rel_at = now_ticks(); s_rk_t_rel = s_rk_t; s_rk_t_end = locked ? r.to : r.from; }
+        const float sec = (float)std::chrono::duration<double>(clock_t_::duration(now_ticks() - s_rk_rel_at)).count();
+        const float rate = r.rate > 0.01f ? r.rate : 1.0f;
+        const float span = s_rk_t_end - s_rk_t_rel;
+        const bool done = sec * rate >= std::fabs(span);
+        t = done ? s_rk_t_end : s_rk_t_rel + (span >= 0.0f ? sec : -sec) * rate;
+        if (done) {
+            ma_pose(r, t); s_rk_t = t;
+            rk_end(locked ? "let go, still locked back" : "the part is home", true);
+            return;
+        }
+    }
+    if (!ma_pose(r, t)) {
+        s_rk_failed = s_rk_weapon + "/" + r.anim;
+        rk_end("its animation is not loaded: the part moves by the pull alone on this weapon", true);
+        return;
+    }
+    s_rk_t = t;
 }
 
 } // namespace
