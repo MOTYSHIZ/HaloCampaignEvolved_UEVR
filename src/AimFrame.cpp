@@ -46,6 +46,8 @@ Vec3     s_focus{};
 uint32_t s_focus_tick = 0;
 bool     s_focus_seen = false;
 Vec3     s_sl_dir{};          // the ray the focus trace followed
+Vec3     s_sl_eye{};          // the rendered eye when that trace was taken
+bool     s_sl_have_eye = false;
 uint32_t s_sl_tick = 0;
 bool     s_sl_seen = false;
 uint32_t s_ray_tick = 0;
@@ -397,6 +399,7 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
     Vec3 d = dir;
     if (!norm3(&d)) return;
     s_sl_dir = d;
+    s_sl_have_eye = xrlayer_mono_view_pos(&s_sl_eye);
     s_sl_tick = tick;
     s_sl_seen = true;
 }
@@ -540,13 +543,27 @@ void aimframe_tick(uint32_t tick) {
             const float look_pitch = std::atan2(look.z, std::sqrt(look.x * look.x + look.y * look.y)) / kDeg2Rad;
             const bool same_trace = forced_fov <= 0.0f && focus_fresh && s_sl_seen && s_sl_tick == s_focus_tick;
             float from_yaw = want_yaw, from_pitch = want_pitch;   // no matching ray: the old way
+            float to_yaw = look_yaw, to_pitch = look_pitch;
             if (same_trace) {
                 from_yaw = std::atan2(s_sl_dir.y, s_sl_dir.x) / kDeg2Rad;
                 from_pitch = std::atan2(s_sl_dir.z, std::sqrt(s_sl_dir.x * s_sl_dir.x + s_sl_dir.y * s_sl_dir.y)) /
                              kDeg2Rad;
+                // AND THE EYE FROM THAT SAME MOMENT. The hit is last tick's; the eye read now has moved
+                // on by a tick of walking, so the eye-to-hit line from it swings against the direction
+                // of travel by (distance walked / range). Strafing right, the frame then sat LEFT of the
+                // line the shot follows, and the player had to aim to the left of a target to hit it,
+                // the opposite of leading. The turn is geometry of one instant, so all three of its
+                // points come from one instant.
+                if (s_sl_have_eye) {
+                    Vec3 v{s_focus.x - s_sl_eye.x, s_focus.y - s_sl_eye.y, s_focus.z - s_sl_eye.z};
+                    if (norm3(&v)) {
+                        to_yaw = std::atan2(v.y, v.x) / kDeg2Rad;
+                        to_pitch = std::atan2(v.z, std::sqrt(v.x * v.x + v.y * v.y)) / kDeg2Rad;
+                    }
+                }
             }
-            s_off_yaw.store(wrap180f(look_yaw - from_yaw), std::memory_order_relaxed);
-            s_off_pitch.store(look_pitch - from_pitch, std::memory_order_relaxed);
+            s_off_yaw.store(wrap180f(to_yaw - from_yaw), std::memory_order_relaxed);
+            s_off_pitch.store(to_pitch - from_pitch, std::memory_order_relaxed);
         }
         s_off_valid.store(hand, std::memory_order_release);
     }
