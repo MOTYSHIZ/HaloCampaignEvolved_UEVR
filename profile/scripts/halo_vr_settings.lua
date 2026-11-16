@@ -226,6 +226,7 @@ local HINTS = {
     reloadgunholdlog  = { t = "bool" },
     reloadhaptic      = { t = "bool" },
     slidemarker       = { t = "bool" },
+    gripzonemarker    = { t = "bool" },
     slidemarkeralpha  = { t = "slider", min = 0, max = 1 },
     reloadhapticamp   = { t = "drag", min = 0, max = 2 },
     reloadhapticms    = { t = "drag", min = 0, max = 500 },
@@ -962,7 +963,7 @@ local function draw_reload_calibration()
     end
     -- THE GRAB ZONES, SHOWN (slidemarker and its opacity, from the catalog): the debug view for setting a weapon up.
     if user_catalog ~= nil then
-        for _, want in ipairs({ "slidemarker", "slidemarkeralpha" }) do
+        for _, want in ipairs({ "slidemarker", "gripzonemarker", "slidemarkeralpha" }) do
             for _, section in ipairs(user_catalog) do
                 local hit = nil
                 for _, e in ipairs(section.keys) do if e.key == want then hit = e break end end

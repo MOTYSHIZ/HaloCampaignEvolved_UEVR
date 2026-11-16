@@ -534,8 +534,14 @@
 # Show grab zones. 1 draws a see-through sphere the size of each reach: on the slide, pump or handle, on a magazine
 # your hand can pull out of the gun, and at the mouth a magazine is pushed back in at -- red, green while your hand
 # (or the magazine in it) is inside. For setting them by eye: chargeHandle.grabOffset / grabRadius and
-# magazine.grabOffset / grabRadius / pullOut (cm) in halo_vr_reloads.json. Also in the menu's Reload group.
+# magazine.grabOffset / grabRadius / pullOut (cm) in halo_vr_reloads.json. It also draws the support grip zone
+# (see the next key). Also in the menu's Reload group.
 #slidemarker=0
+# Show the support grip zone. 1 draws the zone your other hand takes the gun two-handed in, as a see-through tube
+# along the barrel, on its own: red, green while your hand is in it, AMBER while your hand is in it but a grip
+# would not take the gun because the reload has that hand (the charge handle still needs racking and your hand is
+# on it too, or a magazine is in your hand). Set it per weapon with "Calibrate support grip zone".
+#gripzonemarker=0
 # Grab zone opacity. How see-through the zone spheres are: 0 invisible, 1 solid. Changes as you edit it.
 #slidemarkeralpha=0.35
 # Rack pull length. How far you pull the slide back before it clicks, in game units (0.012 is about

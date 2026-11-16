@@ -910,6 +910,7 @@
     // idle re-assertions restart the fire and the slide cycles again (seen 2026-09-03).
     float slide_fire_fwd = 0.15f;
     bool  slide_marker = false;   // a dot at the grab zone, to set the zone by eye
+    bool  grip_zone_marker = false;   // the two-handed support grip zone alone, as its tube (slide_marker shows it too)
     float slide_marker_size = 0.06f;   // the dot's size (metres)
     // WPNAMMODUMP (dev): log 16-bit fields of the weapon object that drop by one per tick --
     // fire a few rounds to name the rounds-loaded counter.

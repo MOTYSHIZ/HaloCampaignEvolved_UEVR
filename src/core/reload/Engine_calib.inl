@@ -1546,7 +1546,7 @@ void grip_zone_tube_tick() {
     static ZoneSphere s_tube;
     const bool cal = s_cal_mode == 10 && s_cz_tgt == 2;
     const TwoHandZoneMeas& zm = two_hand_zone_measurement();
-    if (!(g_cfg.slide_marker || cal) || !zm.viz_valid || !s_snap.poses_ok || !g_cfg.two_hand) { zone_sphere_hide(s_tube); return; }
+    if (!(g_cfg.slide_marker || g_cfg.grip_zone_marker || cal) || !zm.viz_valid || !s_snap.poses_ok || !g_cfg.two_hand) { zone_sphere_hide(s_tube); return; }
     float centre = 0.0f, offy = 0.0f, offz = 0.0f, r = 0.0f, len = 0.0f;
     if (cal) { centre = s_cz[0]; offy = s_cz[1]; offz = s_cz[2]; r = s_cz[3]; len = s_cz[4]; }
     else {
@@ -1567,10 +1567,36 @@ void grip_zone_tube_tick() {
         const float dy = zm.hand_gun.y - offy, dz = zm.hand_gun.z - offz;
         hot = along > centre - 0.5f * len && along < centre + 0.5f * len && std::sqrt(dy * dy + dz * dz) / cmpm < r;
     }
+    // AMBER: the hand is in the zone but a grip would NOT latch, because the reload has the support hand -- the same two
+    // refusals features_two_hand_support_blocked() gives the latch (palettearm/TwoHand.cpp). Not while calibrating: the
+    // calibration owns the hand by definition, which would paint the tube amber the whole time.
+    const bool by_handle = g_slide_zone_hot.load(std::memory_order_relaxed) && reload_engine_rack_has_work();
+    const bool by_reload = reload_engine_support_hand_busy();
+    const TwoHandReach& reach = two_hand_reach();
+    const bool held = reach.valid && reach.latched;
+    const bool blocked = hot && !cal && !held && (by_handle || by_reload);
+    const int state = blocked ? 2 : hot ? 1 : 0;
+#if HALO_VR_DEV
+    // WHY it refused, once per change: the handle's zone (and which), the magazine in the hand, or the animated reload
+    // still holding the support hand.
+    static int s_said = -1;
+    const int said = blocked ? (1 | (by_handle ? 2 : 0) | (s_reload == ReloadState::MagHeld ? 4 : 0) | (ma_two_hand_blocked() ? 8 : 0)) : 0;
+    if (said != s_said) {
+        s_said = said;
+        if (blocked) {
+            API::get()->log_info("[Halo-CampE-UEVR] TWOHAND BLOCKED in the support grip zone: handle zone hot+work=%d magHeld=%d "
+                                 "animReloadHolds=%d (ma=%d posed=%d slideHeld=%d)", by_handle ? 1 : 0,
+                                 s_reload == ReloadState::MagHeld ? 1 : 0, ma_two_hand_blocked() ? 1 : 0, (int)s_ma,
+                                 s_ma_posed ? 1 : 0, s_sl_held ? 1 : 0);
+        } else {
+            API::get()->log_info("[Halo-CampE-UEVR] TWOHAND support grip zone no longer blocked");
+        }
+    }
+#endif
     // The cylinder's axis (its local Z) onto the gun's X: a quarter turn about Y, then the gun's world rotation.
     const Quat qy{0.0f, 0.70710678f, 0.0f, 0.70710678f};
     zone_tube_show(s_tube, room, reload_hand_world(room, s_snap.head), quat_mul(zm.q_gun, qy),
-                   2.0f * r * cmpm / 100.0f, len * cmpm / 100.0f, hot, "TWOHAND support grip zone tube");
+                   2.0f * r * cmpm / 100.0f, len * cmpm / 100.0f, state, "TWOHAND support grip zone tube");
 }
 }   // namespace
 
