@@ -387,16 +387,17 @@ API::UObject* zone_spawn(ZoneSphere& z, const wchar_t* mesh, const char* what) {
     }
     return d;
 }
-// Red, green while the hand (or the magazine) is in it. Re-coloured when that changes, and when slidemarkeralpha or
-// slidemarkercolor change (live tuning, picked up on the settings poll) -- only then, never every tick.
-void zone_recolour(ZoneSphere& z, API::UObject* d, bool hot_now) {
-    const int hot = hot_now ? 1 : 0;
+// Red, green while the hand (or the magazine) is in it, AMBER (state 2) while it is in it but the grab is refused.
+// Re-coloured when that changes, and when slidemarkeralpha or slidemarkercolor change (live tuning, picked up on the
+// settings poll) -- only then, never every tick.
+void zone_recolour(ZoneSphere& z, API::UObject* d, int state) {
+    const int hot = (state == 1 || state == 2) ? state : 0;
     const bool look_changed = z.alpha != g_cfg.slide_marker_alpha || std::strcmp(z.rgb, g_cfg.slide_marker_color) != 0;
     if (hot == z.hot && !look_changed) return;
     z.hot = hot;
     z.alpha = g_cfg.slide_marker_alpha;
     strncpy_s(z.rgb, g_cfg.slide_marker_color, _TRUNCATE);
-    const char* rgb = hot ? "0.15,1,0.25" : g_cfg.slide_marker_color;
+    const char* rgb = hot == 2 ? "1,0.55,0.05" : hot == 1 ? "0.15,1,0.25" : g_cfg.slide_marker_color;
     if (auto* mid = z.mid.get()) {
         float r = 1.0f, g = 0.2f, b = 0.2f;
         sscanf_s(rgb, "%f,%f,%f", &r, &g, &b);
@@ -420,11 +421,11 @@ void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float 
     if (d == nullptr) return;
     holster_marker_place(d, world); holster_marker_show(d, true); marker_render_anchor(d, room);
     if (std::fabs(diam_m - z.scale) > 1e-4f) { z.scale = diam_m; holster_marker_scale(d, (double)diam_m); }
-    zone_recolour(z, d, hot_now);
+    zone_recolour(z, d, hot_now ? 1 : 0);
 }
 // A ZONE TUBE (the support grip's two-handed zone): the engine cylinder (a metre across and a metre long at scale 1, its
 // axis local Z, centred on its pivot) turned by `q` and stretched to `diam_m` across and `len_m` along, world metres.
-void zone_tube_show(ZoneSphere& z, const Vec3& room, const Vec3& world, const Quat& q, float diam_m, float len_m, bool hot_now, const char* what) {
+void zone_tube_show(ZoneSphere& z, const Vec3& room, const Vec3& world, const Quat& q, float diam_m, float len_m, int state, const char* what) {
     auto* d = zone_spawn(z, L"StaticMesh /Engine/BasicShapes/Cylinder.Cylinder", what);
     if (d == nullptr) return;
     float pd = 0.0f, yd = 0.0f, rd = 0.0f;
@@ -434,7 +435,7 @@ void zone_tube_show(ZoneSphere& z, const Vec3& room, const Vec3& world, const Qu
         z.scale = diam_m; z.scale2 = len_m;
         marker_scale3(d, (double)diam_m, (double)diam_m, (double)len_m);
     }
-    zone_recolour(z, d, hot_now);
+    zone_recolour(z, d, state);
 }
 
 // THE HAND TOOK SOMETHING ELSE (the magazine on the gun): a rack hold it had is let go WITHOUT a rack -- nothing chambers,

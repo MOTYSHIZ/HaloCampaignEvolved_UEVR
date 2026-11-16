@@ -197,6 +197,7 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "slidefireentry") == 0) { g_cfg.slide_fire_entry = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "slidefirefwd")   == 0) { g_cfg.slide_fire_fwd = clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "slidemarker")    == 0) { g_cfg.slide_marker = (v != 0.0); return true; }
+    if (_stricmp(key, "gripzonemarker") == 0) { g_cfg.grip_zone_marker = (v != 0.0); return true; }
     if (_stricmp(key, "wpnammodump")    == 0) { g_cfg.wpn_ammo_dump = (v != 0.0); return true; }
     if (_stricmp(key, "ammoseq")        == 0) { strncpy_s(g_cfg.ammo_seq, val, _TRUNCATE); return true; }
     if (_stricmp(key, "ammoscrub")      == 0) { g_cfg.ammo_scrub = clampf((float)v, 0.0f, 120.0f); return true; }
