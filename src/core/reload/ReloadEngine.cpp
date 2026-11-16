@@ -1023,7 +1023,13 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
     ma_on_state(prev, next);
     if (prev == ReloadState::Idle && next == ReloadState::MagOut && !s_restoring_mag_out) {
         if (!ma_eject) { if (!slide_parts_mag_drop()) mag_drop_spawn(); }
-        ak_dump("drop"); ak_step_sound("drop"); ak_step_sound("open");
+        ak_dump("drop");
+        // THE BUTTON'S OWN SOUND (magazine.unlockSound) on a weapon whose button drops the magazine (ejectButton "drop",
+        // the Fuel Rod): it played only on an "unlock" button, so a drop weapon's chosen sound never played. It replaces
+        // the generic drop step, as insertSound replaces the seat's.
+        if (rw_held().mag.eject_button == rw::EjectButton::Drop && !rw_held().mag.unlock_sound.empty()) ak_post_event_named(rw_held().mag.unlock_sound, "unlock");
+        else ak_step_sound("drop");
+        ak_step_sound("open");
         reload_haptic_step("drop", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
         reload_drop_press();
     }

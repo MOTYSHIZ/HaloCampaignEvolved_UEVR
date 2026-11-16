@@ -1089,7 +1089,8 @@ local function draw_reload_calibration()
        "gun's body holds still (a shot animation's slide often does).\n" .. scrub,
        "Clear the charge handle animation of the weapon in your hand (the part then moves by your pull, as before).")
     ma("reloadcal:sound", 9, 0, "Choose magazine unlock sound (weapon in hand)", "Cancel unlock sound choice", "sound",
-       "The sound the magazine makes as it unlocks. Press it, close this menu: left stick up/down chooses\n" ..
+       "The sound as you press the magazine button: it unlocks the magazine, or drops it on a weapon\n" ..
+       "whose button drops it (it replaces the automatic drop sound). Press it, close this menu: left stick up/down chooses\n" ..
        "where the sounds come from (this weapon, every weapon, the player, everything), left/right flips\n" ..
        "through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
        "Clear the unlock sound of the weapon in your hand.")
