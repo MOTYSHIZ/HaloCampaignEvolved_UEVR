@@ -268,6 +268,9 @@ bool shell_feed_now() { return g_rw_shell_now.load(std::memory_order_relaxed); }
 bool am_counting() { return s_am_have; }
 long long s_am_last_shot_at = 0;
 long long am_last_shot_at() { return s_am_last_shot_at; }
+}  // namespace
+std::atomic<long long> g_am_shot_at{0};   // the same instant, for other threads (ReloadEngine.hpp)
+namespace {
 // A press now would load something: the game is short and has reserve, is not already reloading, and no press is
 // on its way.
 bool am_game_can_take_press() {
@@ -351,7 +354,7 @@ void am_tick() {
     g_rw_shell_now.store(shell, std::memory_order_relaxed);
     ammo::Sim sim; sim.loaded = m.loaded; sim.reserve = m.reserve; sim.capacity = m.loaded_max; sim.reloading = m.reloading;
     s_am.sample((uint32_t)datum, sim, am_traits());
-    if (s_am.last_shots() > 0 || s_am.last_unbacked() > 0) s_am_last_shot_at = nowt;
+    if (s_am.last_shots() > 0 || s_am.last_unbacked() > 0) { s_am_last_shot_at = nowt; g_am_shot_at.store(nowt, std::memory_order_relaxed); }
     if (g_cfg.reload_vr_log && (s_am.last_shots() > 0 || s_am.last_unbacked() > 0))
         API::get()->log_info("[Halo-CampE-UEVR] AMMO shot: %d of ours, %d past ours (game %d -> ours %d)",
                              s_am.last_shots(), s_am.last_unbacked(), m.loaded, s_am.loaded());

@@ -1250,7 +1250,9 @@
     int   reload_haptic_ms = 0;
     // reloadrumblemute: the game's own rumble held off while its reload runs hidden (from the headset,
     // 2026-09-24: "the host will reload underneath, and the animation is off, but the vibration is
-    // still happening"). Bits, doctrine in core/reload/ReloadHaptics.cpp: 1 replace UEVR's pulse,
+    // still happening"). Bits, doctrine in core/reload/ReloadHaptics.cpp: 1 stop the game's rumble ahead of
+    // UEVR (an XInputSetState hook; replacing UEVR's pulse afterwards if that hook cannot go in -- the
+    // replace alone does nothing on SteamVR), a shot's own kick always going through,
     // 2 the controller's ForceFeedbackScale to 0, 4 ClientStopForceFeedback every tick. 7 = all three.
     int   reload_rumble_mute = 7;
     // reloadrumblelog: one line each time the game starts a rumble, with whether it was held off.
