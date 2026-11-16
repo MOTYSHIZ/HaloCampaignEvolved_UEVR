@@ -1628,6 +1628,8 @@ void ak_set_rtpc(API::UObject* actor, float value, const char* why) {
 }
 void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* step);
 void ak_step_sound(const char* step) {
+    // A weapon with its own insert sound (insertSound) plays that as the magazine seats, instead of this one.
+    if (std::strcmp(step, "seat") == 0 && !rw_held().insert_sound.empty()) return;
     std::string ev;
     if (s_sl_empty_at_drop) ev = ak_step_event((std::string(step) + "empty").c_str());
     if (ev.empty()) ev = ak_step_event(step);

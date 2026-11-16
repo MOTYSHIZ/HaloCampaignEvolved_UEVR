@@ -216,6 +216,10 @@ struct Weapon {
     // could be grabbing it without looking"): a Wwise event's name, chosen with the menu's Choose magazine grab sound; empty
     // = none. The grab also pulses the hand (reloadhaptic).
     std::string grab_sound;
+    // THE SOUND OF A MAGAZINE (or shell) GOING HOME (user 2026-11-15): a Wwise event's name, played as it seats, chosen with
+    // the menu's Choose magazine insert sound. While set it replaces the automatic "seat" step sound (played as the
+    // magazine started into the well). Empty = the automatic one.
+    std::string insert_sound;
     // THE GUN'S BODY, HELD IN THE HAND while one of the weapon's own animations poses it (the magazine or charge handle by
     // animation): a bone the gun's mesh is moved to keep where the game's animation had it. Posed from a raw animation the
     // gun loses what its animation blueprint does to it, and the Magnum sank ~7 cm in the hand (user 2026-11-15) -- its
