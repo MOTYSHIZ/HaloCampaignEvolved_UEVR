@@ -1590,7 +1590,7 @@ void grip_zone_tube_tick() {
 #if HALO_VR_DEV
     // WHY it refused, once per change: the handle's zone (and which), the magazine in the hand, or the animated reload
     // still holding the support hand.
-    static int s_said = -1;
+    static int s_said = 0;   // starts "not blocked": the first tick says nothing
     const int said = blocked ? (1 | (by_handle ? 2 : 0) | (s_reload == ReloadState::MagHeld ? 4 : 0) | (ma_two_hand_blocked() ? 8 : 0)) : 0;
     if (said != s_said) {
         s_said = said;
