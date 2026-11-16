@@ -175,6 +175,10 @@ int ma_shown_rounds() { return s_am_have ? s_am.loaded() : held_rounds(); }
 void ma_ammo_frame_restore() {
     int32_t* p = ma_ammo_frame_ptr();
     if (p == nullptr || *p != 0 || s_ma_frame_before < 0 || s_true_empty) return;
+    // A SLIDE LOCKED BACK waiting for its rack owns this value (0 = back, slide_update writes it every tick). Taken for a count
+    // -- the empty Magnum read frame 0 at 0 rounds -- the seated count closed the slide for a tick and the lock threw it
+    // back open (user 2026-11-15: "after the Insert on Empty anim plays, the slide blips closed for a frame or so").
+    if (s_sl_lock_pending && !s_sl_rack_done) return;
     const bool counts = s_ma_frame_before == s_ma_rounds_before;
     const int now = ma_shown_rounds();
     const int32_t f = counts ? (int32_t)now : s_ma_frame_before;
