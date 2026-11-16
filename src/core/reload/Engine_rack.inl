@@ -332,24 +332,23 @@ struct ZoneSphere {
     TrackedObject dot, mid;
     long long try_at = 0;
     int   hot = -1;
-    float alpha = -1.0f, scale = -1.0f;
+    float alpha = -1.0f, scale = -1.0f, scale2 = -1.0f;
     char  rgb[32] = {0};
 };
 void zone_sphere_hide(ZoneSphere& z) {
     if (auto* d = z.dot.get()) { holster_marker_show(d, false); marker_render_drop(d); }
 }
-// `room`: the point in the room the render pass re-anchors it at; `world`: where it is placed on the tick; `diam_m`: its
-// diameter in world metres (the sphere mesh is a metre across at scale 1).
-void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float diam_m, bool hot_now, const char* what) {
+// Spawned on first use (and retried every 2 s while that fails): the given engine mesh, see-through.
+API::UObject* zone_spawn(ZoneSphere& z, const wchar_t* mesh, const char* what) {
     auto* d = z.dot.get();
     if (d == nullptr && now_ticks() - z.try_at > ms_to_ticks(2000)) {
         z.try_at = now_ticks();
         if (auto* owner = API::get()->get_local_pawn(0)) {
-            static const wchar_t* kDot[] = { L"StaticMesh /Engine/BasicShapes/Sphere.Sphere" };
+            const wchar_t* kDot[] = { mesh };
             { const double ds = (double)g_cfg.slide_marker_size; d = marker_spawn_list(owner, kDot, 1, ds, ds, ds); }
             if (d != nullptr) {
                 z.dot.set(d);
-                z.hot = -1; z.scale = -1.0f;
+                z.hot = -1; z.scale = -1.0f; z.scale2 = -1.0f;
                 // SEE-THROUGH, so the part inside stays visible. The game ships no BasicShapeMaterial, so the sphere comes
                 // up in the engine's grid material, which has no colour to set (FA 2026-11-13): the wrist HUD's recipe
                 // instead -- Widget3DPassThrough over a white render target, coloured by TintColorAndOpacity (whose
@@ -382,16 +381,16 @@ void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float 
                     marker_tint(d, g_cfg.slide_marker_color);
                 }
             }
-            API::get()->log_info("[Halo-CampE-UEVR] %s %s%s", what, d ? "spawned" : "FAILED to spawn (no sphere mesh?)",
+            API::get()->log_info("[Halo-CampE-UEVR] %s %s%s", what, d ? "spawned" : "FAILED to spawn (no mesh?)",
                                  d && z.mid.get() == nullptr ? " (no see-through material: grid look)" : "");
         }
     }
-    if (d == nullptr) return;
-    holster_marker_place(d, world); holster_marker_show(d, true); marker_render_anchor(d, room);
-    if (std::fabs(diam_m - z.scale) > 1e-4f) { z.scale = diam_m; holster_marker_scale(d, (double)diam_m); }
+    return d;
+}
+// Red, green while the hand (or the magazine) is in it. Re-coloured when that changes, and when slidemarkeralpha or
+// slidemarkercolor change (live tuning, picked up on the settings poll) -- only then, never every tick.
+void zone_recolour(ZoneSphere& z, API::UObject* d, bool hot_now) {
     const int hot = hot_now ? 1 : 0;
-    // Re-coloured when the hand goes in or out, and when slidemarkeralpha or slidemarkercolor change (live tuning, picked
-    // up on the settings poll) -- only then, never every tick.
     const bool look_changed = z.alpha != g_cfg.slide_marker_alpha || std::strcmp(z.rgb, g_cfg.slide_marker_color) != 0;
     if (hot == z.hot && !look_changed) return;
     z.hot = hot;
@@ -413,6 +412,29 @@ void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float 
     } else {
         marker_tint(d, rgb);
     }
+}
+// `room`: the point in the room the render pass re-anchors it at; `world`: where it is placed on the tick; `diam_m`: its
+// diameter in world metres (the sphere mesh is a metre across at scale 1).
+void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float diam_m, bool hot_now, const char* what) {
+    auto* d = zone_spawn(z, L"StaticMesh /Engine/BasicShapes/Sphere.Sphere", what);
+    if (d == nullptr) return;
+    holster_marker_place(d, world); holster_marker_show(d, true); marker_render_anchor(d, room);
+    if (std::fabs(diam_m - z.scale) > 1e-4f) { z.scale = diam_m; holster_marker_scale(d, (double)diam_m); }
+    zone_recolour(z, d, hot_now);
+}
+// A ZONE TUBE (the support grip's two-handed zone): the engine cylinder (a metre across and a metre long at scale 1, its
+// axis local Z, centred on its pivot) turned by `q` and stretched to `diam_m` across and `len_m` along, world metres.
+void zone_tube_show(ZoneSphere& z, const Vec3& room, const Vec3& world, const Quat& q, float diam_m, float len_m, bool hot_now, const char* what) {
+    auto* d = zone_spawn(z, L"StaticMesh /Engine/BasicShapes/Cylinder.Cylinder", what);
+    if (d == nullptr) return;
+    float pd = 0.0f, yd = 0.0f, rd = 0.0f;
+    quat_to_rotator(q.x, q.y, q.z, q.w, &pd, &yd, &rd);
+    holster_marker_place_rot(d, world, pd, yd, rd); holster_marker_show(d, true); marker_render_anchor_rot(d, room, pd, yd, rd);
+    if (std::fabs(diam_m - z.scale) > 1e-4f || std::fabs(len_m - z.scale2) > 1e-4f) {
+        z.scale = diam_m; z.scale2 = len_m;
+        marker_scale3(d, (double)diam_m, (double)diam_m, (double)len_m);
+    }
+    zone_recolour(z, d, hot_now);
 }
 
 // THE HAND TOOK SOMETHING ELSE (the magazine on the gun): a rack hold it had is let go WITHOUT a rack -- nothing chambers,

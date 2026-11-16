@@ -130,6 +130,18 @@ void wpngrip_set(const std::string& key, float off_y, float off_z, float at_x) {
     wpn_calib_write_file();
 }
 
+// The same, with the zone's own size for this weapon (the support grip zone calibration).
+void wpngrip_set_zone(const std::string& key, float off_y, float off_z, float at_x, float radius_m, float min_m, float max_m) {
+    wpngrip_set(key, off_y, off_z, at_x);   // the slot, the offset, and a rewrite...
+    for (int i = g_cfg.grip_count - 1; i >= 0; --i) {
+        WeaponGrip& g = g_cfg.wpn_grip[i];
+        if (!g.captured || g.match[0] == 0 || key.find(g.match) == std::string::npos) continue;
+        g.has_zone = true; g.zone_radius_m = radius_m; g.zone_min_m = min_m; g.zone_max_m = max_m;
+        wpn_calib_write_file();   // ...and again with the size on the line
+        return;
+    }
+}
+
 bool wpngrip_clear(const std::string& key) {
     if (key.empty()) return false;
     for (int i = 0; i < g_cfg.grip_count; ++i) {
@@ -325,15 +337,21 @@ void wpn_calib_write_file() {
         // two-tier kind: if a shipped baseline is ever added to halo_vr.cfg, writing every entry
         // here would copy it into the player's file and it would then outrank future updates to
         // itself. Filtering costs nothing today and removes the trap before it can be set.
-        fprintf(f, "\r\n# wpngrip=<match>,<offy>,<offz>[,<atx>]  -- where this weapon's FRONT HANDLE\r\n"
-                   "# sits relative to its barrel, in the gun's own frame, centimetres. Lets a\r\n"
+        fprintf(f, "\r\n# wpngrip=<match>,<offy>,<offz>[,<atx>[,<radius>,<min>,<max>]]  -- where this weapon's\r\n"
+                   "# FRONT HANDLE sits relative to its barrel, in the gun's own frame, centimetres. Lets a\r\n"
                    "# rocket launcher or sentinel beam be gripped where it actually has a handle.\r\n"
                    "# atx is the reach it was captured at: recorded for diagnosis, never applied.\r\n"
+                   "# radius, min, max (metres): this weapon's own support grip zone, in place of the\r\n"
+                   "# twohandradius / twohandmin / twohandmax settings; set by Calibrate support grip zone.\r\n"
                    "# Delete a line to hold that weapon like a rifle again.\r\n\r\n");
         for (int i = 0; i < g_cfg.grip_count; ++i) {
             const auto& gp = g_cfg.wpn_grip[i];
             if (gp.match[0] == 0 || !gp.captured) continue;
-            fprintf(f, "wpngrip=%s,%.2f,%.2f,%.2f\r\n", gp.match, gp.off_y, gp.off_z, gp.at_x);
+            if (gp.has_zone)
+                fprintf(f, "wpngrip=%s,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f\r\n", gp.match, gp.off_y, gp.off_z, gp.at_x,
+                        gp.zone_radius_m, gp.zone_min_m, gp.zone_max_m);
+            else
+                fprintf(f, "wpngrip=%s,%.2f,%.2f,%.2f\r\n", gp.match, gp.off_y, gp.off_z, gp.at_x);
         }
 
         // ---- PER-WEAPON ANIMATION PREFERENCES (the palette arms). HAND-WRITTEN, and the only such

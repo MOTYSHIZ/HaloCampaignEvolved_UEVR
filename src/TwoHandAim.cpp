@@ -134,6 +134,8 @@ bool s_zone_ever = false;
 // derive_ctrl_angles() (the ~2600 calls/sec sim-hook path) never touches it.
 TwoHandReach s_reach{};
 TwoHandZoneMeas s_zone_meas{};
+float s_zone_eff_radius = 0.0f, s_zone_eff_min = 0.0f, s_zone_eff_max = 0.0f;   // the zone the hold used last
+bool  s_zone_eff_ok = false;
 
 // ---- PER-WEAPON DENY ---------------------------------------------------------------------------
 //
@@ -339,6 +341,14 @@ bool  two_hand_support_grip_held() { return s_support_grip.load(std::memory_orde
 const TwoHandReach& two_hand_reach() { return s_reach; }
 
 void two_hand_set_zone_measurement(const TwoHandZoneMeas& m) { s_zone_meas = m; }
+// THE ZONE AS LAST USED (the held weapon's own size if it has one, a one-hander's near end), for drawing it. Before the
+// first update, the global tuning.
+bool two_hand_zone_bounds(float* min_m, float* max_m, float* radius_m) {
+    if (min_m) *min_m = s_zone_eff_ok ? s_zone_eff_min : s_tuning.zone_min_along_m;
+    if (max_m) *max_m = s_zone_eff_ok ? s_zone_eff_max : s_tuning.zone_max_along_m;
+    if (radius_m) *radius_m = s_zone_eff_ok ? s_zone_eff_radius : s_tuning.zone_radius_m;
+    return true;
+}
 const TwoHandZoneMeas& two_hand_zone_measurement() { return s_zone_meas; }
 
 // ---- GRIP-OFFSET CALIBRATION ------------------------------------------------------------------
@@ -708,6 +718,14 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     // because nothing re-reads the config on a weapon swap.
     pa::TwoHandTuning tuning = s_tuning;
     if (deny_aim) tuning.zone_min_along_m = g_cfg.two_hand_onehand_min_m;
+    // THE WEAPON'S OWN ZONE (wpngrip's optional size, set by the support grip zone calibration) over the global one.
+    if (const WeaponGrip* wg = weapon_grip_for(cls); wg != nullptr && wg->has_zone) {
+        tuning.zone_radius_m    = wg->zone_radius_m;
+        tuning.zone_min_along_m = wg->zone_min_m;
+        tuning.zone_max_along_m = wg->zone_max_m;
+    }
+    s_zone_eff_radius = tuning.zone_radius_m; s_zone_eff_min = tuning.zone_min_along_m; s_zone_eff_max = tuning.zone_max_along_m;
+    s_zone_eff_ok = true;
     // Gun mode's gates are its own; see the note on s_gun_mode for why they are not shared.
     if (gun_mode) {
         tuning.minimum_agreement = s_gun_agree_min;

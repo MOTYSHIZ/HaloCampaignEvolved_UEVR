@@ -916,12 +916,17 @@
 # writes them into halo_vr_weapons.cfg, and deleting a line there holds that weapon like a
 # rifle again. Documented because a setting nobody can look up is a setting nobody can fix.
 #
-# wpngrip=<match>,<offy>,<offz>[,<atx>]
+# wpngrip=<match>,<offy>,<offz>[,<atx>[,<radius>,<min>,<max>]]
 #   match  substring of the weapon's internal name, e.g. FP_RocketLauncher
 #   offy   how far the handle sits to the side of the barrel, centimetres
 #   offz   ...and above or below it
 #   atx    how far along the barrel you were gripping when it was recorded. Kept for
 #          diagnosis only, never applied -- you may still grip anywhere along the handle.
+#   radius, min, max  this weapon's own grab zone, metres, in place of twohandradius /
+#          twohandmin / twohandmax: how far off the handle's line your hand may be, and how far
+#          along the barrel from your aim hand. Leave them off to use those settings.
+# Set all of this in the headset with the menu's Calibrate support grip zone: the zone shows as a
+# see-through tube on the gun (also with Show grab zones on), green while your hand is in it.
 #wpngrip=
 
 # ---------------------------------------------------------------- THE GRAB GUIDE

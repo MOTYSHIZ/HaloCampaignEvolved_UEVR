@@ -1538,45 +1538,38 @@ local function draw_calib()
     -- gesture is the ordinary weapon calibration -- hold the key, the weapon freezes -- which is
     -- exactly the freeze this needs, so nothing new is duplicated here either.
     imgui.push_id("calwpngrip")
-    local garmed = (grip_arm == 1)
+    -- THE SUPPORT GRIP ZONE (2026-11-15): the tube the two-handed hold latches in, drawn and moved live -- the charge handle
+    -- zone's calibration, third target. Writes the same wpngrip line the freeze-and-click capture did (the handle's
+    -- offset), plus the zone's own size for this weapon; lines saved before keep exactly what they had.
+    local garmed = (reload_cal == 10 and reload_cal_tgt == 2)
     if garmed then imgui.push_style_color(21, 0xFF2288DD) end
-    local glabel = garmed and "SAVE grip -- weapon is frozen"
-                          or  "Calibrate weapon grip (off-centre handles)"
-    if imgui.button(glabel) then fire(garmed and "calib:wpngripoff" or "calib:wpngrip") end
+    if imgui.button(garmed and "Cancel support grip zone calibration" or "Calibrate support grip zone (weapon in hand)") then
+        fire(garmed and "reloadcal:off" or "reloadcal:zone:2")
+    end
     if garmed then imgui.pop_style_color(1) end
     if imgui.is_item_hovered() then
-        if garmed then
-            imgui.set_tooltip("The weapon is FROZEN. Put your SUPPORT hand where that weapon's\n" ..
-                              "front handle actually is, then press this again to save.\n" ..
-                              "Your other hand is free -- this measures against the frozen\n" ..
-                              "weapon, not against a controller, so reaching over here to\n" ..
-                              "click cannot disturb it.\n" ..
-                              "No keyboard needed, and nothing else about the weapon changes.")
-        else
-            imgui.set_tooltip("For weapons whose front handle is NOT on the barrel -- the rocket\n" ..
-                              "launcher, the sentinel beam.\n" ..
-                              "Click once: the weapon freezes. Put your support hand on its real\n" ..
-                              "handle. Click again: saved. No keyboard, no holding a key.\n" ..
-                              "Two-handed aiming then grabs at the handle instead of at an\n" ..
-                              "imaginary barrel, and the weapon points where its barrel points\n" ..
-                              "rather than along the line between your hands.\n" ..
-                              "Weapons you never calibrate are completely unaffected.")
-        end
+        imgui.set_tooltip("Where your support hand grabs the weapon to hold it two-handed: a see-through tube along
+" ..
+                          "the barrel, green while your hand is in it. Press it, close this menu.
+" ..
+                          "Hold X and move your hand to slide it along the gun, hold Y to slide it across (right/left),
+" ..
+                          "hold the left trigger to move it up/down. Left stick up/down: thicker/thinner;
+" ..
+                          "left/right: longer/shorter. The RIGHT trigger saves (it does not fire).
+" ..
+                          "Saved for that weapon only (halo_vr_weapons.cfg). Show grab zones shows it any time.")
     end
     if garmed then
         imgui.same_line()
-        imgui.text_colored("<-- hand on the handle, then click", 0xFF2288DD)
+        imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
     end
-    -- Shown unconditionally, same reasoning as the scope 'x' above: these rows live in the
-    -- machine-owned halo_vr_weapons.cfg keyed by a weapon this menu cannot see, so the plugin
-    -- answers rather than the menu guessing.
     imgui.same_line()
-    if imgui.small_button("x") then fire("calibreset:wpngrip") end
+    if imgui.small_button("x") then fire("reloadcal:clear:gripzone") end
     if imgui.is_item_hovered() then
-        imgui.set_tooltip("Forget the recorded handle for the weapon IN YOUR HANDS RIGHT NOW ->\n" ..
-                          "it goes back to being held like a rifle. Other weapons keep theirs.\n" ..
-                          "Takes effect immediately, no reload. If that weapon has no recorded\n" ..
-                          "handle (or nothing is equipped) this does nothing and says so.")
+        imgui.set_tooltip("Forget the support grip zone of the weapon IN YOUR HANDS RIGHT NOW: it goes back to
+" ..
+                          "being held like a rifle, in the global zone. Other weapons keep theirs.")
     end
     imgui.pop_id()
     -- ---- BASE (GLOBAL) SCOPE CALIBRATION ------------------------------------------------------
