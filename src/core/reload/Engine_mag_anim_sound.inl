@@ -785,6 +785,21 @@ void reload_state_hold_tick() {
     auto* p = animbp->get_property_data<uint8_t>(L"FirstPersonState");
     if (p == nullptr || IsBadWritePtr(p, 1)) return;
     ++s_sh_ticks;
+    // EVERY STATE THE GAME PUTS ON THE GUN WHILE THE HOLD RUNS, and what the hold did with it (user 2026-11-15: the hidden
+    // reload still shows "sometimes", reliably after taking the magazine out and firing the chambered round -- the press
+    // then goes out on the shot, while the gun is in its fire state, which the hold lets through). The first 16 changes of
+    // each hold; only on a change.
+    {
+        static int s_seen = -1, s_said = 0;
+        if (s_sh_ticks == 1) { s_seen = -1; s_said = 0; }
+        if ((int)*p != s_seen && g_cfg.reload_vr_log && s_said < 16) {
+            ++s_said;
+            const char* what = *p == (uint8_t)g_cfg.slide_fire_state ? "the shot's, let through"
+                             : *p == s_sh_idle ? "idle" : reload_state_value(*p) ? "the game's reload: held to idle" : "held to idle";
+            API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD tick %d: the gun's state %d -> %d (%s)", s_sh_ticks, s_seen, (int)*p, what);
+        }
+        s_seen = *p;
+    }
     // A SHOT'S STATE IS THE PLAYER'S: held to idle, a shot fired while the hold ran played no animation at all, and the
     // gun had no kick (user 2026-11-13: "sometimes the trimmed shot anim doesn't play"; SHOTTRIM logged "0 tick(s)").
     // The shot trim cuts the shot short where the weapon asks for that.
