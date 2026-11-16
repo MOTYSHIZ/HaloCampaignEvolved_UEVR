@@ -1102,10 +1102,8 @@ local function draw_reload_calibration()
        "flips through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
        "Clear the grab sound of the weapon in your hand (the grab still pulses your hand).")
     ma("reloadcal:sound:2", 9, 2, "Choose magazine insert sound (weapon in hand)", "Cancel insert sound choice", "insertsound",
-       "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound. Press it, close
-" ..
-       "this menu: left stick up/down chooses where the sounds come from, left/right flips through them, each playing
-" ..
+       "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound. Press it, close\n" ..
+       "this menu: left stick up/down chooses where the sounds come from, left/right flips through them, each playing\n" ..
        "as it comes up. X plays it again, the left trigger saves, Y cancels.",
        "Clear the insert sound of the weapon in your hand (the automatic seat sound comes back).")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
@@ -1554,16 +1552,11 @@ local function draw_calib()
     end
     if garmed then imgui.pop_style_color(1) end
     if imgui.is_item_hovered() then
-        imgui.set_tooltip("Where your support hand grabs the weapon to hold it two-handed: a see-through tube along
-" ..
-                          "the barrel, green while your hand is in it. Press it, close this menu.
-" ..
-                          "Hold X and move your hand to slide it along the gun, hold Y to slide it across (right/left),
-" ..
-                          "hold the left trigger to move it up/down. Left stick up/down: thicker/thinner;
-" ..
-                          "left/right: longer/shorter. The RIGHT trigger saves (it does not fire).
-" ..
+        imgui.set_tooltip("Where your support hand grabs the weapon to hold it two-handed: a see-through tube along\n" ..
+                          "the barrel, green while your hand is in it. Press it, close this menu.\n" ..
+                          "Hold X and move your hand to slide it along the gun, hold Y to slide it across (right/left),\n" ..
+                          "hold the left trigger to move it up/down. Left stick up/down: thicker/thinner;\n" ..
+                          "left/right: longer/shorter. The RIGHT trigger saves (it does not fire).\n" ..
                           "Saved for that weapon only (halo_vr_weapons.cfg). Show grab zones shows it any time.")
     end
     if garmed then
@@ -1573,9 +1566,8 @@ local function draw_calib()
     imgui.same_line()
     if imgui.small_button("x") then fire("reloadcal:clear:gripzone") end
     if imgui.is_item_hovered() then
-        imgui.set_tooltip("Forget the support grip zone of the weapon IN YOUR HANDS RIGHT NOW: it goes back to
-" ..
-                          "being held like a rifle, in the global zone. Other weapons keep theirs.")
+        imgui.set_tooltip("Forget the support grip zone of the weapon IN YOUR HANDS RIGHT NOW: it goes back to its\n" ..
+                          "built-in handle (if it has one) and the global zone. Other weapons keep theirs.")
     end
     imgui.pop_id()
     -- ---- BASE (GLOBAL) SCOPE CALIBRATION ------------------------------------------------------
