@@ -380,7 +380,7 @@ char g_bind_capture_key[32] = {0};
 // line survives every update and never does anything.
 static const char* const BIND_KEYS[] = {
     "bindcrouch", "bindmelee", "bindreload", "bindscope", "binddpadshift", "bindequip",
-    "mapfrom", "mapto", "maprstickdown", "mapmenuback", "grenadefrom", "grenadeaction",
+    "mapfrom", "mapto", "maprstickdown", "maprstickup", "mapmenuback", "grenadefrom", "grenadeaction",
     "rgripmask",
 };
 
@@ -1562,6 +1562,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "mapdpadshift")  == 0) { g_cfg.map_dpad_shift  = (v != 0.0); return true; }
     if (_stricmp(key, "mapdpaddz")     == 0) { g_cfg.map_dpad_dz     = clampf((float)v, 0.2f, 0.95f); return true; }
     if (_stricmp(key, "maprstickdown") == 0) { g_cfg.map_rstick_down = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "maprstickup")   == 0) { g_cfg.map_rstick_up   = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "maprstickdz")   == 0) { g_cfg.map_rstick_dz   = clampf((float)v, 0.2f, 0.95f); return true; }
     if (_stricmp(key, "mapfrom")       == 0) { g_cfg.map_from        = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "mapto")         == 0) { g_cfg.map_to          = (int)strtol(val, nullptr, 0); return true; }

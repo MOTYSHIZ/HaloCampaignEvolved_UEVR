@@ -33,17 +33,22 @@
 #turndz=0.30
 
 # ---- Button remaps.
-# Hold right stick UP: the left stick becomes the d-pad (the same d-pad as reaching for your head,
-# below).
-#mapdpadshift=1
+# Pushing the right stick UP presses this button. Default: left stick click, which is sprint.
+# 0 = right stick up does nothing.
+#maprstickup=0x0040
+# Set to 1 to make right stick UP the d-pad shift instead of sprint, as it was before: hold it and
+# the left stick becomes the d-pad (the same d-pad as reaching for your head, below). Sprint stays
+# on the left stick click.
+#mapdpadshift=0
 #
-# ---- Reach for your head instead (on by default).
+# ---- Reach for your head: the d-pad (on by default).
 # Bring either hand near your head and the RIGHT stick becomes the d-pad, so the left stick keeps
 # walking you around. The stick-up shift above takes the left stick instead, which means you cannot
 # move while switching grenades or triggering equipment -- exactly when you want to be moving.
 #
-# While it is active the right stick is the selector, so two things it normally does are paused:
-# turning, and the right-stick-DOWN crouch. Both come straight back when you lower your hand.
+# While it is active the right stick is the selector, so what it normally does is paused: turning,
+# the right-stick-DOWN crouch and the right-stick-UP sprint. All come straight back when you lower
+# your hand.
 # Your left stick keeps moving you the whole time, correctly oriented -- that is the point.
 #
 # A false trigger costs you TURNING for a moment, which is worse than a missed d-pad press. If it
@@ -109,8 +114,9 @@
 # second home alongside left X now that the right grip is reserved for weapon switching.
 # Set to 0 to hand d-pad left back to whatever the game does with it.
 #bindequip=0x0004
-# Hold to turn the left stick into the d-pad. 0 = right stick UP. A bound button REPLACES the
-# stick gesture (rather than adding to it), so binding this is also how you turn that gesture off.
+# Hold to turn the left stick into the d-pad. 0 = no button (reach for your head instead, or set
+# mapdpadshift=1 for right stick UP). A bound button works on its own, and while one is bound right
+# stick UP stays sprint even with mapdpadshift=1.
 #binddpadshift=0x0000
 # How long an armed rebind waits for a press before giving up, milliseconds. It expires on
 # purpose: a capture EATS the press it records, so an arm that never timed out would sit there

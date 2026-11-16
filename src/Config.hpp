@@ -2271,11 +2271,16 @@ struct Config {
     //   DPAD_UP 0x0001  DOWN 0x0002  LEFT 0x0004  RIGHT 0x0008
     //   START 0x0010  BACK 0x0020  LTHUMB 0x0040  RTHUMB 0x0080
     //   LB 0x0100  RB 0x0200  A 0x1000  B 0x2000  X 0x4000  Y 0x8000
-    // Right stick UP acts as the D-PAD SHIFT, replacing the capacitive thumbrest: while held, the
-    // LEFT stick's directions become d-pad presses and left-stick movement is suppressed. Same
-    // behaviour as UEVR's "Right Thumbrest + Left Joystick", but on a deliberate input rather than
-    // one a resting thumb triggers by accident.
-    bool  map_dpad_shift  = true;
+    // map_dpad_shift = right stick UP acts as the D-PAD SHIFT, replacing the capacitive thumbrest:
+    // while held, the LEFT stick's directions become d-pad presses and left-stick movement is
+    // suppressed. Same behaviour as UEVR's "Right Thumbrest + Left Joystick", but on a deliberate
+    // input rather than one a resting thumb triggers by accident.
+    //
+    // OFF BY DEFAULT: right stick up is SPRINT (map_rstick_up below), and the d-pad is reached by
+    // bringing a hand to your head (dpad_head), which keeps the left stick walking. Setting this
+    // gives stick-up back to the shift and stands the sprint down -- one stick direction, one job.
+    // It governs the STICK GESTURE only: a binddpadshift button works whatever this says.
+    bool  map_dpad_shift  = false;
 
     // ---- HEAD-PROXIMITY D-PAD SHIFT ------------------------------------------------------------
     //
@@ -2307,6 +2312,10 @@ struct Config {
     // same START resumes, so one gesture pauses and unpauses.
     bool  pause_head      = true;
     int   map_rstick_down = 0x2000;   // right stick DOWN -> B, crouch on this game's pad map
+    // right stick UP -> LTHUMB (left-stick click), SPRINT on this game's pad map. Held for as long
+    // as the stick is, so it works whether the game treats sprint as a press or a hold. Stands down
+    // while map_dpad_shift owns stick-up, and while the right stick is the head-proximity d-pad.
+    int   map_rstick_up   = 0x0040;
     float map_rstick_dz   = 0.65f;    // deflection needed; high so turning never trips it
     float map_dpad_dz     = 0.50f;    // left-stick deflection needed to count as a d-pad direction
 
