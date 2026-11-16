@@ -1469,8 +1469,9 @@ bool reload_engine_menu_command(const std::string& line) {
     if (line.rfind("reloadcal:anim:", 0) == 0) { const int w = atoi(line.c_str() + 15); if (!(s_cal_mode == 7 && s_cal_rng == w)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(7, w); } return true; }
     if (line == "reloadcal:pullend") { if (s_cal_mode != 8) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(8, 0); } return true; }
     if (line == "reloadcal:clear:gripzone") {
-        if (grip_offset_clear_current()) cal_panel("# Support grip zone reset\n*Held like a rifle, in the global zone.*\n", true);
-        else cal_panel("# Nothing to reset\n*This weapon has no support grip zone of its own.*\n", true);
+        // Only the player's own line goes: a weapon with a shipped handle (halo_vr.cfg) goes back to that, others to the barrel.
+        if (grip_offset_clear_current()) cal_panel("# Support grip zone reset\n*Back to the built-in handle, if it has one, and the global zone.*\n", true);
+        else cal_panel("# Nothing to reset\n*You have not calibrated this weapon's support grip zone.*\n", true);
         return true;
     }
     if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2") {
