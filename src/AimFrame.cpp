@@ -274,7 +274,7 @@ uintptr_t hooked_create_for_probe(uintptr_t params) {
             // WHERE IT STARTS, against the eye, and where that line ends up at the traced range as seen from
             // the eye. A perfect direction from another point still lands off, and the zoom magnifies it.
             Vec3 eye{};
-            if (xrlayer_mono_view_pos(&eye)) {
+            if (xrlayer_head_pos(&eye)) {
                 const float bx = o[0] * kCmPerBlamUnit - eye.x, by = -o[1] * kCmPerBlamUnit - eye.y,
                             bz = o[2] * kCmPerBlamUnit - eye.z;
                 const float range = std::sqrt((s_focus.x - eye.x) * (s_focus.x - eye.x) +
@@ -399,7 +399,7 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
     Vec3 d = dir;
     if (!norm3(&d)) return;
     s_sl_dir = d;
-    s_sl_have_eye = xrlayer_mono_view_pos(&s_sl_eye);
+    s_sl_have_eye = xrlayer_head_pos(&s_sl_eye);   // the eye, never the game camera
     s_sl_tick = tick;
     s_sl_seen = true;
 }
@@ -471,7 +471,10 @@ void aimframe_tick(uint32_t tick) {
     Vec3 look = s_dir;
     Vec3 eye = s_origin;
     const bool focus_fresh = s_focus_seen && (uint32_t)(tick - s_focus_tick) <= kRayFreshTicks;
-    if (forced_fov <= 0.0f && focus_fresh && xrlayer_mono_view_pos(&eye)) {
+    // The EYE (xrlayer_head_pos), not the game camera (xrlayer_mono_view_pos): with the head 75 cm above
+    // the camera, a hit 10 m out seen from the camera sat 4 deg above the hand's line, so the frame
+    // turned up and the reticule rode low in it, worst over near cover, where the hit is close.
+    if (forced_fov <= 0.0f && focus_fresh && xrlayer_head_pos(&eye)) {
         Vec3 to_hit{s_focus.x - eye.x, s_focus.y - eye.y, s_focus.z - eye.z};
         if (norm3(&to_hit)) look = to_hit;
     }
