@@ -45,8 +45,13 @@ void Model::sample(uint32_t id, const Sim& sim, const Traits& traits) {
     r->capacity = sim.capacity;
     if (r->traits.feed == Feed::PerRound) r->mag_in = true;
     // A chamber holding fewer than before (none at all, or the table edited live): what no longer fits goes back to the
-    // magazine.
-    if (r->chamber > chamber_cap(r->traits)) { r->mag += r->chamber - chamber_cap(r->traits); r->chamber = chamber_cap(r->traits); }
+    // magazine -- the one that is out, while it is out, so the rounds come back with it rather than vanishing when its
+    // seat recounts the gun from what it held.
+    if (r->chamber > chamber_cap(r->traits)) {
+        const int extra = r->chamber - chamber_cap(r->traits);
+        if (r->mag_in) r->mag += extra; else r->dropped += extra;
+        r->chamber = chamber_cap(r->traits);
+    }
     if (made) {
         // First sight: the gun as the game has it.
         r->chamber = min2(clamp0(sim.loaded), chamber_cap(r->traits));
@@ -68,7 +73,8 @@ void Model::fire(Record& r, int shots) {
         } else if (r.chamber > 0) {
             // The round goes from the chamber; a self-loader brings the next one up behind it, so a burst weapon keeps
             // its burst in the gun until the magazine runs dry. A pump or bolt leaves the chamber empty for the rack.
-            if (r.traits.cycle == Cycle::Manual) r.chamber = 0;
+            // (One round at a time either way: a manual chamber holding a burst gives one per shot until it is racked.)
+            if (r.traits.cycle == Cycle::Manual) --r.chamber;
             else { --r.chamber; top_up(r); }
             ++last_shots_;
         } else if (r.mag_in && r.mag > 0) {

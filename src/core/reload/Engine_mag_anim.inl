@@ -239,6 +239,9 @@ void mb_seen_load() {
     char path[MAX_PATH]; mb_seen_path(path, sizeof(path));
     std::string text;
     if (path[0] == 0 || !rw_read_file(path, text)) return;
+    // Files written before "bodylock v2" kept each range's LAST measurement, the wrong one (see s_mb_kept): ignored, and
+    // rewritten at the next hand-back.
+    if (text.find("bodylock v2") == std::string::npos) { s_mb_dirty = true; return; }
     std::size_t at = 0;
     int n = 0;
     while (at < text.size() && s_mb_nseen < 16) {
@@ -263,7 +266,8 @@ void mb_seen_save() {
     char path[MAX_PATH]; mb_seen_path(path, sizeof(path));
     if (path[0] == 0) return;
     std::string o = "# halo_vr_bodylock.txt -- written by the mod, NOT a setting: how far each gun is moved to keep its body\r\n"
-                    "# in the hand while posed from its own animation (bodyBone). Safe to delete; it is measured again.\r\n";
+                    "# in the hand while posed from its own animation (bodyBone). Safe to delete; it is measured again.\r\n"
+                    "# bodylock v2: the first measurement of each posing.\r\n";
     char b[400];
     for (int i = 0; i < s_mb_nseen; ++i) {
         const MbSeen& e = s_mb_seen[i];
@@ -288,9 +292,10 @@ void mb_seen_keep(const std::string& k, const QD& dq, const double dt[3]) {
     MbSeen* e = nullptr;
     for (int i = 0; i < s_mb_nseen; ++i) if (s_mb_seen[i].key == k) e = &s_mb_seen[i];
     if (e == nullptr) { e = &s_mb_seen[s_mb_nseen < 16 ? s_mb_nseen++ : 15]; e->key.clear(); }
-    // Changed enough to be worth the disk: new, or 0.02 cm / ~0.01 deg from what is kept.
-    const bool changed = e->key != k || std::fabs(e->dt[0] - dt[0]) > 0.02 || std::fabs(e->dt[1] - dt[1]) > 0.02 ||
-                         std::fabs(e->dt[2] - dt[2]) > 0.02 || std::fabs(e->dq.x * dq.x + e->dq.y * dq.y + e->dq.z * dq.z + e->dq.w * dq.w) < 0.99999999;
+    // Changed enough to be worth the disk: new, or 0.1 cm / ~0.1 deg from what is kept (the start of a range measures a
+    // little differently each time; a write per reload for that would be noise).
+    const bool changed = e->key != k || std::fabs(e->dt[0] - dt[0]) > 0.1 || std::fabs(e->dt[1] - dt[1]) > 0.1 ||
+                         std::fabs(e->dt[2] - dt[2]) > 0.1 || std::fabs(e->dq.x * dq.x + e->dq.y * dq.y + e->dq.z * dq.z + e->dq.w * dq.w) < 0.999999;
     if (changed) s_mb_dirty = true;
     e->key = k; e->dq = dq; for (int i = 0; i < 3; ++i) e->dt[i] = dt[i];
 }
@@ -298,9 +303,18 @@ void mb_seen_keep(const std::string& k, const QD& dq, const double dt[3]) {
 // TWO TICKS, NOT ONE (user 2026-11-15, after the first-tick fix: "a jitter when it starts, where the pistol might be going
 // back instead of down for a frame"): the freshly made single-node instance may not show the new animation on the first
 // tick after it either, and a measurement taken then moved the gun by a wrong correction for a tick.
-void ma_body_new_anim(const std::string& anim) { s_mb_stale = 2; s_mb_key = weapon_key() + "/" + anim; }
+// THE CACHE HOLDS A POSING'S FIRST MEASUREMENT, because the stale ticks it covers are a posing's first ticks. It used
+// to be overwritten every tick, so it ended up holding the correction at the END of the range -- on the Magnum's empty
+// reload ~2.5 cm away from the start's (mostly back), applied for the two stale ticks of the next push: the "back for a
+// frame" jitter.
+bool s_mb_kept = false;
+void ma_body_new_anim(const std::string& anim) { s_mb_stale = 2; s_mb_kept = false; s_mb_key = weapon_key() + "/" + anim; }
 // The mesh's relative transform R0 * D (its relative scale is 1 on these guns).
 void ma_body_apply_d(API::UObject* comp, const QD& dq, const double dt[3]) {
+    // Unchanged (a still pull, a held frame): the mesh already sits there, so no engine call. 0.005 cm / ~0.01 deg.
+    if (s_mb_d_ok && std::fabs(s_mb_dt[0] - dt[0]) < 0.005 && std::fabs(s_mb_dt[1] - dt[1]) < 0.005 && std::fabs(s_mb_dt[2] - dt[2]) < 0.005 &&
+        std::fabs(s_mb_dq.x * dq.x + s_mb_dq.y * dq.y + s_mb_dq.z * dq.z + s_mb_dq.w * dq.w) > 0.99999998)
+        return;
     const QD q0 = rot_to_qd(s_mb_r0_rot);
     const QD q = qd_mul(q0, dq);
     double o[3]; qd_rot(q0, dt, o);
@@ -353,7 +367,7 @@ void ma_body_tick(API::UObject* comp) {
     }
 #endif
     ma_body_apply_d(comp, dq, dt);
-    mb_seen_keep(s_mb_key, dq, dt);
+    if (!s_mb_kept) { s_mb_kept = true; mb_seen_keep(s_mb_key, dq, dt); }
     const double cm = std::sqrt(dt[0] * dt[0] + dt[1] * dt[1] + dt[2] * dt[2]);
     if (!s_mb_said && g_cfg.reload_vr_log && cm > 0.05) {
         s_mb_said = true;
@@ -389,8 +403,10 @@ void ma_body_apply_point(double p[3]) {
 
 void ma_freeze_ammo_parts(const std::vector<std::string>& names, API::UObject* mesh);   // the parts that show the rounds (below)
 void ma_unfreeze_ammo_parts(const char* why);
+long long s_ma_released_tick = -100;   // s_engine_tick of the last hand-back: a new posing waits for the bones to catch up
 void ma_release(const char* why) {
     if (!s_ma_posed) return;
+    s_ma_released_tick = (long long)s_engine_tick;
     ma_body_end(s_ma_comp.get());   // the mesh back where it sat
     if (auto* c = s_ma_comp.get()) {
         ma_set_mode(c, 0);   // EAnimationMode::AnimationBlueprint: the game's own again
@@ -695,6 +711,7 @@ void ma_reset(const char* why) {
     if (s_ma != Ma::None && g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM reset from %s (%s)", ma_name(s_ma), why);
     s_ma = Ma::None; s_ma_spent = false; s_ma_blend_at = 0; s_ma_unblend_at = 0;
     s_ma_rest_ok = false; s_ma_weapon.clear(); s_ma_zone_hot = false; s_ma_check_what = nullptr; s_ma_mouth_armed = true;
+    s_rk_on = false;   // the release above handed back a rack's posing too: rk_posed() must not keep zeroing the hand's pull
 }
 
 bool ma_play(const rw::AnimRange& r, float from, float to, MaWhy why) {
@@ -850,9 +867,11 @@ bool ma_eject_on_drop() {
 }
 
 // A MAGAZINE SEATS (reload_seat_complete, before the machine goes Idle): the parts come back and the insert plays.
-void ma_on_seat() {
+// `spent`: the magazine going in is the one that came out (the caller took the flag with ma_take_spent() first, so it
+// cannot be read here: it is already cleared).
+void ma_on_seat(bool spent) {
     ma_unhide_parts();
-    s_ma_frz_fresh = !s_ma_spent;   // the spent magazine back in keeps its count until the gun is handed back
+    s_ma_frz_fresh = !spent;   // the spent magazine back in keeps its count until the gun is handed back
     s_ma_blend_at = 0; s_ma_unblend_at = 0;
     const auto& m = ma_w();
     const rw::AnimRange& ins = m.insert_for(s_sl_empty_at_drop);   // the empty gun's insert, or the full one's
@@ -1108,7 +1127,8 @@ void ma_tick_body() {
         if (s_ma_why == MaWhy::Insert && s_ma_nfrz > 0 && s_ma_frz_fresh) {
             const float at = ma_w().ammo_show_at;
             const float lo = (std::min)(s_ma_p0, s_ma_p1), hi = (std::max)(s_ma_p0, s_ma_p1);
-            if (at >= 0.0f && at >= lo && at <= hi && (span >= 0.0f ? s_ma_t >= at : s_ma_t <= at)) ma_unfreeze_ammo_parts("the insert's effects");
+            // A moment before the range (the built-in Needle Rifle's 1.2 against an insert from 1.233) is its first tick.
+            if (at >= 0.0f && at <= hi && (at < lo || (span >= 0.0f ? s_ma_t >= at : s_ma_t <= at))) ma_unfreeze_ammo_parts("the insert's effects");
         }
         if (done) {
             switch (s_ma_why) {
@@ -1242,10 +1262,16 @@ bool ma_owns_mag_hide() { return s_ma == Ma::Play && (s_ma_why == MaWhy::Eject |
 bool ma_take_spent() { const bool s = s_ma_spent; s_ma_spent = false; return s; }
 
 // THE WEAPON IN HAND CHANGED: its sequences are looked up now, so no walk lands mid-reload.
+void rk_forget_failed();   // below, with the charge handle by animation
 void ma_weapon_arrived() {
+    rk_forget_failed();   // a sequence that was not loaded yet may be now
     const auto& m = ma_w();
     for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in, &m.insert_full, &m.push_in_full, &rw_held().rack.anim})
         if (r->set()) ma_seq(r->anim, nullptr);
+    // The grab and insert sounds too: a first post walks the object array, which belongs here and not at the instant the
+    // hand takes a magazine.
+    if (!rw_held().grab_sound.empty()) ak_find_event(rw_held().grab_sound);
+    if (!rw_held().insert_sound.empty()) ak_find_event(rw_held().insert_sound);
 }
 
 // ---- THE CHARGE HANDLE BY ANIMATION (halo_vr_reloads.json chargeHandle.anim; user 2026-11-15: "turn the slide hand pose
@@ -1258,32 +1284,41 @@ void ma_weapon_arrived() {
 // back to its own animation (the ammunition pose and any hold of the game's reload carried across, as for a magazine).
 // The magazine has the gun first: a rack never takes a gun the magazine is posing, and gives it up if the magazine starts.
 std::string s_rk_weapon;
-std::string s_rk_failed;        // weapon/animation whose sequence would not load: not tried again on this weapon
+std::string s_rk_failed;        // weapon/animation whose sequence would not load: retried after 30 s or a weapon change
+long long   s_rk_failed_at = 0;
 float       s_rk_t = 0.0f;      // where in the range the gun is posed now
 long long   s_rk_rel_at = 0;    // the hand let go: from here the gun plays to the range's end
 float       s_rk_t_rel = 0.0f, s_rk_t_end = 0.0f;
 
 bool rk_posed() { return s_rk_on; }
+void rk_forget_failed() { s_rk_failed.clear(); }
 
 void rk_end(const char* why, bool hand_back) {
     if (!s_rk_on) return;
     s_rk_on = false; s_rk_rel_at = 0; s_rk_weapon.clear();
-    const bool back = hand_back && s_ma == Ma::None && s_cal_mode == 0;   // a calibration armed meanwhile poses the gun itself
+    // Only the animation-range calibration (mode 7) poses the gun itself; any other calibration armed meanwhile leaves it
+    // to us, and keeping the pose then left the gun frozen at the rack frame until some magazine action released it.
+    const bool back = hand_back && s_ma == Ma::None && s_cal_mode != 7;
     if (back) ma_release(why);
     if (g_cfg.reload_vr_log || g_cfg.slide_log)
         API::get()->log_info("[Halo-CampE-UEVR] RACKANIM ends (%s)%s", why, back ? "" : ", the gun stays with the magazine");
 }
 
 void rk_tick() {
+    if (!s_rk_on && !s_sl_held) return;   // the idle tick: nothing is read (rw_held() builds strings)
     const auto& rk = rw_held().rack;
     const rw::AnimRange& r = rk.anim;
-    if (!s_rk_on && (!r.set() || !s_sl_held)) return;   // the idle tick: nothing more is read
+    if (!s_rk_on && !r.set()) return;
     const bool usable = r.set() && reload_rack_available() && slide_weapon_ok() && s_cal_mode == 0;
     if (!s_rk_on) {
         if (!usable) return;
         if (s_ma != Ma::None || s_ma_posed) return;   // the magazine has the gun
+        // Handed back this tick or the last: the gun's bones still show the single-node pose, so the body lock would take
+        // its rest from them (the Magnum's lift missing: a gun sunk ~6.5 cm through the whole rack). Two ticks, as the
+        // lock's own stale wait.
+        if ((long long)s_engine_tick - s_ma_released_tick < 2) return;
         const std::string k = weapon_key();
-        if (s_rk_failed == k + "/" + r.anim) return;
+        if (!s_rk_failed.empty() && now_ticks() - s_rk_failed_at < ms_to_ticks(30000) && s_rk_failed == k + "/" + r.anim) return;
         s_rk_on = true; s_rk_weapon = k; s_rk_rel_at = 0;
         if (g_cfg.reload_vr_log || g_cfg.slide_log)
             API::get()->log_info("[Halo-CampE-UEVR] RACKANIM begins: the gun follows the pull through '%s' %.2f -> %.2f s",
@@ -1314,7 +1349,7 @@ void rk_tick() {
         }
     }
     if (!ma_pose(r, t)) {
-        s_rk_failed = s_rk_weapon + "/" + r.anim;
+        s_rk_failed = s_rk_weapon + "/" + r.anim; s_rk_failed_at = now_ticks();
         rk_end("its animation is not loaded: the part moves by the pull alone on this weapon", true);
         return;
     }

@@ -104,7 +104,7 @@ void wpngrip_set(const std::string& key, float off_y, float off_z, float at_x);
 // Drop `key`'s captured grip offset. false = there was none. Rewrites halo_vr_weapons.cfg.
 bool wpngrip_clear(const std::string& key);
 // The grip offset AND the zone's own size for this weapon (the support grip zone calibration); metres for the size.
-void wpngrip_set_zone(const std::string& key, float off_y, float off_z, float at_x, float radius_m, float min_m, float max_m);
+bool wpngrip_set_zone(const std::string& key, float off_y, float off_z, float at_x, float radius_m, float min_m, float max_m);
 
 // Consume the "the per-weapon key was just released" latch.
 //

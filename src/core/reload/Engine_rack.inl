@@ -332,11 +332,20 @@ struct ZoneSphere {
     TrackedObject dot, mid;
     long long try_at = 0;
     int   hot = -1;
+    int   shown = -1;   // what the last show/hide asked: the engine calls go out on a CHANGE only, never every tick
     float alpha = -1.0f, scale = -1.0f, scale2 = -1.0f;
     char  rgb[32] = {0};
 };
 void zone_sphere_hide(ZoneSphere& z) {
+    if (z.shown == 0) return;
     if (auto* d = z.dot.get()) { holster_marker_show(d, false); marker_render_drop(d); }
+    z.shown = 0;
+}
+// Shown, placed and re-anchored: the placement and the anchor every tick (they move), the visibility on a change.
+void zone_show_now(ZoneSphere& z, API::UObject* d) {
+    if (z.shown == 1) return;
+    holster_marker_show(d, true);
+    z.shown = 1;
 }
 // Spawned on first use (and retried every 2 s while that fails): the given engine mesh, see-through.
 API::UObject* zone_spawn(ZoneSphere& z, const wchar_t* mesh, const char* what) {
@@ -348,7 +357,7 @@ API::UObject* zone_spawn(ZoneSphere& z, const wchar_t* mesh, const char* what) {
             { const double ds = (double)g_cfg.slide_marker_size; d = marker_spawn_list(owner, kDot, 1, ds, ds, ds); }
             if (d != nullptr) {
                 z.dot.set(d);
-                z.hot = -1; z.scale = -1.0f; z.scale2 = -1.0f;
+                z.hot = -1; z.shown = -1; z.scale = -1.0f; z.scale2 = -1.0f;
                 // SEE-THROUGH, so the part inside stays visible. The game ships no BasicShapeMaterial, so the sphere comes
                 // up in the engine's grid material, which has no colour to set (FA 2026-11-13): the wrist HUD's recipe
                 // instead -- Widget3DPassThrough over a white render target, coloured by TintColorAndOpacity (whose
@@ -419,7 +428,7 @@ void zone_recolour(ZoneSphere& z, API::UObject* d, int state) {
 void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float diam_m, bool hot_now, const char* what) {
     auto* d = zone_spawn(z, L"StaticMesh /Engine/BasicShapes/Sphere.Sphere", what);
     if (d == nullptr) return;
-    holster_marker_place(d, world); holster_marker_show(d, true); marker_render_anchor(d, room);
+    holster_marker_place(d, world); zone_show_now(z, d); marker_render_anchor(d, room);
     if (std::fabs(diam_m - z.scale) > 1e-4f) { z.scale = diam_m; holster_marker_scale(d, (double)diam_m); }
     zone_recolour(z, d, hot_now ? 1 : 0);
 }
@@ -430,7 +439,7 @@ void zone_tube_show(ZoneSphere& z, const Vec3& room, const Vec3& world, const Qu
     if (d == nullptr) return;
     float pd = 0.0f, yd = 0.0f, rd = 0.0f;
     quat_to_rotator(q.x, q.y, q.z, q.w, &pd, &yd, &rd);
-    holster_marker_place_rot(d, world, pd, yd, rd); holster_marker_show(d, true); marker_render_anchor_rot(d, room, pd, yd, rd);
+    holster_marker_place_rot(d, world, pd, yd, rd); zone_show_now(z, d); marker_render_anchor_rot(d, room, pd, yd, rd);
     if (std::fabs(diam_m - z.scale) > 1e-4f || std::fabs(len_m - z.scale2) > 1e-4f) {
         z.scale = diam_m; z.scale2 = len_m;
         marker_scale3(d, (double)diam_m, (double)diam_m, (double)len_m);

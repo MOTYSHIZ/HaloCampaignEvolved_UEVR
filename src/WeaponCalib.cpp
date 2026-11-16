@@ -131,15 +131,21 @@ void wpngrip_set(const std::string& key, float off_y, float off_z, float at_x) {
 }
 
 // The same, with the zone's own size for this weapon (the support grip zone calibration).
-void wpngrip_set_zone(const std::string& key, float off_y, float off_z, float at_x, float radius_m, float min_m, float max_m) {
+bool wpngrip_set_zone(const std::string& key, float off_y, float off_z, float at_x, float radius_m, float min_m, float max_m) {
+    if (key.empty()) return false;
+    // The parser's own limits (parse_weapon_grip), so what is used now is what the next read of the file gives back.
+    off_y = clampf(off_y, -50.0f, 50.0f); off_z = clampf(off_z, -50.0f, 50.0f); at_x = clampf(at_x, -200.0f, 200.0f);
+    radius_m = clampf(radius_m, 0.01f, 0.5f); min_m = clampf(min_m, -1.0f, 2.0f); max_m = clampf(max_m, min_m + 0.01f, 2.5f);
     wpngrip_set(key, off_y, off_z, at_x);   // the slot, the offset, and a rewrite...
-    for (int i = g_cfg.grip_count - 1; i >= 0; --i) {
+    // ...the SAME entry wpngrip_set chose (the first captured match), so the offset and the size share a line...
+    for (int i = 0; i < g_cfg.grip_count; ++i) {
         WeaponGrip& g = g_cfg.wpn_grip[i];
         if (!g.captured || g.match[0] == 0 || key.find(g.match) == std::string::npos) continue;
         g.has_zone = true; g.zone_radius_m = radius_m; g.zone_min_m = min_m; g.zone_max_m = max_m;
         wpn_calib_write_file();   // ...and again with the size on the line
-        return;
+        return true;
     }
+    return false;   // no entry: the table is full (wpngrip_set said so)
 }
 
 bool wpngrip_clear(const std::string& key) {
