@@ -169,6 +169,8 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     else { o += "["; for (int i = 0; i < 3; ++i) o += (i ? ", " : "") + num(r.hand_pose_off[i]); o += "],\n"; }
     o += "        \"handPoseOverride\": " + (r.hand_pose_override.empty() ? std::string("null") : "\"" + esc(r.hand_pose_override) + "\"") + ",\n";
     o += "        \"anim\": " + range_json(r.anim) + ",\n";
+    o += "        \"coverCloseAnim\": " + range_json(r.cover_close) + ",\n";
+    o += "        \"coverTravel\": " + num(r.cover_travel) + ",\n";
     o += "        \"handPose\": " + (r.hand_pose.empty() ? std::string("null") : "\"" + esc(r.hand_pose) + "\"") + "\n";
     o += "      }\n    }";
     return o;
@@ -291,6 +293,8 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         }
         else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
         else if (k == "anim") { if (!read_range(c, e, w, r.anim)) return false; }
+        else if (k == "coverCloseAnim") { if (!read_range(c, e, w, r.cover_close)) return false; }
+        else if (k == "coverTravel") { if (!read_num(c, e, w, r.cover_travel, true, 12.0f)) return false; if (!(r.cover_travel > 1.0f)) r.cover_travel = 12.0f; }
         else if (k == "handGrip") { if (!read_hold(c, e, w, r.have_hand_grip, r.hand_grip)) return false; }
         else if (k == "handPoseOverride") {
             if (e.is_null()) { r.hand_pose_override.clear(); continue; }
@@ -707,18 +711,37 @@ Table default_table() {
                              "Needle01Jnt_R", "Needle02Jnt_R", "Needle03Jnt_R", "Needle04Jnt_R", "Needle05Jnt_R", "Needle06Jnt_R"};
     needle.mag.insert = AnimRange{"A_NeedleRifle_first_person_reload_empty", 1.233f, 1.867f, 1.0f};
     t.weapons.push_back(needle);
+    // THE ROCKET LAUNCHER'S COVER (user 2026-11-16): the top (Upperpart_R) is not racked after the seat; it is lifted open,
+    // the rockets come out and a fresh pack goes in, and it is pushed shut. No chamber. Its empty and full reloads move the
+    // parts identically (decoded off disk 2026-11-16, seconds): the cover lifts 0 -> 87 deg over 0.33-0.50 and settles at
+    // ~67 by 0.67; the pack (Magazine_M) rises and goes out up and to the right over 0.67-0.93 (25 cm by 0.90: forward
+    // -6.2, right 21.8, up 10.9); the fresh pack drops in from above over 1.63-1.73; the cover holds ~65 deg until 2.03 and
+    // closes to 0 by 2.27. The cover is at the same angle at 0.67 and 2.03, so open -> out -> in -> close join up.
+    // The eject button opens it (as the hand does); pressed again with the cover open it drops the pack.
     Weapon rocket = weapon("RocketLauncher", "Upperpart_R");
     rocket.rack.hinge = true;
     rocket.rack.motion = Motion::PullDown;
     rocket.rack.zone_up = -0.06f;
     rocket.rack.zone_right = -0.05f;
+    rocket.chamber = false;
+    const char* kRocketReload = "A_RocketLauncher_first_person_reload_empty";
+    rocket.rack.cover_close = AnimRange{kRocketReload, 2.033f, 2.267f, 1.0f};
+    rocket.mag.eject_button = EjectButton::Unlock;
+    rocket.mag.unlock = AnimRange{kRocketReload, 0.333f, 0.667f, 1.0f};
+    rocket.mag.pull_out = AnimRange{kRocketReload, 0.667f, 0.900f, 1.0f};
+    rocket.mag.have_pull = true;
+    { const float p[3] = {-6.2f, 21.8f, 10.9f}; for (int i = 0; i < 3; ++i) rocket.mag.pull[i] = p[i]; }
+    rocket.mag.push_in = AnimRange{kRocketReload, 1.633f, 1.733f, 1.0f};
+    rocket.mag.insert = AnimRange{kRocketReload, 1.733f, 2.033f, 1.0f};
+    rocket.mag.grab_radius = 16.0f;   // a pack of two big tubes
+    rocket.mag.unlock_sound = "spnker_rocket_launcher_hatchopen";   // the step table's "open" for it: as the cover lifts
     t.weapons.push_back(rocket);
     return t;
 }
 
 std::string table_to_json(const Table& t, bool stamp) {
     std::string o = "{\n";
-    o += "  \"version\": 7,\n";
+    o += "  \"version\": 8,\n";
     o += "  \"_about\": \"How each weapon reloads by hand. A weapon takes the entry with the longest 'match' found in its "
          "name; 'default' takes the rest, and a field an entry leaves out comes from 'default'. feed: magazine or shell "
          "(one at a time, no magazine). reloadButton: the reload button drops the magazine. pouchPart: the part you take "
@@ -767,6 +790,10 @@ std::string table_to_json(const Table& t, bool stamp) {
          "stretch of its own animation, your pull choosing the time (from = the part at rest, to = fully worked), so everything "
          "the gun moves with it stays in step; let go and it plays back to from at rate. null = the part is moved by the pull "
          "(and the offsets) as before. The menu's Calibrate charge handle animation sets it. "
+         "chargeHandle.coverCloseAnim: null, or { anim, from, to, rate } -- the part is a COVER (the rocket launcher): not racked; "
+         "lift it in its grab zone (or press the eject button) and it opens through magazine.unlockAnim, the magazine comes out "
+         "(by hand, or the button again) and a fresh one goes in with the cover held open, then push the cover down and it shuts "
+         "through this range. chargeHandle.coverTravel: cm your hand moves, up or down, for the whole open or shut (null = 12). "
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
          "handHoldOffset: cm the magazine or shell sits from where its hold puts it, in the wrist's frame, on top of any hold or "
          "pose override; set by Calibrate magazine hand offset (its X clears it); null = none. "
@@ -824,7 +851,8 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     Ctx c{text, {}, {}};
     if (!root.is_obj()) { c.fail(root, "the file must be one object"); res.error = c.err; return res; }
     const Value* ver = root.get("version");
-    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 7.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 7"); res.error = c.err; return res; }
+    if (ver != nullptr && !(ver->is_num() && ver->n >= 1.0 && ver->n <= 8.0 && ver->n == std::floor(ver->n))) { c.fail(*ver, "version must be 1 to 8"); res.error = c.err; return res; }
+    const bool before_v8 = ver == nullptr || ver->n < 8.0;
     const bool before_v4 = ver != nullptr && ver->n < 4.0;
     const bool v1 = ver != nullptr && ver->n == 1.0;
     const bool before_v3 = ver != nullptr && ver->n < 3.0;
@@ -872,6 +900,21 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
+        // WHAT VERSION 8 ADDED (the cover, 2026-11-16): an entry whose built-in part is a cover gets the cover's flow -- its
+        // close range and travel, the magazine's ranges, the unlock button, no chamber -- over what an older file wrote for
+        // it (a file writes every field, so its old rack flow would otherwise stay). What the player set is kept: the
+        // magazine's grab zone and unlock sound, every sound, hold, pose and the cover's own grab zone.
+        if (before_v8 && b != nullptr && b->rack.cover_close.set() && !w.rack.cover_close.set()) {
+            MagAnim m = b->mag;
+            for (int j = 0; j < 3; ++j) m.grab_off[j] = w.mag.grab_off[j];
+            if (w.mag.grab_radius > 0.0f) m.grab_radius = w.mag.grab_radius;
+            if (!w.mag.unlock_sound.empty()) m.unlock_sound = w.mag.unlock_sound;
+            w.mag = m;
+            w.rack.cover_close = b->rack.cover_close;
+            w.rack.cover_travel = b->rack.cover_travel;
+            w.chamber = b->chamber;
+            w.chamber_rounds = b->chamber_rounds;
+        }
         t.weapons.push_back(w);
     }
     for (const std::string& s : c.ignored) res.ignored.push_back(s);

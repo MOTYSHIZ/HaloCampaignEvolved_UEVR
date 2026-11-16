@@ -141,6 +141,7 @@ Vec3 reload_hand_world(const Vec3& hand_room, const Vec3& head_room);
 Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
+bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up, bool grip, bool pressed);   // Engine_mag_anim.inl
 bool ma_eject_on_drop();
 void ma_on_seat(bool spent);
 void ma_on_state(ReloadState prev, ReloadState next);
@@ -1040,7 +1041,7 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
         // the generic drop step, as insertSound replaces the seat's.
         if (rw_held().mag.eject_button == rw::EjectButton::Drop && !rw_held().mag.unlock_sound.empty()) ak_post_event_named(rw_held().mag.unlock_sound, "unlock");
         else ak_step_sound("drop");
-        ak_step_sound("open");
+        if (!rw_held().rack.cover_close.set()) ak_step_sound("open");   // a cover was opened (and sounded) before the drop
         reload_haptic_step("drop", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
         reload_drop_press();
     }
