@@ -1052,7 +1052,8 @@ local function draw_reload_calibration()
        "The gun stays where it ends until a magazine is in.\n" .. scrub, "Clear the eject animation of the weapon in your hand.")
     ma("reloadcal:anim:1", 7, 1, "Calibrate unlock animation (weapon in hand)", "Cancel unlock animation calibration", "unlock",
        "What plays when the eject button unlocks the magazine (ejectButton \"unlock\"): it pops out a little\n" ..
-       "and waits for your hand.\n" .. scrub, "Clear the unlock animation of the weapon in your hand.")
+       "and waits for your hand. On a weapon with a cover (the rocket launcher) this is the cover's LIFT, by\n" ..
+       "hand or by the button: START shut, END open.\n" .. scrub, "Clear the unlock animation of the weapon in your hand.")
     ma("reloadcal:anim:3", 7, 3, "Calibrate magazine pull-out animation (weapon in hand)", "Cancel pull-out animation calibration", "pullout",
        "What your hand scrubs as it pulls the magazine out (the Fuel Rod's rods, the Spike Rifle's magazine).\n" .. scrub,
        "Clear the pull-out animation of the weapon in your hand.")
@@ -1088,6 +1089,11 @@ local function draw_reload_calibration()
        "moves too, and your hand rides the part. Let go and it plays back to the start. Pick a stretch where the\n" ..
        "gun's body holds still (a shot animation's slide often does).\n" .. scrub,
        "Clear the charge handle animation of the weapon in your hand (the part then moves by your pull, as before).")
+    ma("reloadcal:anim:9", 7, 9, "Calibrate cover close animation (weapon in hand)", "Cancel cover close calibration", "coverclose",
+       "For a weapon whose charge handle is a COVER (the rocket launcher): the stretch of its animation your hand\n" ..
+       "scrubs as it pushes the cover shut -- START the cover open, END shut. Its lift is the UNLOCK animation above\n" ..
+       "(START shut, END open). Close the cover before arming this.\n" .. scrub,
+       "Clear the cover close animation of the weapon in your hand: the charge handle is racked again, as before.")
     ma("reloadcal:sound", 9, 0, "Choose magazine unlock sound (weapon in hand)", "Cancel unlock sound choice", "sound",
        "The sound as you press the magazine button: it unlocks the magazine, or drops it on a weapon\n" ..
        "whose button drops it (it replaces the automatic drop sound). Press it, close this menu: left stick up/down chooses\n" ..
