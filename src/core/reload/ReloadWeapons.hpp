@@ -107,6 +107,13 @@ struct Rack {
     // part. Let go, it plays back to `from` at `rate` (or stays at `to` on a slide still locked back) and the gun goes
     // back to its own animation. Unset = the part is moved by the pull as before (with every offset option above).
     AnimRange anim;
+    // THE PART IS A COVER (user 2026-11-16, the rocket launcher: "we pull the cover open and then we load, and then pull
+    // the cover down. There's no chamber"). Set = the part is not racked after the seat: lifted by the hand in its zone
+    // it plays the magazine's unlockAnim (as the eject button does, which also opens it), the gun staying posed open while
+    // the magazine comes out and a fresh one goes in; pushed down it plays this range, and the gun goes back to its own
+    // animation at its end. Unset = a rack as above.
+    AnimRange cover_close;
+    float cover_travel = 12.0f;   // cm of hand travel, up to open or down to close, for the whole range
 };
 
 

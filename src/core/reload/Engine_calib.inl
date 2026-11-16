@@ -293,7 +293,7 @@ void cal_end(bool saved, const char* why) {
                                      "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.*\n", true);
     else if (saved && was >= 7) cal_panel(s_cal_saved_md, true);
     else if (saved && was == 6) cal_panel("# Magazine hand offset saved\n## " + cal_weapon_name(s_cal_weapon) + "\n", true);
-    else if (saved) cal_panel(was == 2 ? std::string("# Belt spot saved\n*Your magazines and shells hang here now.*\n")
+    else if (saved) cal_panel(was == 2 ? (s_cal_belt_wpn ? s_cal_saved_md : std::string("# Belt spot saved\n*Your magazines and shells hang here now.*\n"))
                                   : std::string(was == 3 ? "# Slide grab saved\n## " : "# Magazine hold saved\n## ") + cal_weapon_name(s_cal_weapon) + "\n", true);
     else       cal_panel(std::string("# Calibration ended\n*") + why + "*\n", true);
 }
@@ -982,8 +982,15 @@ bool cal_arm(int mode) {
             return false;
         }
     } else if (mode == 2) {
-        s_cal_belt = mag_belt_point();
-        s_cal_belt_q = mag_belt_quat();
+        // This weapon: from where its magazine hangs now (its own spot, else the global one). Every weapon: from the
+        // global spot, whatever the weapon in hand has of its own.
+        if (s_cal_belt_wpn) { s_cal_belt = mag_belt_point(); s_cal_belt_q = mag_belt_quat(); }
+        else {
+            s_cal_belt = Vec3{g_cfg.reload_mag_belt[0], g_cfg.reload_mag_belt[1], g_cfg.reload_mag_belt[2]};
+            s_cal_belt_q = rotator_to_quat(g_cfg.reload_mag_belt_rot[0], g_cfg.reload_mag_belt_rot[1], g_cfg.reload_mag_belt_rot[2]);
+        }
+        if (s_cal_belt_wpn && weapon_key().empty()) { cal_panel("# Hold a weapon first\n*This belt spot is for the weapon in your hand.*\n", true); return false; }
+        s_cal_weapon = weapon_key();
         s_cal_belt_held = false; s_cal_carry_rel = false;
         s_cal_hand_ok = false;
     }
@@ -1120,24 +1127,78 @@ void cal_clear_item_offset() {
     cal_panel("# Magazine hand offset cleared\n## " + cal_weapon_name(key) + "\n", s_cal_mode != 6);
 }
 
-// The belt spot, for every weapon: reloadmagbelt in the player's own settings file, and the per-weapon spots
-// (reloadmagoffw) cleared there, so the Magnum's magazine hangs where the player put it too.
+// reloadmagoffw without the entry for `name` (lower-case match on the entry's name), and, when `keep_own` is true, with
+// only the entries carrying a turn (the player's own per-weapon spots; the built-in three-number ones dropped).
+std::string belt_w_without(const std::string& name, bool keep_own) {
+    std::string out, tbl = g_cfg.reload_mag_off_w, ln = name;
+    for (auto& ch : ln) ch = (char)tolower((unsigned char)ch);
+    size_t pos = 0;
+    while (pos < tbl.size()) {
+        size_t comma = tbl.find(',', pos); if (comma == std::string::npos) comma = tbl.size();
+        std::string ent = tbl.substr(pos, comma - pos);
+        while (!ent.empty() && (unsigned char)ent.back()  <= ' ') ent.pop_back();
+        while (!ent.empty() && (unsigned char)ent.front() <= ' ') ent.erase(ent.begin());
+        const size_t colon = ent.find(':');
+        bool keep = colon != std::string::npos && colon > 0;
+        if (keep) {
+            std::string en = ent.substr(0, colon); for (auto& ch : en) ch = (char)tolower((unsigned char)ch);
+            if (!ln.empty() && en == ln) keep = false;
+            if (keep && keep_own) {
+                float v[6];
+                keep = sscanf_s(ent.c_str() + colon + 1, "%f/%f/%f/%f/%f/%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6;
+            }
+        }
+        if (keep) { if (!out.empty()) out += ","; out += ent; }
+        pos = comma + 1;
+    }
+    return out;
+}
+bool belt_w_write(const std::string& tbl) {
+    if (!user_cfg_set_line("reloadmagoffw", ("reloadmagoffw=" + tbl).c_str())) return false;
+    strncpy_s(g_cfg.reload_mag_off_w, tbl.c_str(), _TRUNCATE);
+    return true;
+}
+
+// The belt spot, for every weapon: reloadmagbelt in the player's own settings file. The built-in per-weapon spots
+// (reloadmagoffw) are cleared there, so the Magnum's magazine hangs where the player put it too; the player's own
+// per-weapon spots (the ones with a turn, from "this weapon only") stay.
+// For the weapon in hand only (s_cal_belt_wpn): its reloadmagoffw entry, spot and turn, everything else untouched.
 bool cal_save_belt() {
+    if (s_cal_belt_wpn) {
+        float rp = 0.0f, ry = 0.0f, rr = 0.0f;
+        quat_to_rotator(s_cal_belt_q.x, s_cal_belt_q.y, s_cal_belt_q.z, s_cal_belt_q.w, &rp, &ry, &rr);
+        const std::string name = cal_weapon_name(s_cal_weapon);
+        char ent[160];
+        sprintf_s(ent, sizeof(ent), "%s:%.3f/%.3f/%.3f/%.1f/%.1f/%.1f", name.c_str(), s_cal_belt.x, s_cal_belt.y, s_cal_belt.z, rp, ry, rr);
+        std::string tbl = belt_w_without(name, false);
+        if (!tbl.empty()) tbl += ",";
+        tbl += ent;
+        if (s_cal_weapon.empty() || tbl.size() >= sizeof(g_cfg.reload_mag_off_w) || !belt_w_write(tbl)) {
+            API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL could not write the per-weapon belt spot -- not saved, still calibrating");
+            cal_panel("# Could not save\n*halo_vr_user.cfg could not be written (or the weapon list is full). Still calibrating.*\n", false);
+            return false;
+        }
+        API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot saved for %s only: reloadmagoffw entry %s", name.c_str(), ent);
+        s_cal_saved_md = std::string("# Belt spot saved for this weapon\n## ") + name + "\n*Other weapons keep the global spot.*\n";
+        cal_end(true, "trigger");
+        return true;
+    }
     char line[96], rline[96];
     sprintf_s(line, sizeof(line), "reloadmagbelt=%.3f,%.3f,%.3f", s_cal_belt.x, s_cal_belt.y, s_cal_belt.z);
     float rp = 0.0f, ry = 0.0f, rr = 0.0f;
     quat_to_rotator(s_cal_belt_q.x, s_cal_belt_q.y, s_cal_belt_q.z, s_cal_belt_q.w, &rp, &ry, &rr);
     sprintf_s(rline, sizeof(rline), "reloadmagbeltrot=%.1f,%.1f,%.1f", rp, ry, rr);
+    const std::string own = belt_w_without("", true);   // the player's own per-weapon spots survive
     if (!user_cfg_set_line("reloadmagbelt", line) || !user_cfg_set_line("reloadmagbeltrot", rline) ||
-        !user_cfg_set_line("reloadmagoffw", "reloadmagoffw=")) {
+        !user_cfg_set_line("reloadmagoffw", ("reloadmagoffw=" + own).c_str())) {
         API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL could not write halo_vr_user.cfg -- belt spot not saved, still calibrating");
         cal_panel("# Could not save\n*halo_vr_user.cfg could not be written. Still calibrating.*\n", false);
         return false;
     }
     g_cfg.reload_mag_belt[0] = s_cal_belt.x; g_cfg.reload_mag_belt[1] = s_cal_belt.y; g_cfg.reload_mag_belt[2] = s_cal_belt.z;
     g_cfg.reload_mag_belt_rot[0] = rp; g_cfg.reload_mag_belt_rot[1] = ry; g_cfg.reload_mag_belt_rot[2] = rr;
-    g_cfg.reload_mag_off_w[0] = 0;
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot saved: %s %s (body frame: right, up, back, metres; degrees); reloadmagoffw cleared", line, rline);
+    strncpy_s(g_cfg.reload_mag_off_w, own.c_str(), _TRUNCATE);
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot saved: %s %s (body frame: right, up, back, metres; degrees); reloadmagoffw kept only the per-weapon spots you set: '%s'", line, rline, own.c_str());
     cal_end(true, "trigger");
     return true;
 }
@@ -1464,7 +1525,24 @@ bool reload_engine_menu_command(const std::string& line) {
     if (line == "reloadweapon:on") { rw_menu_weapon(1); return true; }
     if (line == "reloadweapon:off") { rw_menu_weapon(2); return true; }
     if (line == "reloadcal:hold") { if (s_cal_mode != 1) cal_arm(1); return true; }
-    if (line == "reloadcal:belt") { if (s_cal_mode != 2) cal_arm(2); return true; }
+    if (line == "reloadcal:belt" || line == "reloadcal:beltw") {
+        const bool wpn = line == "reloadcal:beltw";
+        if (s_cal_mode == 2 && s_cal_belt_wpn == wpn) return true;
+        if (s_cal_mode != 0) cal_end(false, "another calibration armed");
+        s_cal_belt_wpn = wpn;
+        cal_arm(2);
+        return true;
+    }
+    if (line == "reloadcal:clear:beltw") {
+        const std::string key = weapon_key();
+        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
+        const std::string name = cal_weapon_name(key);
+        float v[6];
+        if (mag_off_w_entry(key, v) == 0) { cal_panel("# Nothing to reset\n*This weapon's spare hangs at the global belt spot already.*\n", true); return true; }
+        if (belt_w_write(belt_w_without(name, false))) cal_panel("# Belt spot reset\n## " + name + "\n*Back to the global belt spot.*\n", true);
+        else cal_panel("# Could not save\n*halo_vr_user.cfg could not be written.*\n", true);
+        return true;
+    }
     if (line == "reloadcal:grip") { if (s_cal_mode != 3) cal_arm(3); return true; }
     if (line == "reloadcal:capture") { if (s_cal_mode != 5) cal_arm(5); return true; }
     if (line == "reloadcal:item") { if (s_cal_mode != 6) cal_arm(6); return true; }
@@ -1510,7 +1588,7 @@ bool reload_engine_menu_command(const std::string& line) {
 // The calibration armed, and the weapon in hand: reloadwpn 0 = none in hand, 1 = no entry of its own, 2 = its entry is
 // switched off, 3 = on; its entry's name last on the line (the menu reads to the end of it).
 std::string reload_engine_menu_status_line() {
-    std::string s = "reloadcal=" + std::to_string(s_cal_mode) + " reloadcaltgt=" + std::to_string(s_cal_mode == 7 ? s_cal_rng : s_cal_mode == 10 ? s_cz_tgt : s_cal_mode == 9 ? s_cal_snd_tgt : 0);
+    std::string s = "reloadcal=" + std::to_string(s_cal_mode) + " reloadcaltgt=" + std::to_string(s_cal_mode == 7 ? s_cal_rng : s_cal_mode == 10 ? s_cz_tgt : s_cal_mode == 9 ? s_cal_snd_tgt : s_cal_mode == 2 ? (s_cal_belt_wpn ? 1 : 0) : 0);
     const std::string key = weapon_key();
     const rw::Weapon& e = rw_held_entry();
     const int st = key.empty() ? 0 : (&e == &s_rw_table.fallback ? 1 : (e.enabled ? 3 : 2));

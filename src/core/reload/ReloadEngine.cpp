@@ -141,6 +141,7 @@ Vec3 reload_hand_world(const Vec3& hand_room, const Vec3& head_room);
 Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
+bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up, bool grip, bool pressed);   // Engine_mag_anim.inl
 bool ma_eject_on_drop();
 void ma_on_seat(bool spent);
 void ma_on_state(ReloadState prev, ReloadState next);
@@ -233,11 +234,11 @@ std::atomic<bool> s_follow_ok{false};
 // The belt point for the weapon in hand: a reloadmagoffw entry if one matches, the fork's own
 // reloadmagbelt otherwise (the author's reloadmagoff stays his, for his own mag marker fallback). Both the rendered mag and the grab zone read this, so what you see and
 // what you reach for stay the same point. While the belt spot is being calibrated, the spot being placed.
-Vec3 mag_belt_point() {
-    if (s_cal_mode == 2) return s_cal_belt;
-    Vec3 mo{g_cfg.reload_mag_belt[0], g_cfg.reload_mag_belt[1], g_cfg.reload_mag_belt[2]};
-    const std::string key = weapon_key();
-    if (key.empty() || g_cfg.reload_mag_off_w[0] == 0) return mo;
+// The reloadmagoffw entry matching `key`: "Name:x/y/z" (the spot: body frame, metres) or "Name:x/y/z/p/y/r" (and its
+// turn, degrees -- what the per-weapon belt calibration writes; user 2026-11-16: the rocket launcher's big rockets hang
+// better upright than the global turn holds them). Returns how many numbers it read: 0 none, 3, or 6.
+int mag_off_w_entry(const std::string& key, float v[6]) {
+    if (key.empty() || g_cfg.reload_mag_off_w[0] == 0) return 0;
     std::string lk = key; for (auto& ch : lk) ch = (char)tolower((unsigned char)ch);
     const std::string tbl = g_cfg.reload_mag_off_w;
     size_t pos = 0;
@@ -251,21 +252,32 @@ Vec3 mag_belt_point() {
             std::string name = ent.substr(0, colon);
             for (auto& ch : name) ch = (char)tolower((unsigned char)ch);
             if (lk.find(name) != std::string::npos) {
-                float x = mo.x, y = mo.y, z = mo.z;
-                if (sscanf_s(ent.c_str() + colon + 1, "%f/%f/%f", &x, &y, &z) == 3) mo = Vec3{x, y, z};
-                return mo;
+                const int n = sscanf_s(ent.c_str() + colon + 1, "%f/%f/%f/%f/%f/%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+                for (int i = 0; i < (n >= 6 ? 6 : 3); ++i) if (!std::isfinite(v[i])) return 0;
+                return n >= 6 ? 6 : n >= 3 ? 3 : 0;
             }
         }
         if (comma >= tbl.size()) break;
         pos = comma + 1;
     }
-    return mo;
+    return 0;
+}
+// mode 2's target: false = every weapon (reloadmagbelt / reloadmagbeltrot), true = the weapon in hand (reloadmagoffw)
+bool s_cal_belt_wpn = false;
+
+Vec3 mag_belt_point() {
+    if (s_cal_mode == 2) return s_cal_belt;
+    float v[6];
+    if (mag_off_w_entry(weapon_key(), v) >= 3) return Vec3{v[0], v[1], v[2]};
+    return Vec3{g_cfg.reload_mag_belt[0], g_cfg.reload_mag_belt[1], g_cfg.reload_mag_belt[2]};
 }
 
-// The belt magazine's turn from its plain hang (reloadmagbeltrot); while the belt spot is being calibrated, the
-// turn being placed.
+// The belt magazine's turn from its plain hang (the weapon's own reloadmagoffw turn, else reloadmagbeltrot); while
+// the belt spot is being calibrated, the turn being placed.
 Quat mag_belt_quat() {
     if (s_cal_mode == 2) return s_cal_belt_q;
+    float v[6];
+    if (mag_off_w_entry(weapon_key(), v) == 6) return rotator_to_quat(v[3], v[4], v[5]);
     return rotator_to_quat(g_cfg.reload_mag_belt_rot[0], g_cfg.reload_mag_belt_rot[1], g_cfg.reload_mag_belt_rot[2]);
 }
 
@@ -1029,7 +1041,7 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
         // the generic drop step, as insertSound replaces the seat's.
         if (rw_held().mag.eject_button == rw::EjectButton::Drop && !rw_held().mag.unlock_sound.empty()) ak_post_event_named(rw_held().mag.unlock_sound, "unlock");
         else ak_step_sound("drop");
-        ak_step_sound("open");
+        if (!rw_held().rack.cover_close.set()) ak_step_sound("open");   // a cover was opened (and sounded) before the drop
         reload_haptic_step("drop", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
         reload_drop_press();
     }

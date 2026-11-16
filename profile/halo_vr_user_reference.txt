@@ -512,6 +512,8 @@
 #reloadslidems=100
 # Belt magazine spot for each weapon. Where a weapon's spare magazine sits on your belt, written as
 # Weapon:x/y/z in metres, entries separated by commas; a weapon not listed uses the standard spot.
+# Weapon:x/y/z/pitch/yaw/roll also turns it (degrees), which is what "Calibrate belt spot for this weapon only"
+# in the menu writes; the global belt calibration keeps those and replaces the plain three-number ones.
 #reloadmagoffw=Magnum:-0.22/-0.50/0.00
 # Magazine position in your hand. Offset of the held magazine from your hand, in metres (right, up,
 # forward). Used when your arms are not drawn and the weapon has no hold of its own. To set where the

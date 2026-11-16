@@ -656,15 +656,18 @@ void ma_unhide_parts() {
 }
 
 // ---- THE STATE
-enum class Ma : uint8_t { None, Play, Open, Unlocked, Pull, Push };
-enum class MaWhy : uint8_t { Eject, AutoPull, Unlock, Insert, Return, Finish };
+// Cover: the hand is on a cover (chargeHandle.coverCloseAnim), lifting it open or pushing it shut. Unlocked doubles as
+// "the cover is open" on such a weapon, with the magazine in or not.
+enum class Ma : uint8_t { None, Play, Open, Unlocked, Pull, Push, Cover };
+enum class MaWhy : uint8_t { Eject, AutoPull, Unlock, Insert, Return, Finish, CoverClose, CoverBack };
 const char* ma_name(Ma s) {
     switch (s) { case Ma::Play: return "playing"; case Ma::Open: return "open"; case Ma::Unlocked: return "unlocked";
-                 case Ma::Pull: return "pulling"; case Ma::Push: return "pushing"; default: return "none"; }
+                 case Ma::Pull: return "pulling"; case Ma::Push: return "pushing"; case Ma::Cover: return "on the cover"; default: return "none"; }
 }
 const char* ma_why_name(MaWhy w) {
     switch (w) { case MaWhy::Eject: return "eject"; case MaWhy::AutoPull: return "pull-out"; case MaWhy::Unlock: return "unlock";
-                 case MaWhy::Insert: return "insert"; case MaWhy::Return: return "back in"; default: return "push home"; }
+                 case MaWhy::Insert: return "insert"; case MaWhy::Return: return "back in"; case MaWhy::CoverClose: return "cover shut";
+                 case MaWhy::CoverBack: return "cover back open"; default: return "push home"; }
 }
 Ma    s_ma = Ma::None;
 MaWhy s_ma_why = MaWhy::Eject;
@@ -823,11 +826,83 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why) {
     return true;
 }
 
+// ---- THE COVER BY HAND (chargeHandle.coverCloseAnim; user 2026-11-16, the rocket launcher). Called from the rack's tick
+// with the charge handle's zone (so its grab zone, calibration and "Show grab zones" are the cover's), all in room
+// metres. Closed, a grip in the zone lifts it: the hand's travel up the gun picks the time in the magazine's unlockAnim.
+// Open (Unlocked), a grip pushes it down through coverCloseAnim. Let go past half way, it plays on to the end (open:
+// Unlocked; shut: the gun back to its own animation); short of it, back where it was. True = this weapon has a cover:
+// the rack does nothing more with the part.
+Vec3  s_cov_grab{};
+bool  s_cov_closing = false;
+float s_cov_frac = 0.0f;
+bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up, bool grip, bool pressed) {
+    const auto& cl = rw_held().rack.cover_close;
+    const auto& m = ma_w();
+    if (!cl.set() || !m.unlock.set()) return false;
+    if (s_ma == Ma::Cover) {
+        const rw::AnimRange& r = s_cov_closing ? cl : m.unlock;
+        const float travel = (std::max)(rw_held().rack.cover_travel, 1.0f) / 100.0f;
+        const float du = (hand.x - s_cov_grab.x) * up.x + (hand.y - s_cov_grab.y) * up.y + (hand.z - s_cov_grab.z) * up.z;
+        const float frac = std::clamp((s_cov_closing ? -du : du) / travel, 0.0f, 1.0f);
+        const float t = r.from + (r.to - r.from) * frac;
+        if (std::fabs(frac - s_cov_frac) > 1e-3f) ma_pose(r, t);
+        s_cov_frac = frac;
+        if (grip) return true;
+        const bool through = frac >= 0.5f;
+        const int sup = reload_gun_hand() ? 1 : 2;
+        if (s_cov_closing) {
+            if (through) { reload_haptic_step("cover shut", sup, 0.05f, 0.7f); ma_play(r, t, r.to, MaWhy::CoverClose); }
+            else ma_play(r, t, r.from, MaWhy::CoverBack);
+        } else {
+            if (through) { reload_haptic_step("cover open", sup, 0.04f, 0.5f); ma_play(r, t, r.to, MaWhy::Unlock); }
+            else ma_play(r, t, r.from, MaWhy::Return);
+        }
+        if (g_cfg.reload_vr_log)
+            API::get()->log_info("[Halo-CampE-UEVR] COVER let go %.0f%% %s: %s", frac * 100.0f, s_cov_closing ? "shut" : "open",
+                                 through ? "it goes on" : "it goes back");
+        return true;
+    }
+    if (!pressed || two_hand_latched() || s_reload != ReloadState::Idle || s_cal_mode != 0) return true;
+    if (s_ma != Ma::None && s_ma != Ma::Unlocked) return true;   // busy with the magazine, or open with it out
+    const float dx = hand.x - zone.x, dy = hand.y - zone.y, dz = hand.z - zone.z;
+    const float dc2 = dx * dx + dy * dy + dz * dz;
+    if (dc2 > zone_r * zone_r) return true;
+    // OPEN WITH THE MAGAZINE IN, THE NEARER ONE TAKES THE GRIP: the rocket pack's grab point is ~11 cm from the cover's,
+    // inside each other's reach, so a grip on one must not shut (or pull) the other. The magazine's grab (ma_tick) takes it
+    // when the hand is nearer the magazine. Its point is in the world, the cover's in the room: compared in real metres.
+    if (s_ma == Ma::Unlocked) {
+        Vec3 hw{}, gp{}; float rad = 0.0f;
+        if (ma_off_hand_world(&hw) && ma_grab_point(&gp, &rad)) {
+            const float mx = hw.x - gp.x, my = hw.y - gp.y, mz = hw.z - gp.z;
+            const float cmpm = uevr_cm_per_metre();
+            const float dm2 = (mx * mx + my * my + mz * mz) / (cmpm * cmpm);
+            if (dm2 < dc2) return true;
+        }
+    }
+    s_cov_closing = s_ma == Ma::Unlocked;
+    if (!s_cov_closing) {
+        if (!ma_capture_rest()) return true;
+        if (!ma_pose(m.unlock, m.unlock.from)) return true;
+        if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
+    } else if (!ma_pose(cl, cl.from)) return true;
+    s_cov_grab = hand;
+    s_cov_frac = 0.0f;
+    s_ma_weapon = weapon_key();
+    ma_set(Ma::Cover, s_cov_closing ? "the hand pushes the cover down" : "the hand lifts the cover");
+    return true;
+}
+
 // THE EJECT BUTTON (reload_engine_press_ignored, the machine in Idle). True = taken here: the machine stays Idle.
 bool ma_press() {
     const auto& m = ma_w();
     if (!m.any()) return false;
-    if (s_ma == Ma::Play || s_ma == Ma::Pull || s_ma == Ma::Push) return true;   // already busy with the magazine
+    if (s_ma == Ma::Play || s_ma == Ma::Pull || s_ma == Ma::Push || s_ma == Ma::Cover) return true;   // already busy with the magazine
+    // A COVER OPEN (user 2026-11-16: the rockets come out by hand, or on the button): the press drops the magazine through
+    // the machine's own path, the gun staying posed with the cover open; the cover is shut only by hand.
+    if (s_ma == Ma::Unlocked && rw_held().rack.cover_close.set()) {
+        ma_set(Ma::Open, "dropped from under the open cover");
+        return false;
+    }
     if (s_ma == Ma::Unlocked) {   // a second press locks it back in
         if (m.unlock.set() && ma_play(m.unlock, s_ma_t, m.unlock.from, MaWhy::Return)) return true;
         ma_reset("locked again");
@@ -889,8 +964,9 @@ void ma_on_state(ReloadState prev, ReloadState next) {
         mag_drop_spawn_at(&s_held_draw, &s_held_draw_q);
     }
     if (next == ReloadState::Idle) {
-        const bool keep = s_ma == Ma::None || s_ma == Ma::Unlocked ||
-                          (s_ma == Ma::Play && (s_ma_why == MaWhy::Unlock || s_ma_why == MaWhy::Insert || s_ma_why == MaWhy::Return));
+        const bool keep = s_ma == Ma::None || s_ma == Ma::Unlocked || s_ma == Ma::Cover ||
+                          (s_ma == Ma::Play && (s_ma_why == MaWhy::Unlock || s_ma_why == MaWhy::Insert || s_ma_why == MaWhy::Return ||
+                                                s_ma_why == MaWhy::CoverClose || s_ma_why == MaWhy::CoverBack));
         if (!keep) ma_reset("the reload ended");
         s_ma_spent = false;
     }
@@ -1143,8 +1219,13 @@ void ma_tick_body() {
                 if (!slide_parts_mag_drop()) mag_drop_spawn();
                 ma_set(Ma::Open, "pulled out by itself, dropped");
                 break;
-            case MaWhy::Unlock: ma_set(Ma::Unlocked, "unlocked"); break;
-            case MaWhy::Insert: ma_release("inserted"); ma_set(Ma::None, "inserted"); s_ma_rest_ok = false; break;
+            case MaWhy::Unlock: ma_set(Ma::Unlocked, rw_held().rack.cover_close.set() ? "the cover is open" : "unlocked"); break;
+            case MaWhy::Insert:
+                // A COVER stays open over the fresh magazine until the hand pushes it shut (the trigger stays dead).
+                if (rw_held().rack.cover_close.set()) { ma_set(Ma::Unlocked, "in; the cover is still open"); break; }
+                ma_release("inserted"); ma_set(Ma::None, "inserted"); s_ma_rest_ok = false; break;
+            case MaWhy::CoverClose: ma_release("the cover is shut"); ma_set(Ma::None, "the cover is shut"); s_ma_rest_ok = false; break;
+            case MaWhy::CoverBack: ma_set(Ma::Unlocked, "the cover is still open"); break;
             case MaWhy::Return: ma_release("back in"); ma_set(Ma::None, "back in, locked"); s_ma_rest_ok = false; break;
             case MaWhy::Finish: ma_seat_now("let go part way in"); break;
             }
@@ -1235,12 +1316,13 @@ void ma_markers_tick() {
 }
 
 bool ma_fire_blocked() {
-    return s_ma == Ma::Unlocked || s_ma == Ma::Pull || s_ma == Ma::Push ||
-           (s_ma == Ma::Play && (s_ma_why == MaWhy::Unlock || s_ma_why == MaWhy::Return || s_ma_why == MaWhy::Finish));
+    return s_ma == Ma::Unlocked || s_ma == Ma::Pull || s_ma == Ma::Push || s_ma == Ma::Cover ||
+           (s_ma == Ma::Play && (s_ma_why == MaWhy::Unlock || s_ma_why == MaWhy::Return || s_ma_why == MaWhy::Finish ||
+                                 s_ma_why == MaWhy::CoverClose || s_ma_why == MaWhy::CoverBack));
 }
 // No new two-handed grip: the hand is on the magazine, or the magazine is out of a gun whose grip it is.
 bool ma_two_hand_blocked() {
-    if (s_ma_zone_hot || s_ma == Ma::Pull || s_ma == Ma::Push || s_ma == Ma::Unlocked) return true;
+    if (s_ma_zone_hot || s_ma == Ma::Pull || s_ma == Ma::Push || s_ma == Ma::Unlocked || s_ma == Ma::Cover) return true;
     if (s_ma == Ma::Play && s_ma_why != MaWhy::Insert) return true;
     return rw_held().two_hand_needs_mag && (s_reload != ReloadState::Idle || s_ma == Ma::Open);
 }

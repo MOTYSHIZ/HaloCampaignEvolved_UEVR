@@ -674,6 +674,16 @@ void slide_update(const Vec3& head) {
     static bool s_grip_carried = false;
     if (!grip) s_grip_carried = false;
     else if (s_reload != ReloadState::Idle) s_grip_carried = true;
+    // A COVER (chargeHandle.coverCloseAnim, the rocket launcher): lifted open and pushed shut by hand through the gun's own
+    // reload animation (Engine_mag_anim.inl cover_tick), never racked. The zone above is its grab zone; while the hand is
+    // in it the two-handed grip stands aside, as for a rack with work.
+    if (cover_tick(hp, zone, zone_r, u, grip, pressed && !s_grip_carried)) {
+        const float cx = hp.x - zone.x, cy = hp.y - zone.y, cz = hp.z - zone.z;
+        const bool in_zone = cx * cx + cy * cy + cz * cz <= zone_r * zone_r;
+        g_slide_zone_hot.store(in_zone, std::memory_order_relaxed);
+        g_slide_rack_work.store(in_zone, std::memory_order_relaxed);
+        return;
+    }
     const float dx = hp.x - zone.x, dy = hp.y - zone.y, dz = hp.z - zone.z;
     const float dist_m = std::sqrt(dx * dx + dy * dy + dz * dz);
     // The rack is LIVE when the weapon has a part and, for a @reloadonly weapon, only in the
