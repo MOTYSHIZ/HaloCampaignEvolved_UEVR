@@ -260,10 +260,9 @@ first time the layer loads into the game.
 |---|---|
 | Right controller aim | Weapon aim (the game's aim follows it) |
 | Left stick | Move, relative to where you look |
-| Left stick **click** | Sprint |
+| Right stick **up** or left stick **click** | Sprint (`mapdpadshift=1` makes right stick up the d-pad shift on the left stick again) |
 | Right stick left/right | Snap turn |
-| Hand **near your head** | Right stick becomes the d-pad (turning and crouch pause until you lower the hand):<br>**D-pad up** — Flashlight<br>**D-pad right** — Switch grenade<br>**D-pad left** — Equipment<br>**D-pad down (hold)** — Drop weapon |
-| Right stick **up (hold)** | The same d-pad, on the left stick instead |
+| Hand **near your head** | Right stick becomes the d-pad (turning, crouch and sprint pause until you lower the hand):<br>**D-pad up** — Flashlight<br>**D-pad right** — Switch grenade<br>**D-pad left** — Equipment<br>**D-pad down (hold)** — Drop weapon |
 | Right stick **down** | Crouch |
 | Right stick **click** | Melee — or squeeze a grip and swing that hand (either hand; `meleegrip=0` to swing without the grip) |
 | Right trigger | Fire |

@@ -13849,7 +13849,8 @@ public:
         {
             const float ry = (float)state->Gamepad.sThumbRY / 32767.0f;
 
-            // D-PAD SHIFT: right stick up turns the LEFT stick into a d-pad.
+            // D-PAD SHIFT: right stick up (mapdpadshift, off by default -- stick-up is sprint) or a
+            // held binddpadshift button turns the LEFT stick into a d-pad.
             // Not in menus: this ZEROES the left stick to turn it into a d-pad, which in a menu
             // would silently kill the primary navigation axis.
             // Not in stick mode either: the right stick is the game's own look/orbit input there,
@@ -13909,11 +13910,14 @@ public:
                 }
             }
 
+            // Stick-up belongs to the shift only when the player asked for that gesture and has not
+            // moved the shift onto a button; otherwise it is the sprint injected further down.
+            const bool stick_up_shift = g_cfg.map_dpad_shift && g_cfg.bind_dpad_shift == 0;
             const bool shift_held = head_shift ? true
                 : (g_cfg.bind_dpad_shift != 0)
                     ? ((state->Gamepad.wButtons & (WORD)g_cfg.bind_dpad_shift) != 0)
-                    : (ry > g_cfg.map_rstick_dz);
-            if ((g_cfg.map_dpad_shift || head_shift) && shift_held
+                    : (stick_up_shift && ry > g_cfg.map_rstick_dz);
+            if (shift_held
                 && !g_stick_mode.load()
                 && !(g_in_menu.load() && g_cfg.menu_suppress)) {
                 // WHICH STICK. Head-proximity takes the RIGHT one -- that is the entire point, so
@@ -14060,6 +14064,13 @@ public:
                 // cannot mean two things at once, and the mode that borrowed it wins.
                 if (g_cfg.map_rstick_down != 0 && ry < -g_cfg.map_rstick_dz && !head_shift) {
                     state->Gamepad.wButtons |= (WORD)g_cfg.map_rstick_down;
+                }
+                // SPRINT on stick UP, under the same two gates plus one: not while mapdpadshift has
+                // stick-up as the d-pad shift. Injected after the rebind like crouch, and before the
+                // palette's sprint watch reads the mask, so the arms see a stick sprint too.
+                if (g_cfg.map_rstick_up != 0 && ry > g_cfg.map_rstick_dz && !head_shift
+                    && !stick_up_shift) {
+                    state->Gamepad.wButtons |= (WORD)g_cfg.map_rstick_up;
                 }
                 state->Gamepad.wButtons |= bind_inject;
             }
