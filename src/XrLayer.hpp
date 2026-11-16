@@ -471,6 +471,13 @@ bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world);
 // layer_anchor() does this with file-local globals nothing else can reach.
 bool xrlayer_mono_view_pos(Vec3* out_world);
 
+// The RENDERED CENTRE EYE in UE world cm: the average of the two eyes UEVR drew this frame (one eye
+// under Mono), which is where the player actually looks from. NOT the mono view position above,
+// which is the GAME CAMERA the eyes are offset from: the two differ by the player's head offset
+// from the standing origin, measured at 55-90 cm on one session. false until a view has been
+// composed. Anything aimed or placed "from the player's eye" wants this one.
+bool xrlayer_head_pos(Vec3* out_world);
+
 // GAME THREAD, ONCE, BEFORE THE ATLAS IS BUILT (i.e. from config load or first tick, not mid-session).
 // Ask for the pane cell to be `cell_px` square. 0 = no pane cell at all, which is the default: a
 // build nobody has asked for a pane on pays no atlas for it.

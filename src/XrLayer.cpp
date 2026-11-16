@@ -473,6 +473,9 @@ std::atomic<float>    g_vb_pitch{0.0f}, g_vb_yaw{0.0f}, g_vb_roll{0.0f};
 // only ever hold a world position.
 std::atomic<float>    g_mono_view_x{0.0f}, g_mono_view_y{0.0f}, g_mono_view_z{0.0f};
 std::atomic<bool>     g_mono_view_have{false};
+// xrlayer_head_pos: the rendered centre eye, as xrlayer_note_eye computed it for this frame.
+std::atomic<float>    g_head_x{0.0f}, g_head_y{0.0f}, g_head_z{0.0f};
+std::atomic<bool>     g_head_have{false};
 
 // The RENDER-RATE half: each eye's last rendered position, so their midpoint gives the head.
 std::atomic<float>    g_eye_x[2]{}, g_eye_y[2]{}, g_eye_z[2]{};
@@ -4331,6 +4334,14 @@ bool xrlayer_mono_view_pos(Vec3* out_world) {
     return true;
 }
 
+bool xrlayer_head_pos(Vec3* out_world) {
+    if (out_world == nullptr) return false;
+    if (!g_head_have.load(std::memory_order_acquire)) return false;
+    *out_world = Vec3{g_head_x.load(std::memory_order_relaxed), g_head_y.load(std::memory_order_relaxed),
+                      g_head_z.load(std::memory_order_relaxed)};
+    return true;
+}
+
 bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
     if (fwd_world == nullptr || up_world == nullptr) return false;
     if (!g_view_have.load(std::memory_order_acquire)) return false;
@@ -4650,6 +4661,10 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
     s_prev_off  = Vec3{eye_pos.x - mono_view_pos.x, eye_pos.y - mono_view_pos.y, eye_pos.z - mono_view_pos.z};
     s_prev_seq  = seq;
     s_prev_have = true;
+    g_head_x.store(head.x, std::memory_order_relaxed);
+    g_head_y.store(head.y, std::memory_order_relaxed);
+    g_head_z.store(head.z, std::memory_order_relaxed);
+    g_head_have.store(true, std::memory_order_release);
 
     // FLATTEN TO INFINITY under the Mono rendering method (compute_pose explains why). Gated on
     // everything viewmode_is_mono() requires (ViewMode.hpp lists the five): the observed topology,
@@ -4840,15 +4855,17 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         // The frame, and the reticule on its centre, along this frame's direction from the eye. The frame
         // at its own distance; the reticule keeps its distance (its size was set for it) and only turns:
         // the slide below then puts it just in front of the frame.
+        // FROM THE EYE (`head`), the point the player looks from and compute_pose views from. Anchored
+        // on the game camera instead, the reticule (a few metres out) sat below the frame's centre by
+        // atan(eye-to-camera / distance) whenever the head was off the camera.
         if (frame_live) {
             float d = frame_dist_cm;
             if (s == XRLAYER_SLOT_RETICULE) {
-                const float ox = tgt.x - mono_view_pos.x, oy = tgt.y - mono_view_pos.y, oz = tgt.z - mono_view_pos.z;
+                const float ox = tgt.x - head.x, oy = tgt.y - head.y, oz = tgt.z - head.z;
                 d = std::sqrt(ox * ox + oy * oy + oz * oz);
             }
             if (d > 1.0f) {
-                tgt = Vec3{mono_view_pos.x + frame_dir.x * d, mono_view_pos.y + frame_dir.y * d,
-                           mono_view_pos.z + frame_dir.z * d};
+                tgt = Vec3{head.x + frame_dir.x * d, head.y + frame_dir.y * d, head.z + frame_dir.z * d};
             }
         }
 
