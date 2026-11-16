@@ -184,8 +184,21 @@ struct TwoHandZoneMeas {
     Vec3 gun1_x{};
     Vec3 gun1_y{};
     Vec3 gun1_z{};
+
+    // ---- FOR DRAWING THE ZONE (the support grip zone tube and its calibration) -------------------
+    // The aim grip in raw VR space (the zone's origin), the gun frame's axes in raw VR space as VR metres per game cm
+    // (rig_to_vr of one game centimetre down each axis, so a point given in hand_gun's frame maps as aim_vr + x*axx +
+    // y*axy + z*axz), and the gun's world rotation (for turning the drawn tube onto the barrel). The frame the zone test
+    // measures in -- the rig's, not gun1's -- so what is drawn is what latches.
+    bool viz_valid = false;
+    Vec3 aim_vr{};
+    Vec3 axx{}, axy{}, axz{};
+    Quat q_gun{0.0f, 0.0f, 0.0f, 1.0f};
 };
 void two_hand_set_zone_measurement(const TwoHandZoneMeas& m);
+// The support grip zone as the hold last used it: along the barrel from min_m to max_m, radius_m about the grip axis
+// (metres; the held weapon's own wpngrip size if it has one).
+bool two_hand_zone_bounds(float* min_m, float* max_m, float* radius_m);
 const TwoHandZoneMeas& two_hand_zone_measurement();
 
 // ---- GRIP-OFFSET CALIBRATION ------------------------------------------------------------------

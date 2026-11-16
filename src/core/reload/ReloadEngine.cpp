@@ -30,6 +30,7 @@
 #include "Rig.hpp"                // fp_weapon_actor -- the mag hide walks its components
 #include "UeObject.hpp"
 #include "WeaponCalib.hpp"
+#include "WeaponOffset.hpp"       // weapon_offset_current_class: the support grip zone's weapon (wpngrip)
 #include <intrin.h>
 
 #include <string>
@@ -158,6 +159,7 @@ void ma_reset(const char* why);
 // THE CHARGE HANDLE BY ANIMATION (chargeHandle.anim, Engine_mag_anim.inl): the gun posed from the pull while the hand works it.
 void rk_tick();
 bool rk_posed();
+void grip_zone_tube_tick();   // Engine_calib.inl
 // Set by reload_release_all (the manual reload switched off) around its ma_reset: the gun's hand-back must not start a
 // hold of the game's reload animation then, because nothing would end it with the reload off.
 bool s_ma_switching_off = false;
@@ -1401,6 +1403,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     cal_tick();
     ma_tick();   // the magazine by animation: plays advance, a grab on the magazine in the gun
     rk_tick();   // the charge handle by animation: the gun posed from the pull, and played home after the release
+    grip_zone_tube_tick();   // the support grip's two-handed zone, drawn (Show grab zones, and its calibration)
     reload_hand_publish();
 }
 

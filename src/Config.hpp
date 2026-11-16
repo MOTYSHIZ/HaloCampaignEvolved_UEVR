@@ -108,6 +108,12 @@ struct WeaponGrip {
     // window for no benefit and would make a capture taken at an unusual reach permanently harder
     // to satisfy. It is here so a log line can say what the capture actually saw.
     float at_x  = 0.0f;
+    // THE ZONE'S OWN SIZE FOR THIS WEAPON (user 2026-11-15: the support grip zone calibration sizes the tube per weapon).
+    // Optional trailing fields on the same line -- wpngrip=<match>,<offy>,<offz>,<atx>,<radius>,<min>,<max> -- in the
+    // units of the global keys they stand in for (twohandradius / twohandmin / twohandmax: metres). A line without them
+    // keeps the global zone, so every grip calibrated before keeps exactly what it had.
+    bool  has_zone = false;
+    float zone_radius_m = 0.0f, zone_min_m = 0.0f, zone_max_m = 0.0f;
     // Player capture, or a shipped baseline? Same load-bearing reason as WeaponFix::captured: the
     // writer rewrites its file IN FULL, so without this the first capture would copy the shipped
     // baseline into the player's file, where it would outlive the value it was copied from.

@@ -10915,6 +10915,13 @@ void update() {
                             // moving the origin onto the rig shifted every reading by the
                             // grip-to-rig distance and drove along negative. See TwoHandZoneMeas.
                             meas.hand_gun = quat_rotate(quat_conj(qg), v);
+                            // FOR DRAWING THE ZONE: its origin and the gun's axes in raw VR space, per game cm.
+                            meas.aim_vr = apos;
+                            meas.axx = rig_to_vr(quat_rotate(qg, Vec3{1.0f, 0.0f, 0.0f}));
+                            meas.axy = rig_to_vr(quat_rotate(qg, Vec3{0.0f, 1.0f, 0.0f}));
+                            meas.axz = rig_to_vr(quat_rotate(qg, Vec3{0.0f, 0.0f, 1.0f}));
+                            meas.q_gun = qg;
+                            meas.viz_valid = true;
                             // GUIDE: the grip-to-rig difference, carried separately because the
                             // guide draws relative to the rig component and does need it.
                             const Vec3 ro{arm.x - mount.x, arm.y - mount.y, arm.z - mount.z};

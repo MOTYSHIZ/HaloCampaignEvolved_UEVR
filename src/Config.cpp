@@ -1144,6 +1144,17 @@ static bool parse_weapon_grip(const char* val) {
     w.off_z = clampf((float)atof(tok), -50.0f, 50.0f);
     tok = strtok_s(nullptr, ",", &ctx);
     if (tok != nullptr) w.at_x = clampf((float)atof(tok), -200.0f, 200.0f);
+    // The zone's own size (optional, all three or none): radius, near end, far end, metres.
+    {
+        float z[3]; int n = 0;
+        for (; n < 3; ++n) { tok = strtok_s(nullptr, ",", &ctx); if (tok == nullptr) break; z[n] = (float)atof(tok); }
+        if (n == 3 && z[0] > 0.0f && z[2] > z[1]) {
+            w.has_zone = true;
+            w.zone_radius_m = clampf(z[0], 0.01f, 0.5f);
+            w.zone_min_m    = clampf(z[1], -1.0f, 2.0f);
+            w.zone_max_m    = clampf(z[2], w.zone_min_m + 0.01f, 2.5f);
+        }
+    }
 
     // REPLACE BY MATCH, for the same reason wpnfix does it: the lookup returns the first hit, so a
     // second entry for one weapon would be dead weight that reads like a working override.
