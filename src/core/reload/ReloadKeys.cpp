@@ -58,6 +58,7 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadring")      == 0) { g_cfg.reload_ring = (int)clampf((float)v, 0.0f, 2.0f); return true; }   // 2 = dev: cycles, for a look
     if (_stricmp(key, "reloadringscale") == 0) { g_cfg.reload_ring_scale = clampf((float)v, 0.5f, 4.0f); return true; }
     if (_stricmp(key, "reloadringalpha") == 0) { g_cfg.reload_ring_alpha = clampf((float)v, 0.05f, 1.0f); return true; }
+    if (_stricmp(key, "reloadringthick") == 0) { g_cfg.reload_ring_thick = clampf((float)v, 0.1f, 4.0f); return true; }
     if (_stricmp(key, "akpostrva")      == 0) { g_cfg.ak_post_rva = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "akmutenames")    == 0) { strncpy_s(g_cfg.ak_mute_names, val, _TRUNCATE); return true; }
     if (_stricmp(key, "akrtpc")         == 0) { strncpy_s(g_cfg.ak_rtpc, val, _TRUNCATE); return true; }
