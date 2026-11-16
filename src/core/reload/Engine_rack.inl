@@ -659,6 +659,29 @@ void slide_update(const Vec3& head) {
     const bool rack_work = s_sl_lock_pending || s_sl_locked_back || s_true_empty || s_reload != ReloadState::Idle ||
                            (am_counting() && rw_held().chamber && am_chamber() == 0);
     g_slide_rack_work.store(rack_work, std::memory_order_relaxed);
+    // WHY A GRIP TOOK NOTHING (user 2026-11-15, the Sniper: "sometimes I have trouble interacting with either the handle or
+    // the support grip ... grip zone for each of those cases just isn't detected"). The handle and the two-handed grip each
+    // stand aside for the other near the handle, a magazine or a holster can own the hand, and lost tracking reads as a hand
+    // at the room's origin: nothing logged which. A grip closed near either that, four ticks on, holds neither (nor a
+    // magazine, nor a reload) says every gate as it stood at the press. Logged only on such a press.
+    {
+        static int s_gn_ticks = 0;
+        static char s_gn[512] = {0};
+        if (pressed && g_cfg.reload_vr_log && (dist_m <= zone_r * 1.5f || two_hand_support_in_zone())) {
+            const bool dead = std::fabs(hp.x) < 1e-6f && std::fabs(hp.y) < 1e-6f && std::fabs(hp.z) < 1e-6f;
+            sprintf_s(s_gn, sizeof(s_gn),
+                      "hand %.1f cm from the charge handle's zone (reach %.1f); handle live %d, has work %d, grip carried from a reload %d, "
+                      "a magazine has the hand %d, the off hand busy %d; in the support grip's zone %d, it held off by the handle %d, "
+                      "by the reload %d; reload %s%s",
+                      dist_m * 100.0f, zone_r * 100.0f, (int)rack_live, (int)rack_work, (int)s_grip_carried, (int)ma_hand_busy(),
+                      (int)holster_offhand_busy(), (int)two_hand_support_in_zone(),
+                      (int)(g_slide_zone_hot.load(std::memory_order_relaxed) && rack_work), (int)reload_engine_support_hand_busy(),
+                      state_name(s_reload), dead ? "; THE HAND'S TRACKING WAS LOST (its pose read 0,0,0)" : "");
+            s_gn_ticks = 4;
+        }
+        if (s_gn_ticks > 0 && --s_gn_ticks == 0 && grip && !s_sl_held && !two_hand_latched() && s_reload == ReloadState::Idle && !ma_hand_busy())
+            API::get()->log_info("[Halo-CampE-UEVR] GRIP TOOK NOTHING: %s", s_gn);
+    }
     if (g_cfg.slide_log) {
         static uint32_t s_n = 0;
         if ((s_n++ % 30u) == 0u)
