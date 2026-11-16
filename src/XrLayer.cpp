@@ -573,6 +573,7 @@ std::atomic<bool>     g_text_reupload{false};    // fill_upload wiped the cell: 
 constexpr int         kRingSteps = 32;
 std::atomic<int>      g_ring_level{-1};
 std::atomic<float>    g_ring_alpha{0.7f};
+std::atomic<float>    g_ring_thick{1.0f};   // reloadringthick: the band's width against the ring's own size (1 = as drawn before)
 int                   g_ring_up_level = -2;
 std::atomic<bool>     g_ring_reupload{false};
 constexpr int         kTextSteps = 16;           // fade resolution: 16 rewrites over a fade, no more
@@ -1165,11 +1166,11 @@ constexpr int RING_DIM = 128;
 // centre dot at all (a zero-radius dot still feathers into a faint speck at the centre pixel).
 // THE RELOAD RING'S ART: a faint full track and, over it, the filled arc from 12 o'clock clockwise.
 // Premultiplied white, in the swapchain's channel order. `fill` 0..1.
-void generate_arc(uint8_t* out, int dim, size_t stride, float fill, float a, bool bgra) {
+void generate_arc(uint8_t* out, int dim, size_t stride, float fill, float a, bool bgra, float thick = 1.0f) {
     const float kPi = 3.14159265f;
     const float c  = (float)dim * 0.5f - 0.5f;
     const float R  = (float)dim * 0.44f;   // radius, px
-    const float T  = (float)dim * 0.030f;  // half-thickness, px
+    const float T  = (float)dim * 0.030f * thick;  // half-thickness, px
     const float AA = 1.25f;
     const float sweep = fill * 2.0f * kPi;
     for (int y = 0; y < dim; ++y) {
@@ -1667,7 +1668,7 @@ bool ring_upload_step() {
         for (int y = 0; y < rc.dim; ++y) memset(cell0 + (size_t)y * row_pitch, 0, (size_t)rc.dim * 4);
     } else {
         generate_arc(cell0, rc.dim, row_pitch, (float)level / (float)kRingSteps,
-                     g_ring_alpha.load(std::memory_order_relaxed), g_is_bgra);
+                     g_ring_alpha.load(std::memory_order_relaxed), g_is_bgra, g_ring_thick.load(std::memory_order_relaxed));
     }
     g_upload->Unmap(0, nullptr);
     g_ring_up_level = level;
@@ -4544,6 +4545,12 @@ void xrlayer_reload_ring(float fill) {
         level = (int)(fill * (float)kRingSteps + 0.5f);
     }
     float a = g_cfg.reload_ring_alpha; if (a < 0.05f) a = 0.05f; if (a > 1.0f) a = 1.0f;
+    // The band's width (reloadringthick), applied on a change like the opacity: a re-upload, never per frame.
+    float th = g_cfg.reload_ring_thick; if (th < 0.1f) th = 0.1f; if (th > 4.0f) th = 4.0f;
+    if (std::fabs(th - g_ring_thick.load(std::memory_order_relaxed)) > 1e-4f) {
+        g_ring_thick.store(th, std::memory_order_relaxed);
+        g_ring_reupload.store(true, std::memory_order_relaxed);
+    }
     if (std::fabs(a - g_ring_alpha.load(std::memory_order_relaxed)) > 1e-4f) {
         g_ring_alpha.store(a, std::memory_order_relaxed);
         g_ring_reupload.store(true, std::memory_order_relaxed);
