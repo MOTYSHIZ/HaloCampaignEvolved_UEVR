@@ -26,6 +26,7 @@ bool reload_rack_available();     // a feature publishes the rack
 bool reload_engine_active();      // either: the engine runs
 
 // ---- PUBLISHED
+extern std::atomic<long long> g_am_shot_at;   // steady_clock ticks of the last shot the game's count showed (0 = none)
 extern std::atomic<bool> g_slide_zone_hot;   // the off hand is inside a live rack zone (the two-handed holds must not latch)
 // THE SLIDE. Once the held magazine comes inside the capture radius, it leaves the hand and
 // travels into the well over reload_slide_ms, landing on the weapon's own magazine transform.
