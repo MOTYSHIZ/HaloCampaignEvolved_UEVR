@@ -137,6 +137,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"handPose\": " + (w.hand_pose.empty() ? std::string("null") : "\"" + esc(w.hand_pose) + "\"") + ",\n";
     o += "      \"handPoseOverride\": " + (w.hand_pose_override.empty() ? std::string("null") : "\"" + esc(w.hand_pose_override) + "\"") + ",\n";
     o += "      \"grabSound\": " + (w.grab_sound.empty() ? std::string("null") : "\"" + esc(w.grab_sound) + "\"") + ",\n";
+    o += "      \"insertSound\": " + (w.insert_sound.empty() ? std::string("null") : "\"" + esc(w.insert_sound) + "\"") + ",\n";
     o += "      \"bodyBone\": " + (w.body_bone.empty() ? std::string("null") : "\"" + esc(w.body_bone) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
     o += "      \"shotAnimReturnMs\": " + (w.shot_anim_return_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_return_ms)) + ",\n";
@@ -472,6 +473,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             if (!e.is_str()) return c.fail(e, where + " must be null or a bone's name");
             w.body_bone = e.s;
         }
+        else if (k == "insertSound") {
+            if (e.is_null()) { w.insert_sound.clear(); continue; }
+            if (!e.is_str()) return c.fail(e, where + " must be null or a sound's name");
+            w.insert_sound = e.s;
+        }
         else if (k == "grabSound") {
             if (e.is_null()) { w.grab_sound.clear(); continue; }
             if (!e.is_str()) return c.fail(e, where + " must be null or a sound's name");
@@ -750,7 +756,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "pose by name from halo_vr_handposes.json (one of yours, e.g. made by Capture a hand pose, or a tuned one such as "
          "'fist') over the fingers holding the magazine or shell / working the part; where the hand sits is unchanged; "
          "null = none. grabSound: a sound (a Wwise event's name) as a magazine or shell is taken from your belt, chosen with "
-         "the menu's Choose magazine grab sound; null = none (the grab still pulses your hand). bodyBone: while the gun is posed "
+         "the menu's Choose magazine grab sound; null = none (the grab still pulses your hand). insertSound: a sound as a "
+         "magazine or shell goes home, chosen with Choose magazine insert sound; it replaces the automatic seat sound; null = "
+         "the automatic one. bodyBone: while the gun is posed "
          "from one of its own animations, the bone kept where the game's animation had it, so the gun does not shift in your "
          "hand (the Magnum's Body_M); null = the gun is not moved; a file without the key takes the built-in entry's. "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "

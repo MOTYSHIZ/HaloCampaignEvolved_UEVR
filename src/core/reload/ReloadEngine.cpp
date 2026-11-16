@@ -542,6 +542,7 @@ void reload_seat_complete(long long nowt) {
         reload_slide_reset();
         am_shell_seated();
         s_shell_in_at = nowt;   // the hand finishes its push over the next quarter second
+        if (!rw_held().insert_sound.empty()) ak_post_event_named(rw_held().insert_sound, "insert");
         set_state(ReloadState::Idle, "shell in");
         return;
     }
@@ -556,6 +557,7 @@ void reload_seat_complete(long long nowt) {
     if (rw_held().two_hand_needs_mag && !two_hand_latched() && holster_grip_held(g_cfg.aim_left_hand))
         g_sl_two_hand_handover_until.store(now_ticks() + ms_to_ticks(300), std::memory_order_relaxed);
     reload_haptic_step("seated", 3, 0.08f, 1.0f);
+    if (!rw_held().insert_sound.empty()) ak_post_event_named(rw_held().insert_sound, "insert");   // the weapon's chosen insert sound
     reload_slide_reset();
     // Locked back until racked ONLY if the gun was empty when the mag left --
     // a chambered round needs no rack, that is how a pistol works.

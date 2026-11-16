@@ -1101,6 +1101,13 @@ local function draw_reload_calibration()
        "hand pulses too. Press it, close this menu: left stick up/down chooses where the sounds come from, left/right\n" ..
        "flips through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
        "Clear the grab sound of the weapon in your hand (the grab still pulses your hand).")
+    ma("reloadcal:sound:2", 9, 2, "Choose magazine insert sound (weapon in hand)", "Cancel insert sound choice", "insertsound",
+       "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound. Press it, close
+" ..
+       "this menu: left stick up/down chooses where the sounds come from, left/right flips through them, each playing
+" ..
+       "as it comes up. X plays it again, the left trigger saves, Y cancels.",
+       "Clear the insert sound of the weapon in your hand (the automatic seat sound comes back).")
     one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
         "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..
