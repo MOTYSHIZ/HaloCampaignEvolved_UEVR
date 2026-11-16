@@ -540,7 +540,8 @@
 # Show the support grip zone. 1 draws the zone your other hand takes the gun two-handed in, as a see-through tube
 # along the barrel, on its own: red, green while your hand is in it, AMBER while your hand is in it but a grip
 # would not take the gun because the reload has that hand (the charge handle still needs racking and your hand is
-# on it too, or a magazine is in your hand). Set it per weapon with "Calibrate support grip zone".
+# on it too, or a magazine is in your hand). Set it per weapon with "Calibrate support grip zone". Needs Manual
+# reload on (reloadvr=1), which draws it.
 #gripzonemarker=0
 # Grab zone opacity. How see-through the zone spheres are: 0 invisible, 1 solid. Changes as you edit it.
 #slidemarkeralpha=0.35

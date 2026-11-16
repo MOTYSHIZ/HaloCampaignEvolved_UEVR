@@ -80,10 +80,13 @@ TwoHandState TwoHandHold::update(const TwoHandInput& input, const TwoHandTuning&
         // THE BREAK-AWAY (TwoHandTuning::release_radius_m): a latched hand that has LEFT the gun --
         // this far off the barrel line, or this far past either end of the zone -- for
         // release_seconds lets go, grip or no grip. Drift inside that distance keeps the hold.
-        // Never below the grab radius itself, or a hand still in the zone could count as gone.
+        // Never below the grab radius itself, or a hand still in the zone could count as gone: it is
+        // kept 5 cm past it. (It used to be switched OFF instead whenever the zone was as wide as it, and
+        // a weapon's own calibrated zone can be -- up to 0.30 m, the default here -- which left a hand
+        // that walked away with the grip closed latched for good.) 0 still means never.
         // Each frame counts at most 50 ms toward the window, so one hitched frame on a glitched
         // pose can never fill it alone: at the 0.25 s default it takes five samples.
-        const float release_m = (tuning.release_radius_m > tuning.zone_radius_m) ? tuning.release_radius_m : 0.0f;
+        const float release_m = tuning.release_radius_m > 0.0f ? (std::max)(tuning.release_radius_m, tuning.zone_radius_m + 0.05f) : 0.0f;
         if (was_latched && release_m > 0.0f && m_state.measured) {
             const bool far = lateral > release_m ||
                              along < tuning.zone_min_along_m - release_m ||

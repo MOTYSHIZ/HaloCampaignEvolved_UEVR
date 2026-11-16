@@ -859,9 +859,12 @@ void cal_tick_zone() {
     s_cz_aim_prev = aim;
     if (!save) return;
     if (s_cz_tgt == 2) {
-        const std::string key = weapon_key();
+        const std::string key = s_cal_weapon;   // the weapon it was armed on (a swap ends the calibration)
         const float mn = s_cz[0] - 0.5f * s_cz[4], mx = s_cz[0] + 0.5f * s_cz[4];
-        wpngrip_set_zone(key, s_cz[1], s_cz[2], s_cz_atx, s_cz[3], mn, mx);
+        if (!wpngrip_set_zone(key, s_cz[1], s_cz[2], s_cz_atx, s_cz[3], mn, mx)) {
+            cal_panel("# Support grip zone NOT saved\n*The weapon grip table is full (halo_vr_weapons.cfg): remove a line you no longer use.*\n", true);
+            return;
+        }
         char b[220];
         sprintf_s(b, sizeof(b), "## %.1f to %.1f cm along the barrel, radius %.1f cm, %.1f cm right and %.1f cm up of it\n",
                   mn * 100.0f, mx * 100.0f, s_cz[3] * 100.0f, s_cz[1], s_cz[2]);
@@ -1512,6 +1515,9 @@ std::string reload_engine_menu_status_line() {
     const rw::Weapon& e = rw_held_entry();
     const int st = key.empty() ? 0 : (&e == &s_rw_table.fallback ? 1 : (e.enabled ? 3 : 2));
     s += " reloadwpn=" + std::to_string(st);
+    // Whether the engine (and so the support grip zone's live calibration) runs at all: without it the menu offers the
+    // freeze-and-click grip calibration instead, which needs no manual reload.
+    s += std::string(" reloadengine=") + (reload_manual_available() ? "1" : "0");
     if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
     return s;
 }
@@ -1546,7 +1552,12 @@ void grip_zone_tube_tick() {
     static ZoneSphere s_tube;
     const bool cal = s_cal_mode == 10 && s_cz_tgt == 2;
     const TwoHandZoneMeas& zm = two_hand_zone_measurement();
-    if (!(g_cfg.slide_marker || g_cfg.grip_zone_marker || cal) || !zm.viz_valid || !s_snap.poses_ok || !g_cfg.two_hand) { zone_sphere_hide(s_tube); return; }
+    // Measured whether or not it is drawn, so the dev log below says why a grab was refused with the markers off too.
+    if (!zm.viz_valid || !s_snap.poses_ok || !g_cfg.two_hand) { zone_sphere_hide(s_tube); return; }
+    const bool drawn = g_cfg.slide_marker || g_cfg.grip_zone_marker || cal;
+#if !HALO_VR_DEV
+    if (!drawn) { zone_sphere_hide(s_tube); return; }   // no log in a player build: nothing more to work out
+#endif
     float centre = 0.0f, offy = 0.0f, offz = 0.0f, r = 0.0f, len = 0.0f;
     if (cal) { centre = s_cz[0]; offy = s_cz[1]; offz = s_cz[2]; r = s_cz[3]; len = s_cz[4]; }
     else {
@@ -1593,6 +1604,7 @@ void grip_zone_tube_tick() {
         }
     }
 #endif
+    if (!drawn) { zone_sphere_hide(s_tube); return; }
     // The cylinder's axis (its local Z) onto the gun's X: a quarter turn about Y, then the gun's world rotation.
     const Quat qy{0.0f, 0.70710678f, 0.0f, 0.70710678f};
     zone_tube_show(s_tube, room, reload_hand_world(room, s_snap.head), quat_mul(zm.q_gun, qy),
@@ -1600,13 +1612,18 @@ void grip_zone_tube_tick() {
 }
 }   // namespace
 
-bool reload_engine_owns_hands() {
+// Computed on the game thread (its state is the game thread's) and PUBLISHED once a tick: the reader is the arm build,
+// which runs on another thread and must not read these plain globals.
+std::atomic<bool> s_owns_hands_pub{false};
+bool reload_engine_owns_hands_now() {
     if (s_cal_mode != 0) return true;
     if (!reload_manual_available() && !reload_rack_available()) return false;
     const long long nowt = std::chrono::steady_clock::now().time_since_epoch().count();
     return s_reload != ReloadState::Idle || s_ma != Ma::None || s_ma_posed || s_sl_held ||
            g_reload_pose_hold_until.load(std::memory_order_relaxed) > nowt;
 }
+bool reload_engine_owns_hands() { return s_owns_hands_pub.load(std::memory_order_relaxed); }
+void reload_engine_owns_hands_publish() { s_owns_hands_pub.store(reload_engine_owns_hands_now(), std::memory_order_relaxed); }
 
 bool reload_engine_support_hand_busy() {
     return s_cal_mode != 0 || (reload_manual_available() && (s_reload == ReloadState::MagHeld || ma_two_hand_blocked()));

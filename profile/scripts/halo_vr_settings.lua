@@ -439,6 +439,7 @@ local reload_cal = 0       -- plugin-reported reload calibration: 0 none, 1 maga
 local reload_cal_tgt = 0   -- which animation range mode 7 calibrates
 local reload_wpn = 0       -- the weapon in hand: 0 none, 1 no entry, 2 entry off, 3 on
 local reload_wpn_name = ""
+local reload_engine = 0    -- 1: manual reload runs, so the support grip zone has its live calibration
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
 local tier_state   = {}    -- tier name -> { on, source }
 local feature_by_key = {}  -- master key -> feature row
@@ -623,6 +624,7 @@ local function refresh()
     -- game's reload), 2 its entry is switched off, 3 on; its name runs to the end of the line.
     reload_cal_tgt  = tonumber(status:match("reloadcaltgt=(%d+)") or "0") or 0
     reload_wpn      = tonumber(status:match("reloadwpn=(%d+)") or "0") or 0
+    reload_engine   = tonumber(status:match("reloadengine=(%d+)") or "0") or 0
     reload_wpn_name = status:match("reloadwpnname=([^\r\n]*)") or ""
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FEAT_FILE)
@@ -1540,23 +1542,50 @@ local function draw_calib()
     -- THE SUPPORT GRIP ZONE (2026-11-15): the tube the two-handed hold latches in, drawn and moved live -- the charge handle
     -- zone's calibration, third target. Writes the same wpngrip line the freeze-and-click capture did (the handle's
     -- offset), plus the zone's own size for this weapon; lines saved before keep exactly what they had.
-    local garmed = (reload_cal == 10 and reload_cal_tgt == 2)
-    if garmed then imgui.push_style_color(21, 0xFF2288DD) end
-    if imgui.button(garmed and "Cancel support grip zone calibration" or "Calibrate support grip zone (weapon in hand)") then
-        fire(garmed and "reloadcal:off" or "reloadcal:zone:2")
-    end
-    if garmed then imgui.pop_style_color(1) end
-    if imgui.is_item_hovered() then
-        imgui.set_tooltip("Where your support hand grabs the weapon to hold it two-handed: a see-through tube along\n" ..
-                          "the barrel, green while your hand is in it. Press it, close this menu.\n" ..
-                          "Hold X and move your hand to slide it along the gun, hold Y to slide it across (right/left),\n" ..
-                          "hold the left trigger to move it up/down. Left stick up/down: thicker/thinner;\n" ..
-                          "left/right: longer/shorter. The RIGHT trigger saves (it does not fire).\n" ..
-                          "Saved for that weapon only (halo_vr_weapons.cfg). Show grab zones shows it any time.")
-    end
-    if garmed then
-        imgui.same_line()
-        imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+    -- That calibration runs in the manual reload's engine. With manual reload off, the freeze-and-click capture (the
+    -- handle's offset only) is offered instead, so the support grip can still be set without it.
+    if reload_engine == 1 then
+        local garmed = (reload_cal == 10 and reload_cal_tgt == 2)
+        if garmed then imgui.push_style_color(21, 0xFF2288DD) end
+        if imgui.button(garmed and "Cancel support grip zone calibration" or "Calibrate support grip zone (weapon in hand)") then
+            fire(garmed and "reloadcal:off" or "reloadcal:zone:2")
+        end
+        if garmed then imgui.pop_style_color(1) end
+        if imgui.is_item_hovered() then
+            imgui.set_tooltip("Where your support hand grabs the weapon to hold it two-handed: a see-through tube along\n" ..
+                              "the barrel, green while your hand is in it. Press it, close this menu.\n" ..
+                              "Hold X and move your hand to slide it along the gun, hold Y to slide it across (right/left),\n" ..
+                              "hold the left trigger to move it up/down. Left stick up/down: thicker/thinner;\n" ..
+                              "left/right: longer/shorter. The RIGHT trigger saves (it does not fire).\n" ..
+                              "Saved for that weapon only (halo_vr_weapons.cfg). Show grab zones shows it any time.")
+        end
+        if garmed then
+            imgui.same_line()
+            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+        end
+    else
+        local garmed = (grip_arm == 1)
+        if garmed then imgui.push_style_color(21, 0xFF2288DD) end
+        if imgui.button(garmed and "SAVE grip -- weapon is frozen" or "Calibrate weapon grip (off-centre handles)") then
+            fire(garmed and "calib:wpngripoff" or "calib:wpngrip")
+        end
+        if garmed then imgui.pop_style_color(1) end
+        if imgui.is_item_hovered() then
+            if garmed then
+                imgui.set_tooltip("The weapon is FROZEN. Put your SUPPORT hand where that weapon's\n" ..
+                                  "front handle actually is, then press this again to save.")
+            else
+                imgui.set_tooltip("For weapons whose front handle is NOT on the barrel -- the rocket\n" ..
+                                  "launcher, the sentinel beam.\n" ..
+                                  "Click once: the weapon freezes. Put your support hand on its real\n" ..
+                                  "handle. Click again: saved. Two-handed aiming then grabs at the handle.\n" ..
+                                  "With Manual reload on, this becomes the live support grip zone calibration.")
+            end
+        end
+        if garmed then
+            imgui.same_line()
+            imgui.text_colored("<-- hand on the handle, then click", 0xFF2288DD)
+        end
     end
     imgui.same_line()
     if imgui.small_button("x") then fire("reloadcal:clear:gripzone") end

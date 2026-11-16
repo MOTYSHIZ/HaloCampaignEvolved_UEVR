@@ -142,7 +142,7 @@ Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
 bool ma_eject_on_drop();
-void ma_on_seat();
+void ma_on_seat(bool spent);
 void ma_on_state(ReloadState prev, ReloadState next);
 int  ma_held(bool grip, bool have_left, const Vec3& hand_l);
 bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q);
@@ -565,6 +565,14 @@ void reload_seat_complete(long long nowt) {
     // a chambered round needs no rack, that is how a pistol works.
     const bool rack_first = reload_rack_available() && g_cfg.slide_lock_reload && slide_weapon_ok() && slide_chamber_ok() && slide_rack_available()
                             && (s_sl_empty_at_drop || weapon_in_list(g_cfg.slide_always_weapons));
+    // THE SEATING HAND, STILL CLOSED, CARRIED ON TO THE SUPPORT GRIP, IS A HOLD (every weapon; log 2026-11-15, the Sniper:
+    // the grip held at the foregrip for up to 7 s after a seat and never latched, because the two-handed hold takes only
+    // a grip closed within its grab window and the handle only a fresh press -- "waving around" worked because the
+    // player eventually opened and closed it in the zone). The hand is empty now; the grab window guards the carry
+    // BEFORE the seat, while it still holds a magazine. Ends when the grip opens (reload_engine_two_hand_handover).
+    // Not when a rack is due: that hand is on its way to the handle, and a latched hold would refuse the rack.
+    if (!rack_first && !two_hand_latched() && holster_grip_held(g_cfg.aim_left_hand))
+        g_sl_two_hand_handover_until.store(now_ticks() + ms_to_ticks(10000), std::memory_order_relaxed);
     if (rack_first) {
         s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false;
     } else {
@@ -586,7 +594,7 @@ void reload_seat_complete(long long nowt) {
     audio_dump_begin();
     ak_dump("seat");
     ak_step_sound("seated");
-    ma_on_seat();   // the magazine by animation: the parts back, the insert plays
+    ma_on_seat(spent);   // the magazine by animation: the parts back, the insert plays
     if (g_cfg.anim_dump) {
         s_anim_dump_until = nowt + ms_to_ticks(2500);
         API::get()->log_info("[Halo-CampE-UEVR] ANIMDUMP begin (seat)");
@@ -1403,6 +1411,11 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     cal_tick();
     ma_tick();   // the magazine by animation: plays advance, a grab on the magazine in the gun
     rk_tick();   // the charge handle by animation: the gun posed from the pull, and played home after the release
+    // A handover belongs to the grip that was closed when it was given: the hold asks only while the hand is in its zone,
+    // so a grip opened anywhere else is noticed here.
+    if (g_sl_two_hand_handover_until.load(std::memory_order_relaxed) != 0 && !holster_grip_held(g_cfg.aim_left_hand))
+        g_sl_two_hand_handover_until.store(0, std::memory_order_relaxed);
+    reload_engine_owns_hands_publish();
     grip_zone_tube_tick();   // the support grip's two-handed zone, drawn (Show grab zones, and its calibration)
     reload_hand_publish();
 }
@@ -1933,7 +1946,14 @@ bool reload_engine_reload_busy() { return reload_engine_active() && reload_gestu
 bool reload_engine_rack_has_work() { return g_slide_rack_work.load(std::memory_order_relaxed); }
 bool reload_engine_two_hand_handover() {
     const long long until = g_sl_two_hand_handover_until.load(std::memory_order_relaxed);
-    return until != 0 && now_ticks() < until && holster_grip_held(g_cfg.aim_left_hand);
+    if (until == 0) return false;
+    // The handover is for the grip that was closed when it was given: once it opens, a new close is an ordinary grab.
+    if (!holster_grip_held(g_cfg.aim_left_hand)) {
+        long long expect = until;
+        g_sl_two_hand_handover_until.compare_exchange_strong(expect, 0, std::memory_order_relaxed);
+        return false;
+    }
+    return now_ticks() < until;
 }
 
 float reload_engine_shot_recoil_gain() {
@@ -2002,7 +2022,14 @@ void reload_hold_window_publish() {
     static bool s_cut = false;
     if (const long long shot = am_last_shot_at(); shot != s_cut_shot) {
         s_cut_shot = shot;
-        if (shot != 0) { s_cut = true; s_cut_press = pressed; }
+        // ONLY A SHOT AFTER THE LAST PRESS CUTS. The chambered round fired with the magazine out sends its press in the
+        // SAME tick, after am_tick stamped the shot -- so that press is newer than the shot, and counting the shot as a
+        // cut closed the window for the very reload the press started, until the seat: the game's reload played on the
+        // drawn gun for as long as the player took to fetch a magazine (log 2026-11-15, 4 of 4 such shots).
+        if (shot != 0 && shot > pressed) {
+            s_cut = true; s_cut_press = pressed;
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD hold window: a shot cuts it until the next press");
+        }
     }
     if (s_cut && pressed != s_cut_press) s_cut = false;
     const bool want = reload_manual_available()

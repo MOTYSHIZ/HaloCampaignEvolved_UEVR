@@ -1813,9 +1813,23 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 if (s_rh_hgrip_ok) { s_rh_hgrip_pos = ask.hand_grip_pos; s_rh_hgrip_basis = ask.hand_grip_basis; }
             }
             if (ask.place == 4 && pa::finite(ask.rel_pos) && pa::valid_basis(ask.rel_basis)) { s_rh_rel_pos = ask.rel_pos; s_rh_rel_basis = ask.rel_basis; }
-            s_rh_gun_rel_ok = ask.place == 4 && ask.gun_rel_ok && pa::finite(ask.gun_rel_pos) && pa::valid_basis(ask.gun_rel_basis);
-            if (s_rh_gun_rel_ok) { s_rh_gun_rel_pos = ask.gun_rel_pos; s_rh_gun_rel_basis = ask.gun_rel_basis; s_rh_gun_key = ask.gun_rel_key; }
-            else s_rh_gun_verdict = 0;   // the next follow on a magazine is checked afresh
+            // The gun relation outlives the ask while place 4 fades out (s_rh_place stays 4 until its weight is gone), and over
+            // a tick or three the engine could not measure it: dropping it there put the hand back on the controller
+            // placement at nearly full weight -- a snap by the whole gun-vs-controller gap at the end of every trusted
+            // follow, and a one-tick flick (plus a fresh verdict) mid-follow. Only once the follow has fully ended is the
+            // next one checked afresh.
+            static int s_rh_gun_miss = 0;
+            const bool gun_now = ask.place == 4 && ask.gun_rel_ok && pa::finite(ask.gun_rel_pos) && pa::valid_basis(ask.gun_rel_basis);
+            if (gun_now) {
+                if (s_rh_gun_rel_ok && ask.gun_rel_key != s_rh_gun_key) s_rh_gun_verdict = 0;   // another weapon: checked afresh
+                s_rh_gun_rel_ok = true; s_rh_gun_miss = 0;
+                s_rh_gun_rel_pos = ask.gun_rel_pos; s_rh_gun_rel_basis = ask.gun_rel_basis; s_rh_gun_key = ask.gun_rel_key;
+            } else if (s_rh_gun_rel_ok && s_rh_place == 4 && (ask.place != 4 || ++s_rh_gun_miss <= 3)) {
+                // the last relation stands
+            } else {
+                s_rh_gun_rel_ok = false; s_rh_gun_miss = 0;
+                s_rh_gun_verdict = 0;   // the next follow on a magazine is checked afresh
+            }
             // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
             s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
                             ? std::clamp(ask.push_u, 0.0f, 1.0f) : (ask.shape == pa::HeldShape::None ? s_rh_push : 0.0f);
