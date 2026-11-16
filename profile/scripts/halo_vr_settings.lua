@@ -975,7 +975,7 @@ local function draw_reload_calibration()
     end
     -- One of the magazine-by-animation calibrations, with its X to clear what it set.
     local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
-        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9) or reload_cal_tgt == tgt)
+        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9 and mode ~= 2) or reload_cal_tgt == tgt)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
         if armed then imgui.pop_style_color(1) end
@@ -989,7 +989,7 @@ local function draw_reload_calibration()
         end
     end
     local function one(mode, label, armed_label, tip)
-        local armed = (reload_cal == mode)
+        local armed = (reload_cal == mode) and (mode ~= 2 or reload_cal_tgt == 0)   -- mode 2 target 1 is the weapon-only belt row
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then
             local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip", [5] = "reloadcal:capture", [6] = "reloadcal:item"})[mode]
@@ -1108,7 +1108,12 @@ local function draw_reload_calibration()
         "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
         "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..
         "want it and let go; it turns with your hand. The trigger saves and finishes.\n" ..
-        "It follows your body's turn, not your head's tilt.")
+        "It follows your body's turn, not your head's tilt. Weapons with a spot of their own keep it.")
+    ma("reloadcal:beltw", 2, 1, "Calibrate belt spot for this weapon only", "Cancel weapon belt spot calibration", "beltw",
+        "Where THIS weapon's spare hangs, and how it turns -- for big ones like the rocket launcher's rockets,\n" ..
+        "which hang better upright. Same as the belt spot calibration: grip it, carry it, let go, the trigger\n" ..
+        "saves. Every other weapon keeps the global spot.",
+        "Forget this weapon's own belt spot: its spare goes back to the global one.")
     imgui.pop_id()
 end
 
