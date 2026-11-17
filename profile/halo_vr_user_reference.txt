@@ -1407,6 +1407,13 @@
 # How quickly your body then re-centres toward where you are facing, degrees per second. A
 # glance moves nothing; a sustained turn brings your gear around. 0 = never re-centre on its own.
 #holsteryawrate=10
+# The cone above holds only while you look DOWN at your gear, at least this many degrees below level,
+# so it stays still while you reach for it. Looking higher, your gear turns with where you face, for
+# muscle memory. -90 = the cone always holds (the old behaviour).
+#holsteryawlookdown=30
+# How quickly your gear catches up with where you face once you look up, seconds (a smooth ease,
+# not a snap). 0 = at once.
+#holsteryawcatch=0.12
 # Where your neck pivot sits relative to your eyes, metres. This is why looking down does not
 # drag the pouches forward off your chest. Both 0 restores the old head-anchored behaviour.
 #holsterneckdown=0.15
