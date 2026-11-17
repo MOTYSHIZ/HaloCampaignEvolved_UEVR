@@ -5044,7 +5044,12 @@ struct Config {
     // interaction for the whole chapter. Tap starts the VR reload, hold passes through -- and past
     // the threshold the press is released to the game, so it arrives slightly late rather than
     // never.
-    int   reload_hold_ms  = 500;
+    //
+    // THE COST: every hold action (swap weapon, board a vehicle, interact) reaches the game this much
+    // later, and only then does the game's own hold time start. 500 made those feel sluggish once
+    // manual reload was on for everyone (user 2026-11-17), so 300: a deliberate tap is well under it.
+    // Weapons with no manual reload of their own never wait (g_reload_weapon_off).
+    int   reload_hold_ms  = 300;
 
     // Log every state transition. The tuning instrument for the belt zone and join distance.
     bool  reload_log      = false;
