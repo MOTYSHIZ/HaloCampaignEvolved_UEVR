@@ -5125,6 +5125,13 @@ struct Config {
     //   holsteryawrate: recentre speed, deg/s (0 = only the drag moves the body).
     float holster_yaw_dead = 45.0f;
     float holster_yaw_rate = 10.0f;
+    // THE CONE HOLDS ONLY WHILE YOU LOOK DOWN AT YOUR GEAR (user 2026-11-16, as other VR games do): looking at it, the
+    // gear must not slide around as the head moves; looking up and around, it should be where it always is relative to
+    // where you face, for muscle memory. So the dead zone (and its slow recentre) applies only while the head is at least
+    // holsteryawlookdown degrees below level; above that, the body eases onto the head's yaw with time constant
+    // holsteryawcatch seconds (0 = at once). -90 = the cone always holds (the old behaviour).
+    float holster_yaw_lookdown = 30.0f;
+    float holster_yaw_catch = 0.12f;
 
     // ---- NECK PIVOT (torso tier 1). The zones used to hang off the head's POSITION, and the
     // head's position arcs ~20 cm forward when you nod -- the eyes rotate about the neck, the

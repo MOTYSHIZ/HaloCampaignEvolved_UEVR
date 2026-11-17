@@ -486,11 +486,21 @@ void holster_update(float dt) {
         return a;
     };
     if (!s_body_init) { s_body_yaw = head_yaw; s_body_init = true; }
+    // LOOKING DOWN AT THE GEAR, OR NOT (Config.hpp holster_yaw_lookdown): the cone holds only while the head is at least
+    // that far below level. Above it the body eases onto the head's yaw, so the gear sits where it always does relative
+    // to where you face; dropping the gaze back down starts the cone from there, so neither change jumps.
+    const float head_pitch = std::asin(std::clamp(fwd.y, -1.0f, 1.0f));
+    const bool cone = g_cfg.holster_yaw_lookdown <= -89.9f || head_pitch <= -g_cfg.holster_yaw_lookdown * 0.01745329f;
+    if (!cone) {
+        const float d = wrap_rad(head_yaw - s_body_yaw);
+        const float k = g_cfg.holster_yaw_catch > 1e-3f ? 1.0f - std::exp(-dt / g_cfg.holster_yaw_catch) : 1.0f;
+        s_body_yaw = wrap_rad(s_body_yaw + d * k);
+    }
     const float dead = g_cfg.holster_yaw_dead * 0.01745329f;
     float dyaw = wrap_rad(head_yaw - s_body_yaw);
-    if (dyaw >  dead) { s_body_yaw = wrap_rad(head_yaw - dead); dyaw = dead; }
-    if (dyaw < -dead) { s_body_yaw = wrap_rad(head_yaw + dead); dyaw = -dead; }
-    if (g_cfg.holster_yaw_rate > 0.0f && dt > 0.0f) {
+    if (cone && dyaw >  dead) { s_body_yaw = wrap_rad(head_yaw - dead); dyaw = dead; }
+    if (cone && dyaw < -dead) { s_body_yaw = wrap_rad(head_yaw + dead); dyaw = -dead; }
+    if (cone && g_cfg.holster_yaw_rate > 0.0f && dt > 0.0f) {
         const float step = g_cfg.holster_yaw_rate * 0.01745329f * dt;
         if (dyaw >  step)      s_body_yaw = wrap_rad(s_body_yaw + step);
         else if (dyaw < -step) s_body_yaw = wrap_rad(s_body_yaw - step);

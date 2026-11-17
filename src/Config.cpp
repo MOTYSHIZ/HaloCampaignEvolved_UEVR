@@ -1410,6 +1410,8 @@ static bool parse_holster_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "meleeaimramp") == 0) { g_cfg.melee_aim_ramp_ms = (int)clampf((float)v, 1.0f, 2000.0f); return true; }
     if (_stricmp(key, "holsteryawdead") == 0) { g_cfg.holster_yaw_dead = clampf((float)v, 0.0f, 180.0f); return true; }
     if (_stricmp(key, "holsteryawrate") == 0) { g_cfg.holster_yaw_rate = clampf((float)v, 0.0f, 360.0f); return true; }
+    if (_stricmp(key, "holsteryawlookdown") == 0) { g_cfg.holster_yaw_lookdown = clampf((float)v, -90.0f, 90.0f); return true; }
+    if (_stricmp(key, "holsteryawcatch") == 0) { g_cfg.holster_yaw_catch = clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "holsterneckdown") == 0) { g_cfg.holster_neck_down = clampf((float)v, 0.0f, 0.5f); return true; }
     if (_stricmp(key, "holsterneckback") == 0) { g_cfg.holster_neck_back = clampf((float)v, 0.0f, 0.5f); return true; }
     if (_stricmp(key, "holsterswapmask")  == 0) { g_cfg.holster_swap_mask  = (int)strtol(val, nullptr, 0); return true; }
