@@ -4852,7 +4852,9 @@ struct Config {
     // belt and bring it to the gun. See the state machine in Gesture.hpp for why the game's own
     // reload is DEFERRED rather than driven -- Halo's reload is one atomic animation with no
     // magazine object to manipulate, so the physicality has to come from making you earn it.
-    bool  reload_vr       = false;
+    // ON BY DEFAULT since the manual reload rework (the user's call, 2026-11-17): out of Experimental,
+    // Stable in the registry, so this initialiser IS the shipped default. reloadvr=0 gives the game's reload back.
+    bool  reload_vr       = true;
 
     // Pad mask that STARTS the reload. Default 0x4000 = X, this game's reload.
     //

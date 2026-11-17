@@ -404,10 +404,20 @@
 # Manual reload: a thin ring around the crosshair fills while the game finishes its own reload after
 # yours, so you can see when the gun will fire again. 0 is off. Needs the OpenXR runtime (xrlayer).
 #reloadring=1
+# Reload ring size, against the reticle. Bigger is a wider ring; its band grows with it.
+#reloadringscale=1.6
+# Reload ring thickness. The band's width against the ring's own size: 1 as designed, less is thinner.
+#reloadringthick=1
+# Reload ring opacity, from 0 (invisible) to 1 (solid).
+#reloadringalpha=0.6
 # Manual reload: a kick in your gun hand for every shot, per weapon, Name:ms/strength (strength 0-1; an optional
 # third number also kicks your support hand while you hold the gun two-handed). For weapons whose own rumble feels
 # light. Empty = none.
 #shotkick=Shotgun:140/1.0,SniperRifle:160/1.0
+# Pump buzz length. How long the shotgun pump's buzz lasts as it reaches the back and comes home, in
+# milliseconds at full strength (the pump only; slides and handles keep their own short buzz). 0 is the
+# rack's own 60-80 ms.
+#reloadpumphapticms=150
 # Manual reload: silence the game's own reload sound (4 is the default method, 0 is off).
 #reloadakmute=4
 # Manual reload: how the reload step sounds are played (7 is the default method, 0 is off).
@@ -546,7 +556,7 @@
 # your hand can pull out of the gun, and at the mouth a magazine is pushed back in at -- red, green while your hand
 # (or the magazine in it) is inside. For setting them by eye: chargeHandle.grabOffset / grabRadius and
 # magazine.grabOffset / grabRadius / pullOut (cm) in halo_vr_reloads.json. It also draws the support grip zone
-# (see the next key). Also in the menu's Reload group.
+# (see the next key). In the menu: User Settings > Manual reload > Calibration.
 #slidemarker=0
 # Show the support grip zone. 1 draws the zone your other hand takes the gun two-handed in, as a see-through tube
 # along the barrel, on its own: red, green while your hand is in it, AMBER while your hand is in it but a grip
@@ -1135,7 +1145,10 @@
 #
 # No timeout: it holds indefinitely. But it always releases on the kill switch,
 # in vehicles/cutscenes/death, and during calibration.
-#reloadvr=0
+#
+# ON BY DEFAULT. The menu's Manual reload section has its switches, its calibrations and its
+# advanced settings. 0 gives you the game's own reload.
+#reloadvr=1
 
 # UNCONFIRMED MASKS -- verify both with mapbtnlog=1 before trusting them. This
 # profile's mapping is not obvious (mapfrom=0x2000 -> mapto=0x0200,

@@ -937,202 +937,54 @@ local function draw_height_calibration()
     imgui.pop_id()
 end
 
--- THE RELOAD CALIBRATIONS (the plugin's core/reload/Engine_calib.inl). Each button arms one; the steps are
--- told on the text panel in the headset, so the button only has to say what it arms and show that it is
--- armed. The armed state is read back from the plugin, which ends it on the trigger's save.
-local function draw_reload_calibration()
-    imgui.push_id("calreload")
-    -- MANUAL RELOAD FOR THE WEAPON IN HAND (halo_vr_reloads.json): a weapon with no entry of its own reloads the game's way.
-    if reload_wpn == 0 then
-        imgui.text("Weapon in hand: none")
-    elseif reload_wpn == 1 then
-        imgui.text("Weapon in hand: " .. reload_wpn_name .. " (no reload entry: the game's own reload)")
-        if imgui.button("Create reload entry for held weapon") then fire("reloadweapon:create") end
-        if imgui.is_item_hovered() then
-            imgui.set_tooltip("Adds an entry for the weapon in your hand to halo_vr_reloads.json, named after it, with the\n" ..
-                              "default magazine behaviour. Manual reload stays OFF for it until you switch it on here, so a\n" ..
-                              "weapon you are still setting up can never trap you in a reload it cannot finish.")
-        end
-    else
-        local on = (reload_wpn == 3)
-        imgui.text("Weapon in hand: " .. reload_wpn_name .. (on and " (manual reload on)" or " (manual reload OFF)"))
-        imgui.same_line()
-        if imgui.button(on and "Switch off##rwpn" or "Switch on##rwpn") then fire(on and "reloadweapon:off" or "reloadweapon:on") end
-        if imgui.is_item_hovered() then
-            imgui.set_tooltip("Manual reload for this weapon only (its entry's \"enabled\" in halo_vr_reloads.json).\n" ..
-                              "Off, it reloads the game's own way.")
-        end
-    end
-    -- THE GRAB ZONES, SHOWN (slidemarker and its opacity, from the catalog): the debug view for setting a weapon up.
-    if user_catalog ~= nil then
-        for _, want in ipairs({ "slidemarker", "gripzonemarker", "slidemarkeralpha" }) do
-            for _, section in ipairs(user_catalog) do
-                local hit = nil
-                for _, e in ipairs(section.keys) do if e.key == want then hit = e break end end
-                if hit ~= nil then draw_entry(hit, "user") break end
-            end
-        end
-    end
-    -- One of the magazine-by-animation calibrations, with its X to clear what it set.
-    local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
-        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9 and mode ~= 2) or reload_cal_tgt == tgt)
-        if armed then imgui.push_style_color(21, 0xFF2288DD) end
-        if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
-        if armed then imgui.pop_style_color(1) end
-        if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
-        imgui.same_line()
-        if imgui.button("X##clr" .. clear) then fire("reloadcal:clear:" .. clear) end
-        if imgui.is_item_hovered() then imgui.set_tooltip(clear_tip) end
-        if armed then
-            imgui.same_line()
-            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
-        end
-    end
-    local function one(mode, label, armed_label, tip)
-        local armed = (reload_cal == mode) and (mode ~= 2 or reload_cal_tgt == 0)   -- mode 2 target 1 is the weapon-only belt row
-        if armed then imgui.push_style_color(21, 0xFF2288DD) end
-        if imgui.button(armed and armed_label or label) then
-            local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip", [5] = "reloadcal:capture", [6] = "reloadcal:item"})[mode]
-            fire(armed and "reloadcal:off" or arm)
-        end
-        if armed then imgui.pop_style_color(1) end
-        if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
-        if armed then
-            imgui.same_line()
-            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
-        end
-    end
-    one(1, "Calibrate magazine hold (weapon in hand)", "Cancel magazine hold calibration",
-        "How your off hand sits on your controller while it holds this weapon's magazine (or shell).\n" ..
-        "Press it, close this menu: a practice magazine is put in your hand, held the way the game holds it.\n" ..
-        "Hold the grip: your hand and the magazine stay put while you move the controller. Let go: they\n" ..
-        "follow the controller from there.\n" ..
-        "Stick left/right scrubs your hand through the game's own animation, fingers and magazine\n" ..
-        "together: a slight tilt creeps, a full tilt sweeps. Stop where it looks right.\n" ..
-        "Stick up/down picks another of this weapon's reloads, or the built-in hold.\n" ..
-        "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
-    one(6, "Calibrate magazine hand offset (weapon in hand)", "Cancel magazine hand offset calibration",
-        "Where the magazine (or shell) sits in your drawn hand, on top of its hold and any pose override.\n" ..
-        "Press it, close this menu: a practice magazine is in your hand. Hold the grip: the magazine\n" ..
-        "stays put while your hand moves; move your hand around it to where it should hold it, let go.\n" ..
-        "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json (handHoldOffset).")
-    imgui.same_line()
-    if imgui.button("X##clearitem") then fire("reloadcal:clearitem") end
-    if imgui.is_item_hovered() then imgui.set_tooltip("Clear the magazine hand offset of the weapon in your hand.") end
-    one(3, "Calibrate slide grab (weapon in hand)", "Cancel slide grab calibration",
-        "How your off hand grips this weapon's slide or charging handle.\n" ..
-        "Press it, close this menu. Stick left/right scrubs through the game's animation, played on\n" ..
-        "your arms and the gun (a slight tilt creeps, a full tilt sweeps): stop where it looks right.\n" ..
-        "Stick up/down picks another animation (this weapon's own first, such as the Magnum's draw),\n" ..
-        "the built-in grip, or \"your own hand\": put your hand where it grabs the part.\n" ..
-        "Hold the grip and move your hand to nudge it from where the animation puts it; let go to keep it.\n" ..
-        "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
-    one(5, "Capture a hand pose", "Cancel hand pose capture",
-        "Save the fingers of a moment of the game's own animations as a hand pose of your own.\n" ..
-        "Press it, close this menu: your off hand shows the animation's fingers. Stick left/right\n" ..
-        "scrubs, up/down picks another animation (this weapon's first). The trigger adds the pose to\n" ..
-        "halo_vr_handposes.json, named after the frame: rename and edit it there, then name it as a\n" ..
-        "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.")
-    local scrub = "Press it, close this menu: the gun is posed from one of its own animations.\n" ..
-                  "Left stick left/right scrubs (a slight tilt creeps a frame at a time, a full tilt sweeps);\n" ..
-                  "up/down picks another of the weapon's animations. Left trigger marks the START, then the END.\n" ..
-                  "Y cancels. Saved for that weapon only, in halo_vr_reloads.json."
-    local zone_tip = "Press it, close this menu: the zone is drawn on the gun. Hold X and move your hand to slide it\n" ..
-                     "along the gun (forward/back), hold Y to slide it across (right/left), hold the left trigger to\n" ..
-                     "move it up/down: only that axis moves. Left stick up/down grows or shrinks it.\n" ..
-                     "The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json."
-    ma("reloadcal:zone:0", 10, 0, "Calibrate charge handle grab zone (weapon in hand)", "Cancel charge handle zone calibration", "handlezone",
-       "Where your hand grabs the slide, pump or charging handle, and how near it must be.\n" .. zone_tip,
-       "Put the charge handle grab zone of the weapon in your hand back to its built-in place.")
-    ma("reloadcal:zone:1", 10, 1, "Calibrate magazine grab zone (weapon in hand)", "Cancel magazine zone calibration", "magzone",
-       "Where your hand takes a magazine you pull out of the gun (Fuel Rod, Spike Rifle), and how near it must be.\n" .. zone_tip,
-       "Put the magazine grab zone of the weapon in your hand back to its built-in place.")
-    ma("reloadcal:zone:3", 10, 3, "Calibrate receiver zone (weapon in hand)", "Cancel receiver zone calibration", "receiver",
-       "How near a magazine or shell must come to the gun's well or load port to go in: bigger is easier.\n" ..
-       "Press it, close this menu: the zone is drawn at the receiver. Left stick up/down grows or shrinks it;\n" ..
-       "it does not move. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
-       "Put the receiver zone of the weapon in your hand back to the global reach (reloadseat).")
-    ma("reloadcal:anim:0", 7, 0, "Calibrate eject animation (weapon in hand)", "Cancel eject animation calibration", "eject",
-       "What plays when the eject button drops the magazine (the Needle Rifle's spent magazine thrown out).\n" ..
-       "The gun stays where it ends until a magazine is in.\n" .. scrub, "Clear the eject animation of the weapon in your hand.")
-    ma("reloadcal:anim:1", 7, 1, "Calibrate unlock animation (weapon in hand)", "Cancel unlock animation calibration", "unlock",
-       "What plays when the eject button unlocks the magazine (ejectButton \"unlock\"): it pops out a little\n" ..
-       "and waits for your hand. On a weapon with a cover (the rocket launcher) this is the cover's LIFT, by\n" ..
-       "hand or by the button: START shut, END open.\n" .. scrub, "Clear the unlock animation of the weapon in your hand.")
-    ma("reloadcal:anim:3", 7, 3, "Calibrate magazine pull-out animation (weapon in hand)", "Cancel pull-out animation calibration", "pullout",
-       "What your hand scrubs as it pulls the magazine out (the Fuel Rod's rods, the Spike Rifle's magazine).\n" .. scrub,
-       "Clear the pull-out animation of the weapon in your hand.")
-    ma("reloadcal:pullend", 8, 0, "Calibrate magazine pull-out end (weapon in hand)", "Cancel pull-out end calibration", "pullend",
-       "Where the magazine is fully out: press it, close this menu, put your left hand there and pull the left\n" ..
-       "trigger. Your pull is measured along the line from the magazine to that point, so it can be rough.\n" ..
-       "A magazine brought back to that point is pushed in along the same line. Y cancels.",
-       "Clear the pull-out end of the weapon in your hand (it pulls straight up until set).")
-    local either = "\nAn EMPTY gun is one whose magazine came out with nothing left to fire (the Magnum's slide locked back);\n" ..
-                   "a FULL gun still had a round in it. Either one left unset uses the other.\n"
-    ma("reloadcal:anim:4", 7, 4, "Calibrate magazine push-in animation, empty gun (weapon in hand)", "Cancel push-in (empty) calibration", "pushin",
-       "What your hand scrubs as it pushes a magazine in from the pull-out end, into an empty gun.\n" ..
-       "Both push-ins cleared, the pull-out plays backwards." .. either .. scrub,
-       "Clear the empty gun's push-in animation of the weapon in your hand.")
-    ma("reloadcal:anim:7", 7, 7, "Calibrate magazine push-in animation, full gun (weapon in hand)", "Cancel push-in (full) calibration", "pushinfull",
-       "What your hand scrubs as it pushes a magazine in from the pull-out end, into a gun that still had a round in it." .. either .. scrub,
-       "Clear the full gun's push-in animation of the weapon in your hand.")
-    ma("reloadcal:anim:2", 7, 2, "Calibrate insert animation, empty gun (weapon in hand)", "Cancel insert (empty) calibration", "insert",
-       "What plays as a magazine seats in an empty gun (the Needle Rifle closing over its new magazine)." .. either .. scrub,
-       "Clear the empty gun's insert animation of the weapon in your hand.")
-    ma("reloadcal:anim:8", 7, 8, "Calibrate needles' return (weapon in hand)", "Cancel needles' return calibration", "ammoshow",
-       "Where in the insert animation the parts that show the rounds (the Needle Rifle's needles) come back: the moment\n" ..
-       "its effects show them coming out of their holes. Until then they stay as the game showed them when the reload\n" ..
-       "began. Press it, close this menu: the gun is posed from its insert. Left stick left/right scrubs (a slight tilt\n" ..
-       "creeps a frame at a time); the left trigger saves this moment. Y cancels. Saved for that weapon only.",
-       "Clear it: they come back when the insert has finished.")
-    ma("reloadcal:anim:6", 7, 6, "Calibrate insert animation, full gun (weapon in hand)", "Cancel insert (full) calibration", "insertfull",
-       "What plays as a magazine seats in a gun that still had a round in it." .. either .. scrub,
-       "Clear the full gun's insert animation of the weapon in your hand.")
-    ma("reloadcal:anim:5", 7, 5, "Calibrate charge handle animation (weapon in hand)", "Cancel charge handle animation calibration", "chargeanim",
-       "The stretch of the gun's own animation your hand scrubs as it works the slide, pump or charging handle: the\n" ..
-       "START is the part at rest, the END fully back. Everything the animation moves with it (hammer, bolt, port)\n" ..
-       "moves too, and your hand rides the part. Let go and it plays back to the start. Pick a stretch where the\n" ..
-       "gun's body holds still (a shot animation's slide often does).\n" .. scrub,
-       "Clear the charge handle animation of the weapon in your hand (the part then moves by your pull, as before).")
-    ma("reloadcal:anim:9", 7, 9, "Calibrate cover close animation (weapon in hand)", "Cancel cover close calibration", "coverclose",
-       "For a weapon whose charge handle is a COVER (the rocket launcher): the stretch of its animation your hand\n" ..
-       "scrubs as it pushes the cover shut -- START the cover open, END shut. Its lift is the UNLOCK animation above\n" ..
-       "(START shut, END open). Close the cover before arming this.\n" .. scrub,
-       "Clear the cover close animation of the weapon in your hand: the charge handle is racked again, as before.")
-    ma("reloadcal:sound", 9, 0, "Choose magazine unlock sound (weapon in hand)", "Cancel unlock sound choice", "sound",
-       "The sound as you press the magazine button: it unlocks the magazine, or drops it on a weapon\n" ..
-       "whose button drops it (it replaces the automatic drop sound). Press it, close this menu: left stick up/down chooses\n" ..
-       "where the sounds come from (this weapon, every weapon, the player, everything), left/right flips\n" ..
-       "through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
-       "Clear the unlock sound of the weapon in your hand.")
-    ma("reloadcal:sound:1", 9, 1, "Choose magazine grab sound (weapon in hand)", "Cancel grab sound choice", "grabsound",
-       "The sound as you take a magazine (or shell) from your belt, so you know you have it without looking; your\n" ..
-       "hand pulses too. Press it, close this menu: left stick up/down chooses where the sounds come from, left/right\n" ..
-       "flips through them, each playing as it comes up. X plays it again, the left trigger saves, Y cancels.",
-       "Clear the grab sound of the weapon in your hand (the grab still pulses your hand).")
-    ma("reloadcal:sound:2", 9, 2, "Choose magazine insert sound (weapon in hand)", "Cancel insert sound choice", "insertsound",
-       "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound. Press it, close\n" ..
-       "this menu: left stick up/down chooses where the sounds come from, left/right flips through them, each playing\n" ..
-       "as it comes up. X plays it again, the left trigger saves, Y cancels.",
-       "Clear the insert sound of the weapon in your hand (the automatic seat sound comes back).")
-    one(2, "Calibrate belt magazine spot", "Cancel belt spot calibration",
-        "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
-        "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..
-        "want it and let go; it turns with your hand. The trigger saves and finishes.\n" ..
-        "It follows your body's turn, not your head's tilt. Weapons with a spot of their own keep it.")
-    ma("reloadcal:beltw", 2, 1, "Calibrate belt spot for this weapon only", "Cancel weapon belt spot calibration", "beltw",
-        "Where THIS weapon's spare hangs, and how it turns -- for big ones like the rocket launcher's rockets,\n" ..
-        "which hang better upright. Same as the belt spot calibration: grip it, carry it, let go, the trigger\n" ..
-        "saves. Every other weapon keeps the global spot.",
-        "Forget this weapon's own belt spot: its spare goes back to the global one.")
-    imgui.pop_id()
+-- ---------------------------------------------------------------- MANUAL RELOAD
+-- Manual reload and Rack the slide have their own section in User Settings (on by default since the manual reload
+-- rework, 2026-11-17): the two switches, a few BASICS, then CALIBRATION in the order a player sets a weapon up, then
+-- ADVANCED grouped by what each setting is about. Every key listed here, and every other setting the plugin lists
+-- under either feature, is drawn there and nowhere else; a setting of theirs not listed lands in Advanced > Other,
+-- so a key added later is never lost from the menu.
+local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "reloadhidearms" }
+local RELOAD_MARKERS = { "slidemarker", "gripzonemarker", "slidemarkeralpha" }
+local RELOAD_ADVANCED = {
+    { "Magazine", { "reloadseat", "reloadalign", "reloadlift", "reloadslidems", "reloadslidekeep", "reloadmagpick",
+                    "reloadwellmarker", "reloadhandoff", "reloadhandrot" } },
+    { "Belt", { "reloadmagbelt", "reloadmagbeltrot", "reloadmagoffw", "reloadmagrad", "reloadroomanchor" } },
+    { "Charge handle (slide, pump, cover)", { "chargehandleradius", "slidetravel", "shotpumpwait", "slideoff",
+                    "slidezoneback", "slidepartrotaxis", "slidefire", "slidefireback", "slidefireentry" } },
+    { "Feel and sound", { "shotkick", "reloadhapticms", "reloadpumphapticms", "reloadrumblemute", "reloadringscale",
+                    "reloadringthick", "reloadringalpha", "reloadakmute", "reloadakmimic" } },
+    { "The game's reload underneath", { "reloadpresspartial", "reloadposefreeze", "reloadgunhold", "reloadgunholdms",
+                    "reloadgunholdramp", "reloadanimrate", "reloadresetholds" } },
+    { "Each weapon's reload state", { "reloadstate", "reloadstatesave", "reloadstatehide", "reloadstatewaitms",
+                    "reloadstatedrop", "reloadstatedeath", "reloadstatelevel" } },
+    { "Grip and measuring", { "gripexclusive", "zonesnap" } },
+}
+local RELOAD_OWN = { reloadvr = true, slidevr = true }
+for _, k in ipairs(RELOAD_BASICS) do RELOAD_OWN[k] = true end
+for _, k in ipairs(RELOAD_MARKERS) do RELOAD_OWN[k] = true end
+for _, g in ipairs(RELOAD_ADVANCED) do for _, k in ipairs(g[2]) do RELOAD_OWN[k] = true end end
+
+-- Drawn by the Manual reload section, so the catalog's own sections skip it.
+local function reload_panel_owns(key)
+    if RELOAD_OWN[key] then return true end
+    local f = subkey_owner[key]
+    return f ~= nil and (f.key == "reloadvr" or f.key == "slidevr")
 end
 
+local draw_reload_panel   -- defined below draw_feature, which it uses
 local function draw_catalog(catalog, layer)
+    local reload_drawn = false
     for _, section in ipairs(catalog) do
+        -- Manual reload sits with the weapon handling, just ahead of it.
+        if layer == "user" and not reload_drawn and section.name:match("^VR WEAPON HANDLING") then
+            draw_reload_panel()
+            reload_drawn = true
+        end
         local visible = {}
         for _, entry in ipairs(section.keys) do
-            if layer ~= "user" or not owned_by_tier_section(entry.key) then visible[#visible + 1] = entry end
+            if layer ~= "user" or (not owned_by_tier_section(entry.key) and not reload_panel_owns(entry.key)) then
+                visible[#visible + 1] = entry
+            end
         end
         if #visible > 0 and imgui.collapsing_header(section.name) then
             imgui.indent(8)
@@ -1145,6 +997,7 @@ local function draw_catalog(catalog, layer)
             imgui.spacing()
         end
     end
+    if layer == "user" and not reload_drawn then draw_reload_panel() end
 end
 
 -- ---------------------------------------------------------------- feature tiers
@@ -1212,7 +1065,7 @@ local function feature_source_text(f, on)
 end
 
 -- part: nil draws the checkbox and its settings; "master" only the checkbox line; "subs" only the
--- settings, under a label (used when two masters share one line, see the Reload group below).
+-- settings, under a label.
 local function draw_feature(f, part)
     imgui.push_id("feature:" .. f.key)
     local p = pending_user[f.key]
@@ -1250,6 +1103,296 @@ local function draw_feature(f, part)
     imgui.pop_id()
 end
 
+-- Whether a feature is on as the menu shows it: queued, else your override, else what the plugin runs.
+local function feature_on(f)
+    if f == nil then return true end
+    local p = pending_user[f.key]
+    local cur = (p ~= nil and p ~= false) and p or user_over[f.key] or tostring(f.value)
+    if p == false then cur = tostring(f.value) end
+    return (tonumber(cur) or 0) ~= 0
+end
+
+-- THE RELOAD CALIBRATIONS (the plugin's core/reload/Engine_calib.inl), in the order a weapon is set up. Each button
+-- arms one; its steps are told on the text panel in the headset, so a button only says what it arms and shows that it
+-- is armed. The armed state is read back from the plugin, which ends it on the trigger's save.
+local function draw_reload_calibration()
+    imgui.push_id("calreload")
+    -- One of the calibrations that take a target, with its X to clear what it set.
+    local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
+        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9 and mode ~= 2) or reload_cal_tgt == tgt)
+        if armed then imgui.push_style_color(21, 0xFF2288DD) end
+        if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
+        if armed then imgui.pop_style_color(1) end
+        if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
+        imgui.same_line()
+        if imgui.button("X##clr" .. clear) then fire("reloadcal:clear:" .. clear) end
+        if imgui.is_item_hovered() then imgui.set_tooltip(clear_tip) end
+        if armed then
+            imgui.same_line()
+            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+        end
+    end
+    local function one(mode, label, armed_label, tip)
+        local armed = (reload_cal == mode) and (mode ~= 2 or reload_cal_tgt == 0)   -- mode 2 target 1 is the weapon-only belt row
+        if armed then imgui.push_style_color(21, 0xFF2288DD) end
+        if imgui.button(armed and armed_label or label) then
+            local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip", [5] = "reloadcal:capture", [6] = "reloadcal:item"})[mode]
+            fire(armed and "reloadcal:off" or arm)
+        end
+        if armed then imgui.pop_style_color(1) end
+        if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
+        if armed then
+            imgui.same_line()
+            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+        end
+    end
+    local function step(title, body)
+        if imgui.tree_node(title) then
+            body()
+            imgui.tree_pop()
+        end
+    end
+
+    print_text_block("Hold the weapon you are setting up and work down the steps. Each button arms one " ..
+                     "calibration: press it, close this menu, and the steps show in your headset. Results are " ..
+                     "saved for the weapon in your hand, except where a button says every weapon.")
+    -- A calibration armed under a closed step still shows here, with its way out.
+    if reload_cal ~= 0 then
+        imgui.text_colored("A calibration is armed: close this menu to do it.", 0xFF2288DD)
+        imgui.same_line()
+        if imgui.button("Cancel it") then fire("reloadcal:off") end
+    end
+    -- THE WEAPON IN HAND (halo_vr_reloads.json): a weapon with no entry of its own reloads the game's way.
+    if reload_wpn == 0 then
+        imgui.text("Weapon in hand: none")
+    elseif reload_wpn == 1 then
+        imgui.text("Weapon in hand: " .. reload_wpn_name .. " (no reload entry: the game's own reload)")
+        if imgui.button("Create reload entry for held weapon") then fire("reloadweapon:create") end
+        if imgui.is_item_hovered() then
+            imgui.set_tooltip("Adds an entry for the weapon in your hand to halo_vr_reloads.json, named after it, with the\n" ..
+                              "default magazine behaviour. Manual reload stays OFF for it until you switch it on here, so a\n" ..
+                              "weapon you are still setting up can never trap you in a reload it cannot finish.")
+        end
+    else
+        local on = (reload_wpn == 3)
+        imgui.text("Weapon in hand: " .. reload_wpn_name .. (on and " (manual reload on)" or " (manual reload OFF)"))
+        imgui.same_line()
+        if imgui.button(on and "Switch off##rwpn" or "Switch on##rwpn") then fire(on and "reloadweapon:off" or "reloadweapon:on") end
+        if imgui.is_item_hovered() then
+            imgui.set_tooltip("Manual reload for this weapon only (its entry's \"enabled\" in halo_vr_reloads.json).\n" ..
+                              "Off, it reloads the game's own way.")
+        end
+    end
+    -- THE ZONES, SHOWN: the view to set a weapon up by.
+    for _, k in ipairs(RELOAD_MARKERS) do
+        local e = find_entry(k)
+        if e ~= nil then draw_entry(e, "user") end
+    end
+    imgui.spacing()
+
+    step("1. Belt: where your spare magazines hang", function()
+        one(2, "Calibrate belt magazine spot (every weapon)", "Cancel belt spot calibration",
+            "Where your spare magazines hang, for every weapon (and the shotgun's shells).\n" ..
+            "Press it, close this menu: grip the magazine on your belt, carry it where you\n" ..
+            "want it and let go; it turns with your hand. Left stick up/down sizes how near\n" ..
+            "your hand must come to take it. The trigger saves and finishes.\n" ..
+            "It follows your body's turn, not your head's tilt. Weapons with a spot of their own keep it.")
+        ma("reloadcal:beltw", 2, 1, "Calibrate belt spot for this weapon only", "Cancel weapon belt spot calibration", "beltw",
+            "Where THIS weapon's spare hangs, how it turns, and how near your hand must come to take it -- for big\n" ..
+            "ones like the rocket launcher's rockets, which hang better upright. Grip it, carry it, let go; left stick\n" ..
+            "up/down sizes the reach; the trigger saves. Every other weapon keeps the global spot.",
+            "Forget this weapon's own belt spot: its spare goes back to the global one.")
+    end)
+    step("2. The magazine in your hand", function()
+        one(1, "Calibrate magazine hold", "Cancel magazine hold calibration",
+            "How your off hand sits on your controller while it holds this weapon's magazine (or shell).\n" ..
+            "Press it, close this menu: a practice magazine is put in your hand, held the way the game holds it.\n" ..
+            "Hold the grip: your hand and the magazine stay put while you move the controller. Let go: they\n" ..
+            "follow the controller from there.\n" ..
+            "Stick left/right scrubs your hand through the game's own animation, fingers and magazine\n" ..
+            "together: a slight tilt creeps, a full tilt sweeps. Stop where it looks right.\n" ..
+            "Stick up/down picks another of this weapon's reloads, or the built-in hold.\n" ..
+            "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
+        one(6, "Calibrate magazine position in the hand", "Cancel magazine hand offset calibration",
+            "Where the magazine (or shell) sits in your drawn hand, on top of its hold and any pose override.\n" ..
+            "Press it, close this menu: a practice magazine is in your hand. Hold the grip: the magazine\n" ..
+            "stays put while your hand moves; move your hand around it to where it should hold it, let go.\n" ..
+            "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json (handHoldOffset).")
+        imgui.same_line()
+        if imgui.button("X##clearitem") then fire("reloadcal:clearitem") end
+        if imgui.is_item_hovered() then imgui.set_tooltip("Clear the magazine hand offset of the weapon in your hand.") end
+    end)
+    step("3. Grab zones: how near your hand must come", function()
+        local zone_tip = "Press it, close this menu: the zone is drawn on the gun. Hold X and move your hand to slide it\n" ..
+                         "along the gun (forward/back), hold Y to slide it across (right/left), hold the left trigger to\n" ..
+                         "move it up/down: only that axis moves. Left stick up/down grows or shrinks it.\n" ..
+                         "The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json."
+        ma("reloadcal:zone:3", 10, 3, "Calibrate receiver zone", "Cancel receiver zone calibration", "receiver",
+           "How near a magazine or shell must come to the gun's well or load port to go in: bigger is easier.\n" ..
+           "Press it, close this menu: the zone is drawn at the receiver. Left stick up/down grows or shrinks it;\n" ..
+           "it does not move. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
+           "Put the receiver zone of the weapon in your hand back to the global reach (reloadseat).")
+        ma("reloadcal:zone:0", 10, 0, "Calibrate charge handle grab zone", "Cancel charge handle zone calibration", "handlezone",
+           "Where your hand grabs the slide, pump or charging handle, and how near it must be.\n" .. zone_tip,
+           "Put the charge handle grab zone of the weapon in your hand back to its built-in place.")
+        ma("reloadcal:zone:1", 10, 1, "Calibrate magazine grab zone (pull-out magazines)", "Cancel magazine zone calibration", "magzone",
+           "Where your hand takes a magazine you pull out of the gun (Fuel Rod, Spike Rifle), and how near it must be.\n" .. zone_tip,
+           "Put the magazine grab zone of the weapon in your hand back to its built-in place.")
+        ma("reloadcal:zone:2", 10, 2, "Calibrate support grip zone (two-handed hold)", "Cancel support grip zone calibration", "gripzone",
+           "Where your support hand grabs the weapon to hold it two-handed: a see-through tube along\n" ..
+           "the barrel, green while your hand is in it. Press it, close this menu.\n" ..
+           "Hold X and move your hand to slide it along the gun, hold Y to slide it across (right/left),\n" ..
+           "hold the left trigger to move it up/down. Left stick up/down: thicker/thinner;\n" ..
+           "left/right: longer/shorter. The RIGHT trigger saves (it does not fire).\n" ..
+           "Saved for that weapon only (halo_vr_weapons.cfg).",
+           "Forget the support grip zone of the weapon in your hand: it goes back to its built-in handle\n" ..
+           "(if it has one) and the global zone.")
+    end)
+    local scrub = "Press it, close this menu: the gun is posed from one of its own animations.\n" ..
+                  "Left stick left/right scrubs (a slight tilt creeps a frame at a time, a full tilt sweeps);\n" ..
+                  "up/down picks another of the weapon's animations. Left trigger marks the START, then the END.\n" ..
+                  "Y cancels. Saved for that weapon only, in halo_vr_reloads.json."
+    step("4. Charge handle: slide, pump or cover", function()
+        one(3, "Calibrate charge handle grip (your hand on it)", "Cancel slide grab calibration",
+            "How your off hand grips this weapon's slide or charging handle.\n" ..
+            "Press it, close this menu. Stick left/right scrubs through the game's animation, played on\n" ..
+            "your arms and the gun (a slight tilt creeps, a full tilt sweeps): stop where it looks right.\n" ..
+            "Stick up/down picks another animation (this weapon's own first, such as the Magnum's draw),\n" ..
+            "the built-in grip, or \"your own hand\": put your hand where it grabs the part.\n" ..
+            "Hold the grip and move your hand to nudge it from where the animation puts it; let go to keep it.\n" ..
+            "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json.")
+        ma("reloadcal:anim:5", 7, 5, "Calibrate charge handle animation", "Cancel charge handle animation calibration", "chargeanim",
+           "The stretch of the gun's own animation your hand scrubs as it works the slide, pump or charging handle: the\n" ..
+           "START is the part at rest, the END fully back. Everything the animation moves with it (hammer, bolt, port)\n" ..
+           "moves too, and your hand rides the part. Let go and it plays back to the start. Pick a stretch where the\n" ..
+           "gun's body holds still (a shot animation's slide often does).\n" .. scrub,
+           "Clear the charge handle animation of the weapon in your hand (the part then moves by your pull, as before).")
+        ma("reloadcal:anim:9", 7, 9, "Calibrate cover close animation (rocket launcher)", "Cancel cover close calibration", "coverclose",
+           "For a weapon whose charge handle is a COVER (the rocket launcher): the stretch of its animation your hand\n" ..
+           "scrubs as it pushes the cover shut -- START the cover open, END shut. Its lift is the UNLOCK animation\n" ..
+           "in step 5 (START shut, END open). Close the cover before arming this.\n" .. scrub,
+           "Clear the cover close animation of the weapon in your hand: the charge handle is racked again, as before.")
+    end)
+    step("5. Magazine animations", function()
+        local either = "\nAn EMPTY gun is one whose magazine came out with nothing left to fire (the Magnum's slide locked back);\n" ..
+                       "a FULL gun still had a round in it. Either one left unset uses the other.\n"
+        imgui.text("Out of the gun:")
+        ma("reloadcal:anim:0", 7, 0, "Calibrate eject animation", "Cancel eject animation calibration", "eject",
+           "What plays when the eject button drops the magazine (the Needle Rifle's spent magazine thrown out).\n" ..
+           "The gun stays where it ends until a magazine is in.\n" .. scrub, "Clear the eject animation of the weapon in your hand.")
+        ma("reloadcal:anim:1", 7, 1, "Calibrate unlock animation (also the cover's lift)", "Cancel unlock animation calibration", "unlock",
+           "What plays when the eject button unlocks the magazine (ejectButton \"unlock\"): it pops out a little\n" ..
+           "and waits for your hand. On a weapon with a cover (the rocket launcher) this is the cover's LIFT, by\n" ..
+           "hand or by the button: START shut, END open.\n" .. scrub, "Clear the unlock animation of the weapon in your hand.")
+        ma("reloadcal:anim:3", 7, 3, "Calibrate pull-out animation", "Cancel pull-out animation calibration", "pullout",
+           "What your hand scrubs as it pulls the magazine out (the Fuel Rod's rods, the Spike Rifle's magazine).\n" .. scrub,
+           "Clear the pull-out animation of the weapon in your hand.")
+        ma("reloadcal:pullend", 8, 0, "Calibrate pull-out end", "Cancel pull-out end calibration", "pullend",
+           "Where the magazine is fully out: press it, close this menu, put your left hand there and pull the left\n" ..
+           "trigger. Your pull is measured along the line from the magazine to that point, so it can be rough.\n" ..
+           "A magazine brought back to that point is pushed in along the same line. Y cancels.",
+           "Clear the pull-out end of the weapon in your hand (it pulls straight up until set).")
+        imgui.text("Into the gun:")
+        ma("reloadcal:anim:4", 7, 4, "Calibrate push-in animation, empty gun", "Cancel push-in (empty) calibration", "pushin",
+           "What your hand scrubs as it pushes a magazine in from the pull-out end, into an empty gun.\n" ..
+           "Both push-ins cleared, the pull-out plays backwards." .. either .. scrub,
+           "Clear the empty gun's push-in animation of the weapon in your hand.")
+        ma("reloadcal:anim:7", 7, 7, "Calibrate push-in animation, full gun", "Cancel push-in (full) calibration", "pushinfull",
+           "What your hand scrubs as it pushes a magazine in from the pull-out end, into a gun that still had a round in it." .. either .. scrub,
+           "Clear the full gun's push-in animation of the weapon in your hand.")
+        ma("reloadcal:anim:2", 7, 2, "Calibrate insert animation, empty gun", "Cancel insert (empty) calibration", "insert",
+           "What plays as a magazine seats in an empty gun (the Needle Rifle closing over its new magazine)." .. either .. scrub,
+           "Clear the empty gun's insert animation of the weapon in your hand.")
+        ma("reloadcal:anim:6", 7, 6, "Calibrate insert animation, full gun", "Cancel insert (full) calibration", "insertfull",
+           "What plays as a magazine seats in a gun that still had a round in it." .. either .. scrub,
+           "Clear the full gun's insert animation of the weapon in your hand.")
+        ma("reloadcal:anim:8", 7, 8, "Calibrate needles' return (Needle Rifle)", "Cancel needles' return calibration", "ammoshow",
+           "Where in the insert animation the parts that show the rounds (the Needle Rifle's needles) come back: the moment\n" ..
+           "its effects show them coming out of their holes. Until then they stay as the game showed them when the reload\n" ..
+           "began. Press it, close this menu: the gun is posed from its insert. Left stick left/right scrubs (a slight tilt\n" ..
+           "creeps a frame at a time); the left trigger saves this moment. Y cancels. Saved for that weapon only.",
+           "Clear it: they come back when the insert has finished.")
+    end)
+    step("6. Sounds", function()
+        local pick = "Press it, close this menu: left stick up/down chooses where the sounds come from (this weapon, every\n" ..
+                     "weapon, the player, everything), left/right flips through them, each playing as it comes up.\n" ..
+                     "X plays it again, the left trigger saves, Y cancels."
+        ma("reloadcal:sound", 9, 0, "Choose unlock sound", "Cancel unlock sound choice", "sound",
+           "The sound as you press the magazine button: it unlocks the magazine, or drops it on a weapon\n" ..
+           "whose button drops it (it replaces the automatic drop sound).\n" .. pick,
+           "Clear the unlock sound of the weapon in your hand.")
+        ma("reloadcal:sound:1", 9, 1, "Choose grab sound", "Cancel grab sound choice", "grabsound",
+           "The sound as you take a magazine (or shell) from your belt, so you know you have it without looking; your\n" ..
+           "hand pulses too.\n" .. pick,
+           "Clear the grab sound of the weapon in your hand (the grab still pulses your hand).")
+        ma("reloadcal:sound:2", 9, 2, "Choose insert sound", "Cancel insert sound choice", "insertsound",
+           "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound.\n" .. pick,
+           "Clear the insert sound of the weapon in your hand (the automatic seat sound comes back).")
+    end)
+    step("Hand poses (for editing halo_vr_reloads.json)", function()
+        one(5, "Capture a hand pose", "Cancel hand pose capture",
+            "Save the fingers of a moment of the game's own animations as a hand pose of your own.\n" ..
+            "Press it, close this menu: your off hand shows the animation's fingers. Stick left/right\n" ..
+            "scrubs, up/down picks another animation (this weapon's first). The trigger adds the pose to\n" ..
+            "halo_vr_handposes.json, named after the frame: rename and edit it there, then name it as a\n" ..
+            "weapon's handPoseOverride (magazine or shell) or rack.handPoseOverride (slide) in halo_vr_reloads.json.")
+    end)
+    imgui.pop_id()
+end
+
+-- THE MANUAL RELOAD SECTION of User Settings: the switches, the basics, then Calibration and Advanced.
+draw_reload_panel = function()
+    if not imgui.collapsing_header("Manual reload") then return end
+    imgui.indent(8)
+    imgui.push_id("reloadpanel")
+    local fr, fs = feature_by_key["reloadvr"], feature_by_key["slidevr"]
+    if fr ~= nil then draw_feature(fr, "master") end
+    if fs ~= nil then draw_feature(fs, "master") end
+    if fr == nil and status_seen then print_text_block("The reload switches are loading.") end
+    local on = feature_on(fr)
+    if not on then print_text_block("Manual reload is off: the settings below do nothing until you switch it on.") end
+    local function rows(keys)
+        local dis = begin_disabled(not on)
+        for _, k in ipairs(keys) do
+            local e = find_entry(k)
+            if e ~= nil then draw_entry(e, "user") end
+        end
+        end_disabled(dis)
+    end
+    rows(RELOAD_BASICS)
+    imgui.spacing()
+    if imgui.tree_node("Calibration") then
+        draw_reload_calibration()
+        imgui.tree_pop()
+    end
+    if imgui.tree_node("Advanced") then
+        print_text_block("Fine tuning. The defaults are what the mod is tested with; each setting's tooltip says what it does.")
+        for _, g in ipairs(RELOAD_ADVANCED) do
+            if imgui.tree_node(g[1]) then
+                rows(g[2])
+                imgui.tree_pop()
+            end
+        end
+        -- Settings of either feature not placed in a group above (a key added later): never lost from the menu.
+        local other = {}
+        if user_catalog ~= nil then
+            for _, section in ipairs(user_catalog) do
+                for _, e in ipairs(section.keys) do
+                    if reload_panel_owns(e.key) and not RELOAD_OWN[e.key] then other[#other + 1] = e.key end
+                end
+            end
+        end
+        if #other > 0 and imgui.tree_node("Other") then
+            rows(other)
+            imgui.tree_pop()
+        end
+        imgui.tree_pop()
+    end
+    imgui.pop_id()
+    imgui.unindent(8)
+    imgui.spacing()
+end
+
 local function draw_tier_sections(order)
     if features == nil then
         if status_seen then print_text_block("The list of features is loading.") end
@@ -1276,27 +1419,7 @@ local function draw_tier_sections(order)
                 for _, g in ipairs(order) do
                     local open = (g == "") or imgui.tree_node(g)
                     if open then
-                        -- RELOAD: Manual reload and Rack the slide side by side at the top, so both
-                        -- switches are seen at once; each one's settings follow under its own label.
                         local lead = {}
-                        if g == "Reload" then
-                            local fr, fs
-                            for _, f in ipairs(groups[g]) do
-                                if f.key == "reloadvr" then fr = f elseif f.key == "slidevr" then fs = f end
-                            end
-                            if fr ~= nil and fs ~= nil then
-                                draw_feature(fr, "master"); imgui.same_line(); draw_feature(fs, "master")
-                            end
-                            -- The calibrations straight under the switches, before any setting (user 2026-11-13:
-                            -- "I don't want to have to scroll down for them").
-                            imgui.spacing()
-                            draw_reload_calibration()
-                            imgui.spacing()
-                            if fr ~= nil and fs ~= nil then
-                                draw_feature(fr, "subs"); draw_feature(fs, "subs")
-                                lead[fr.key] = true; lead[fs.key] = true
-                            end
-                        end
                         for _, f in ipairs(groups[g]) do
                             if not lead[f.key] and not MENU_HIDDEN[f.key] then draw_feature(f) end
                         end
@@ -1726,7 +1849,7 @@ local BIND_ROWS = {
       note = "Unbound = melee is RIGHT STICK CLICK, plus the swing gesture." },
     { key = "bindreload",    name = "Reload",           def = "0x0000",
       note = "Unbound = reload is the game's own button (right B), or the magazine gesture\n" ..
-             "with the Experimental Manual reload switched on." },
+             "while Manual reload is on (the default)." },
     { key = "bindscope",     name = "Scope toggle",     def = "0x0000",
       note = "Unbound = the scope is on the LEFT TRIGGER. Binding a button keeps the trigger too." },
     { key = "binddpadshift", name = "D-pad shift",      def = "0x0000",

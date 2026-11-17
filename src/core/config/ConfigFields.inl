@@ -634,7 +634,7 @@
     // index within the weapon object's own node block (Magnum: 0, named by eye).
     // slide_weapons: substring of the weapon key the rack applies to. slide_sign flips the
     // pull direction if a weapon's forward runs the other way.
-    bool  slide_vr = false;
+    bool  slide_vr = true;    // on by default with manual reload (2026-11-17); slidevr=0 = the game racks for you
     char  slide_weapons[200] = "Magnum,Shotgun,BattleRifle,FuelRod,AssaultRifle,SniperRifle,SMG,SpikeRifle,NeedleRifle,RocketLauncher,Stanchion";
     // The PISTOL rules -- empty lock-back until racked, the phantom round, the rack firing the
     // reload -- belong to a slide, not to a pump or a charging handle. This list gates them.
