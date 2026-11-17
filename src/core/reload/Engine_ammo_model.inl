@@ -354,7 +354,10 @@ void am_tick() {
     g_rw_shell_now.store(shell, std::memory_order_relaxed);
     ammo::Sim sim; sim.loaded = m.loaded; sim.reserve = m.reserve; sim.capacity = m.loaded_max; sim.reloading = m.reloading;
     s_am.sample((uint32_t)datum, sim, am_traits());
-    if (s_am.last_shots() > 0 || s_am.last_unbacked() > 0) { s_am_last_shot_at = nowt; g_am_shot_at.store(nowt, std::memory_order_relaxed); }
+    if (s_am.last_shots() > 0 || s_am.last_unbacked() > 0) {
+        s_am_last_shot_at = nowt; g_am_shot_at.store(nowt, std::memory_order_relaxed);
+        shot_kick_fire();   // the gun hand's kick (shotkick): on the count falling, so a dry pull never kicks
+    }
     if (g_cfg.reload_vr_log && (s_am.last_shots() > 0 || s_am.last_unbacked() > 0))
         API::get()->log_info("[Halo-CampE-UEVR] AMMO shot: %d of ours, %d past ours (game %d -> ours %d)",
                              s_am.last_shots(), s_am.last_unbacked(), m.loaded, s_am.loaded());

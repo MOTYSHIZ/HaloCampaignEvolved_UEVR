@@ -766,7 +766,12 @@ void slide_update(const Vec3& head) {
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE grabbed by the support hand (two-hand hold) at %.0fcm", dist_m * 100.0f);
     }
     if (!s_sl_held) {
-        if (pressed && dist_m <= zone_r && rack_live && (rack_work || !two_hand_support_in_zone())) {
+        // WHEN THE HANDLE HAS WORK (a rack due) and the hand is not in the two-handed grip's zone, the grip is surely for the
+        // handle: it takes it within half its reach again (user 2026-11-16, the Sniper: after a reload, 20+ grips at 6.6-9.7 cm
+        // against a calibrated 6.5 cm reach took nothing). The tight zone stays everywhere else, where the two-handed grip
+        // needs the room.
+        const float grab_r = (rack_work && !two_hand_support_in_zone()) ? zone_r * 1.5f : zone_r;
+        if (pressed && dist_m <= grab_r && rack_live && (rack_work || !two_hand_support_in_zone())) {
             const bool th   = two_hand_latched();
             const bool busy = holster_offhand_busy();
             if (s_reload == ReloadState::Idle && !th && !busy && !pump_waits && !mag_hand) {
