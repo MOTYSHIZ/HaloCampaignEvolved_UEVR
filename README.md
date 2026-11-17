@@ -53,6 +53,12 @@ appropriately.
   OK, from the grip, the trigger and the thumb sensors. With [our UEVR build](#uevr-version) a finger
   resting on the trigger or a thumb resting on the stick counts too. The poses are yours to tune in
   `halo_vr_handposes.json`.
+- **Manual reload** — on by default: drop the magazine, take a fresh one from your belt with your
+  other hand and push it into the gun, then work the slide, pump or charging handle. Each weapon
+  reloads its own way, and the gun's ammo counter shows the rounds you actually have. Set it up per
+  weapon in the menu's **Manual reload** section (Calibration, in the order a weapon is set up), or
+  switch it off there (`reloadvr=0`) for the game's own reload. Originally contributed by
+  [blindcowboy24](https://github.com/blindcowboy24).
 - **Physical melee and weapon switching** — squeeze the grip and swing either hand to melee, and the
   strike follows the swing rather than wherever the gun ended up pointing. Reach over your right
   shoulder and squeeze the grip to switch weapons; over your left shoulder to put the weapon away and
@@ -81,8 +87,8 @@ appropriately.
   `halo_vr_user.cfg` live, no restart, and the mod never writes over your choices. Calibration can be
   run from the menu too — no keyboard needed. (When a new release lands, install it fresh — see
   [Updating](#updating-install-every-release-fresh).)
-- **Experimental features** — early previews, off by default, in the menu's own panel: manual
-  reloads, racking the slide, a wrist HUD with the motion tracker, ForceTube gunstock kicks and more,
+- **Experimental features** — early previews, off by default, in the menu's own panel: a wrist HUD
+  with the motion tracker, ForceTube gunstock kicks and more,
   contributed by [blindcowboy24](https://github.com/blindcowboy24). Expect rough edges.
 
 ## Requirements
@@ -437,8 +443,12 @@ thumbsticks) and scroll to **Script UI** — five panels live there, in this ord
   consecutive passes. Triggers won't fire your weapon while a calibration is armed. The scope's
   placement is armed from here too — for every weapon, or as a trim for just the one in your hands.
   One-press resets take you back to the shipped fit, per gesture or wholesale.
-- **Halo VR Experimental** — early previews, every one off until you switch it on: manual reload,
-  racking the slide, a wrist HUD with the motion tracker, a grenade throw on grip release, ForceTube
+- **Manual reload** (inside Halo VR User Settings) — its switches and a few basics, then
+  **Calibration**, numbered in the order you set a weapon up (belt spot, the magazine in your hand,
+  grab zones, the charge handle, the magazine's animations, sounds), then **Advanced** for the fine
+  tuning. Hold the weapon you are setting up; each button arms one calibration and the steps show in
+  your headset.
+- **Halo VR Experimental** — early previews, every one off until you switch it on: a wrist HUD with the motion tracker, a grenade throw on grip release, ForceTube
   gunstock kicks, a vehicle seat camera and more, contributed by
   [blindcowboy24](https://github.com/blindcowboy24). They are works in progress and may break
   things or feel unfinished.

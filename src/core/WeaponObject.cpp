@@ -60,7 +60,7 @@ constexpr uintptr_t CAPTURE_CTX_STRIDE     = 0x30600;
 // ADDR-HYGIENE: guarded -- blam_capture_hook_tick() compares OBJ_CAPTURE_PROLOGUE (25 bytes, the 0x108
 // frame size included) at this address before hooking and refuses on a mismatch (SLIDEHOOK: PROLOGUE
 // MISMATCH, hook stays off). Not resolved: nothing scans for a moved function. Installed only while
-// the rack is available (slidevr, Experimental and off by default) and slidehook is on.
+// the rack is available (slidevr, on by default) and slidehook is on.
 constexpr uintptr_t RVA_OBJ_CAPTURE = 0x5ADBC0;
 constexpr uint8_t OBJ_CAPTURE_PROLOGUE[] = {
     0x40, 0x55,                   // push rbp

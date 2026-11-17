@@ -339,7 +339,7 @@ void reload_engine_tick_begin(float dt, bool active) {
     // engine that switches off mid-reload must close the window rather than leave it standing.
     reload_hold_window_publish();
     reload_rumble_tick();   // the game's rumble rides the same window, from the same published level
-    // The fork's manual reload family (reloadvr / slidevr, experimental, default off). Every tick below
+    // The manual reload family (reloadvr / slidevr, on by default). Every tick below
     // is idle-cheap on its own, but several resolve the weapon actor by reflection, so with both
     // masters off none of them runs and this function is the author's again. The two restore
     // windows (anim rate, state hold) stay outside: a window armed before a switch-off must close.

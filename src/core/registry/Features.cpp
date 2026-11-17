@@ -213,28 +213,32 @@ const FeatureRow kFeatures[] = {
       "scopeframesize,scopeframestrength,scopeframehudwidth",
       "",
       "xrlayer", FEATURE_BOOL(scope_frame) },
-    { "slidevr",      1, Tier::Experimental, "Reload", "Rack the slide",
+    // MANUAL RELOAD AND THE RACK: Stable and on by default since the manual reload rework (the user's
+    // call, 2026-11-17). Their settings are drawn by the menu's own Manual reload section (Basics,
+    // Calibration, Advanced), not flat under FEATURE SETTINGS.
+    { "slidevr",      1, Tier::Stable, "", "Rack the slide",
       "Rack the slide, pump or charging handle with your other hand.",
       "slidefire,slidefireback,slidefireentry,slideoff,slidepartrotaxis,slideradius,chargehandleradius,slidetravel,"
-      "slidezoneback",
+      "slidezoneback,slidemarker,slidemarkeralpha,gripzonemarker",
       "slidealways,slidebones,slidechamber,slidechamberweapons,slidecopy,slidecopyalign,slidecopyaxis,"
       "slidecopybone,slidecopyclass,slidecopyfollower,slidecopyfp,slidecopyhide,slidecopyleader,"
       "slidecopymode,slidecopynonanite,slidecopyplay,slidecopyrel,slidecopyroot,slidecopyseq,slidecopysign,"
       "slidecopysweep,slidecopytest,slidefararray,slidefarcm,slidefirefwd,slidefirestate,slidehidemat,"
-      "slidehidematslot,slidehidepbo,slidehidesection,slidelockreload,slidelog,slidemarker,slidemarkeralpha,slidemarkercolor,"
+      "slidehidematslot,slidehidepbo,slidehidesection,slidelockreload,slidelog,slidemarkercolor,"
       "slidemarkersize,slidemontage,slidemorph,slidepart,slidepartaxis,slidepartbind,slidepartbone,"
       "slidepartdropmode,slidepartframe,slideparthide,slidepartkids,slidepartmagdrop,slidepartmaghide,"
       "slidepartmat,slidepartopendeg,slidepartorphans,slidepartpivot,slidepartrotdeg,slidepartshadow,"
       "slidepartsign,slideparttest,slidepartui,slideseq,slideseqback,slideseqfwd,slideseqsweep,"
       "slidesign,slideslot,slideweapons,slidezone",
       "", FEATURE_BOOL(slide_vr) },
-    { "reloadvr",     1, Tier::Experimental, "Reload", "Manual reload",
+    { "reloadvr",     1, Tier::Stable, "", "Manual reload",
       "Drop the magazine, fetch a fresh one from your belt and push it into the gun.",
       "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadhandoff,reloadhandrot,"
       "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadmagbelt,"
       "reloadmagoffw,reloadmagpick,"
       "reloadposefreeze,reloadpresspartial,reloadresetholds,reloadring,"
       "reloadroomanchor,reloadseat,reloadalign,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
+      "reloadringscale,reloadringthick,reloadringalpha,reloadpumphapticms,shotkick,shotpumpwait,reloadmagrad,"
       "reloadstatehide,reloadstatelevel,reloadstatesave,reloadstatewaitms,reloadwellmarker,zonesnap",
       "akfnregister,akfnsetlisteners,akfnsetposition,akfnsetrtpc,akfnsetswitch,akfnunregister,aklog,"
       "akmimic4event,akmutenames,akpostrva,akrtpc,akrtpcglobal,akrtpcrestore,akrtpcvalue,akstack,akvtcount,"
@@ -242,7 +246,7 @@ const FeatureRow kFeatures[] = {
       "coopmaskms,magdrop,magdropms,magdump,maghide,maghidename,reloadanimms,reloadanimmscoop,"
       "reloadaudiodump,reloadframe,reloadgunholdlog,reloadrumblelog,reloadholdstate,reloadinsert,reloadinsertdone,reloadinsertmode,"
       "reloadinsertsign,reloadmaskms,reloadmutems,reloadmutevariant,reloadpauseanim,reloadpressat,"
-      "reloadpressms,reloadpressmscoop,reloadringalpha,reloadringscale,reloadshotgunlog,reloadshowours,reloadskipweapons,reloadstatelog,reloadstepsound,"
+      "reloadpressms,reloadpressmscoop,reloadshotgunlog,reloadshowours,reloadskipweapons,reloadstatelog,reloadstepsound,"
       "reloadstepvariant,reloadstepvia,reloadvrlog,reloadwellfwd,reloadwellmarkerscale,reloadwwisedump,"
       "wellmarkercolor,wpnammodump,zonehandrel",
       "", FEATURE_BOOL(reload_vr) },
