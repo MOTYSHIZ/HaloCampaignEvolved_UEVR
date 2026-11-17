@@ -227,6 +227,10 @@ struct Weapon {
     // the menu's Choose magazine insert sound. While set it replaces the automatic "seat" step sound (played as the
     // magazine started into the well). Empty = the automatic one.
     std::string insert_sound;
+    // THE RECEIVER'S REACH (user 2026-11-16: "I want to tune how easy it is to insert shells into the shotgun"): how near a
+    // held magazine must come to the well, or a shell to the load port, to go in -- cm. < 0 = the setting reloadseat.
+    // Set by the menu's Calibrate receiver zone; "Show grab zones" draws it.
+    float seat_radius = -1.0f;
     // THE GUN'S BODY, HELD IN THE HAND while one of the weapon's own animations poses it (the magazine or charge handle by
     // animation): a bone the gun's mesh is moved to keep where the game's animation had it. Posed from a raw animation the
     // gun loses what its animation blueprint does to it, and the Magnum sank ~7 cm in the hand (user 2026-11-15) -- its

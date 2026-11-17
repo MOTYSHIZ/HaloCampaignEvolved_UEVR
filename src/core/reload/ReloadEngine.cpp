@@ -162,6 +162,8 @@ void ma_reset(const char* why);
 void rk_tick();
 bool rk_posed();
 void grip_zone_tube_tick();   // Engine_calib.inl
+void belt_zone_tick();        // Engine_calib.inl: the belt magazine's grab zone, drawn
+void receiver_zone_tick();    // Engine_calib.inl: the receiver's zone (port or well), drawn
 // Set by reload_release_all (the manual reload switched off) around its ma_reset: the gun's hand-back must not start a
 // hold of the game's reload animation then, because nothing would end it with the reload off.
 bool s_ma_switching_off = false;
@@ -194,6 +196,11 @@ int held_pose_now(const reloadweapons::Weapon& w);   // below, beside held_hold_
 int grip_pose_now(const reloadweapons::Weapon& w);
 Vec3 s_cal_belt{};                // mode 2: the belt spot as it is being placed, body frame, metres
 Quat s_cal_belt_q{0.0f, 0.0f, 0.0f, 1.0f};   // mode 2: its turn from the plain hang, as it is being placed
+float s_cal_belt_r = 0.15f;                    // mode 2: its grab reach as it is being sized (metres, real)
+Vec3  s_belt_room{};                            // the belt magazine's point in the room, as last measured (Holster)
+float s_belt_d = 1.0f;                          // the fetch hand's distance to it then (metres)
+unsigned s_belt_tick = 0;
+bool  s_belt_seen = false;
 rw::HandShape s_cal_shape = rw::HandShape::Auto;   // mode 1: how the fingers hold the calibration magazine
 void cal_tick();                  // Engine_calib.inl, once a game tick from reload_engine_ticks
 void cal_note_hand_body(const Vec3& hand_body, float dist_m);   // Engine_calib.inl, from the belt's measurement
@@ -239,9 +246,9 @@ std::atomic<bool> s_follow_ok{false};
 // turn, degrees -- what the per-weapon belt calibration writes; user 2026-11-16: the rocket launcher's big rockets hang
 // better upright than the global turn holds them). Returns how many numbers it read: 0 none, 3, or 6.
 int list_entry(const char* table, const std::string& key, float* v, int max);
-int mag_off_w_entry(const std::string& key, float v[6]) {
-    const int n = list_entry(g_cfg.reload_mag_off_w, key, v, 6);
-    return n >= 6 ? 6 : n >= 3 ? 3 : 0;
+int mag_off_w_entry(const std::string& key, float v[7]) {
+    const int n = list_entry(g_cfg.reload_mag_off_w, key, v, 7);
+    return n >= 7 ? 7 : n >= 6 ? 6 : n >= 3 ? 3 : 0;   // spot; and turn; and grab reach (m)
 }
 // A "Name:a/b/c,Name2:..." list (reloadmagoffw, shotkick): the numbers of the entry whose name is in `key` (case-insensitive),
 // up to `max`. Returns how many it read, 0 = no entry (or a number that is not finite).
@@ -260,8 +267,8 @@ int list_entry(const char* table, const std::string& key, float* v, int max) {
             std::string name = ent.substr(0, colon);
             for (auto& ch : name) ch = (char)tolower((unsigned char)ch);
             if (lk.find(name) != std::string::npos) {
-                float r[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-                int n = sscanf_s(ent.c_str() + colon + 1, "%f/%f/%f/%f/%f/%f", &r[0], &r[1], &r[2], &r[3], &r[4], &r[5]);
+                float r[7] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                int n = sscanf_s(ent.c_str() + colon + 1, "%f/%f/%f/%f/%f/%f/%f", &r[0], &r[1], &r[2], &r[3], &r[4], &r[5], &r[6]);
                 if (n < 0) n = 0;
                 if (n > max) n = max;
                 for (int i = 0; i < n; ++i) { if (!std::isfinite(r[i])) return 0; v[i] = r[i]; }
@@ -295,7 +302,7 @@ void shot_kick_fire() {
 
 Vec3 mag_belt_point() {
     if (s_cal_mode == 2) return s_cal_belt;
-    float v[6];
+    float v[7];
     if (mag_off_w_entry(weapon_key(), v) >= 3) return Vec3{v[0], v[1], v[2]};
     return Vec3{g_cfg.reload_mag_belt[0], g_cfg.reload_mag_belt[1], g_cfg.reload_mag_belt[2]};
 }
@@ -304,9 +311,18 @@ Vec3 mag_belt_point() {
 // the belt spot is being calibrated, the turn being placed.
 Quat mag_belt_quat() {
     if (s_cal_mode == 2) return s_cal_belt_q;
-    float v[6];
-    if (mag_off_w_entry(weapon_key(), v) == 6) return rotator_to_quat(v[3], v[4], v[5]);
+    float v[7];
+    if (mag_off_w_entry(weapon_key(), v) >= 6) return rotator_to_quat(v[3], v[4], v[5]);
     return rotator_to_quat(g_cfg.reload_mag_belt_rot[0], g_cfg.reload_mag_belt_rot[1], g_cfg.reload_mag_belt_rot[2]);
+}
+
+// The belt magazine's GRAB REACH (user 2026-11-16: per weapon, sized on the stick in the belt calibration): the weapon's
+// own reloadmagoffw seventh number, else reloadmagrad; while the belt is being calibrated, the reach being sized. Real metres.
+float mag_belt_radius() {
+    if (s_cal_mode == 2) return s_cal_belt_r;
+    float v[7];
+    if (mag_off_w_entry(weapon_key(), v) >= 7 && v[6] > 0.02f) return (std::min)(v[6], 0.5f);
+    return g_cfg.reload_mag_radius;
 }
 
 } // namespace
@@ -676,13 +692,17 @@ constexpr float kPortOnto = 60.0f / 170.0f;
 static float port_ms(const reloadweapons::Weapon& w) { return w.load_push_ms < 0 ? 170.0f : (float)(std::max)(60, w.load_push_ms); }
 static int   port_hold_ms(const reloadweapons::Weapon& w) { return w.load_hold_ms < 0 ? 250 : w.load_hold_ms; }
 
+// THE RECEIVER'S REACH (halo_vr_reloads.json seatRadius, cm; else reloadseat): how near a held magazine must come to the
+// well, or a shell to the load port, to go in. Metres.
+static float seat_reach(const reloadweapons::Weapon& w) { return w.seat_radius > 0.0f ? w.seat_radius / 100.0f : g_cfg.reload_seat_dist; }
+
 static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool held_drawn, bool travelled, float moved_m) {
     Vec3 M{}, Hm{}; QD qm{}, qh{};
     if (!port_world(w, &M, &Hm, &qm, &qh)) { s_port_active = false; return false; }
     const long long nowt = now_ticks();
     const float dx = held_w.x - M.x, dy = held_w.y - M.y, dz = held_w.z - M.z;
     const float d_m = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0f;
-    const float jd = g_cfg.reload_seat_dist + reload_gate_pad_m();
+    const float jd = seat_reach(w) + reload_gate_pad_m();
     reload_well_marker_update(true, M);
     if (g_cfg.reload_vr_log) {
         static uint32_t s_pl = 0;
@@ -831,7 +851,7 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
             API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: mag-to-well=%.0fcm moved=%.0fcm (need <=%.0f, >=%.0f) | snap=%u mode=%d well=%s from=%s"
                                  " | snapdiff fetch=%.1fcm (removed) aim=%.1fcm (grip vs aim pose, kept)",
                                  join * 100.0f, moved_m * 100.0f,
-                                 g_cfg.reload_seat_dist * 100.0f, g_cfg.reload_lift * 100.0f,
+                                 seat_reach(rw_held()) * 100.0f, g_cfg.reload_lift * 100.0f,
                                  use_snap ? s_snap.seq : 0u, g_cfg.zone_snap,
                                  have_well_world ? "component" : "reloadwellfwd fallback",
                                  held_drawn ? "drawn magazine" : "controller",
@@ -886,7 +906,7 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
             lateral_m = std::sqrt(lat.x * lat.x + lat.y * lat.y + lat.z * lat.z) / 100.0f;
             axis_ok = true;
         }
-        const float jd = g_cfg.reload_seat_dist + reload_gate_pad_m();
+        const float jd = seat_reach(rw_held()) + reload_gate_pad_m();
         const bool in_mouth = axis_ok
             ? (lateral_m <= jd && d_axis_cm >= -(reload_insert_for_weapon() + jd) * 100.0f && d_axis_cm <= jd * 100.0f)
             : (join <= jd);
@@ -1463,6 +1483,8 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
         g_sl_two_hand_handover_until.store(0, std::memory_order_relaxed);
     reload_engine_owns_hands_publish();
     grip_zone_tube_tick();   // the support grip's two-handed zone, drawn (Show grab zones, and its calibration)
+    belt_zone_tick();        // the belt magazine's grab zone, drawn (Show grab zones, and the belt calibration)
+    receiver_zone_tick();    // the receiver's zone, drawn (Show grab zones with one in hand, and its calibration)
     reload_hand_publish();
 }
 
@@ -1488,6 +1510,7 @@ void reload_engine_released() {
 // ---- THE BELT MAGAZINE (Holster.cpp's hooks)
 
 Vec3 reload_engine_mag_belt_point() { return mag_belt_point(); }
+float reload_engine_mag_belt_radius() { return mag_belt_radius(); }
 Quat reload_engine_mag_belt_quat() { return mag_belt_quat(); }
 
 // ---- HOW EACH WEAPON RELOADS (halo_vr_reloads.json, Engine_weapons.inl)
@@ -1629,6 +1652,12 @@ void reload_engine_mag_drawn(API::UObject* m, bool wanted) {
 void reload_engine_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                      const Vec3& anchor, float yaw_cos, float yaw_sin) {
     cal_note_hand_body(hand_body, dist_m);   // the belt calibration's grab and carry
+    // For the belt zone's sphere (belt_zone_tick): where it is in the room this tick, and how far the hand is.
+    s_belt_room = Vec3{anchor.x + belt_body.x * yaw_cos + belt_body.z * yaw_sin, anchor.y + belt_body.y,
+                       anchor.z + (-belt_body.x * yaw_sin + belt_body.z * yaw_cos)};
+    s_belt_d = dist_m;
+    s_belt_tick = s_engine_tick;
+    s_belt_seen = true;
     if (!g_cfg.reload_vr_log) return;
     static uint32_t s_n = 0;
     if ((s_n++ % 15u) != 0u) return;

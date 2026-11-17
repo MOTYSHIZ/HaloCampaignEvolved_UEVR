@@ -1723,7 +1723,10 @@
     //       at the ear; if this is silent the event itself is gated, not its position.
     //   reload_step_variant 1 = post the NONPLAYER variant of each event (the third-person
     //       sound, which may not be gated on a player switch the sim sets).
-    int   reload_step_via = 0;
+    // DEFAULT 5 (user 2026-11-16): posted on the gun (0) the step sounds were heard muffled or not at all now and then,
+    // long after any shot -- the gun actor's Wwise occlusion between the head and the gun (Chief's own body is a separate
+    // actor the camera sits in). At the listener the shotgun's pump "sounds right".
+    int   reload_step_via = 5;
     int   reload_step_variant = 0;
     // THE GATE, most likely (2026-09-05 late): the game has an RTPC named RTPC_PlayerNonPlayer.
     // The sim sets it on the emitters it makes; the "player" reload events are surely mixed by
