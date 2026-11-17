@@ -1835,7 +1835,11 @@ void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* ste
             const float dx = loc.x - g_cam_x.load(std::memory_order_relaxed), dy = loc.y - g_cam_y.load(std::memory_order_relaxed), dz = loc.z - g_cam_z.load(std::memory_order_relaxed);
             dist = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0f;
         }
-        API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: posted '%s' via %d on %ls -> playing id %u (maxdur %.2fs, atten %.0f, %s %.2f m from camera)", step, ev.c_str(), g_cfg.reload_step_via, have_gun ? L"the gun's location" : class_name_of(on).c_str(), playing, maxdur, atten, have_gun ? "gun" : "actor", dist);
+        // How long after the last shot (user 2026-11-16: the pump sometimes sounds muffled or is not heard; a pump-out
+        // landing inside the blast may be masked or ducked by the game's mix): -1 = no shot seen.
+        const long long shot = g_am_shot_at.load(std::memory_order_relaxed);
+        const double since_shot_ms = shot != 0 ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::duration(now_ticks() - shot)).count() : -1.0;
+        API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: posted '%s' via %d on %ls -> playing id %u (maxdur %.2fs, atten %.0f, %s %.2f m from camera, %.0f ms after the last shot)", step, ev.c_str(), g_cfg.reload_step_via, have_gun ? L"the gun's location" : class_name_of(on).c_str(), playing, maxdur, atten, have_gun ? "gun" : "actor", dist, since_shot_ms);
     }
 }
 
