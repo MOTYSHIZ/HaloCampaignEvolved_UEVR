@@ -514,6 +514,13 @@ struct RestNode { Vec3 pos{}; Mat3 basis{}; };
 bool capture_hand_rest(const BlamMatrix4x3* palette, const ArmNodes& arm, RestNode* out, std::size_t out_count);
 bool blend_hand_to_rest(BlamMatrix4x3* palette, const ArmNodes& arm, const RestNode* rest, std::size_t rest_count,
                         float weight);
+// THE WHOLE ARM AT REST (the support arm while the game's reload runs hidden): every node of the shoulder subtree,
+// relative to `root`, captured while the arm is at rest, and blended back in by `weight`. The solve takes the arm's roll,
+// part of its pole and the forearm twist's zero from the nodes it is handed; handed the game's hidden reload, the arm
+// twisted with it while the IK'd hand stayed put.
+bool capture_arm_rest(const BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, RestNode* out, std::size_t out_count);
+bool blend_arm_to_rest(BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, const RestNode* rest, std::size_t rest_count,
+                       float weight);
 
 // IS A MELEE PLAYING? Which animation an action is cannot be read off the pose -- a butt stroke and
 // a reload overlap in every magnitude -- but a melee is always ASKED for: the swing gesture presses

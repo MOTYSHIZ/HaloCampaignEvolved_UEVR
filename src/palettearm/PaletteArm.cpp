@@ -805,6 +805,16 @@ pa::RestRelation   s_aim_rest;
 pa::RestNode       s_aim_fingers[pa::kMaxPaletteNodes];
 pa::RestNode       s_sup_fingers[pa::kMaxPaletteNodes];
 bool               s_aim_fingers_have = false, s_sup_fingers_have = false;
+// THE SUPPORT ARM AT REST (user 2026-11-16: "the internal reload still affects the left arm, just not the hand ... I see
+// the arm twisting as if it is doing the hidden anim"). The IK places only the wrist; the arm above it -- its roll, a
+// quarter of its pole, the forearm twist's zero -- is the game's animation of the frame, which during the hidden reload
+// is that reload. The gun is drawn from a captured rest frame then (hold_w); this is the arm's: the whole shoulder
+// subtree, root-relative, captured with the hand's finger rest (gun and hand at rest), blended in by s_rh_noact_w.
+pa::RestNode       s_sup_arm_rest[pa::kMaxPaletteNodes];
+std::int32_t       s_sup_arm_rest_tag = 0;
+std::size_t        s_sup_arm_rest_n = 0;
+bool               s_sup_arm_rest_have = false;
+bool               s_sup_arm_held_said = false;
 // The pad, as the game is about to receive it (palettearm_note_pad): steady_clock ticks of the last
 // poll each mask was seen down, 0 = never. Written by the XInput hook, read by the live drive.
 std::atomic<long long> s_pad_melee_ticks{0}, s_pad_swap_ticks{0}, s_pad_throw_ticks{0},
@@ -2029,8 +2039,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     aim_on_grip = teach && s_aim_rest.have && s_aim_rest.dev_m < 0.005f && s_aim_rest.stable >= 20;
                     if (aim_on_grip)
                         s_aim_fingers_have = pa::capture_hand_rest(access.palette, aim_arm, s_aim_fingers, pa::kMaxPaletteNodes) || s_aim_fingers_have;
-                    if (teach && s_action.hand.have && s_action.hand.dev_m < 0.005f && s_action.hand.stable >= 20)
+                    if (teach && s_action.hand.have && s_action.hand.dev_m < 0.005f && s_action.hand.stable >= 20) {
                         s_sup_fingers_have = pa::capture_hand_rest(access.palette, support_arm, s_sup_fingers, pa::kMaxPaletteNodes) || s_sup_fingers_have;
+                        // ...and the whole support arm at that same rest, for the hidden reload (s_sup_arm_rest).
+                        if (pa::capture_arm_rest(access.palette, map->root, support_arm, s_sup_arm_rest, pa::kMaxPaletteNodes)) {
+                            s_sup_arm_rest_n = support_arm.shoulder_count; s_sup_arm_rest_tag = access.model_tag; s_sup_arm_rest_have = true;
+                        }
+                    }
                     // ...and the gates themselves, off the presses the game is being handed. Each
                     // also ends on the OTHER actions' presses: a reload asked for after the swing,
                     // or straight off the draw, is a reload, and the gate would otherwise hold the
@@ -2568,6 +2583,22 @@ bool drive_palette(const pa::PaletteAccess& access) {
         // THE GROUND TRUTH. The stock wrist is the game's own hand, authored ONTO the weapon --
         // so where it sits is where our target OUGHT to land. Recording it next to the computed
         // target turns "the hand is in the wrong place" into a measured error vector.
+        // THE SUPPORT ARM FROM ITS REST while the game's reload (or the shot's pump) runs hidden: everything below reads
+        // this arm -- the anchor, the pole, the solve, the forearm twist's zero -- so it reads the rest, not the reload.
+        if (!plan.is_aim) {
+            const bool hold = s_rh_noact_w > 0.001f && s_sup_arm_rest_have && s_sup_arm_rest_tag == access.model_tag &&
+                              s_sup_arm_rest_n == plan.arm->shoulder_count;
+            if (hold) pa::blend_arm_to_rest(access.palette, map->root, *plan.arm, s_sup_arm_rest, s_sup_arm_rest_n, s_rh_noact_w);
+            if (g_cfg.reload_vr_log && !access.is_capture_bank) {
+                const bool want = s_rh_noact_w > 0.5f;
+                if (want != s_sup_arm_held_said) {
+                    s_sup_arm_held_said = want;
+                    if (want) uevr::API::get()->log_info("[Halo-CampE-UEVR] PALETTE SUPPORT ARM REST: %s (model %d)",
+                                                         hold ? "held over the game's reload" : "NOT held, no rest captured yet", (int)access.model_tag);
+                    else uevr::API::get()->log_info("[Halo-CampE-UEVR] PALETTE SUPPORT ARM REST: released");
+                }
+            }
+        }
         const pa::Vec3 stock_wrist_pos = access.palette[plan.arm->wrist].position;
         const pa::Mat3 stock_wrist_basis = pa::orthonormal_basis(access.palette[plan.arm->wrist]);
         // ...and the authored hand-to-forearm relation with it: the zero the forearm twist is

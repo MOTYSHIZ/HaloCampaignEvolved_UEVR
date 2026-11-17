@@ -404,6 +404,10 @@
 # Manual reload: a thin ring around the crosshair fills while the game finishes its own reload after
 # yours, so you can see when the gun will fire again. 0 is off. Needs the OpenXR runtime (xrlayer).
 #reloadring=1
+# Manual reload: a kick in your gun hand for every shot, per weapon, Name:ms/strength (strength 0-1; an optional
+# third number also kicks your support hand while you hold the gun two-handed). For weapons whose own rumble feels
+# light. Empty = none.
+#shotkick=Shotgun:140/1.0,SniperRifle:160/1.0
 # Manual reload: silence the game's own reload sound (4 is the default method, 0 is off).
 #reloadakmute=4
 # Manual reload: how the reload step sounds are played (7 is the default method, 0 is off).

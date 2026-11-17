@@ -141,6 +141,7 @@ Vec3 reload_hand_world(const Vec3& hand_room, const Vec3& head_room);
 Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
+void shot_kick_fire();   // below, with the belt lists: the gun hand's kick for a shot
 bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up, bool grip, bool pressed);   // Engine_mag_anim.inl
 bool ma_eject_on_drop();
 void ma_on_seat(bool spent);
@@ -237,10 +238,17 @@ std::atomic<bool> s_follow_ok{false};
 // The reloadmagoffw entry matching `key`: "Name:x/y/z" (the spot: body frame, metres) or "Name:x/y/z/p/y/r" (and its
 // turn, degrees -- what the per-weapon belt calibration writes; user 2026-11-16: the rocket launcher's big rockets hang
 // better upright than the global turn holds them). Returns how many numbers it read: 0 none, 3, or 6.
+int list_entry(const char* table, const std::string& key, float* v, int max);
 int mag_off_w_entry(const std::string& key, float v[6]) {
-    if (key.empty() || g_cfg.reload_mag_off_w[0] == 0) return 0;
+    const int n = list_entry(g_cfg.reload_mag_off_w, key, v, 6);
+    return n >= 6 ? 6 : n >= 3 ? 3 : 0;
+}
+// A "Name:a/b/c,Name2:..." list (reloadmagoffw, shotkick): the numbers of the entry whose name is in `key` (case-insensitive),
+// up to `max`. Returns how many it read, 0 = no entry (or a number that is not finite).
+int list_entry(const char* table, const std::string& key, float* v, int max) {
+    if (key.empty() || table == nullptr || table[0] == 0 || max <= 0) return 0;
     std::string lk = key; for (auto& ch : lk) ch = (char)tolower((unsigned char)ch);
-    const std::string tbl = g_cfg.reload_mag_off_w;
+    const std::string tbl = table;
     size_t pos = 0;
     while (pos <= tbl.size()) {
         size_t comma = tbl.find(',', pos); if (comma == std::string::npos) comma = tbl.size();
@@ -252,9 +260,12 @@ int mag_off_w_entry(const std::string& key, float v[6]) {
             std::string name = ent.substr(0, colon);
             for (auto& ch : name) ch = (char)tolower((unsigned char)ch);
             if (lk.find(name) != std::string::npos) {
-                const int n = sscanf_s(ent.c_str() + colon + 1, "%f/%f/%f/%f/%f/%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
-                for (int i = 0; i < (n >= 6 ? 6 : 3); ++i) if (!std::isfinite(v[i])) return 0;
-                return n >= 6 ? 6 : n >= 3 ? 3 : 0;
+                float r[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                int n = sscanf_s(ent.c_str() + colon + 1, "%f/%f/%f/%f/%f/%f", &r[0], &r[1], &r[2], &r[3], &r[4], &r[5]);
+                if (n < 0) n = 0;
+                if (n > max) n = max;
+                for (int i = 0; i < n; ++i) { if (!std::isfinite(r[i])) return 0; v[i] = r[i]; }
+                return n;
             }
         }
         if (comma >= tbl.size()) break;
@@ -264,6 +275,23 @@ int mag_off_w_entry(const std::string& key, float v[6]) {
 }
 // mode 2's target: false = every weapon (reloadmagbelt / reloadmagbeltrot), true = the weapon in hand (reloadmagoffw)
 bool s_cal_belt_wpn = false;
+
+// THE SHOT KICK (user 2026-11-16: the Shotgun's and the Sniper's shots are "pretty light ... it needs to be punchier").
+// The game's rumble on the gun hand is already at OpenXR's full strength for UEVR's 0.1 s; what lacks is length, and the
+// heavier motor lands on the other hand. So a kick of our own on the GUN hand for each round the game's count shows
+// fired, per weapon (shotkick "Name:ms/amp[/offhandamp]"; the third, on the support hand, only while it holds the gun
+// two-handed). A controller haptic of ours, not the game's rumble, so the reload's rumble mute never touches it.
+void shot_kick_fire() {
+    float v[3] = {0.0f, 0.0f, 0.0f};
+    const int n = list_entry(g_cfg.shot_kick, weapon_key(), v, 3);
+    if (n < 2 || !(v[0] > 0.0f) || !(v[1] > 0.0f)) return;
+    const float sec = (std::min)(v[0], 400.0f) / 1000.0f;
+    const float amp = (std::min)(v[1], 1.0f);
+    const int gun = reload_gun_hand();
+    reload_haptic_raw(gun, sec, amp);
+    if (n >= 3 && v[2] > 0.0f && two_hand_latched()) reload_haptic_raw(1 - gun, sec, (std::min)(v[2], 1.0f));
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SHOTKICK %s: %.0f ms at %.2f", weapon_key().c_str(), sec * 1000.0f, amp);
+}
 
 Vec3 mag_belt_point() {
     if (s_cal_mode == 2) return s_cal_belt;

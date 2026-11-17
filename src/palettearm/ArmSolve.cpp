@@ -1362,6 +1362,46 @@ bool blend_hand_to_rest(BlamMatrix4x3* palette, const ArmNodes& arm, const RestN
     return true;
 }
 
+bool capture_arm_rest(const BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, RestNode* out, std::size_t out_count) {
+    if (palette == nullptr || out == nullptr || arm.shoulder_subtree == nullptr || out_count < arm.shoulder_count) return false;
+    const Mat3 rb = orthonormal_basis(palette[root]);
+    if (!valid_basis(rb)) return false;
+    const Mat3 rinv = transpose(rb);
+    const Vec3 rp   = palette[root].position;
+    for (std::size_t i = 0; i < arm.shoulder_count; ++i) {
+        const BlamMatrix4x3& n = palette[arm.shoulder_subtree[i]];
+        const Mat3 nb = orthonormal_basis(n);
+        if (!valid_basis(nb)) return false;   // all or nothing: a half-captured arm is not a rest
+    }
+    for (std::size_t i = 0; i < arm.shoulder_count; ++i) {
+        const BlamMatrix4x3& n = palette[arm.shoulder_subtree[i]];
+        out[i].pos   = transform_vector(rinv, n.position - rp);
+        out[i].basis = multiply(rinv, orthonormal_basis(n));
+    }
+    return true;
+}
+
+bool blend_arm_to_rest(BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, const RestNode* rest, std::size_t rest_count,
+                       float weight) {
+    if (palette == nullptr || rest == nullptr || arm.shoulder_subtree == nullptr || rest_count < arm.shoulder_count) return false;
+    weight = std::clamp(weight, 0.0f, 1.0f);
+    if (weight <= 0.0f) return true;
+    const Mat3 rb = orthonormal_basis(palette[root]);
+    if (!valid_basis(rb)) return false;
+    const Vec3 rp = palette[root].position;
+    for (std::size_t i = 0; i < arm.shoulder_count; ++i) {
+        BlamMatrix4x3& n = palette[arm.shoulder_subtree[i]];
+        const Mat3 live = orthonormal_basis(n);
+        const Mat3 want = multiply(rb, rest[i].basis);
+        if (!valid_basis(live) || !valid_basis(want)) continue;
+        const Mat3 b = slerp_basis(live, want, weight);
+        const Vec3 p = rp + transform_vector(rb, rest[i].pos);
+        n.forward = b.forward; n.left = b.left; n.up = b.up;
+        n.position = n.position + (p - n.position) * weight;
+    }
+    return true;
+}
+
 void MeleeGate::reset() { *this = MeleeGate{}; }
 
 float MeleeGate::update(float press_age_s, const RecoilPass& gun, float hand_dev_m, float hand_dev_deg,
