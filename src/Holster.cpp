@@ -13,6 +13,7 @@
 #include "features/hooks/HolsterHooks.hpp"
 #include "features/hooks/MotionAimHooks.hpp"   // features_aim_owned_by_feature: whose frame the aim law is in
 #include "core/MarkerFaces.hpp"
+#include "TwoHandAim.hpp"         // two_hand_latched: an off hand holding the gun is not reaching for its gear
 
 #include <chrono>
 #include <cmath>
@@ -375,6 +376,12 @@ bool holster_fire_suppressed() {
 // The off hand is doing grenade work: a grenade is carried there, or its grip is closed inside
 // a pouch. The two-hand latch yields to this -- the same squeeze must not brace the weapon AND
 // pull a grenade.
+// THE OFF HAND IS OCCUPIED: holding the gun two-handed, a magazine or shell (the reload owns its grip), or a grenade.
+// The zones it crosses then are not being reached for, so their hover buzz stays off.
+bool offhand_occupied() {
+    return two_hand_latched() || features_off_grip_owned() || reload_state() == ReloadState::MagHeld ||
+           (s_grenade_armed && s_carry_off);
+}
 bool holster_offhand_busy() {
     return (s_grenade_armed && s_carry_off)
         || (s_gin_zone != HolsterSlot::None && s_ggrip_prev);
@@ -747,9 +754,11 @@ void holster_update(float dt) {
         }
         s_mag_hand_in.store(in, std::memory_order_relaxed);
         // Entering the mag's zone buzzes the fetch hand -- same cue the pouches give, and the only
-        // feedback that survives the mag mesh failing to resolve.
+        // feedback that survives the mag mesh failing to resolve. Not while that hand is OCCUPIED (user
+        // 2026-11-16): holding the gun two-handed or something else, it crosses the zone without reaching
+        // for it, and the buzz on every crossing was noise.
         if (in != s_mag_zone_prev) {
-            if (in) ghaptic(0.08f, 0.5f);
+            if (in && !offhand_occupied()) ghaptic(0.08f, 0.5f);
             s_mag_zone_prev = in;
         }
         if (auto* m = s_mag_marker.get()) {
@@ -874,7 +883,7 @@ void holster_update(float dt) {
         s_in_zone = zone;
     }
     if (zone_g != s_gin_zone) {
-        if (zone_g != HolsterSlot::None) {
+        if (zone_g != HolsterSlot::None && !offhand_occupied()) {   // a hand already holding something only passes by
             ghaptic(0.08f, 0.5f);
             if (g_cfg.holster_log) API::get()->log_info("[Halo-CampE-UEVR] HOLSTER enter %s (off hand)=(%.2f %.2f %.2f)", slot_name(zone_g), ghand.x, ghand.y, ghand.z);
         }

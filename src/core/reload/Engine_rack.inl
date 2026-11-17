@@ -297,6 +297,14 @@ bool slide_rack_available() { return g_slide_rack_found; }
 // The pistol rules (lock-back, phantom round, rack-fired reload) apply only to these, and never to a weapon without a
 // chamber (halo_vr_reloads.json "chamber": false -- it fires from the magazine, so nothing is chambered or racked).
 bool slide_chamber_ok() { return rw_held().chamber && weapon_in_list(g_cfg.slide_chamber_weapons); }
+// A PUMP's back and forward ends (user 2026-11-16: "strengthen the haptics for the pump pull and push by a good bit"):
+// full strength (OpenXR's amplitude tops out at 1, already near it) for reloadpumphapticms, about twice the rack's.
+void pump_haptic(float rack_dur, float rack_amp) {
+    if (rw_held().rack.motion == rw::Motion::Pump && g_cfg.reload_pump_haptic_ms > 0)
+        reload_haptic_raw(reload_gun_hand() ? 0 : 1, (float)g_cfg.reload_pump_haptic_ms / 1000.0f, 1.0f);
+    else
+        reload_haptic_raw(reload_gun_hand() ? 0 : 1, rack_dur, rack_amp);
+}
 void slide_haptic(float dur, float amp) {
     reload_haptic_raw(reload_gun_hand() ? 0 : 1, dur, amp);   // the off hand
 }
@@ -463,7 +471,7 @@ void slide_update(const Vec3& head) {
             s_sl_release_pull = g_slide_pull.load(std::memory_order_relaxed);
             s_sl_release_at = now_ticks();
             if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE released (%s) at pull %.4f", why, s_sl_release_pull);
-            if (s_sl_racked) { slide_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); am_on_rack(); }
+            if (s_sl_racked) { pump_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); am_on_rack(); }
         }
         s_sl_held = false; s_sl_racked = false; s_sl_th = false;
     };
@@ -793,7 +801,7 @@ void slide_update(const Vec3& head) {
     const bool at_end = pull_cm >= travel_cm * (short_release ? 0.8f : (s_sl_lock_pending ? 0.25f : 0.92f));
     if (at_end && !s_sl_racked) {
         s_sl_racked = true;
-        slide_haptic(0.08f, 1.0f);
+        pump_haptic(0.08f, 1.0f);
         ak_step_sound("rackback");
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE racked (%.1fcm)", pull_cm);
     } else if (!at_end && s_sl_racked && pull_cm < travel_cm * (s_sl_th ? 0.15f : 0.5f)) {

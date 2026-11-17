@@ -1699,6 +1699,7 @@
     float reload_ring_scale = 1.6f;   // the ring's size against the reticule quad (reloadringscale)
     float reload_ring_alpha = 0.6f;   // its opacity (reloadringalpha)
     float reload_ring_thick = 1.0f;   // its band's width against its size, 1 = as before (reloadringthick)
+    int   reload_pump_haptic_ms = 150;   // a pump's back and forward pulses, ms at full strength (reloadpumphapticms); 0 = the rack's 60-80 ms
     // reloadstepsound in the cfg is ADDITIVE (2026-09-05): each line appends weapon entries that
     // take precedence over the shipped table, per weapon and step, so one short line can retune
     // one gun without retyping the table (the cfg line buffer is 256 chars).
