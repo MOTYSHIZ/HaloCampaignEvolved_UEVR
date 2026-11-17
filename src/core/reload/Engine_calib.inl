@@ -229,8 +229,10 @@ void cal_panel_now() {
                               : (s_cal_moved ? "## Moved. Again, or save\n" : "## Grip the magazine on your belt\n");
         md += "- **Grip it with your " + side + " hand** and carry it where you want it; it turns with your hand\n";
         md += "- **Let go** to leave it there, as it is turned\n";
+        { char rb[96]; sprintf_s(rb, sizeof(rb), "- **Left stick up / down**: grab reach (now %.0f cm), the sphere\n", s_cal_belt_r * 100.0f); md += rb; }
         md += "- **" + std::string(g_cfg.aim_left_hand ? "Right" : "Left") + " trigger**: save and finish\n";
-        md += "\n*Every weapon's magazines and the shotgun's shells come from this spot. Cancel from the settings menu.*\n";
+        md += s_cal_belt_wpn ? "\n*For the weapon in your hand only. Cancel from the settings menu.*\n"
+                             : "\n*Every weapon's magazines and the shotgun's shells come from this spot (weapons with a spot of their own keep it). Cancel from the settings menu.*\n";
         cal_panel(md, false);
     } else if (s_cal_mode == 6) {
         std::string md = "# Magazine hand offset: " + cal_weapon_name(s_cal_weapon) + "\n";
@@ -362,7 +364,7 @@ bool rw_write(rw::Table& t, const char* what) {
 }
 int s_cz_tgt_name = 0;
 const char* cal_ma_name(int mode) {
-    if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : "magazine grab zone";
+    if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone" : "magazine grab zone";
     return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 9)] : mode == 8 ? "magazine pull-out end"
          : s_cal_snd_tgt == 1 ? "magazine grab sound" : s_cal_snd_tgt == 2 ? "magazine insert sound" : "magazine unlock sound";
 }
@@ -722,6 +724,21 @@ bool cal_zone_mag(float off[3], float* radius) {
     return true;
 }
 
+// THE RECEIVER in the world, as the seat tests use it: the load port's mouth on a weapon loaded through one (the
+// shotgun), else the weapon's own magazine part, which sits in its well (hidden or not, it is placed). False = neither.
+bool receiver_world(Vec3* out) {
+    const auto& w = rw_held();
+    if (w.have_port) {
+        Vec3 M{}, H{}; QD qm{}, qh{};
+        if (port_world(w, &M, &H, &qm, &qh)) { *out = M; return true; }
+    }
+    if (auto* mc = ma_mag_comp()) {
+        Vec3 p{};
+        if (call_ret_vec3(mc, L"K2_GetComponentLocation", &p) && std::isfinite(p.x)) { *out = p; return true; }
+    }
+    return false;
+}
+
 bool cal_arm_zone(int tgt) {
     if (!reload_manual_available()) { cal_panel("# Calibration needs manual reload\n*Switch on Manual reload first.*\n", true); return false; }
     if (s_reload != ReloadState::Idle || s_ma != Ma::None) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
@@ -748,6 +765,12 @@ bool cal_arm_zone(int tgt) {
         two_hand_zone_bounds(&mn, &mx, &r);
         s_cz[0] = 0.5f * (mn + mx); s_cz[1] = wg ? wg->off_y : 0.0f; s_cz[2] = wg ? wg->off_z : 0.0f; s_cz[3] = r; s_cz[4] = mx - mn;
         s_cz_atx = wg ? wg->at_x : 0.0f;
+    } else if (tgt == 3) {
+        // THE RECEIVER (user 2026-11-16): where it is comes from the game (the port, or the weapon's own magazine part),
+        // only its reach is the player's -- sized on the stick, in metres here, cm in the file.
+        Vec3 p{};
+        if (!receiver_world(&p)) { cal_panel("# No receiver found on this weapon\n*Neither a load port nor a magazine part.*\n", true); return false; }
+        s_cz[3] = seat_reach(w);
     } else {
         if (ma_mag_comp() == nullptr) { cal_panel("# No magazine found on this weapon\n", true); return false; }
         for (int i = 0; i < 3; ++i) s_cz[i] = w.mag.grab_off[i];
@@ -762,7 +785,7 @@ bool cal_arm_zone(int tgt) {
     s_cal_moved = false;
     s_cal_mode = 10;
     s_cal_mode_pub.store(10, std::memory_order_relaxed);
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s for %s", tgt == 0 ? "charge handle grab zone" : tgt == 2 ? "support grip zone" : "magazine grab zone", key.c_str());
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s for %s", tgt == 0 ? "charge handle grab zone" : tgt == 2 ? "support grip zone" : tgt == 3 ? "receiver zone" : "magazine grab zone", key.c_str());
     cal_panel_now();
     return true;
 }
@@ -810,7 +833,8 @@ void cal_tick_zone() {
     cal_face_buttons(&bx, &by);
     s_cal_bx_prev = bx; s_cal_by_prev = by;
     const bool bz = s_cal_trig.load(std::memory_order_relaxed);
-    const int want = bx ? 0 : by ? 1 : bz ? 2 : -1;          // the first held wins: X, then Y, then the trigger
+    const int want = s_cz_tgt == 3 ? -1 : bx ? 0 : by ? 1 : bz ? 2 : -1;   // the first held wins: X, then Y, then the trigger
+                                                                           // (the receiver is where the game has it: size only)
     Vec3 hand{};
     const bool have_hand = cal_zone_hand(&hand);
     // Index of the value each axis moves: the rack keeps back (minus forward), up, right; the magazine forward, right, up.
@@ -835,7 +859,8 @@ void cal_tick_zone() {
         if (s_cz_stick_at != 0) {
             float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_cz_stick_at)).count();
             if (dt > 0.1f) dt = 0.1f;
-            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : 2.0f, hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : 50.0f;
+            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : s_cz_tgt == 3 ? 0.03f : 2.0f,
+                        hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : s_cz_tgt == 3 ? 0.40f : 50.0f;
             s_cz[3] = std::clamp(s_cz[3] + sy * dt * (hi - lo) * 0.5f, lo, hi);
             s_cal_moved = true;
             cal_panel_soon();
@@ -877,6 +902,13 @@ void cal_tick_zone() {
         cal_end(true, "trigger");
         return;
     }
+    if (s_cz_tgt == 3) {
+        const float cm = s_cz[3] * 100.0f;
+        char rb[96];
+        sprintf_s(rb, sizeof(rb), "## seatRadius %.1f cm\n", cm);
+        cal_save_ma([&](rw::Weapon& e) { e.seat_radius = cm; }, "seatRadius", std::string("# Receiver zone saved\n") + rb);
+        return;
+    }
     float v[4] = {s_cz[0], s_cz[1], s_cz[2], s_cz[3]};
     char b[200];
     if (s_cz_tgt == 0)
@@ -896,6 +928,18 @@ void cal_panel_zone() {
     const std::string Aim = g_cfg.aim_left_hand ? "Left" : "Right";
     const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
     const char* ax[3] = {"forward / back", "right / left", "up / down"};
+    if (s_cz_tgt == 3) {
+        std::string md = "# Receiver zone: " + cal_weapon_name(s_cal_weapon) + "\n";
+        md += s_cal_moved ? "## Sized. Again, or save\n" : "## How near a magazine or shell must come to go in\n";
+        char rb[120];
+        sprintf_s(rb, sizeof(rb), "- *Now: reach %.1f cm (the sphere at the port or well)*\n", s_cz[3] * 100.0f);
+        md += rb;
+        md += "- **" + Side + " stick up / down**: grow / shrink it\n";
+        md += "- **" + Aim + " trigger**: save (it does not fire)\n";
+        md += "\n*Bigger is easier to load, but takes a magazine or shell that is not lined up yet. Saved for this weapon only, in halo_vr_reloads.json.*\n";
+        cal_panel(md, false);
+        return;
+    }
     std::string md = std::string("# ") + (s_cz_tgt == 0 ? "Charge handle grab zone" : s_cz_tgt == 2 ? "Support grip zone" : "Magazine grab zone") + ": " + cal_weapon_name(s_cal_weapon) + "\n";
     md += s_cz_axis >= 0 ? std::string("## Moving it ") + ax[s_cz_axis] + " only\n" : (s_cal_moved ? "## Moved. Again, or save\n" : "## Hold a button and move your hand\n");
     char b[160];
@@ -987,6 +1031,8 @@ bool cal_arm(int mode) {
     } else if (mode == 2) {
         // This weapon: from where its magazine hangs now (its own spot, else the global one). Every weapon: from the
         // global spot, whatever the weapon in hand has of its own.
+        // The reach (sized on the stick): this weapon's own, else the global one.
+        s_cal_belt_r = s_cal_belt_wpn ? mag_belt_radius() : g_cfg.reload_mag_radius;
         if (s_cal_belt_wpn) { s_cal_belt = mag_belt_point(); s_cal_belt_q = mag_belt_quat(); }
         else {
             s_cal_belt = Vec3{g_cfg.reload_mag_belt[0], g_cfg.reload_mag_belt[1], g_cfg.reload_mag_belt[2]};
@@ -1172,7 +1218,7 @@ bool cal_save_belt() {
         quat_to_rotator(s_cal_belt_q.x, s_cal_belt_q.y, s_cal_belt_q.z, s_cal_belt_q.w, &rp, &ry, &rr);
         const std::string name = cal_weapon_name(s_cal_weapon);
         char ent[160];
-        sprintf_s(ent, sizeof(ent), "%s:%.3f/%.3f/%.3f/%.1f/%.1f/%.1f", name.c_str(), s_cal_belt.x, s_cal_belt.y, s_cal_belt.z, rp, ry, rr);
+        sprintf_s(ent, sizeof(ent), "%s:%.3f/%.3f/%.3f/%.1f/%.1f/%.1f/%.3f", name.c_str(), s_cal_belt.x, s_cal_belt.y, s_cal_belt.z, rp, ry, rr, s_cal_belt_r);
         std::string tbl = belt_w_without(name, false);
         if (!tbl.empty()) tbl += ",";
         tbl += ent;
@@ -1192,7 +1238,10 @@ bool cal_save_belt() {
     quat_to_rotator(s_cal_belt_q.x, s_cal_belt_q.y, s_cal_belt_q.z, s_cal_belt_q.w, &rp, &ry, &rr);
     sprintf_s(rline, sizeof(rline), "reloadmagbeltrot=%.1f,%.1f,%.1f", rp, ry, rr);
     const std::string own = belt_w_without("", true);   // the player's own per-weapon spots survive
+    char radline[48];
+    sprintf_s(radline, sizeof(radline), "reloadmagrad=%.3f", s_cal_belt_r);
     if (!user_cfg_set_line("reloadmagbelt", line) || !user_cfg_set_line("reloadmagbeltrot", rline) ||
+        !user_cfg_set_line("reloadmagrad", radline) ||
         !user_cfg_set_line("reloadmagoffw", ("reloadmagoffw=" + own).c_str())) {
         API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL could not write halo_vr_user.cfg -- belt spot not saved, still calibrating");
         cal_panel("# Could not save\n*halo_vr_user.cfg could not be written. Still calibrating.*\n", false);
@@ -1200,6 +1249,7 @@ bool cal_save_belt() {
     }
     g_cfg.reload_mag_belt[0] = s_cal_belt.x; g_cfg.reload_mag_belt[1] = s_cal_belt.y; g_cfg.reload_mag_belt[2] = s_cal_belt.z;
     g_cfg.reload_mag_belt_rot[0] = rp; g_cfg.reload_mag_belt_rot[1] = ry; g_cfg.reload_mag_belt_rot[2] = rr;
+    g_cfg.reload_mag_radius = s_cal_belt_r;
     strncpy_s(g_cfg.reload_mag_off_w, own.c_str(), _TRUNCATE);
     API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL belt spot saved: %s %s (body frame: right, up, back, metres; degrees); reloadmagoffw kept only the per-weapon spots you set: '%s'", line, rline, own.c_str());
     cal_end(true, "trigger");
@@ -1312,8 +1362,24 @@ void cal_tick() {
         }
         if (tpress && !s_cal_frozen) cal_save_hold();
     } else if (s_cal_mode == 2) {
+        // THE REACH ON THE STICK (user 2026-11-16): up bigger, down smaller, 5 to 40 cm, about 17 cm a second at full tilt.
+        {
+            static long long s_br_at = 0;
+            const float sy = s_cal_stick_y.load(std::memory_order_relaxed);
+            const long long nowt = now_ticks();
+            if (std::fabs(sy) > 0.25f) {
+                if (s_br_at != 0) {
+                    float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_br_at)).count();
+                    if (dt > 0.1f) dt = 0.1f;
+                    const float was = s_cal_belt_r;
+                    s_cal_belt_r = std::clamp(s_cal_belt_r + sy * dt * 0.175f, 0.05f, 0.40f);
+                    if (std::fabs(s_cal_belt_r - was) > 1e-5f) { s_cal_moved = true; cal_panel_soon(); }
+                }
+                s_br_at = nowt;
+            } else s_br_at = 0;
+        }
         const bool fresh = s_cal_hand_ok && (s_engine_tick - s_cal_hand_tick) <= 2u;
-        if (gpress && fresh && s_cal_hand_d <= g_cfg.reload_mag_radius + reload_gate_pad_m()) {
+        if (gpress && fresh && s_cal_hand_d <= s_cal_belt_r + reload_gate_pad_m()) {
             s_cal_belt_held = true; s_cal_carry_rel = false;   // the carry (reload_engine_cal_belt_carry) takes the hand's hold
             cal_panel_now();
         }
@@ -1541,7 +1607,7 @@ bool reload_engine_menu_command(const std::string& line) {
         const std::string key = weapon_key();
         if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
         const std::string name = cal_weapon_name(key);
-        float v[6];
+        float v[7];
         if (mag_off_w_entry(key, v) == 0) { cal_panel("# Nothing to reset\n*This weapon's spare hangs at the global belt spot already.*\n", true); return true; }
         if (belt_w_write(belt_w_without(name, false))) cal_panel("# Belt spot reset\n## " + name + "\n*Back to the global belt spot.*\n", true);
         else cal_panel("# Could not save\n*halo_vr_user.cfg could not be written.*\n", true);
@@ -1559,7 +1625,16 @@ bool reload_engine_menu_command(const std::string& line) {
         else cal_panel("# Nothing to reset\n*You have not calibrated this weapon's support grip zone.*\n", true);
         return true;
     }
-    if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2") {
+    if (line == "reloadcal:clear:receiver") {
+        const std::string key = weapon_key();
+        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
+        rw::Table t = s_rw_table;
+        rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
+        e.seat_radius = -1.0f;
+        if (rw_write(t, "receiver reset")) cal_panel("# Receiver zone reset\n## " + cal_weapon_name(key) + "\n*Back to the global reach (reloadseat).*\n", true);
+        return true;
+    }
+    if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2" || line == "reloadcal:zone:3") {
         const int t = line.back() - '0';
         if (!(s_cal_mode == 10 && s_cz_tgt == t)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); s_cz_tgt_name = t; cal_arm_zone(t); }
         return true;
@@ -1691,6 +1766,34 @@ void grip_zone_tube_tick() {
     const Quat qy{0.0f, 0.70710678f, 0.0f, 0.70710678f};
     zone_tube_show(s_tube, room, reload_hand_world(room, s_snap.head), quat_mul(zm.q_gun, qy),
                    2.0f * r * cmpm / 100.0f, len * cmpm / 100.0f, state, "TWOHAND support grip zone tube");
+}
+// THE BELT MAGAZINE'S GRAB ZONE, drawn (user 2026-11-16): a sphere its reach across, red, green while the fetch hand is in
+// it -- with "Show grab zones" while the belt spare can be taken, and always while the belt is being calibrated (its
+// reach is sized on the stick there). Placed from Holster's own measurement of the tick, so it is the zone the grab tests.
+void belt_zone_tick() {
+    static ZoneSphere s_belt;
+    const bool fresh = s_belt_seen && (s_engine_tick - s_belt_tick) <= 2u;
+    if (!fresh || !(g_cfg.slide_marker || s_cal_mode == 2) || !s_snap.poses_ok) { zone_sphere_hide(s_belt); return; }
+    const float r = mag_belt_radius();
+    zone_sphere_show(s_belt, s_belt_room, reload_hand_world(s_belt_room, s_snap.head), 2.0f * r * uevr_world_scale(),
+                     s_belt_d <= r, "RELOAD belt magazine zone");
+}
+// THE RECEIVER'S ZONE, drawn (user 2026-11-16): at the port or well, the reach a held magazine or shell must come within
+// to go in -- with "Show grab zones" while one is in the hand, and always while it is being sized (Calibrate receiver
+// zone). Green while the held one is inside. The seat tests compare world metres with it, so it is drawn in them too.
+void receiver_zone_tick() {
+    static ZoneSphere s_rcv;
+    const bool cal = s_cal_mode == 10 && s_cz_tgt == 3;
+    const bool shown = cal || (g_cfg.slide_marker && s_reload == ReloadState::MagHeld);
+    Vec3 p{};
+    if (!shown || !s_snap.poses_ok || !receiver_world(&p)) { zone_sphere_hide(s_rcv); return; }
+    const float r = cal ? s_cz[3] : seat_reach(rw_held());
+    bool hot = false;
+    if (s_held_draw_ok && (s_engine_tick - s_held_draw_tick) <= 2u) {
+        const float dx = s_held_draw.x - p.x, dy = s_held_draw.y - p.y, dz = s_held_draw.z - p.z;
+        hot = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0f <= r;
+    }
+    zone_sphere_show(s_rcv, reload_world_room(p, s_snap.head), p, 2.0f * r, hot, "RELOAD receiver zone");
 }
 }   // namespace
 

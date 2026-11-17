@@ -190,6 +190,7 @@ bool reload_engine_shell_grab(bool grip_held);
 // weapon has none (plasma weapons) or nothing is held. Exact per weapon, no survey.
 uevr::API::UObject* reload_engine_mag_mesh(int* out_rank);   // rank 4
 Vec3 reload_engine_mag_belt_point();
+float reload_engine_mag_belt_radius();   // metres (real): the weapon's own belt reach, else reloadmagrad
 // The belt magazine's turn from its plain hang (reloadmagbeltrot), as a rotation applied after the body's yaw.
 Quat reload_engine_mag_belt_quat();
 // THE BELT-SPOT CALIBRATION'S CARRY (Holster, the belt magazine block): while the gripped belt magazine is

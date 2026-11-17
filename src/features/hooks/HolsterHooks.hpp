@@ -38,6 +38,7 @@ const char* features_holster_putback_text(const char* his_text, bool in_pouch);
 uevr::API::UObject* features_holster_mag_mesh(int* out_rank);
 // holster_update, the belt magazine block: the belt point for the weapon in hand (the author's offset in).
 Vec3 features_holster_mag_belt_point(const Vec3& his_offset);
+float features_holster_mag_belt_radius(float his_radius);   // the belt magazine's grab reach, metres
 // The same block: the belt magazine's turn from its plain hang (identity without the manual reload).
 Quat features_holster_mag_belt_quat();
 // The same block, during the belt-spot calibration: the carried magazine's pose (reload_engine_cal_belt_carry).

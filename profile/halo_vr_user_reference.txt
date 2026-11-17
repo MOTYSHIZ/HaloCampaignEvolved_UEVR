@@ -430,7 +430,8 @@
 #reloadakmimic=7
 # Magazine seating distance. How close your fetch hand must come to your weapon hand before the
 # magazine goes in, in metres. Hand to hand, not hand to weapon: the gun is a separate actor whose
-# grip point moves per weapon, while both controllers are always known.
+# grip point moves per weapon, while both controllers are always known. A weapon can have its own
+# ("Calibrate receiver zone" in the menu, saved as seatRadius in halo_vr_reloads.json), which wins over this.
 #reloadseat=0.10
 # Magazine alignment. How far the magazine may be turned from the way it goes into the gun and still go
 # in, in degrees. Your hand follows the magazine into the well, so one taken in badly turned would swing
@@ -518,7 +519,11 @@
 # Weapon:x/y/z in metres, entries separated by commas; a weapon not listed uses the standard spot.
 # Weapon:x/y/z/pitch/yaw/roll also turns it (degrees), which is what "Calibrate belt spot for this weapon only"
 # in the menu writes; the global belt calibration keeps those and replaces the plain three-number ones.
+# A seventh number is how near your hand must come to take it, in metres (the stick sizes it in that calibration).
 #reloadmagoffw=Magnum:-0.22/-0.50/0.00
+# Belt magazine reach. How near your hand must come to the belt magazine to take it, in metres, for weapons
+# without their own. The global belt calibration sets it from the left stick.
+#reloadmagrad=0.15
 # Magazine position in your hand. Offset of the held magazine from your hand, in metres (right, up,
 # forward). Used when your arms are not drawn and the weapon has no hold of its own. To set where the
 # magazine sits for one weapon, use the menu's Calibrate magazine hold button instead: a practice

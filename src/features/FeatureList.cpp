@@ -503,6 +503,7 @@ bool features_off_grip_owned() { return reload_engine_active() && reload_engine_
 int  features_reload_cal_mode() { return reload_engine_active() ? reload_engine_cal_mode() : 0; }
 uevr::API::UObject* features_holster_mag_mesh(int* out_rank) { return reload_manual_available() ? reload_engine_mag_mesh(out_rank) : nullptr; }
 Vec3 features_holster_mag_belt_point(const Vec3& his_offset) { return reload_manual_available() ? reload_engine_mag_belt_point() : his_offset; }
+float features_holster_mag_belt_radius(float his_radius) { return reload_manual_available() ? reload_engine_mag_belt_radius() : his_radius; }
 Quat features_holster_mag_belt_quat() { return reload_manual_available() ? reload_engine_mag_belt_quat() : Quat{0.0f, 0.0f, 0.0f, 1.0f}; }
 bool features_holster_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const Vec3& belt_w, const Quat& belt_q,
                                      const Quat& plain_q, const Vec3& anchor, float yaw_cos, float yaw_sin,

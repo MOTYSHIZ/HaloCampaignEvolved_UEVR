@@ -1054,6 +1054,11 @@ local function draw_reload_calibration()
     ma("reloadcal:zone:1", 10, 1, "Calibrate magazine grab zone (weapon in hand)", "Cancel magazine zone calibration", "magzone",
        "Where your hand takes a magazine you pull out of the gun (Fuel Rod, Spike Rifle), and how near it must be.\n" .. zone_tip,
        "Put the magazine grab zone of the weapon in your hand back to its built-in place.")
+    ma("reloadcal:zone:3", 10, 3, "Calibrate receiver zone (weapon in hand)", "Cancel receiver zone calibration", "receiver",
+       "How near a magazine or shell must come to the gun's well or load port to go in: bigger is easier.\n" ..
+       "Press it, close this menu: the zone is drawn at the receiver. Left stick up/down grows or shrinks it;\n" ..
+       "it does not move. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
+       "Put the receiver zone of the weapon in your hand back to the global reach (reloadseat).")
     ma("reloadcal:anim:0", 7, 0, "Calibrate eject animation (weapon in hand)", "Cancel eject animation calibration", "eject",
        "What plays when the eject button drops the magazine (the Needle Rifle's spent magazine thrown out).\n" ..
        "The gun stays where it ends until a magazine is in.\n" .. scrub, "Clear the eject animation of the weapon in your hand.")

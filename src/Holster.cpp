@@ -743,13 +743,14 @@ void holster_update(float dt) {
         if ((rs == ReloadState::MagOut || pouch) && ghand_ok) {
             const float ddx = ghand.x - mo.x, ddy = ghand.y - mo.y, ddz = ghand.z - mo.z;
             const float d = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-            in = d <= g_cfg.reload_mag_radius;
+            const float mr = features_holster_mag_belt_radius(g_cfg.reload_mag_radius);   // per weapon, or reloadmagrad
+            in = d <= mr;
             features_holster_mag_zone_measured(d, ghand, mo, anchor, c, s);
             if (g_cfg.reload_log) {
                 static uint32_t s_ml = 0;
                 if ((s_ml++ % 15u) == 0u)
                     API::get()->log_info("[Halo-CampE-UEVR] RELOAD mag at belt: hand-to-mag=%.0fcm (need <=%.0f)",
-                                         d * 100.0f, g_cfg.reload_mag_radius * 100.0f);
+                                         d * 100.0f, mr * 100.0f);
             }
         }
         s_mag_hand_in.store(in, std::memory_order_relaxed);
