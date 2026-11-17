@@ -83,7 +83,7 @@ appropriately.
   weapon to calibrate grip, record where a weapon's front handle is, and place the scope lens — all
   armed from the in-game menu and persisting across sessions, with per-weapon adjustments on top
   (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
-- **In-game settings** — a settings menu in the UEVR overlay (Script UI) edits your personal
+- **In-game settings** — a settings menu in the UEVR overlay (its own **Halo VR** page) edits your personal
   `halo_vr_user.cfg` live, no restart, and the mod never writes over your choices. Calibration can be
   run from the menu too — no keyboard needed. (When a new release lands, install it fresh — see
   [Updating](#updating-install-every-release-fresh).)
@@ -300,7 +300,7 @@ The scope needs **both hands on the weapon**:
 Without the grip, the left trigger throws a grenade instead, so a scope that "won't open" usually
 means the grip hadn't taken hold yet. Letting go of the grip also closes the scope.
 
-If it still never appears, check two switches in **Halo VR User Settings** (see
+If it still never appears, check two switches on the **Halo VR** menu page's Settings tab (see
 [Configuration](#configuration)): the **weapon scope** must be on (`scope=1`) and **two-handed
 aiming** must be on (`twohand=1`). Both are on by default, so an older `halo_vr_user.cfg` carried
 across from a previous release is the usual reason for either to be off. Prefer to tap the scope
@@ -373,8 +373,8 @@ the vehicle (`hideMeshes`) and its bone and socket names for placing a camera on
 
 ### The game's own vehicle camera and controls
 
-Prefer vehicles the way the game ships them? Untick **Vehicle cameras** in Halo VR User Settings
-(`vehtp=0`). Getting into a seat then switches the mod to classic gamepad controls with the game's
+Prefer vehicles the way the game ships them? Untick **Vehicle cameras** on the Halo VR menu page's
+Settings tab (`vehtp=0`). Getting into a seat then switches the mod to classic gamepad controls with the game's
 own chase camera, and motion aim steps aside until you get out:
 
 | Input | Action |
@@ -396,7 +396,7 @@ seat to your hand.
 Your settings file is `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\halo_vr_user.cfg` (created on
 first run). Every available setting — with comments and its default — is listed in
 `halo_vr_user_reference.txt` next to it (the on/off switches of the Experimental features are the
-exception: those are in the menu's Halo VR Experimental panel): copy the keys you want into your file, remove the
+exception: those are on the menu's Experimental tab): copy the keys you want into your file, remove the
 leading `#`, set your value, save. It applies live while you play (~2 s), and the file is yours —
 nothing the mod does rewrites it. (When you install a new release you delete the whole folder, so
 keep a copy if you want to try carrying it over: see
@@ -425,33 +425,39 @@ change — which is also what makes it the one file worth keeping a copy of acro
 the next launch), and that is a perfectly good place to be.
 
 **Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press and hold both
-thumbsticks) and scroll to **Script UI** — five panels live there, in this order:
+thumbsticks) and pick **Halo VR** in the overlay's left column (under LuaLoader). The page has five
+tabs:
 
-- **Halo VR Controls (rebinding)** — put one of the mod's own actions (crouch, melee, reload, the
-  scope toggle, the d-pad shift) on a button of your choice: press Rebind, close the menu, then
-  press the button, and it records what your controller actually sends.
-- **Halo VR User Settings** — every released player setting, grouped exactly as in the catalog with
-  the catalog's own comments as tooltips (an Experimental feature's settings sit under that feature
-  in Halo VR Experimental); overridden settings get an `x` button back to the default.
+- **Controls** — put one of the mod's own actions (crouch, melee, reload, the scope toggle, the
+  d-pad shift) on a button of your choice: press Rebind, close the menu, then press the button, and
+  it records what your controller actually sends.
+- **Settings** — every released player setting, one page per group of the catalog, with the
+  catalog's own comments as tooltips (an Experimental feature's settings sit under that feature on
+  the Experimental tab). A setting you changed is marked with a cyan bar and gets a **Reset** button
+  back to the default, and each page in the list shows how many of its settings you changed.
   Saves to `halo_vr_user.cfg`, exactly as a hand edit would, and applies live within a couple of
   seconds.
-- **Halo VR DEV Settings** — the internal research knobs, behind a warning. Leave them alone
-  unless troubleshooting asks.
-- **Halo VR Calibration** — the calibration gestures as buttons, no keyboard needed: arm one,
+- **Manual reload** (a page on the Settings tab) — its switches and a few basics, then
+  **Calibration**, numbered in the order you set a weapon up (belt spot, the magazine in your hand,
+  grab zones, the charge handle, the magazine's animations, sounds), then **Advanced** for the fine
+  tuning. Hold the weapon you are setting up; each button arms one calibration and the steps show in
+  your headset.
+- **Calibration** — the calibration gestures as buttons, no keyboard needed: arm one,
   close the menu (controllers don't reach the game while it's open), line your controller up, then
   **right trigger saves & finishes** — or **left trigger saves & re-arms** on release, for
   consecutive passes. Triggers won't fire your weapon while a calibration is armed. The scope's
   placement is armed from here too — for every weapon, or as a trim for just the one in your hands.
   One-press resets take you back to the shipped fit, per gesture or wholesale.
-- **Manual reload** (inside Halo VR User Settings) — its switches and a few basics, then
-  **Calibration**, numbered in the order you set a weapon up (belt spot, the magazine in your hand,
-  grab zones, the charge handle, the magazine's animations, sounds), then **Advanced** for the fine
-  tuning. Hold the weapon you are setting up; each button arms one calibration and the steps show in
-  your headset.
-- **Halo VR Experimental** — early previews, every one off until you switch it on: a wrist HUD with the motion tracker, a grenade throw on grip release, ForceTube
+- **Experimental** — early previews, every one off until you switch it on: a wrist HUD with the motion tracker, a grenade throw on grip release, ForceTube
   gunstock kicks, a vehicle seat camera and more, contributed by
   [blindcowboy24](https://github.com/blindcowboy24). They are works in progress and may break
   things or feel unfinished.
+- **DEV** — the internal research knobs, behind a warning. Leave them alone unless
+  troubleshooting asks.
+
+A tab that is waiting on you says so: **Controls (armed)** or **Calibration (armed)** while a capture
+or calibration is armed. Drag the overlay bigger and each tab's list of pages moves into a column
+beside the page.
 
 This ships as `scripts/halo_vr_settings.lua` and needs nothing extra: UEVR's built-in Lua
 scripting loads it automatically.
@@ -477,7 +483,7 @@ the mod as-is first, and expect to want this section if you're on different cont
 
 If the visual weapon doesn't sit right in your hand, these calibrations let you match the mod to your
 own hardware and grip. They run in-mission, **persist across sessions** once set, and are armed from
-the **Halo VR Calibration** panel (see [Configuration](#configuration)): arm one, close the menu, line
+the **Halo VR** menu page's Calibration tab (see [Configuration](#configuration)): arm one, close the menu, line
 up, then **right trigger saves & finishes** or **left trigger saves & re-arms**.
 
 Two keyboard keys also calibrate directly, without arming anything: **`Page Down`** captures the held

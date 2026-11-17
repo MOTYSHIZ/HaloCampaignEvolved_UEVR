@@ -58,7 +58,7 @@ please say which store you play on when you report it.
 
 **Vehicles feel different since 0.7, and I want the old camera and controls back.**
 From 0.7 a vehicle seat gives you the mod's own cameras, and the vehicle aims where your controller
-points. In **Halo VR User Settings**, untick **Vehicle cameras** (`vehtp=0`) for the game's own chase
+points. On the **Halo VR** menu page's Settings tab, untick **Vehicle cameras** (`vehtp=0`) for the game's own chase
 camera with gamepad controls, or untick only **Aim vehicles with your hand** (`vehaim=0`) to keep the
 cameras and aim with the right stick. In a single seat, clicking the left stick switches between
 hand and stick aim. See [Controls in vehicles and turrets](../README.md#controls-in-vehicles-and-turrets).
@@ -161,7 +161,7 @@ Auto height (on by default) puts your view at your real head height above your r
 physical crouch crouches Chief whenever your head drops below 80% of your standing height. Both
 assume you play standing, so sitting down reads as a crouch.
 
-- **Playing seated:** in **Halo VR User Settings**, set **Height fit** to `seated`
+- **Playing seated:** on the **Halo VR** menu page's Settings tab, set **Height fit** to `seated`
   (`heightmode=seated`), or untick **Crouch when you duck** (`heightcrouch=0`).
 - **The height feels off:** press **Calibrate height** (beside the Auto height switch), close the
   menu, and stand up straight for a moment.
@@ -220,7 +220,7 @@ the gun — the foregrip on a rifle, the front handle on weapons like the rocket
 beam, just under your firing hand on a pistol — and squeeze the left grip until the "Grip" prompt
 takes hold, then hold the left trigger. Without the grip, the left trigger throws a grenade. If a
 weapon never takes hold where you naturally hold it, record its handle with **Calibrate weapon
-grip** in the Halo VR Calibration panel.
+grip** on the Halo VR menu page's Calibration tab.
 If it never opens, check that `scope=1` and `twohand=1` (both the defaults) — an old
 `halo_vr_user.cfg` carried over from a previous release is the usual reason for either to be off.
 
