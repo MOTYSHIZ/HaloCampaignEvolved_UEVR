@@ -1264,7 +1264,11 @@
 #
 # The grip is only swallowed while a magazine is expected or in hand, so
 # grenades work normally whenever you are not mid-reload.
-#reloadhold=500
+#
+# The cost: every hold action (swap weapon, board a vehicle, interact) reaches the game this much
+# later, and only then does the game's own hold start. Lower is snappier; too low and a slow tap
+# goes to the game instead of dropping the magazine. Weapons without a manual reload never wait.
+#reloadhold=300
 
 # The left grip belongs to US, not the game. It is the VR interaction button --
 # magazine grabs now, weapon holding later -- and a button that throws a grenade
