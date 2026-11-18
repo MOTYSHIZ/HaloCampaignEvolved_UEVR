@@ -86,6 +86,7 @@ bool reload_engine_grip_held();
 // so the seat test and the belt grab measure the same instant the zones were built from. The
 // difference between the two reads is kept and printed on the RELOAD held line.
 bool reload_engine_fetch_pose(bool pose_ok, Vec3* hand_l, const Vec3* head_p);
+void reload_engine_weapon_before_press();
 bool reload_engine_press_ignored();
 void reload_engine_press_accepted();
 bool reload_engine_belt_grab_ok(bool belt);

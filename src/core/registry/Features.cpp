@@ -233,7 +233,7 @@ const FeatureRow kFeatures[] = {
       "reloadmagoffw,reloadmagpick,"
       "reloadposefreeze,reloadpresspartial,reloadresetholds,reloadring,"
       "reloadroomanchor,reloadseat,reloadalign,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
-      "reloadringscale,reloadringthick,reloadringalpha,reloadpumphapticms,shotkick,shotpumpwait,reloadmagrad,reloadhold,"
+      "reloadringscale,reloadringthick,reloadringalpha,reloadpumphapticms,shotkick,shotpumpwait,reloadmagrad,reloadhold,reloadwithhold,"
       "reloadstatehide,reloadstatelevel,reloadstatesave,reloadstatewaitms,reloadwellmarker,zonesnap",
       "akfnregister,akfnsetlisteners,akfnsetposition,akfnsetrtpc,akfnsetswitch,akfnunregister,aklog,"
       "akmimic4event,akmutenames,akpostrva,akrtpc,akrtpcglobal,akrtpcrestore,akrtpcvalue,akstack,akvtcount,"

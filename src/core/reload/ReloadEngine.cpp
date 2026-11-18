@@ -516,8 +516,31 @@ bool reload_engine_fetch_pose(bool pose_ok, Vec3* hand_l_p, const Vec3* head_p) 
     return have_left;
 }
 
+// THE WEAPON BEFORE THE PRESS. The reload button reaches the game as it is pressed (reload_withhold off), so
+// a press can be the game's swap as well as a tap of ours. Kept every tick the button is up (the key only when
+// the actor changes: no string work per tick); compared at the tap.
+static std::string s_tap_weapon_key;
+static API::UObject* s_tap_weapon_actor = nullptr;   // compared, never dereferenced
+void reload_engine_weapon_before_press() {
+    auto* actor = fp_weapon_actor();
+    if (actor == s_tap_weapon_actor && (actor == nullptr || !s_tap_weapon_key.empty())) return;
+    s_tap_weapon_actor = actor;
+    s_tap_weapon_key = weapon_key();
+}
+
 bool reload_engine_press_ignored() {
     ++s_rt_taps;   // reloadshotgunlog: every tap the engine saw, ignored or not
+    // THE GAME TOOK THE PRESS AS A SWAP: the gun in hand is not the one the press began on (or none is up yet).
+    if (!g_cfg.reload_withhold && s_tap_weapon_actor != nullptr) {
+        auto* actor = fp_weapon_actor();
+        const std::string wk = weapon_key();
+        if (actor != s_tap_weapon_actor || wk != s_tap_weapon_key) {
+            if (g_cfg.reload_vr_log || g_cfg.reload_state_log)
+                API::get()->log_info("[Halo-CampE-UEVR] RELOAD tap ignored: the weapon changed during the press (%s -> %s), the game's swap took it",
+                                     s_tap_weapon_key.c_str(), wk.empty() ? "(none)" : wk.c_str());
+            return true;
+        }
+    }
     // A tap made while a reset's window held the tick (a death, a ride, a cutscene) is dropped once:
     // it belongs to the gun that went away with the body. reloadresetholds 0 restores the old path.
     if (s_reset_drop_tap) {

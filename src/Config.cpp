@@ -1613,6 +1613,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "gripswallow")   == 0) { g_cfg.grip_swallow     = (v != 0.0); return true; }
     if (_stricmp(key, "gripzoom")      == 0) { g_cfg.grip_zoom        = (v != 0.0); return true; }
     if (_stricmp(key, "reloadhold")     == 0) { g_cfg.reload_hold_ms   = (int)clampf((float)v, 60.0f, 2000.0f); return true; }
+    if (_stricmp(key, "reloadwithhold") == 0) { g_cfg.reload_withhold  = v != 0.0; return true; }
     if (_stricmp(key, "reloadlog")      == 0) { g_cfg.reload_log       = (v != 0.0); return true; }
     if (_stricmp(key, "handsvr")        == 0) { g_cfg.hands_vr         = (v != 0.0); return true; }
     if (_stricmp(key, "handscale")      == 0) { g_cfg.hand_scale       = clampf((float)v, 0.001f, 5.0f); return true; }

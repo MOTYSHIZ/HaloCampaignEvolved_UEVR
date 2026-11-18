@@ -1251,24 +1251,22 @@
 #magoffy=0.0
 #magoffz=0.0
 
-# How long to hold the reload button before it stops being a reload and becomes
-# the game's own action, milliseconds.
+# The reload button is ALSO Interact, Swap Weapon and Enter Vehicle, so it is
+# shared with the game:
 #
-# Both buttons this feature borrows already have jobs. The reload button is ALSO
-# Interact and Enter Vehicle -- swallowing it unconditionally cost a whole
-# chapter of vehicles -- and the left grip is Throw Grenade, so every magazine
-# grab was lobbing a frag.
+#   TAP  the reload button -> drops the magazine (the manual reload starts)
+#   HOLD the reload button -> the game's interact, swap and get-into-vehicle
 #
-#   TAP  the reload button -> VR reload starts, the game never sees it
-#   HOLD the reload button -> passes through, Interact / Enter Vehicle as normal
+# The game sees every press as it happens, so its own hold time is the only
+# wait. Its reload also starts on the press; you never see it, and your count
+# does not change. reloadhold is the longest press that still counts as a tap,
+# milliseconds. A press that swapped your weapon never counts as one.
+#reloadhold=250
 #
-# The grip is only swallowed while a magazine is expected or in hand, so
-# grenades work normally whenever you are not mid-reload.
-#
-# The cost: every hold action (swap weapon, board a vehicle, interact) reaches the game this much
-# later, and only then does the game's own hold start. Lower is snappier; too low and a slow tap
-# goes to the game instead of dropping the magazine. Weapons without a manual reload never wait.
-#reloadhold=300
+# 1 = the old behaviour: the game sees the press only once it is longer than
+# reloadhold, so a tap never reaches it -- but every hold action then waits
+# reloadhold first and the game's own hold after it.
+#reloadwithhold=0
 
 # The left grip belongs to US, not the game. It is the VR interaction button --
 # magazine grabs now, weapon holding later -- and a button that throws a grenade
