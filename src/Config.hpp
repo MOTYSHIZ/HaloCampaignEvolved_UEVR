@@ -5036,20 +5036,25 @@ struct Config {
     int   grenade_from    = 0x0000;
     int   grenade_action  = 0x0100;
 
-    // How long the reload button must be held before it stops being a reload and becomes the
-    // game's own action, milliseconds.
+    // The longest press of the reload button that still counts as a TAP (the manual reload's
+    // magazine drop), milliseconds. Longer presses are the game's: swap, board, interact.
     //
-    // Both buttons this feature borrows already have jobs. The reload button is ALSO Interact and
-    // Enter Vehicle; a full playthrough with it swallowed unconditionally meant no vehicles and no
-    // interaction for the whole chapter. Tap starts the VR reload, hold passes through -- and past
-    // the threshold the press is released to the game, so it arrives slightly late rather than
-    // never.
+    // Kept under the game's own swap hold (a 110 ms press did not pick up a ground weapon, 350 ms
+    // did), so a press long enough to swap is rarely also a tap; the weapon check at the tap
+    // (reload_engine_press_ignored) catches the rest.
+    int   reload_hold_ms  = 250;
+
+    // WITHHOLD the reload button from the game until the press is too long to be a tap (the old
+    // behaviour, reloadwithhold=1). Off by default (user 2026-11-17: "the game naturally requires a
+    // hold for the interact, why are we doubling up?").
     //
-    // THE COST: every hold action (swap weapon, board a vehicle, interact) reaches the game this much
-    // later, and only then does the game's own hold time start. 500 made those feel sluggish once
-    // manual reload was on for everyone (user 2026-11-17), so 300: a deliberate tap is well under it.
-    // Weapons with no manual reload of their own never wait (g_reload_weapon_off).
-    int   reload_hold_ms  = 300;
+    // The game acts on B the moment it goes down: it tries the interact, reloads when there is
+    // nothing to interact with, and swaps once its own hold time has passed. Withholding the press
+    // so a tap could not start the game's reload meant every hold action waited reload_hold_ms AND
+    // THEN the game's own hold. The original manual reload needed that, because the game's reload
+    // was the one you saw. Now the engine hides every game reload it did not send ("HIDDEN: the game
+    // reloads by itself"), so the press goes straight through and only the tap is ours.
+    bool  reload_withhold = false;
 
     // Log every state transition. The tuning instrument for the belt zone and join distance.
     bool  reload_log      = false;

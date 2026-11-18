@@ -278,7 +278,7 @@ first time the layer loads into the game.
 | Right A | Jump |
 | Left Y | Switch weapon — with a controller near your head, **pause** instead |
 | Left X | Equipment / overshield |
-| Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). **Hold** (300 ms, `reloadhold`): the game's interact, weapon swap and get-into-vehicle. A weapon without a manual reload, or `reloadvr=0`, sends B straight to the game. In menus: **Back** |
+| Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). **Hold:** the game's interact, weapon swap and get-into-vehicle, as quick as in the flat game (a press longer than 250 ms, `reloadhold`, is never a tap). A weapon without a manual reload, or `reloadvr=0`, leaves B entirely to the game. In menus: **Back** |
 
 ### How to zoom
 
