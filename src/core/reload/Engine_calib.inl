@@ -1811,7 +1811,8 @@ bool reload_engine_owns_hands() { return s_owns_hands_pub.load(std::memory_order
 void reload_engine_owns_hands_publish() { s_owns_hands_pub.store(reload_engine_owns_hands_now(), std::memory_order_relaxed); }
 
 bool reload_engine_support_hand_busy() {
-    return s_cal_mode != 0 || (reload_manual_available() && (s_reload == ReloadState::MagHeld || ma_two_hand_blocked()));
+    if (s_load_grip_block && !holster_grip_held(g_cfg.aim_left_hand)) s_load_grip_block = false;   // the grip opened
+    return s_cal_mode != 0 || (reload_manual_available() && (s_reload == ReloadState::MagHeld || ma_two_hand_blocked() || s_load_grip_block));
 }
 
 void reload_engine_cal_input_aim(bool trigger) { s_cal_trig_aim.store(trigger, std::memory_order_relaxed); }

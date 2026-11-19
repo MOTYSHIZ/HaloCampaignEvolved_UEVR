@@ -1210,7 +1210,9 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
         if (auto* r = ak_recipe_for(go, false)) { s_ak_template = *r; s_ak_template_ok = true; }
     }
     if (t_ak_our_post && go > 0xFFFFFFull) g_ak_our_go.store(go, std::memory_order_relaxed);
-    if (!t_ak_our_post && go != 0 && go < 0xFFFFFFull) g_ak_newest.store(go, std::memory_order_relaxed);
+    // THE EMITTER MODE 7 MAY TAKE OVER (akadoptany): one that just played the player's own reload sound, so its mix is the
+    // player's. Any emitter at all used to qualify, and the hand's pump sometimes played muffled on an enemy's.
+    if (!t_ak_our_post && go != 0 && go < 0xFFFFFFull && (muted || g_cfg.ak_adopt_any)) g_ak_newest.store(go, std::memory_order_relaxed);
     if (in_window && g_cfg.ak_log && s_ak_log_left.fetch_sub(1) > 0) {
         // WHO posted: the return address as an exe offset (the sim's bridge vs the UE integration),
         // and the emitter kind (a small integer is the sim's own numbering, a pointer-sized value
@@ -1237,7 +1239,9 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
             API::get()->log_info("[Halo-CampE-UEVR] AKSTACK id=%u:%s", id, line.c_str());
         }
     }
-    if (!t_ak_our_post && (in_window || g_cfg.ak_mimic == 7) && (g_cfg.ak_mimic == 5 || g_cfg.ak_mimic == 6 || g_cfg.ak_mimic == 7)) {
+    // Mode 7's parked sound rides only the player's own reload emitter (akadoptany), for the same reason as the adoption.
+    if (!t_ak_our_post && (in_window || g_cfg.ak_mimic == 7) && (g_cfg.ak_mimic == 5 || g_cfg.ak_mimic == 6 || g_cfg.ak_mimic == 7)
+        && (g_cfg.ak_mimic != 7 || muted || g_cfg.ak_adopt_any)) {
         const uint32_t pend = g_ak_pending_id.load(std::memory_order_relaxed);
         if (pend != 0 && now_ticks() - g_ak_pending_at.load(std::memory_order_relaxed) < ms_to_ticks(1500)) {
             g_ak_pending_id.store(0, std::memory_order_relaxed);
@@ -1663,6 +1667,17 @@ void ak_step_sound(const char* step) {
 // sounds are, so it lands wherever they do. A full event name ("Play_..."); a bare step name gets the reload prefix.
 void ak_post_event_named(const std::string& ev, const char* step) { if (!ev.empty()) ak_post_event_obj(ak_find_event(ev), ev, step); }
 // ...and one already in hand (the sound chooser lists the loaded events once and posts them as it flips).
+// THE PLAYER'S MIX ON THE EMITTER WE POST ON (reloadakmimic 7): the switches and RTPCs recorded off the player's own reload
+// emitter (s_ak_template), put on the adopted one before each post, so a pump never plays with another sound's mix.
+static void ak_apply_player_mix(uint64_t go) {
+    if (go == 0 || g_cfg.ak_adopt_any || !s_ak_template_ok) return;
+    const AkRecipe& r = s_ak_template;
+    const bool was = t_ak_our_post;
+    t_ak_our_post = true;
+    if (s_ak_setswitch_orig) for (int i = 0; i < r.nsw; ++i) s_ak_setswitch_orig(r.sw_group[i], r.sw_state[i], go);
+    if (s_ak_setrtpc_orig) for (int i = 0; i < r.nrtpc; ++i) s_ak_setrtpc_orig(r.rtpc[i], r.rtpc_val[i], go, 0, 4, false);
+    t_ak_our_post = was;
+}
 void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* step) {
     auto* wpn = fp_weapon_actor();
     auto* cls = API::get()->find_uobject<API::UClass>(L"Class /Script/AkAudio.AkGameplayStatics");
@@ -1674,6 +1689,7 @@ void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* ste
         const uint64_t go = g_ak_adopted.load(std::memory_order_relaxed);
         const uint32_t evid = ak_fnv(ev);
         if (go != 0) {
+            ak_apply_player_mix(go);
             const uint32_t pl = s_ak_post_orig(evid, go, 0u, nullptr, nullptr, 0u, nullptr, 0u);
             if (g_cfg.reload_vr_log || g_cfg.ak_log) API::get()->log_info("[Halo-CampE-UEVR] AKMIMIC7 step %s: '%s' has no loaded object, posted by hash %u on 0x%llX -> playing %u", step, ev.c_str(), evid, (unsigned long long)go, pl);
             return;
@@ -1732,6 +1748,7 @@ void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* ste
         const uint32_t evid = ak_event_short_id(evo);
         const uint64_t go = g_ak_adopted.load(std::memory_order_relaxed);
         if (go != 0) {
+            ak_apply_player_mix(go);
             playing = s_ak_post_orig(evid, go, 0u, nullptr, nullptr, 0u, nullptr, 0u);
             posted = true;
             if (g_cfg.reload_vr_log || g_cfg.ak_log) API::get()->log_info("[Halo-CampE-UEVR] AKMIMIC7 step %s: event %u on the adopted emitter 0x%llX -> playing %u", step, evid, (unsigned long long)go, playing);

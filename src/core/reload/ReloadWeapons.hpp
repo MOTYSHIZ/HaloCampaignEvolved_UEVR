@@ -182,6 +182,11 @@ struct Weapon {
     bool  use_charge_handle = true;
     // No two-handed grip while the magazine is out (the Spike Rifle: its support grip IS the magazine).
     bool  two_hand_needs_mag = false;
+    // Whether a hand still closed when what it held goes in may become the two-handed grip (user 2026-11-19). True: a
+    // magazine seated and carried on to the foregrip is already the hold. False: the grip must open first -- the
+    // shotgun, whose shells go in one at a time at the top, where a grip held past each shell latched the hold and swung
+    // the gun about between shells.
+    bool  load_grip_holds = true;
     // Whether the weapon has a chamber (user 2026-11-14). False = it fires straight from the magazine's pool: no
     // chambered round, nothing to rack, no shot with the magazine out (the Fuel Rod, the Spike Rifle, the Needle Rifle).
     bool  chamber = true;
