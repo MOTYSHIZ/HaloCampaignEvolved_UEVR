@@ -503,9 +503,10 @@
 # (how much of the shot plays is shotAnimTrimMs in halo_vr_reloads.json, per weapon). 0: it can be worked
 # straight away.
 #shotpumpwait=0
-# Magazine travel. How far the magazine must move from where you took it from your belt before it can
-# go in, in metres.
-#reloadlift=0.08
+# Magazine travel. How far a magazine or shell must move toward the gun after you take it from your belt
+# before it can go in, in metres. 0 (the default): it goes in as soon as it is within reach, however it got
+# there. 0.08 stops a grab right next to the gun from loading at once.
+#reloadlift=0
 # Magazine slide-in time. How long the magazine takes to slide from your hand into the gun, in
 # milliseconds.
 #reloadslidems=100

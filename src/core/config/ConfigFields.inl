@@ -1126,8 +1126,11 @@
     // MOVED this far (m) from where it was grabbed (it was "risen above" until 2026-11-12, which a belt
     // spot at the chest could not meet), and to reach the magazine WELL: a point this
     // far (m) forward of the aim hand along the aim direction, within reload_join_dist.
-    // Default: the value manual reload is tuned with.
-    float reload_lift = 0.08f;
+    // OFF BY DEFAULT since 2026-11-18 (the user's call): it refused shells held right at the shotgun's door when the
+    // gun was brought to the shell, and "shells not getting detected" feels worse than the cheese it stops (a grab
+    // at the edge of the belt zone next to the receiver loads at once). The dead-pose gate and the slide's own
+    // duration still stop a one-frame glitch from seating. 0.08 restores it.
+    float reload_lift = 0.0f;
     float reload_well_fwd = 0.15f;
     // PER-WEAPON WELL + INSERT MARKER (2026-09-01, from a tester video: testers had no idea
     // where the mag goes). The seat target is now the weapon's own magazine component when one
