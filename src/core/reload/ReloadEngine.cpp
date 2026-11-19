@@ -719,6 +719,23 @@ static int   port_hold_ms(const reloadweapons::Weapon& w) { return w.load_hold_m
 // well, or a shell to the load port, to go in. Metres.
 static float seat_reach(const reloadweapons::Weapon& w) { return w.seat_radius > 0.0f ? w.seat_radius / 100.0f : g_cfg.reload_seat_dist; }
 
+// THE ITEM CLOSED IN ON THE RECEIVER (user 2026-11-18: a shell held right at the shotgun's door, "much closer than the
+// receiver range", would not go in). The travel gate measures the FETCH HAND's own travel from where it left the belt,
+// in the room. Bringing the gun to the shell (the natural shotgun load), or a belt close to the door, keeps that travel
+// under reloadlift with the shell already at the door: the log had it 4-8 cm from the door for over two seconds with
+// 4-5 cm of travel. How far the item has closed in on the receiver since the grab counts as travel too -- either the
+// hand or the gun may do the moving. A grab already inside the reach still closes in by nothing, so a seat right at
+// the belt stays refused. Metres; 0 before the first measurement of a grab.
+static float closed_in_m(float d_now) {
+    static Vec3 s_for{};
+    static float s_first = -1.0f;
+    if (!s_grab_live) { s_first = -1.0f; return 0.0f; }
+    if (s_first < 0.0f || s_for.x != s_grab_pos.x || s_for.y != s_grab_pos.y || s_for.z != s_grab_pos.z) {
+        s_for = s_grab_pos; s_first = d_now;
+    }
+    return s_first - d_now;
+}
+
 static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool held_drawn, bool travelled, float moved_m) {
     Vec3 M{}, Hm{}; QD qm{}, qh{};
     if (!port_world(w, &M, &Hm, &qm, &qh)) { s_port_active = false; return false; }
@@ -726,12 +743,14 @@ static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool h
     const float dx = held_w.x - M.x, dy = held_w.y - M.y, dz = held_w.z - M.z;
     const float d_m = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0f;
     const float jd = seat_reach(w) + reload_gate_pad_m();
+    const float closed_m = closed_in_m(d_m);
+    if (closed_m >= g_cfg.reload_lift && s_grab_live) travelled = true;
     reload_well_marker_update(true, M);
     if (g_cfg.reload_vr_log) {
         static uint32_t s_pl = 0;
         if ((s_pl++ % 15u) == 0u)
-            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: to-port=%.0fcm moved=%.0fcm (need <=%.0f, >=%.0f) | well=load port from=%s%s",
-                                 d_m * 100.0f, moved_m * 100.0f, jd * 100.0f, g_cfg.reload_lift * 100.0f,
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: to-port=%.0fcm moved=%.0fcm closed-in=%.0fcm (need <=%.0f, either >=%.0f) | well=load port from=%s%s",
+                                 d_m * 100.0f, moved_m * 100.0f, closed_m * 100.0f, jd * 100.0f, g_cfg.reload_lift * 100.0f,
                                  held_drawn ? "drawn shell" : "controller", s_port_active ? " (going in)" : "");
     }
     auto store_target = [](const Vec3& p, const QD& q) {
@@ -867,7 +886,8 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
     // without seating (field log 2026-11-12, 21:20). Now it must have MOVED that far from the grab point, any way.
     const float gdx = hand_l.x - s_grab_pos.x, gdy = hand_l.y - s_grab_pos.y, gdz = hand_l.z - s_grab_pos.z;
     const float moved_m = std::sqrt(gdx * gdx + gdy * gdy + gdz * gdz);
-    const bool lifted = s_grab_live && moved_m >= g_cfg.reload_lift;
+    const float closed_m = join < 1e8f ? closed_in_m(join) : 0.0f;   // the gun brought to the magazine counts (closed_in_m)
+    const bool lifted = s_grab_live && (moved_m >= g_cfg.reload_lift || closed_m >= g_cfg.reload_lift);
     if (g_cfg.reload_vr_log) {
         static uint32_t s_rl = 0;
         if ((s_rl++ % 15u) == 0u)
