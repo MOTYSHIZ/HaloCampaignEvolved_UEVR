@@ -1131,6 +1131,13 @@
     // at the edge of the belt zone next to the receiver loads at once). The dead-pose gate and the slide's own
     // duration still stop a one-frame glitch from seating. 0.08 restores it.
     float reload_lift = 0.0f;
+    // THE HELD ITEM'S LEAD WHILE THE BODY MOVES (2026-11-18, a shell held at the shotgun's door in a fast lift that
+    // would not load). The item in hand is placed from the drawn wrist, read on the tick with the pawn already moved
+    // this frame, then anchored to the room against the camera of the LAST rendered view and re-placed at render
+    // against the fresh one -- so it was drawn one frame of the pawn's movement ahead of the gun and the hand (about
+    // 28 cm at 16 m/s, 56 Hz; a few cm at a walk), and the seat test, which measures the true gap, disagreed with what
+    // the player saw. 1 takes this tick's pawn move off before anchoring; 0 is the old placement (dev A/B).
+    bool  reload_pawn_lead = true;
     float reload_well_fwd = 0.15f;
     // PER-WEAPON WELL + INSERT MARKER (2026-09-01, from a tester video: testers had no idea
     // where the mag goes). The seat target is now the weapon's own magazine component when one

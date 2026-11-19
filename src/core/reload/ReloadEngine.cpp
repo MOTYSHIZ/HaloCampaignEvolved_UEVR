@@ -139,6 +139,7 @@ bool mag_well_world_now(Vec3* loc, Vec3* rot, bool* rot_ok);
 // fragment above) draws through it and it is defined in the rack fragment below.
 Vec3 reload_hand_world(const Vec3& hand_room, const Vec3& head_room);
 Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
+static Vec3 pawn_lead_cm();   // below, with the held item's placement: this tick's pawn move (reloadpawnlead)
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
 void shot_kick_fire();   // below, with the belt lists: the gun hand's kick for a shot
@@ -749,9 +750,13 @@ static bool port_seat(const reloadweapons::Weapon& w, const Vec3& held_w, bool h
     if (g_cfg.reload_vr_log) {
         static uint32_t s_pl = 0;
         if ((s_pl++ % 15u) == 0u)
-            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: to-port=%.0fcm moved=%.0fcm closed-in=%.0fcm (need <=%.0f, either >=%.0f) | well=load port from=%s%s",
+        {
+            const Vec3 ld = pawn_lead_cm();
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held: to-port=%.0fcm moved=%.0fcm closed-in=%.0fcm (need <=%.0f, either >=%.0f) | well=load port from=%s%s | body moved %.1fcm this tick (lead %s)",
                                  d_m * 100.0f, moved_m * 100.0f, closed_m * 100.0f, jd * 100.0f, g_cfg.reload_lift * 100.0f,
-                                 held_drawn ? "drawn shell" : "controller", s_port_active ? " (going in)" : "");
+                                 held_drawn ? "drawn shell" : "controller", s_port_active ? " (going in)" : "",
+                                 std::sqrt(ld.x * ld.x + ld.y * ld.y + ld.z * ld.z), g_cfg.reload_pawn_lead ? "taken off" : "off");
+        }
     }
     auto store_target = [](const Vec3& p, const QD& q) {
         g_reload_slide_x.store(p.x, std::memory_order_relaxed);
@@ -1956,6 +1961,33 @@ int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { retu
 
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
 
+// THE PAWN'S MOVE THIS TICK (reloadpawnlead), world cm. The held item is placed from the drawn wrist, which has moved
+// with the pawn this frame, and is anchored to the room against the camera of the last rendered view: that anchor puts it
+// one frame of the pawn's movement AHEAD of the gun and hand that carry it (a shell at the shotgun's door, in a lift
+// rising ~16 m/s, measured ~28 cm from the door at 56 Hz while it looked to be on it; it loaded only once raised).
+// Taking this tick's pawn move off the world point before anchoring puts it back where the hand is. Zero across a gap in
+// the ticks, and for a jump too large to be movement (a checkpoint, a teleport).
+static Vec3 pawn_lead_cm() {
+    static unsigned s_tick = ~0u, s_prev_tick = ~0u;
+    static Vec3 s_prev{}, s_d{};
+    if (s_tick == s_engine_tick) return s_d;
+    s_tick = s_engine_tick; s_d = Vec3{};
+    if (!g_cfg.reload_pawn_lead) { s_prev_tick = ~0u; return s_d; }
+    Vec3 p{};
+    auto* pawn = API::get()->get_local_pawn(0);
+    if (pawn == nullptr || !call_ret_vec3(pawn, L"K2_GetActorLocation", &p) || !std::isfinite(p.x)) { s_prev_tick = ~0u; return s_d; }
+    if (s_prev_tick != ~0u && s_engine_tick - s_prev_tick == 1u) {
+        const Vec3 d{p.x - s_prev.x, p.y - s_prev.y, p.z - s_prev.z};
+        if (d.x * d.x + d.y * d.y + d.z * d.z < 100.0f * 100.0f) s_d = d;
+    }
+    s_prev = p; s_prev_tick = s_engine_tick;
+    return s_d;
+}
+static Vec3 held_anchor_room(const Vec3& world, const Vec3& hpos) {
+    const Vec3 d = pawn_lead_cm();
+    return holster_world_to_room(Vec3{world.x - d.x, world.y - d.y, world.z - d.z}, hpos);
+}
+
 bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hpos, float pitchr, float yawr, float rollr) {
     Vec3  place = holster_room_to_world(gpos, hpos);
     float pd = pitchr * RAD2DEG, yd = yawr * RAD2DEG, rd = rollr * RAD2DEG;
@@ -2020,7 +2052,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
             float p2 = 0.0f, y2 = 0.0f, r2 = 0.0f;
             quat_to_rotator(mq.x, mq.y, mq.z, mq.w, &p2, &y2, &r2);
             holster_marker_place_rot(m, mp, p2, y2, r2);
-            marker_render_anchor_rot(m, holster_world_to_room(mp, hpos), p2, y2, r2);
+            marker_render_anchor_rot(m, held_anchor_room(mp, hpos), p2, y2, r2);
             if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq, ma_on_gun());
             return true;
         }
@@ -2052,7 +2084,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
         }
     }
     holster_marker_place_rot(m, place, pd, yd, rd);
-    marker_render_anchor_rot(m, holster_world_to_room(place, hpos), pd, yd, rd);
+    marker_render_anchor_rot(m, held_anchor_room(place, hpos), pd, yd, rd);
     // The slide into the well rides the gun's frame too: the magazine is drawn where this tick placed it, so a hand
     // placed from the live controller swung off it whenever the controller turned between ticks (user 2026-11-15,
     // Battle Rifle -- a weapon without animation ranges takes this path, not the one above).
