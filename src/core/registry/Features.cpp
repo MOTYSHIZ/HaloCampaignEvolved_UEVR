@@ -234,7 +234,7 @@ const FeatureRow kFeatures[] = {
     { "reloadvr",     1, Tier::Stable, "", "Manual reload",
       "Drop the magazine, fetch a fresh one from your belt and push it into the gun.",
       "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadhandoff,reloadhandrot,"
-      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadmagbelt,"
+      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadpawnlead,reloadmagbelt,"
       "reloadmagoffw,reloadmagpick,"
       "reloadposefreeze,reloadpresspartial,reloadresetholds,reloadring,"
       "reloadroomanchor,reloadseat,reloadalign,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
