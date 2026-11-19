@@ -1311,7 +1311,15 @@ const char* ak_weapon_token(const std::string& stem) {
 }
 void ak_id_mute_begin() {
     if (g_cfg.reload_ak_mute == 0 || g_cfg.reload_mute_ms <= 0) return;
-    if (s_akm_n > 0) return;   // a window is already open
+    // A WINDOW ALREADY OPEN is re-armed to a full window from now, never left to run out. Returning
+    // with it untouched let a reload press or a shot land in a window a few ms from its end: the next
+    // tick restored the events and the game's reload and pump that the press started played unmuted
+    // (a shotgun shell press 15 ms before the window closed, heard as a muffled pump, 2026-11-18).
+    if (s_akm_n > 0) {
+        const long long until = now_ticks() + ms_to_ticks(g_cfg.reload_mute_ms);
+        if (until > s_akm_until) { s_akm_until = until; g_ak_win_until.store(until, std::memory_order_relaxed); }
+        return;
+    }
     std::string stem; { const std::wstring w = ak_weapon_stem(); stem.assign(w.begin(), w.end()); }
     const char* tok = ak_weapon_token(stem);
     if (tok == nullptr) {
