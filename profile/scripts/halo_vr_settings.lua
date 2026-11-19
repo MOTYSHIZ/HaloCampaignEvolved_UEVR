@@ -1,14 +1,16 @@
 -- halo_vr_settings.lua -- in-game settings menus for the Halo: Campaign Evolved VR mod.
 --
--- Five panels in the UEVR overlay (Script UI section), drawn in this order: "Halo VR Controls
--- (rebinding)", "Halo VR User Settings", "Halo VR DEV Settings", "Halo VR Calibration" and
--- "Halo VR Experimental". The three original ones:
---   "Halo VR User Settings"  every player-facing setting, grouped like the catalog; saves to
---                            halo_vr_user.cfg, so changes survive updates and apply in ~2 s.
---   "Halo VR DEV Settings"   the internal/research knobs from halo_vr_dev.cfg. Big warning:
---                            these can break things; updates overwrite that file on purpose.
---   "Halo VR Calibration"    buttons for the three calibration gestures + resets to the shipped
---                            fit. Arming a gesture hands the finish to the TRIGGERS (see below).
+-- One page in the UEVR overlay, "Halo VR" in its left column (uevr.lua.add_script_panel; a UEVR without
+-- that draws the same page under Script UI). A header (title, the mod's state, tabs) over five tabs:
+--   Controls      the mod's own actions, rebound by capture.
+--   Settings      every player-facing setting, one page per catalog section (plus Manual reload);
+--                 saves to halo_vr_user.cfg, so changes survive updates and apply in ~2 s.
+--   Calibration   buttons for the calibration gestures + resets to the shipped fit. Arming a
+--                 gesture hands the finish to the TRIGGERS (see below).
+--   Experimental  the feature tiers, each off until switched on.
+--   DEV           the internal/research knobs from halo_vr_dev.cfg. Big warning: these can break
+--                 things; updates overwrite that file on purpose.
+-- The look (palette, sizes, the page list and tab strip) is in "the look" below.
 --
 -- HOW IT TALKS TO THE MOD. UEVR sandboxes script file access to <profile>/data/, so this
 -- script cannot touch the real cfg files. halo_vr.dll bridges on its ~2 s poll:
@@ -456,6 +458,246 @@ local feature_by_key = {}  -- master key -> feature row
 local subkey_owner = {}    -- sub-setting key -> row of the feature it belongs to
 local frame       = 0
 
+-- ---------------------------------------------------------------- the look
+-- One palette for the whole page, shared with the sibling Halo VR mods: cool steel on blue-black, one bright
+-- cyan, and amber/green only where they mean something (armed, running). Colours are written 0xRRGGBB and
+-- packed for ImGui as 0xAABBGGRR with arithmetic rather than bit operators, so the file stays plain Lua 5.1
+-- syntax for the syntax check.
+local function rgba(hex, a)
+    local r = math.floor(hex / 65536) % 256
+    local g = math.floor(hex / 256) % 256
+    local b = hex % 256
+    local al = math.floor((a or 1) * 255 + 0.5)
+    -- An INTEGER, always: UEVR's push_style_color pushes nothing for a value it does not read as an int,
+    -- and the recorded push would then pop someone else's colour.
+    return math.floor(al * 16777216 + b * 65536 + g * 256 + r)
+end
+local C = {
+    panel = rgba(0x0D1622), column = rgba(0x161C22), pane = rgba(0x0D161C),
+    frame = rgba(0x1C2632), frame_hover = rgba(0x263946), frame_held = rgba(0x2F4A5A),
+    hairline = rgba(0x3D4F5E), hairline_bright = rgba(0x62798C),
+    text = rgba(0xE1E9F0), dim = rgba(0xA0B2C0),
+    accent = rgba(0x2BD9EE), grab = rgba(0x12788C), grab_held = rgba(0x1790A5),
+    accent_deep = rgba(0x12707F), wash = rgba(0x12343F),
+    warn = rgba(0xF4C552), good = rgba(0x7FE39A),
+    armed = rgba(0x8A6414),               -- a button that is waiting on you (a calibration or capture is armed)
+    clear = 0, row_alt = rgba(0xFFFFFF, 0.03),
+}
+-- Indices into the ImGui (1.89.9) that UEVR builds with: ImGuiCol_*, ImGuiStyleVar_*, and the flags used here.
+local COL = { Text = 0, TextDisabled = 1, ChildBg = 3, PopupBg = 4, Border = 5, BorderShadow = 6,
+    FrameBg = 7, FrameBgHovered = 8, FrameBgActive = 9, ScrollbarBg = 14, ScrollbarGrab = 15,
+    ScrollbarGrabHovered = 16, ScrollbarGrabActive = 17, CheckMark = 18, SliderGrab = 19,
+    SliderGrabActive = 20, Button = 21, ButtonHovered = 22, ButtonActive = 23, Header = 24,
+    HeaderHovered = 25, HeaderActive = 26, Separator = 27, TableHeaderBg = 42, TableBorderStrong = 43,
+    TableBorderLight = 44, TableRowBg = 45, TableRowBgAlt = 46, TextSelectedBg = 47, NavHighlight = 49 }
+local VAR = { WindowPadding = 2, ChildRounding = 7, ChildBorderSize = 8, PopupRounding = 9,
+    PopupBorderSize = 10, FramePadding = 11, FrameRounding = 12, FrameBorderSize = 13, ItemSpacing = 14,
+    ItemInnerSpacing = 15, IndentSpacing = 16, CellPadding = 17, ScrollbarSize = 18,
+    ScrollbarRounding = 19, GrabMinSize = 20, GrabRounding = 21, ButtonTextAlign = 23 }
+local WF_NO_SCROLLBAR, WF_NO_SCROLL_MOUSE, WF_PADDING = 8, 16, 65536
+local TF_ROW_BG, TF_BORDERS_INNER_H, TF_STRETCH_PROP = 64, 128, 3 * 8192
+local TC_STRETCH, TC_FIXED = 8, 16
+-- Latin-1 only: UEVR's font atlas carries 0x20-0xFF, so anything past it draws as '?'.
+local LAQUO, RAQUO, MIDDOT = "\194\171", "\194\187", "\194\183"
+
+-- EVERY PUSH IS RECORDED, AND UNWOUND IF THE DRAW THROWS. The draw runs inside a pcall; a throw between a push
+-- and its pop would be caught while ImGui's style stack (or a child window) stayed open -- one leak per frame,
+-- which takes the rest of UEVR's menu with it. So each push notes what must close it, and the page unwinds
+-- whatever is still open, innermost first, after the pcall returns.
+local ui_stack = {}
+local CLOSE = {
+    col   = function() imgui.pop_style_color(1) end,
+    var   = function() imgui.pop_style_var(1) end,
+    font  = function() imgui.pop_font() end,
+    child = function() imgui.end_child_window() end,
+    table = function() imgui.end_table() end,
+}
+local function ui_open(kind) ui_stack[#ui_stack + 1] = kind end
+local function ui_close(kind)
+    local top = ui_stack[#ui_stack]
+    if top ~= kind then error("closing a " .. kind .. " while a " .. tostring(top) .. " is innermost") end
+    ui_stack[#ui_stack] = nil
+    CLOSE[kind]()
+end
+local function ui_unwind(depth)
+    while #ui_stack > depth do
+        local kind = ui_stack[#ui_stack]
+        ui_stack[#ui_stack] = nil
+        pcall(CLOSE[kind])
+    end
+end
+local function push_col(idx, c) imgui.push_style_color(idx, c); ui_open("col") end
+local function pop_col(n) for _ = 1, (n or 1) do ui_close("col") end end
+local function push_var(idx, v) imgui.push_style_var(idx, v); ui_open("var") end
+-- A two-value style var needs UEVR's Vector2f; the binding silently pushes NOTHING for anything else, so a
+-- missing type must not be recorded as a push. Returns 1 when it pushed, for the matching pop.
+local function push_var2(idx, x, y)
+    if Vector2f == nil or Vector2f.new == nil then return 0 end
+    imgui.push_style_var(idx, Vector2f.new(x, y))
+    ui_open("var")
+    return 1
+end
+local function pop_var(n) for _ = 1, (n or 1) do ui_close("var") end end
+local function push_font(idx) if idx ~= nil then imgui.push_font(idx); ui_open("font") end end
+local function pop_font(idx) if idx ~= nil then ui_close("font") end end
+local function begin_child(id, w, h, flags)
+    local shown = imgui.begin_child_window(id, { w, h }, false, flags or 0)
+    ui_open("child")   -- EndChild is owed whatever BeginChild returned
+    return shown
+end
+local function end_child() ui_close("child") end
+
+-- Sizes follow UEVR's own Font Size setting: `s` is 1 at the default 16 px.
+local UI = { base = 16, s = 1, pad_x = 10, pad_y = 6, gap_x = 10, gap_y = 8, win_pad = 14, scroll_w = 16 }
+local fonts = nil   -- { size, title, head }: UEVR's built-in Roboto, loaded larger for the title and headings
+local function ensure_fonts()
+    local ok, base = pcall(function() return imgui.get_default_font_size() end)
+    if not ok or type(base) ~= "number" or base < 8 then base = 16 end
+    if fonts == nil or fonts.size ~= base then
+        -- load_font with no file falls back to the font UEVR already draws with, at the size asked for, so the
+        -- profile ships no font file. Each size is loaded once; UEVR rebuilds its atlas on the next frame.
+        local okt, t = pcall(function() return imgui.load_font(nil, math.floor(base * 1.45 + 0.5), nil) end)
+        local okh, h = pcall(function() return imgui.load_font(nil, math.floor(base * 1.2 + 0.5), nil) end)
+        fonts = { size = base, title = okt and t or nil, head = okh and h or nil }
+    end
+    local s = base / 16
+    UI.base, UI.s = base, s
+    UI.pad_x, UI.pad_y = math.floor(10 * s + 0.5), math.floor(6 * s + 0.5)
+    UI.gap_x, UI.gap_y = math.floor(10 * s + 0.5), math.floor(8 * s + 0.5)
+    UI.win_pad, UI.scroll_w = math.floor(14 * s + 0.5), math.floor(16 * s + 0.5)
+end
+
+local function push_theme()
+    local s = UI.s
+    push_col(COL.Text, C.text);              push_col(COL.TextDisabled, C.dim)
+    push_col(COL.ChildBg, C.pane);           push_col(COL.PopupBg, C.column)
+    push_col(COL.Border, C.hairline);        push_col(COL.BorderShadow, C.clear)
+    push_col(COL.FrameBg, C.frame);          push_col(COL.FrameBgHovered, C.frame_hover)
+    push_col(COL.FrameBgActive, C.frame_held)
+    push_col(COL.ScrollbarBg, C.pane);       push_col(COL.ScrollbarGrab, C.hairline)
+    push_col(COL.ScrollbarGrabHovered, C.hairline_bright)
+    push_col(COL.ScrollbarGrabActive, C.accent_deep)
+    push_col(COL.CheckMark, C.accent)
+    push_col(COL.SliderGrab, C.grab);        push_col(COL.SliderGrabActive, C.grab_held)
+    push_col(COL.Button, C.frame);           push_col(COL.ButtonHovered, C.frame_held)
+    push_col(COL.ButtonActive, C.accent_deep)
+    push_col(COL.Header, C.wash);            push_col(COL.HeaderHovered, C.frame_hover)
+    push_col(COL.HeaderActive, C.frame_held)
+    push_col(COL.Separator, C.hairline)
+    push_col(COL.TableHeaderBg, C.column);   push_col(COL.TableBorderStrong, C.hairline)
+    push_col(COL.TableBorderLight, C.hairline)
+    push_col(COL.TableRowBg, C.clear);       push_col(COL.TableRowBgAlt, C.row_alt)
+    push_col(COL.TextSelectedBg, C.accent_deep)
+    push_col(COL.NavHighlight, C.accent)
+    push_var(VAR.FrameRounding, 2 * s);      push_var(VAR.GrabRounding, 2 * s)
+    push_var(VAR.PopupRounding, 2 * s);      push_var(VAR.ChildRounding, 0)
+    push_var(VAR.ScrollbarRounding, 0)
+    push_var(VAR.FrameBorderSize, 1);        push_var(VAR.PopupBorderSize, 1)
+    push_var(VAR.ChildBorderSize, 1)
+    push_var(VAR.GrabMinSize, 16 * s);       push_var(VAR.ScrollbarSize, UI.scroll_w)
+    push_var(VAR.IndentSpacing, 18 * s)
+    -- A controller's ray is a coarse pointer: roomy frames and gaps make bigger targets.
+    push_var2(VAR.FramePadding, UI.pad_x, UI.pad_y)
+    push_var2(VAR.ItemSpacing, UI.gap_x, UI.gap_y)
+    push_var2(VAR.ItemInnerSpacing, 8 * s, 6 * s)
+    push_var2(VAR.CellPadding, 8 * s, 6 * s)
+    push_var2(VAR.WindowPadding, UI.win_pad, 12 * s)
+end
+
+-- A straight line on the current window's draw list (UEVR's draw.* helpers paint BEHIND every window, so they
+-- cannot decorate one). A thick line doubles as a filled bar.
+local function stroke(x1, y1, x2, y2, color, thick)
+    imgui.draw_list_path_clear()
+    imgui.draw_list_path_line_to({ x1, y1 })
+    imgui.draw_list_path_line_to({ x2, y2 })
+    imgui.draw_list_path_stroke(color, false, thick)
+end
+
+-- Width left on this line of the current window, keeping clear of a scrollbar that may appear.
+local function avail_w()
+    local ok, w = pcall(function()
+        return imgui.get_window_size().x - imgui.get_cursor_pos().x - UI.win_pad - UI.scroll_w
+    end)
+    if not ok or w == nil or w < 60 then return 60 end
+    return w
+end
+
+-- The heading strip's rule: a hairline across, a short thick stretch of the accent at its left.
+local function accent_rule(w)
+    local p = imgui.get_cursor_screen_pos()
+    stroke(p.x, p.y + 1, p.x + w, p.y + 1, C.hairline, 1)
+    stroke(p.x, p.y + 1.5, p.x + math.min(96 * UI.s, w), p.y + 1.5, C.accent, 3 * UI.s)
+    imgui.item_size({ p.x, p.y }, { p.x + w, p.y + 4 * UI.s }, nil)
+end
+
+local function heading(text, color)
+    imgui.spacing()
+    push_font(fonts and fonts.head)
+    imgui.text_colored(text, color or C.text)
+    pop_font(fonts and fonts.head)
+    accent_rule(avail_w())
+end
+
+-- A row of a page list: as tall as two lines of text, the selected one washed in the accent with a bar at its
+-- left, and an optional note at its right (how many settings on that page you changed). True when clicked.
+local function nav_row(id, label, selected, note, w)
+    local h = math.floor(UI.base * 2.2 + 0.5)
+    local p0 = imgui.get_cursor_screen_pos()
+    local v = push_var2(VAR.ButtonTextAlign, 0, 0.5)
+    push_col(COL.Button, selected and C.wash or C.clear)
+    push_col(COL.ButtonHovered, C.frame_hover)
+    push_col(COL.ButtonActive, C.frame_held)
+    push_col(COL.Text, selected and C.text or C.dim)
+    local clicked = imgui.button("    " .. label .. "##" .. id, { w, h })
+    local hovered = imgui.is_item_hovered()
+    pop_col(4)
+    pop_var(v)
+    if selected or hovered then
+        stroke(p0.x + 2 * UI.s, p0.y, p0.x + 2 * UI.s, p0.y + h, selected and C.accent or C.hairline_bright, 4 * UI.s)
+    end
+    if note ~= nil and note ~= "" then
+        local after = imgui.get_cursor_screen_pos()
+        local tw = imgui.calc_text_size(note).x
+        imgui.set_cursor_screen_pos({ p0.x + w - tw - UI.pad_x * 2, p0.y + (h - UI.base) / 2 })
+        imgui.text_colored(note, C.accent)
+        imgui.set_cursor_screen_pos({ after.x, after.y })
+    end
+    return clicked
+end
+
+-- The tab strip: flat buttons, the current one washed and underlined in the accent; wraps when narrow.
+-- tabs = { {id, label, color} }. Returns the tab chosen this frame (or `cur`).
+local function tab_strip(tabs, cur, w)
+    local h = UI.base + UI.pad_y * 2
+    local used = 0
+    for i, t in ipairs(tabs) do
+        local tw = imgui.calc_text_size(t.label).x + UI.pad_x * 2
+        if i > 1 then
+            if used + UI.gap_x + tw <= w then imgui.same_line() else used = 0 end
+        end
+        local sel = (cur == t.id)
+        local p0 = imgui.get_cursor_screen_pos()
+        push_col(COL.Button, sel and C.wash or C.clear)
+        push_col(COL.ButtonHovered, C.frame_hover)
+        push_col(COL.ButtonActive, C.frame_held)
+        push_col(COL.Text, t.color or (sel and C.text or C.dim))
+        if imgui.button(t.label .. "##tab_" .. t.id, { tw, h }) then cur = t.id end
+        pop_col(4)
+        if sel then stroke(p0.x, p0.y + h - 1.5 * UI.s, p0.x + tw, p0.y + h - 1.5 * UI.s, C.accent, 3 * UI.s) end
+        used = used + (used > 0 and UI.gap_x or 0) + tw
+    end
+    return cur
+end
+
+-- The quiet button that takes something back to its default: flat until hovered. One per id scope.
+local function reset_button()
+    push_col(COL.Button, C.clear)
+    push_col(COL.Text, C.dim)
+    local clicked = imgui.button("Reset")
+    pop_col(2)
+    return clicked
+end
+
 local function trim(s)
     return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
@@ -774,6 +1016,20 @@ local function print_text_block(s)
     end
 end
 
+-- Explanations in the secondary colour, warnings in amber: the same wrapping, a different voice.
+local function dim_block(s)
+    if s == nil or s == "" then return end
+    push_col(COL.Text, C.dim)
+    print_text_block(s)
+    pop_col(1)
+end
+local function warn_block(s)
+    if s == nil or s == "" then return end
+    push_col(COL.Text, C.warn)
+    print_text_block(s)
+    pop_col(1)
+end
+
 -- ---------------------------------------------------------------- widgets
 -- Binding/button defaults show by NAME in tooltips; everything else shows its raw value.
 local function default_label(entry, hint)
@@ -807,44 +1063,59 @@ local function draw_entry(entry, layer)
     local cur, overridden = effective(entry, layer)
     local num = tonumber(cur)
     local lbl = (layer == "dev") and key or label_for(entry)
+    local y0 = imgui.get_cursor_screen_pos().y
 
     -- DEPENDENCIES. A switch whose prerequisite is off is greyed out and says which one, instead
     -- of accepting a change that would silently do nothing.
     local missing = (layer ~= "dev") and unmet_needs(hint) or nil
     if missing ~= nil then
-        imgui.text("  (needs " .. need_names(missing) .. " on)")
+        imgui.text_colored("Needs " .. need_names(missing) .. " on", C.warn)
     end
     local disabled = begin_disabled(missing ~= nil)
 
-    if hint ~= nil and hint.t == "bool" then
+    -- LAYOUT: a switch is one line, its name beside the box. Everything else puts its name on its own line
+    -- and the control under it at full width, so a long name is never cut off at the pane's edge. The
+    -- control stops short of the Reset button's room whether or not the button shows, so every control on
+    -- the page lines up.
+    local is_bool = (hint ~= nil and hint.t == "bool")
+    local reset_w = imgui.calc_text_size("Reset").x + UI.pad_x * 2
+    local label_hovered = false
+    if not is_bool then
+        imgui.text(lbl)
+        label_hovered = imgui.is_item_hovered()
+        imgui.set_next_item_width(math.max(80, avail_w() - reset_w - UI.gap_x))
+    end
+    local wl = "##" .. key   -- the name is drawn above; the control keeps an id of its own
+
+    if is_bool then
         local changed, v = imgui.checkbox(lbl, (num or 0) ~= 0)
         if changed then queue(layer, key, v and "1" or "0") end
     elseif hint ~= nil and hint.t == "slider" and hint.int then
-        local changed, v = imgui.slider_int(lbl, math.floor((num or 0) + 0.5), hint.min, hint.max)
+        local changed, v = imgui.slider_int(wl, math.floor((num or 0) + 0.5), hint.min, hint.max)
         if changed then queue(layer, key, fmt_num(v, true)) end
     elseif hint ~= nil and hint.t == "slider" then
-        local changed, v = imgui.slider_float(lbl, num or 0, hint.min, hint.max)
+        local changed, v = imgui.slider_float(wl, num or 0, hint.min, hint.max)
         if changed then queue(layer, key, fmt_num(v, false)) end
     elseif hint ~= nil and hint.t == "drag" and hint.int then
-        local changed, v = imgui.drag_int(lbl, math.floor((num or 0) + 0.5), 1, hint.min, hint.max)
+        local changed, v = imgui.drag_int(wl, math.floor((num or 0) + 0.5), 1, hint.min, hint.max)
         if changed then queue(layer, key, fmt_num(v, true)) end
     elseif hint ~= nil and hint.t == "drag" then
         local speed = hint.speed or ((hint.max - hint.min) / 250)
-        local changed, v = imgui.drag_float(lbl, num or 0, speed, hint.min, hint.max)
+        local changed, v = imgui.drag_float(wl, num or 0, speed, hint.min, hint.max)
         if changed then queue(layer, key, fmt_num(v, false)) end
     elseif hint ~= nil and hint.t == "enum" then
         local idx = 1
         for i, val in ipairs(hint.values) do
             if val == math.floor((num or 0) + 0.5) then idx = i end
         end
-        local changed, sel = imgui.combo(lbl, idx, hint.items)
+        local changed, sel = imgui.combo(wl, idx, hint.items)
         if changed and hint.values[sel] ~= nil then queue(layer, key, fmt_num(hint.values[sel], true)) end
     elseif hint ~= nil and hint.t == "choice" then
         local idx = 1
         for i, s in ipairs(hint.items) do
             if s == cur then idx = i end
         end
-        local changed, sel = imgui.combo(lbl, idx, hint.items)
+        local changed, sel = imgui.combo(wl, idx, hint.items)
         if changed and hint.items[sel] ~= nil then queue(layer, key, hint.items[sel]) end
     elseif hint ~= nil and (hint.t == "key" or hint.t == "btn") then
         -- named dropdown: the file stores a numeric code, the player picks a name
@@ -860,7 +1131,7 @@ local function draw_entry(entry, layer)
             items[#items + 1] = "(custom value from the file)"
             idx = #items
         end
-        local changed, sel = imgui.combo(lbl, idx, items)
+        local changed, sel = imgui.combo(wl, idx, items)
         if changed and list[sel] ~= nil then
             queue(layer, key, string.format("0x%04X", list[sel][1]))
         end
@@ -869,10 +1140,12 @@ local function draw_entry(entry, layer)
         local bkey = layer .. ":" .. key
         local buf = editbuf[bkey]
         if buf == nil then buf = cur end
-        local changed, v = imgui.input_text(lbl, buf, 0)
+        imgui.set_next_item_width(math.max(80, avail_w() - reset_w - UI.gap_x * 2
+                                               - imgui.calc_text_size("Set").x - UI.pad_x * 2))
+        local changed, v = imgui.input_text(wl, buf, 0)
         if changed then editbuf[bkey] = v end
         imgui.same_line()
-        if imgui.small_button("set") then
+        if imgui.button("Set") then
             local text = trim(editbuf[bkey] or cur)
             if hint ~= nil and hint.t == "hex" then
                 local n = tonumber(text)
@@ -886,17 +1159,17 @@ local function draw_entry(entry, layer)
         -- no hint (dev knobs, or a key added by a newer release): generic numeric widget
         local is_int = (cur:match("^-?%d+$") ~= nil)
         if is_int then
-            local changed, v = imgui.drag_int(lbl, math.floor(num + 0.5), 1, -1000000, 1000000)
+            local changed, v = imgui.drag_int(wl, math.floor(num + 0.5), 1, -1000000, 1000000)
             if changed then queue(layer, key, fmt_num(v, true)) end
         else
-            local changed, v = imgui.drag_float(lbl, num, 0.01, -1000000.0, 1000000.0)
+            local changed, v = imgui.drag_float(wl, num, 0.01, -1000000.0, 1000000.0)
             if changed then queue(layer, key, fmt_num(v, false)) end
         end
     end
 
     end_disabled(disabled)
 
-    if not (hint ~= nil and hint.textdesc) and imgui.is_item_hovered() then
+    if not (hint ~= nil and hint.textdesc) and (label_hovered or imgui.is_item_hovered()) then
         local tip = entry.desc
         if tip == nil or tip == "" then tip = lbl end
         if hint ~= nil and hint.needs ~= nil then
@@ -907,14 +1180,22 @@ local function draw_entry(entry, layer)
 
     if overridden then
         imgui.same_line()
-        if imgui.small_button("x") then
+        push_col(COL.Button, C.clear)
+        push_col(COL.Text, C.dim)
+        if imgui.button("Reset") then
             queue(layer, key, false)
             editbuf[layer .. ":" .. key] = nil
         end
+        pop_col(2)
         if imgui.is_item_hovered() then
-            imgui.set_tooltip("Remove this override -> back to the default (" ..
+            imgui.set_tooltip("Remove your change -> back to the default (" ..
                 default_label(entry, hint) .. ")")
         end
+        -- A setting you changed carries a cyan bar at the page's left edge, so a page shows at a glance
+        -- what differs from the defaults.
+        local wx = imgui.get_window_pos().x + 4 * UI.s
+        local y1 = imgui.get_cursor_screen_pos().y - UI.gap_y
+        stroke(wx, y0, wx, y1, C.accent, 3 * UI.s)
     end
 
     imgui.pop_id()
@@ -982,32 +1263,134 @@ local function reload_panel_owns(key)
 end
 
 local draw_reload_panel   -- defined below draw_feature, which it uses
-local function draw_catalog(catalog, layer)
-    local reload_drawn = false
+
+-- PAGES. Each catalog section is a page of its own, reached from a list (or, when the menu is wide, from a
+-- column beside it), instead of one long run of collapsing headers. The banners are capitals in the files;
+-- the menu shows them in sentence case with the acronyms kept, and the list drops the parenthetical.
+local ACRONYMS = { vr = true, hud = true, xr = true, pr = true, ui = true, fov = true }
+local function nice_name(name)
+    local s = name:lower():gsub("%s+%-%-%s+", ": ")
+    s = s:gsub("%a+", function(w) return ACRONYMS[w] and w:upper() or w end)
+    s = s:gsub("^%l", string.upper)
+    return trim(s)
+end
+local function short_name(name)
+    return trim((nice_name(name):gsub("%s*%b()", ""):gsub("%s*%b[]", "")))
+end
+
+-- How many of a page's settings you changed (queued or saved), for the note on its row.
+local function count_changed(keys, layer)
+    local over = (layer == "dev") and dev_over or user_over
+    local pend = (layer == "dev") and pending_dev or pending_user
+    local n = 0
+    for _, k in ipairs(keys) do
+        local p = pend[k]
+        if (p ~= nil and p ~= false) or (p == nil and over[k] ~= nil) then n = n + 1 end
+    end
+    return n
+end
+
+local function catalog_pages(catalog, layer)
+    local pages = {}
+    local reload_added = false
+    local function add_reload()
+        pages[#pages + 1] = {
+            id = "user:Manual reload", title = "Manual reload", short = "Manual reload",
+            draw = function() draw_reload_panel() end,
+            changed = function()
+                local keys = {}
+                for k, _ in pairs(user_over) do if reload_panel_owns(k) then keys[#keys + 1] = k end end
+                for k, _ in pairs(pending_user) do
+                    if reload_panel_owns(k) and user_over[k] == nil then keys[#keys + 1] = k end
+                end
+                return count_changed(keys, "user")
+            end,
+        }
+        reload_added = true
+    end
     for _, section in ipairs(catalog) do
         -- Manual reload sits with the weapon handling, just ahead of it.
-        if layer == "user" and not reload_drawn and section.name:match("^VR WEAPON HANDLING") then
-            draw_reload_panel()
-            reload_drawn = true
-        end
-        local visible = {}
+        if layer == "user" and not reload_added and section.name:match("^VR WEAPON HANDLING") then add_reload() end
+        local visible, keys = {}, {}
         for _, entry in ipairs(section.keys) do
-            if layer ~= "user" or (not owned_by_tier_section(entry.key) and not reload_panel_owns(entry.key)) then
+            if not MENU_HIDDEN[entry.key] and (layer ~= "user"
+                    or (not owned_by_tier_section(entry.key) and not reload_panel_owns(entry.key))) then
                 visible[#visible + 1] = entry
+                keys[#keys + 1] = entry.key
             end
         end
-        if #visible > 0 and imgui.collapsing_header(section.name) then
-            imgui.indent(8)
-            print_text_block(section.text)
-            for _, entry in ipairs(visible) do
-                draw_entry(entry, layer)
-                if layer == "user" and entry.key == "heightcal" then draw_height_calibration() end
-            end
-            imgui.unindent(8)
-            imgui.spacing()
+        if #visible > 0 then
+            pages[#pages + 1] = {
+                id = layer .. ":" .. section.name, title = nice_name(section.name), short = short_name(section.name),
+                draw = function()
+                    dim_block(section.text)
+                    for _, entry in ipairs(visible) do
+                        draw_entry(entry, layer)
+                        if layer == "user" and entry.key == "heightcal" then draw_height_calibration() end
+                    end
+                end,
+                changed = function() return count_changed(keys, layer) end,
+            }
         end
     end
-    if layer == "user" and not reload_drawn then draw_reload_panel() end
+    if layer == "user" and not reload_added then add_reload() end
+    return pages
+end
+
+-- Draw a set of pages. Narrow (UEVR's menu at its usual size): a list of pages, and a page with a way back
+-- to the list. Wide (the menu dragged bigger): the list as a column beside the page. `intro` draws above.
+local nav_sel  = {}   -- nav id -> page id shown ("" or nil = the list, in the narrow layout)
+local nav_last = {}   -- nav id -> page id drawn last frame, to start a newly opened page at its top
+local function draw_pages(nav_id, pages, intro, list_name)
+    local w = avail_w()
+    local wide = w >= 760 * UI.s
+    local sel = nav_sel[nav_id]
+    local page = nil
+    for _, p in ipairs(pages) do if p.id == sel then page = p end end
+    if wide and page == nil and #pages > 0 then page = pages[1]; nav_sel[nav_id] = page.id end
+
+    local function note_for(p)
+        local n = p.changed and p.changed() or 0
+        return (n > 0) and (n .. " changed") or nil
+    end
+
+    if not wide then
+        local shown = page and page.id or ""
+        if nav_last[nav_id] ~= nil and nav_last[nav_id] ~= shown then imgui.set_scroll_y(0) end
+        nav_last[nav_id] = shown
+        if page == nil then
+            if intro then intro() end
+            imgui.spacing()
+            for i, p in ipairs(pages) do
+                if nav_row(nav_id .. i, p.short, false, note_for(p), w) then nav_sel[nav_id] = p.id end
+            end
+            return
+        end
+        if nav_row(nav_id .. "back", LAQUO .. "  " .. list_name, false, nil, w) then nav_sel[nav_id] = nil end
+        heading(page.title)
+        page.draw()
+        return
+    end
+
+    if intro then intro() end
+    local col_w = math.floor(250 * UI.s)
+    push_col(COL.ChildBg, C.column)
+    begin_child("##nav_" .. nav_id, col_w, 0, WF_PADDING)
+    local rw = col_w - UI.win_pad * 2
+    for i, p in ipairs(pages) do
+        if nav_row(nav_id .. i, p.short, p == page, note_for(p), rw) then nav_sel[nav_id] = p.id end
+    end
+    end_child()
+    pop_col(1)
+    imgui.same_line()
+    begin_child("##page_" .. nav_id, 0, 0, WF_PADDING)
+    if page ~= nil then
+        if nav_last[nav_id] ~= page.id then imgui.set_scroll_y(0) end
+        nav_last[nav_id] = page.id
+        heading(page.title)
+        page.draw()
+    end
+    end_child()
 end
 
 -- ---------------------------------------------------------------- feature tiers
@@ -1057,7 +1440,10 @@ local function tier_switch_row(tier)
     end
     if user_over[key] ~= nil and p == nil then
         imgui.same_line()
-        if imgui.small_button("x") then queue("user", key, false) end
+        push_col(COL.Button, C.clear)
+        push_col(COL.Text, C.dim)
+        if imgui.button("Reset") then queue("user", key, false) end
+        pop_col(2)
         if imgui.is_item_hovered() then imgui.set_tooltip("Back to this tier's default") end
     end
     imgui.pop_id()
@@ -1083,8 +1469,9 @@ local function draw_feature(f, part)
     if p == false then cur = tostring(f.value) end
     local on = (tonumber(cur) or 0) ~= 0
     if part ~= "subs" then
+        local y0 = imgui.get_cursor_screen_pos().y
         local missing = unmet_needs(f)
-        if missing ~= nil then imgui.text("  (needs " .. need_names(missing) .. " on)") end
+        if missing ~= nil then imgui.text_colored("Needs " .. need_names(missing) .. " on", C.warn) end
         -- Greyed only while off: a feature whose prerequisite went away can still be switched off.
         local dis = begin_disabled(missing ~= nil and not on)
         local changed, v = imgui.checkbox(f.name, on)
@@ -1092,15 +1479,20 @@ local function draw_feature(f, part)
         end_disabled(dis)
         if imgui.is_item_hovered() then imgui.set_tooltip(f.desc) end
         imgui.same_line()
-        imgui.text("(" .. feature_source_text(f, on) .. ")")
+        imgui.text_colored("(" .. feature_source_text(f, on) .. ")", C.dim)
         if user_over[f.key] ~= nil and p == nil then
             imgui.same_line()
-            if imgui.small_button("x") then queue("user", f.key, false) end
+            push_col(COL.Button, C.clear)
+            push_col(COL.Text, C.dim)
+            if imgui.button("Reset") then queue("user", f.key, false) end
+            pop_col(2)
             if imgui.is_item_hovered() then imgui.set_tooltip("Back to this feature's default") end
+            local wx = imgui.get_window_pos().x + 4 * UI.s
+            stroke(wx, y0, wx, imgui.get_cursor_screen_pos().y - UI.gap_y, C.accent, 3 * UI.s)
         end
     end
     if part ~= "master" and #f.subkeys > 0 then
-        if part == "subs" then imgui.text(f.name .. " settings") end
+        if part == "subs" then imgui.text_colored(f.name .. " settings", C.dim) end
         imgui.indent(20)
         local sub_dis = begin_disabled(not on)
         for _, sk in ipairs(f.subkeys) do
@@ -1130,21 +1522,21 @@ local function draw_reload_calibration()
     -- One of the calibrations that take a target, with its X to clear what it set.
     local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
         local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9 and mode ~= 2) or reload_cal_tgt == tgt)
-        if armed then imgui.push_style_color(21, 0xFF2288DD) end
+        if armed then imgui.push_style_color(21, C.armed) end
         if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
         if armed then imgui.pop_style_color(1) end
         if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
         imgui.same_line()
-        if imgui.button("X##clr" .. clear) then fire("reloadcal:clear:" .. clear) end
+        if imgui.button("Clear##clr" .. clear) then fire("reloadcal:clear:" .. clear) end
         if imgui.is_item_hovered() then imgui.set_tooltip(clear_tip) end
         if armed then
             imgui.same_line()
-            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+            imgui.text_colored("<-- ARMED: close this menu", C.warn)
         end
     end
     local function one(mode, label, armed_label, tip)
         local armed = (reload_cal == mode) and (mode ~= 2 or reload_cal_tgt == 0)   -- mode 2 target 1 is the weapon-only belt row
-        if armed then imgui.push_style_color(21, 0xFF2288DD) end
+        if armed then imgui.push_style_color(21, C.armed) end
         if imgui.button(armed and armed_label or label) then
             local arm = ({[1] = "reloadcal:hold", [2] = "reloadcal:belt", [3] = "reloadcal:grip", [5] = "reloadcal:capture", [6] = "reloadcal:item"})[mode]
             fire(armed and "reloadcal:off" or arm)
@@ -1153,7 +1545,7 @@ local function draw_reload_calibration()
         if imgui.is_item_hovered() then imgui.set_tooltip(tip) end
         if armed then
             imgui.same_line()
-            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+            imgui.text_colored("<-- ARMED: close this menu", C.warn)
         end
     end
     local function step(title, body)
@@ -1168,7 +1560,7 @@ local function draw_reload_calibration()
                      "saved for the weapon in your hand, except where a button says every weapon.")
     -- A calibration armed under a closed step still shows here, with its way out.
     if reload_cal ~= 0 then
-        imgui.text_colored("A calibration is armed: close this menu to do it.", 0xFF2288DD)
+        imgui.text_colored("A calibration is armed: close this menu to do it.", C.warn)
         imgui.same_line()
         if imgui.button("Cancel it") then fire("reloadcal:off") end
     end
@@ -1229,7 +1621,7 @@ local function draw_reload_calibration()
             "stays put while your hand moves; move your hand around it to where it should hold it, let go.\n" ..
             "The trigger saves and finishes. Saved for that weapon only, in halo_vr_reloads.json (handHoldOffset).")
         imgui.same_line()
-        if imgui.button("X##clearitem") then fire("reloadcal:clearitem") end
+        if imgui.button("Clear##clearitem") then fire("reloadcal:clearitem") end
         if imgui.is_item_hovered() then imgui.set_tooltip("Clear the magazine hand offset of the weapon in your hand.") end
     end)
     step("3. Grab zones: how near your hand must come", function()
@@ -1350,17 +1742,15 @@ local function draw_reload_calibration()
     imgui.pop_id()
 end
 
--- THE MANUAL RELOAD SECTION of User Settings: the switches, the basics, then Calibration and Advanced.
+-- THE MANUAL RELOAD PAGE of the Settings tab: the switches, the basics, then Calibration and Advanced.
 draw_reload_panel = function()
-    if not imgui.collapsing_header("Manual reload") then return end
-    imgui.indent(8)
     imgui.push_id("reloadpanel")
     local fr, fs = feature_by_key["reloadvr"], feature_by_key["slidevr"]
     if fr ~= nil then draw_feature(fr, "master") end
     if fs ~= nil then draw_feature(fs, "master") end
-    if fr == nil and status_seen then print_text_block("The reload switches are loading.") end
+    if fr == nil and status_seen then dim_block("The reload switches are loading.") end
     local on = feature_on(fr)
-    if not on then print_text_block("Manual reload is off: the settings below do nothing until you switch it on.") end
+    if not on then warn_block("Manual reload is off: the settings below do nothing until you switch it on.") end
     local function rows(keys)
         local dis = begin_disabled(not on)
         for _, k in ipairs(keys) do
@@ -1399,13 +1789,11 @@ draw_reload_panel = function()
         imgui.tree_pop()
     end
     imgui.pop_id()
-    imgui.unindent(8)
-    imgui.spacing()
 end
 
-local function draw_tier_sections(order)
+local function draw_tier_sections(order, no_heading)
     if features == nil then
-        if status_seen then print_text_block("The list of features is loading.") end
+        if status_seen then dim_block("The list of features is loading.") end
         return
     end
     for _, tier in ipairs(order or TIER_ORDER) do
@@ -1419,11 +1807,10 @@ local function draw_tier_sections(order)
             end
         end
         if count > 0 then
-            imgui.spacing()
-            if imgui.collapsing_header(TIER_WORD[tier] .. " features") then
-                imgui.indent(8)
+            if not no_heading then heading(TIER_WORD[tier] .. " features") end
+            do
                 imgui.push_id("tier:" .. tier)
-                print_text_block(TIER_TEXT[tier])
+                dim_block(TIER_TEXT[tier])
                 tier_switch_row(tier)
                 imgui.spacing()
                 for _, g in ipairs(order) do
@@ -1445,56 +1832,63 @@ local function draw_tier_sections(order)
                     end
                 end
                 imgui.pop_id()
-                imgui.unindent(8)
             end
         end
     end
 end
 
--- ---------------------------------------------------------------- panels
+-- ---------------------------------------------------------------- tabs
 local function draw_user()
     if user_catalog == nil then
         if ref_missing ~= 0 then
-            print_text_block("Part of the mod's installation is missing, so the settings cannot be shown. " ..
-                             "Reinstall the mod from its release package.")
+            warn_block("Part of the mod's installation is missing, so the settings cannot be shown. " ..
+                       "Reinstall the mod from its release package.")
         elseif status_seen then
-            print_text_block("The mod is running and is loading its settings. This takes a couple of seconds.")
+            dim_block("The mod is running and is loading its settings. This takes a couple of seconds.")
         else
-            print_text_block("The Halo VR mod is not running, so its settings cannot be shown. Start the " ..
-                             "game with the mod installed, then open this menu again.")
+            warn_block("The Halo VR mod is not running, so its settings cannot be shown. Start the " ..
+                       "game with the mod installed, then open this menu again.")
         end
         return
     end
-    print_text_block("Changes save automatically and apply within about two seconds. A setting you " ..
-                     "changed shows an 'x' button: press it to go back to the default.")
-    imgui.spacing()
-    draw_catalog(user_catalog, "user")
+    draw_pages("settings", catalog_pages(user_catalog, "user"), function()
+        dim_block("Changes save automatically and apply within about two seconds. A setting you changed " ..
+                  "is marked with a cyan bar and has a Reset button that takes it back to the default.")
+    end, "All settings")
 end
 
 local function draw_dev()
-    print_text_block("*** WARNING *** These are internal research and debugging knobs, primarily " ..
-                     "for development. Wrong values can tank framerate (nausea), break aim, or " ..
-                     "invalidate a calibration. Change something only if you know exactly what you " ..
-                     "are doing, or troubleshooting asked you to. Changes save to halo_vr_dev.cfg, " ..
-                     "which mod updates OVERWRITE -- deliberately, so experiments cannot linger. " ..
-                     "Keys tagged [dev build] do nothing on a normal (release) build of the mod.")
-    imgui.spacing()
-    -- The support hand's drift probe (dev builds only): press as soon as the off hand sits away from its controller.
-    if imgui.button("Mark: the support hand drifted") then fire("padrift:mark") end
-    if imgui.is_item_hovered() then
-        imgui.set_tooltip("[dev build] Press it as soon as you see your off hand sit away from your controller.\n" ..
-                          "The log keeps the last 20 seconds of where the hand was and why (PADRIFT lines).")
+    local function intro()
+        warn_block("These are internal research and debugging knobs, primarily for development. Wrong " ..
+                   "values can tank framerate (nausea), break aim, or invalidate a calibration. Change " ..
+                   "something only if you know exactly what you are doing, or troubleshooting asked you to.")
+        dim_block("Changes save to halo_vr_dev.cfg, which mod updates OVERWRITE -- deliberately, so " ..
+                  "experiments cannot linger. Keys tagged [dev build] do nothing on a normal (release) " ..
+                  "build of the mod.")
+        -- The support hand's drift probe (dev builds only): press as soon as the off hand sits away from its controller.
+        if imgui.button("Mark: the support hand drifted") then fire("padrift:mark") end
+        if imgui.is_item_hovered() then
+            imgui.set_tooltip("[dev build] Press it as soon as you see your off hand sit away from your controller.\n" ..
+                              "The log keeps the last 20 seconds of where the hand was and why (PADRIFT lines).")
+        end
     end
-    imgui.spacing()
     if dev_catalog == nil then
-        print_text_block("Waiting for the dev catalog mirror (data/" .. DEV_FILE .. ").")
+        intro()
+        dim_block("Waiting for the dev catalog mirror (data/" .. DEV_FILE .. ").")
         return
     end
-    draw_catalog(dev_catalog, "dev")
-    -- Dev-experimental tier, last in this panel: rows not ready to be offered to players at all.
-    -- Drawn here rather than in Halo VR Experimental so a curious player does not meet them first.
-    imgui.spacing()
-    draw_tier_sections(TIER_ORDER_DEV)
+    local pages = catalog_pages(dev_catalog, "dev")
+    -- Dev-experimental tier, last: rows not ready to be offered to players at all. Here rather than in the
+    -- Experimental tab so a curious player does not meet them first.
+    if features ~= nil then
+        local any = false
+        for _, f in ipairs(features) do if f.tier == "devexperimental" then any = true end end
+        if any then
+            pages[#pages + 1] = { id = "dev:tier", title = "Dev experimental features", short = "Dev experimental",
+                                  draw = function() draw_tier_sections(TIER_ORDER_DEV, true) end }
+        end
+    end
+    draw_pages("dev", pages, intro, "All developer settings")
 end
 
 local function any_key_active(keys)
@@ -1505,33 +1899,34 @@ local function any_key_active(keys)
 end
 
 local function draw_calib()
-    print_text_block("The shipped fit was measured on Quest Touch controllers; calibrating " ..
-                     "writes YOUR fit to halo_vr_calib.cfg, which overrides it and survives updates.")
-    imgui.spacing()
-    print_text_block("The buttons below ARM a calibration; the triggers then save it:")
-    print_text_block("  1. Press a Calibrate button, then CLOSE this menu -- controller input " ..
-                     "does not reach the game (or the mod) while the UEVR menu is open.\n" ..
-                     "  2. Align: pose match = hold your controller on the on-screen weapon; " ..
-                     "support hand = put your real off hand where the frozen one is.\n" ..
-                     "  3. RIGHT trigger = save & finish. LEFT trigger = save & re-arm on " ..
-                     "release, for consecutive passes. Triggers will not fire your weapon while " ..
-                     "armed.")
-    print_text_block("The mode STAYS ARMED until a right-trigger save or Cancel -- if you get " ..
-                     "distracted, check back here for the ARMED banner.")
-    imgui.spacing()
-
     local ARMED_NAME = {
         [1] = "WEAPON POSE (hold controller on the weapon)",
         [2] = "AIM RAY (point at the frozen reticle)",
         [3] = "SUPPORT HAND (put your real hand where the frozen one is)",
     }
+    -- An armed calibration leads the tab, with its way out: it is the one thing here waiting on you.
     if calib_mode ~= 0 then
-        print_text_block(">>> ARMED: " .. (ARMED_NAME[calib_mode] or "UNKNOWN") ..
-                         "\n>>> Close this menu, align, then use the triggers.")
+        warn_block("ARMED: " .. (ARMED_NAME[calib_mode] or "UNKNOWN") ..
+                   "\nClose this menu, align, then use the triggers.")
         if imgui.button("Cancel calibration mode") then fire("calib:off") end
         imgui.spacing()
     end
+    dim_block("The shipped fit was measured on Quest Touch controllers; calibrating " ..
+              "writes YOUR fit to halo_vr_calib.cfg, which overrides it and survives updates.")
+    dim_block("The buttons below ARM a calibration; the triggers then save it:")
+    dim_block("  1. Press a Calibrate button, then CLOSE this menu -- controller input " ..
+              "does not reach the game (or the mod) while the UEVR menu is open.\n" ..
+              "  2. Align: pose match = hold your controller on the on-screen weapon; " ..
+              "support hand = put your real off hand where the frozen one is.\n" ..
+              "  3. RIGHT trigger = save & finish. LEFT trigger = save & re-arm on " ..
+              "release, for consecutive passes. Triggers will not fire your weapon while " ..
+              "armed.")
+    dim_block("The mode STAYS ARMED until a right-trigger save or Cancel -- if you get " ..
+              "distracted, check back here for the ARMED banner.")
 
+    -- The resets go LAST, under their own heading: the one button here that throws work away should not be
+    -- the first thing under the pointer. Defined here, drawn at the bottom.
+    local function reset_rows()
     if imgui.button("Use shipped calibration for EVERYTHING") then fire("calibreset:all") end
     if imgui.is_item_hovered() then
         imgui.set_tooltip("Deletes halo_vr_calib.cfg (this hand) -- the shipped Quest Touch fit\n" ..
@@ -1558,14 +1953,16 @@ local function draw_calib()
     end
     imgui.spacing()
     end
+    end   -- reset_rows
 
+    heading("Weapon in your hand")
     -- ARMED STATE COMES FROM THE PLUGIN for every one of these: the mode is cleared by a RIGHT
     -- trigger save, so a button tracking its own click would keep claiming "armed" after the
     -- gesture had finished. calib_mode is the single arming authority now -- see the note at the
     -- grip button below for what that bought.
     imgui.push_id("calpose")
     local pose_on = (calib_mode == 1)
-    if pose_on then imgui.push_style_color(21, 0xFF2288DD) end
+    if pose_on then imgui.push_style_color(21, C.armed) end
     if imgui.button(pose_on and "ARMED: weapon pose -- RIGHT trigger saves"
                              or  "Calibrate weapon pose") then
         fire(pose_on and "calib:off" or "calib:pose")
@@ -1579,7 +1976,7 @@ local function draw_calib()
     end
     if any_key_active(POSE_KEYS) then
         imgui.same_line()
-        if imgui.small_button("x") then fire("calibreset:pose") end
+        if reset_button() then fire("calibreset:pose") end
         if imgui.is_item_hovered() then
             imgui.set_tooltip("Your pose calibration is active. Remove it -> back to the shipped fit.")
         end
@@ -1594,7 +1991,7 @@ local function draw_calib()
     -- arming here like everything else.
     imgui.push_id("calwpnpose")
     local wpose_on = (calib_mode == 4)
-    if wpose_on then imgui.push_style_color(21, 0xFF2288DD) end
+    if wpose_on then imgui.push_style_color(21, C.armed) end
     if imgui.button(wpose_on and "ARMED: this weapon's pose -- RIGHT trigger saves"
                               or  "Calibrate weapon pose -- THIS WEAPON only") then
         fire(wpose_on and "calib:off" or "calib:wpnpose")
@@ -1607,7 +2004,7 @@ local function draw_calib()
                           "LEFT trigger saves and stays armed; RIGHT trigger saves and finishes.")
     end
     imgui.same_line()
-    if imgui.small_button("x") then fire("calibreset:wpnpose") end
+    if reset_button() then fire("calibreset:wpnpose") end
     if imgui.is_item_hovered() then
         imgui.set_tooltip("Clear the per-weapon pose for the weapon IN YOUR HANDS RIGHT NOW ->\n" ..
                           "back to the global fit. If it has none, this does nothing and says so.")
@@ -1624,7 +2021,7 @@ local function draw_calib()
     end
     if any_key_active(AIM_KEYS) then
         imgui.same_line()
-        if imgui.small_button("x") then fire("calibreset:aim") end
+        if reset_button() then fire("calibreset:aim") end
         if imgui.is_item_hovered() then
             imgui.set_tooltip("Your aim calibration is active. Remove it -> back to the shipped fit.")
         end
@@ -1638,13 +2035,14 @@ local function draw_calib()
     --
     -- Deliberately NOT a calib: mode like the three above -- the scope pane has its own hold in
     -- Scope.cpp, and duplicating that here would give two things to keep in agreement.
+    heading("Scope")
     imgui.push_id("calwpnscope")
     -- ARMED STATE COMES FROM THE PLUGIN, not from our own click -- the capture consumes the arm, so
     -- a locally-tracked flag would keep saying "armed" after the gesture had spent it.
     -- ImGuiCol_Button = 21, read from the imgui the injected UEVR build actually ships. Colour is
-    -- packed ABGR (0xAABBGGRR), so 0xFF2288DD is an amber that reads as "waiting on you".
+    -- packed ABGR (0xAABBGGRR); C.armed is the amber that reads as "waiting on you".
     local armed = (scope_arm == 1)
-    if armed then imgui.push_style_color(21, 0xFF2288DD) end
+    if armed then imgui.push_style_color(21, C.armed) end
     local label = armed and "ARMED -- now do the scope calibration" or "Arm per-weapon scope trim"
     if imgui.button(label) then fire(armed and "calib:wpnscopeoff" or "calib:wpnscope") end
     if armed then imgui.pop_style_color(1) end
@@ -1664,7 +2062,7 @@ local function draw_calib()
     end
     if armed then
         imgui.same_line()
-        imgui.text_colored("<-- pane held open", 0xFF2288DD)
+        imgui.text_colored("<-- pane held open", C.warn)
     end
     -- RESET THIS WEAPON'S TRIM. Shown UNCONDITIONALLY, unlike the 'x' rows built on
     -- any_key_active(): those read the calibration FILE, and per-weapon trims do not live there --
@@ -1673,7 +2071,7 @@ local function draw_calib()
     -- nothing, which is the same outcome as a hidden button and does not require the menu to
     -- track weapon state it has no access to.
     imgui.same_line()
-    if imgui.small_button("x") then fire("calibreset:wpnscope") end
+    if reset_button() then fire("calibreset:wpnscope") end
     if imgui.is_item_hovered() then
         imgui.set_tooltip("Clear the scope trim for the weapon IN YOUR HANDS RIGHT NOW ->\n" ..
                           "back to the global fit. Other weapons keep theirs.\n" ..
@@ -1682,6 +2080,8 @@ local function draw_calib()
     end
     imgui.pop_id()
 
+    -- Drawn after the base scope row, under the two-handed heading with the support hand.
+    local function grip_rows()
     -- ---- PER-WEAPON SUPPORT-HAND GRIP. Where a weapon's FRONT HANDLE sits relative to its barrel.
     --
     -- Same shape as the scope trim above and for the same reason: this button only chooses where
@@ -1696,7 +2096,7 @@ local function draw_calib()
     -- handle's offset only) is offered instead, so the support grip can still be set without it.
     if reload_engine == 1 then
         local garmed = (reload_cal == 10 and reload_cal_tgt == 2)
-        if garmed then imgui.push_style_color(21, 0xFF2288DD) end
+        if garmed then imgui.push_style_color(21, C.armed) end
         if imgui.button(garmed and "Cancel support grip zone calibration" or "Calibrate support grip zone (weapon in hand)") then
             fire(garmed and "reloadcal:off" or "reloadcal:zone:2")
         end
@@ -1711,11 +2111,11 @@ local function draw_calib()
         end
         if garmed then
             imgui.same_line()
-            imgui.text_colored("<-- ARMED: close this menu", 0xFF2288DD)
+            imgui.text_colored("<-- ARMED: close this menu", C.warn)
         end
     else
         local garmed = (grip_arm == 1)
-        if garmed then imgui.push_style_color(21, 0xFF2288DD) end
+        if garmed then imgui.push_style_color(21, C.armed) end
         if imgui.button(garmed and "SAVE grip -- weapon is frozen" or "Calibrate weapon grip (off-centre handles)") then
             fire(garmed and "calib:wpngripoff" or "calib:wpngrip")
         end
@@ -1734,16 +2134,17 @@ local function draw_calib()
         end
         if garmed then
             imgui.same_line()
-            imgui.text_colored("<-- hand on the handle, then click", 0xFF2288DD)
+            imgui.text_colored("<-- hand on the handle, then click", C.warn)
         end
     end
     imgui.same_line()
-    if imgui.small_button("x") then fire("reloadcal:clear:gripzone") end
+    if reset_button() then fire("reloadcal:clear:gripzone") end
     if imgui.is_item_hovered() then
         imgui.set_tooltip("Forget the support grip zone of the weapon IN YOUR HANDS RIGHT NOW: it goes back to its\n" ..
                           "built-in handle (if it has one) and the global zone. Other weapons keep theirs.")
     end
     imgui.pop_id()
+    end   -- grip_rows
     -- ---- BASE (GLOBAL) SCOPE CALIBRATION ------------------------------------------------------
     -- Its own button rather than "just press the key": the key alone no longer holds the pane open
     -- (the pane closes with the scope), so there was nothing on screen to place. Arming is what
@@ -1751,7 +2152,7 @@ local function draw_calib()
     -- capture has always written the global fit -- so this adds a way in, not a new write path.
     imgui.push_id("scopebase")
     local base_armed = (scope_base_arm == 1)
-    if base_armed then imgui.push_style_color(21, 0xFF2288DD) end
+    if base_armed then imgui.push_style_color(21, C.armed) end
     local base_label = base_armed and "ARMED -- now do the BASE scope calibration"
                                    or "Arm BASE scope calibration (all weapons)"
     if imgui.button(base_label) then
@@ -1773,14 +2174,14 @@ local function draw_calib()
     end
     if base_armed then
         imgui.same_line()
-        imgui.text_colored("<-- pane held open", 0xFF2288DD)
+        imgui.text_colored("<-- pane held open", C.warn)
     end
     -- RESET THE GLOBAL FIT. Same 'x' idiom as the pose and aim rows above, and shown on the same
     -- condition: only when a stored calibration is actually overriding the built-in fit, so the
     -- control never appears offering to undo something that is not there.
     if any_key_active(SCOPE_KEYS) then
         imgui.same_line()
-        if imgui.small_button("x") then fire("calibreset:scope") end
+        if reset_button() then fire("calibreset:scope") end
         if imgui.is_item_hovered() then
             imgui.set_tooltip("Your global scope placement is active. Remove it -> back to the\n" ..
                               "shipped fit. Per-weapon trims are kept; they are offsets on top of\n" ..
@@ -1789,6 +2190,8 @@ local function draw_calib()
     end
     imgui.pop_id()
 
+    heading("Two-handed grip")
+    grip_rows()
 
     -- ---- SUPPORT HAND. No keyboard equivalent: this one is menu-armed only, so the button is the
     -- gesture rather than a convenience alternative to a key. Everything after arming is identical
@@ -1830,7 +2233,7 @@ local function draw_calib()
         end
         if have_hand then
             imgui.same_line()
-            if imgui.small_button("x") then fire("calibreset:hand") end
+            if reset_button() then fire("calibreset:hand") end
             if imgui.is_item_hovered() then
                 imgui.set_tooltip("Your support-hand calibration is active. Remove it -> the hand\n" ..
                                   "goes back on the plain controller pose (the built-in default).")
@@ -1838,6 +2241,9 @@ local function draw_calib()
         end
         imgui.pop_id()
     end
+
+    heading("Start over")
+    reset_rows()
 end
 
 -- ---------------------------------------------------------------- controls / rebinding panel
@@ -1917,33 +2323,32 @@ local function mask_label(v)
 end
 
 local function draw_controls()
-    print_text_block("Bind the mod's own actions to whatever buttons suit you. Changes save to " ..
-                     "halo_vr_user.cfg and survive updates.")
-    imgui.spacing()
-    print_text_block("HOW TO REBIND:\n" ..
-                     "  1. Press Rebind on a row.\n" ..
-                     "  2. CLOSE THIS MENU -- controller input does not reach the mod while the " ..
-                     "UEVR overlay is open, so nothing can be captured until you do.\n" ..
-                     "  3. Press the button you want. It is recorded and does NOT fire in game.\n" ..
-                     "  4. Reopen this menu to see it. An arm you never use expires on its own.")
-    print_text_block("Captured rather than picked from a list on purpose: button names differ " ..
-                     "between runtimes (on Quest the right controller's B arrives as 'X'), so " ..
-                     "capturing what your controller really sends is the only reliable way.")
-    imgui.spacing()
-
+    -- An armed capture leads the tab, with its way out: it is the one thing here waiting on you.
     if bind_capture ~= 0 then
         local waiting = bind_key
         for _, row in ipairs(BIND_ROWS) do
             if row.key == bind_key then waiting = row.name end
         end
-        print_text_block(">>> ARMED: waiting for a button for \"" .. tostring(waiting) .. "\".\n" ..
-                         ">>> CLOSE THIS MENU, then press the button you want.")
+        warn_block("ARMED: waiting for a button for \"" .. tostring(waiting) .. "\".\n" ..
+                   "CLOSE THIS MENU, then press the button you want.")
         if imgui.button("Cancel rebind") then
             fire("bind:capture=off")
             bind_capture = 0
         end
         imgui.spacing()
     end
+    dim_block("Bind the mod's own actions to whatever buttons suit you. Changes save to " ..
+              "halo_vr_user.cfg and survive updates.")
+    dim_block("HOW TO REBIND:\n" ..
+              "  1. Press Rebind on a row.\n" ..
+              "  2. CLOSE THIS MENU -- controller input does not reach the mod while the " ..
+              "UEVR overlay is open, so nothing can be captured until you do.\n" ..
+              "  3. Press the button you want. It is recorded and does NOT fire in game.\n" ..
+              "  4. Reopen this menu to see it. An arm you never use expires on its own.")
+    dim_block("Captured rather than picked from a list on purpose: button names differ " ..
+              "between runtimes (on Quest the right controller's B arrives as 'X'), so " ..
+              "capturing what your controller really sends is the only reliable way.")
+    heading("Actions")
 
     -- Conflict scan. Two actions on one mask is not illegal (the apply order is defined), but it
     -- is almost always a mistake, and it is invisible in a per-row view -- which is exactly the
@@ -1963,105 +2368,192 @@ local function draw_controls()
         end
     end
 
-    for _, row in ipairs(BIND_ROWS) do
-        imgui.push_id("bind:" .. row.key)
-        local cur = bind_value(row)
-        local n = tonumber(cur)
-        local warn = (n ~= nil and clash[math.floor(n)]) and "   [!] shared with another action" or ""
-        imgui.text(string.format("%-16s %s%s", row.name, mask_label(cur), warn))
-        if imgui.is_item_hovered() then
-            local entry = find_entry(row.key)
-            local tip = row.note
-            if entry ~= nil and entry.desc ~= nil and entry.desc ~= "" then tip = entry.desc end
-            imgui.set_tooltip(tip .. "\n\ncfg key: " .. row.key)
-        end
-
-        if imgui.small_button("Rebind") then
-            fire("bind:capture=" .. row.key)
-            bind_capture = 1
-            bind_key = row.key
-        end
-        if imgui.is_item_hovered() then
-            imgui.set_tooltip("Arm capture for " .. row.name ..
-                              ".\nClose this menu, then press the button you want.")
-        end
-
-        imgui.same_line()
-        if imgui.small_button("Unbind") then queue("user", row.key, "0x0000") end
-        if imgui.is_item_hovered() then
-            imgui.set_tooltip("Set this action to no button.\n" .. row.note)
-        end
-
-        if user_over[row.key] ~= nil or pending_user[row.key] ~= nil then
-            imgui.same_line()
-            if imgui.small_button("default") then queue("user", row.key, false) end
-            if imgui.is_item_hovered() then
-                imgui.set_tooltip("Back to the shipped binding (" .. mask_label(row.def) .. ")")
+    -- One row per action: its name and what it is bound to on the left, its buttons on the right. A binding
+    -- another action shares shows in amber.
+    local btn_w = imgui.calc_text_size("Rebind").x + imgui.calc_text_size("Unbind").x +
+                  imgui.calc_text_size("Default").x + UI.pad_x * 6 + UI.gap_x * 3
+    if imgui.begin_table("##binds", 2, TF_ROW_BG + TF_BORDERS_INNER_H + TF_STRETCH_PROP, nil, nil) then
+        ui_open("table")
+        imgui.table_setup_column("Action", TC_STRETCH, 1.0, nil)
+        imgui.table_setup_column("Buttons", TC_FIXED, btn_w, nil)
+        for _, row in ipairs(BIND_ROWS) do
+            imgui.push_id("bind:" .. row.key)
+            local cur = bind_value(row)
+            local n = tonumber(cur)
+            local shared = (n ~= nil and clash[math.floor(n)])
+            imgui.table_next_row(0, 0)
+            imgui.table_next_column()
+            imgui.text(row.name)
+            local hovered = imgui.is_item_hovered()
+            imgui.text_colored(mask_label(cur) .. (shared and "  -- shared with another action" or ""),
+                               shared and C.warn or C.dim)
+            if hovered or imgui.is_item_hovered() then
+                local entry = find_entry(row.key)
+                local tip = row.note
+                if entry ~= nil and entry.desc ~= nil and entry.desc ~= "" then tip = entry.desc end
+                imgui.set_tooltip(tip .. "\n\ncfg key: " .. row.key)
             end
+
+            imgui.table_next_column()
+            local armed = (bind_capture ~= 0 and bind_key == row.key)
+            if armed then imgui.push_style_color(21, C.armed) end
+            if imgui.button("Rebind") then
+                fire("bind:capture=" .. row.key)
+                bind_capture = 1
+                bind_key = row.key
+            end
+            if armed then imgui.pop_style_color(1) end
+            if imgui.is_item_hovered() then
+                imgui.set_tooltip("Arm capture for " .. row.name ..
+                                  ".\nClose this menu, then press the button you want.")
+            end
+
+            imgui.same_line()
+            if imgui.button("Unbind") then queue("user", row.key, "0x0000") end
+            if imgui.is_item_hovered() then
+                imgui.set_tooltip("Set this action to no button.\n" .. row.note)
+            end
+
+            if user_over[row.key] ~= nil or pending_user[row.key] ~= nil then
+                imgui.same_line()
+                push_col(COL.Button, C.clear)
+                push_col(COL.Text, C.dim)
+                if imgui.button("Default") then queue("user", row.key, false) end
+                pop_col(2)
+                if imgui.is_item_hovered() then
+                    imgui.set_tooltip("Back to the shipped binding (" .. mask_label(row.def) .. ")")
+                end
+            end
+            imgui.pop_id()
         end
-        imgui.spacing()
-        imgui.pop_id()
+        ui_close("table")
     end
 
     imgui.spacing()
-    print_text_block("Not sure what your controller sends? Turn on 'mapbtnlog' under Support " ..
-                     "Diagnostics and every press is written to the UEVR log by mask.")
+    dim_block("Not sure what your controller sends? Turn on 'mapbtnlog' on the Settings tab's Support " ..
+              "diagnostics page, and every press is written to the UEVR log by mask.")
+end
+
+-- Experimental is a place you go deliberately: these features are off by default and change between
+-- releases, so its tab sits after the settled ones, and opens with its own warning.
+local function draw_experimental()
+    warn_block("These features are WIP, and they very likely will break things or feel incomplete. " ..
+               "Mainly here if anyone wants to have a preview.")
+    draw_tier_sections(TIER_ORDER)
+end
+
+-- ---------------------------------------------------------------- the page
+-- THE HALO VR PAGE: a header (title, the mod's state, the tabs) over a body that scrolls on its own, both
+-- in the page's colours. UEVR gives a script a page of its own in the menu's left column
+-- (uevr.lua.add_script_panel); without that, the same page draws in Script UI at a fixed height.
+local TABS = {
+    { id = "controls", label = "Controls" },
+    { id = "settings", label = "Settings" },
+    { id = "calib",    label = "Calibration" },
+    { id = "exp",      label = "Experimental" },
+    { id = "dev",      label = "DEV" },
+}
+local tab = "settings"
+local header_h = nil   -- measured each frame; the header is sized from the last measurement
+
+local function count_keys(t)
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    return n
+end
+
+local function draw_header(w)
+    push_font(fonts and fonts.title)
+    imgui.text_colored("HALO VR", C.accent)
+    pop_font(fonts and fonts.title)
+    imgui.same_line()
+    imgui.text_colored("Campaign Evolved", C.dim)
+
+    -- The mod's state, in one line: running or not, unsaved changes, how many settings you changed.
+    local state, color
+    if user_catalog == nil and ref_missing ~= 0 then
+        state, color = "Installation incomplete", C.warn
+    elseif not status_seen then
+        state, color = "Mod not running", C.warn
+    else
+        state, color = "Mod running", C.good
+    end
+    imgui.text_colored(state, color)
+    local extra = {}
+    if next(pending_user) ~= nil or next(pending_dev) ~= nil or #once_cmds > 0 then extra[#extra + 1] = "saving..." end
+    local changed = count_keys(user_over)
+    if changed > 0 then extra[#extra + 1] = changed .. (changed == 1 and " setting changed" or " settings changed") end
+    if #extra > 0 then
+        imgui.same_line()
+        imgui.text_colored(MIDDOT .. "  " .. table.concat(extra, "  " .. MIDDOT .. "  "), C.dim)
+    end
+
+    -- Tabs. One that is waiting on you (an armed capture or calibration, active developer overrides) says so.
+    local tabs = {}
+    for i, t in ipairs(TABS) do tabs[i] = { id = t.id, label = t.label } end
+    if bind_capture ~= 0 then tabs[1].label, tabs[1].color = "Controls (armed)", C.warn end
+    if calib_mode ~= 0 or scope_arm ~= 0 or scope_base_arm ~= 0 or grip_arm ~= 0 or reload_cal ~= 0 then
+        tabs[3].label, tabs[3].color = "Calibration (armed)", C.warn
+    end
+    local dev_n = count_keys(dev_over)
+    if dev_n > 0 then tabs[5].label, tabs[5].color = "DEV (" .. dev_n .. " on)", C.warn end
+    imgui.spacing()
+    tab = tab_strip(tabs, tab, w)
+end
+
+local function draw_body()
+    if tab == "controls" then draw_controls()
+    elseif tab == "calib" then draw_calib()
+    elseif tab == "exp" then draw_experimental()
+    elseif tab == "dev" then draw_dev()
+    else draw_user() end
+end
+
+-- body_h: 0 = fill the page (UEVR's own page); a height = a fixed block (inside Script UI, beside other scripts).
+local function draw_page(body_h)
+    local depth = #ui_stack
+    local ok, err = pcall(function()
+        refresh()
+        ensure_fonts()
+        push_theme()
+        local w = avail_w() + UI.scroll_w   -- the header never scrolls
+        push_col(COL.ChildBg, C.panel)
+        begin_child("##halovr_header", 0, header_h or math.floor(UI.base * 6.5), WF_NO_SCROLLBAR + WF_NO_SCROLL_MOUSE + WF_PADDING)
+        local y0 = imgui.get_cursor_pos().y
+        draw_header(w - UI.win_pad * 2)
+        local y1 = imgui.get_cursor_pos().y
+        accent_rule(w - UI.win_pad * 2)
+        header_h = math.floor(y1 - y0 + 4 * UI.s + UI.gap_y + 12 * UI.s * 2 + 0.5)
+        end_child()
+        pop_col(1)
+        begin_child("##halovr_body", 0, body_h or 0, WF_PADDING)
+        draw_body()
+        end_child()
+    end)
+    ui_unwind(depth)
+    if not ok then
+        imgui.text_colored("halo_vr_settings.lua error: " .. tostring(err), C.warn)
+    end
+end
+
+local page_registered = false
+do
+    local ok = pcall(function()
+        uevr.lua.add_script_panel("Halo VR", function() draw_page(0) end)
+    end)
+    page_registered = ok
 end
 
 uevr.sdk.callbacks.on_draw_ui(function()
-    local ok, err = pcall(function()
-        refresh()
-        -- Controls first: it is the panel a player comes looking for, and the one with a flow
-        -- (arm -> close -> press) that should not be buried under two catalogs.
-        if imgui.collapsing_header("Halo VR Controls (rebinding)") then
-            imgui.indent(4)
-            draw_controls()
-            imgui.unindent(4)
-        end
-        if imgui.collapsing_header("Halo VR User Settings") then
-            imgui.indent(4)
-            draw_user()
-            imgui.unindent(4)
-        end
-        if imgui.collapsing_header("Halo VR DEV Settings") then
-            imgui.indent(4)
-            draw_dev()
-            imgui.unindent(4)
-        end
-        if imgui.collapsing_header("Halo VR Calibration") then
-            imgui.indent(4)
-            draw_calib()
-            imgui.unindent(4)
-        end        -- Experimental LAST, and top level rather than buried in User Settings. These features are
-        -- off by default and change between releases, so they are a place you go deliberately --
-        -- not something to scroll past while looking for a normal setting. Last because a player
-        -- should meet the settled panels first.
-        if imgui.collapsing_header("Halo VR Experimental") then
-            imgui.indent(4)
-            -- The panel's own warning, before any tier. Colour rather than weight: no bold font is
-            -- exposed by this binding.
-            --
-            -- text_colored, NOT push_style_color around print_text_block. This draw runs inside a
-            -- pcall (bottom of the file), and a throw between a push and its pop would be CAUGHT
-            -- while the ImGui style stack stayed wound -- one leaked push per frame, which takes
-            -- the rest of the overlay with it. text_colored owns no stack, so the hazard cannot
-            -- exist. Short lines because it does not wrap.
-            --
-            -- LATENT, NOT OBSERVED. print_text_block has no throw path anyone has found:
-            -- avail_cols() pcalls both its imgui calls and floors at 24 columns, and the wrap loop
-            -- forces cut = cols when no space is found, so it always consumes and always
-            -- terminates. This was briefly blamed for a 2026-09-20 report of Script UI and UEVR's
-            -- own sections missing from the menu; that profile was down to FOUR files and a full
-            -- reinstall is what fixed it. Do not re-cite this as a fix for that bug.
-            imgui.text_colored("These features are WIP, and they very likely will break", 0xFF2288DD)
-            imgui.text_colored("things or feel incomplete. Mainly here if anyone wants", 0xFF2288DD)
-            imgui.text_colored("to have a preview.", 0xFF2288DD)
-            imgui.spacing()
-            draw_tier_sections(TIER_ORDER)
-            imgui.unindent(4)
-        end
-    end)
-    if not ok then
-        imgui.text("halo_vr_settings.lua error: " .. tostring(err))
+    if page_registered then
+        -- Where the settings went, for anyone who looks here first.
+        local ok = pcall(function()
+            refresh()
+            imgui.text_colored("Halo VR's settings have a page of their own: choose \"Halo VR\" in this " ..
+                               "menu's left column.", C.accent)
+        end)
+        if not ok then imgui.text("Halo VR's settings: choose \"Halo VR\" in this menu's left column.") end
+        return
     end
+    draw_page(math.floor(560 * UI.s))
 end)
