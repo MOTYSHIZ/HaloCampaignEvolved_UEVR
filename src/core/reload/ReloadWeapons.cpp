@@ -120,6 +120,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     if (!fallback) o += std::string("      \"enabled\": ") + (w.enabled ? "true" : "false") + ",\n";
     o += std::string("      \"useChargeHandle\": ") + (w.use_charge_handle ? "true" : "false") + ",\n";
     o += std::string("      \"twoHandNeedsMagazine\": ") + (w.two_hand_needs_mag ? "true" : "false") + ",\n";
+    o += std::string("      \"loadGripHolds\": ") + (w.load_grip_holds ? "true" : "false") + ",\n";
     o += std::string("      \"chamber\": ") + (w.chamber ? "true" : "false") + ",\n";
     o += "      \"chamberRounds\": " + std::to_string(w.chamber_rounds) + ",\n";
     o += std::string("      \"feed\": \"") + feed_name(w.feed) + "\",\n";
@@ -422,6 +423,7 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
         else if (k == "enabled") { if (!read_bool(c, e, where, w.enabled)) return false; }
         else if (k == "useChargeHandle") { if (!read_bool(c, e, where, w.use_charge_handle)) return false; }
         else if (k == "twoHandNeedsMagazine") { if (!read_bool(c, e, where, w.two_hand_needs_mag)) return false; }
+        else if (k == "loadGripHolds") { if (!read_bool(c, e, where, w.load_grip_holds)) return false; }
         else if (k == "chamber") { if (!read_bool(c, e, where, w.chamber)) return false; }
         else if (k == "chamberRounds") {
             if (e.is_null()) continue;
@@ -594,6 +596,7 @@ Table default_table() {
     shotgun.rack.after_every_shot = true;
     shotgun.rack.only_when_needed = true;
     shotgun.rack.support_grip_racks = true;
+    shotgun.load_grip_holds = false;   // shells one at a time: a grip held past a shell must not latch the two-handed hold
     shotgun.rack.hold_still = true;  // its shot plays a pump; the hand does the pump (user 2026-11-12: two pumps a shot)
     shotgun.rack.hand = Hand::Pump;
     // The shell PINCHED between thumb and fingers on its way up (the recording's tightest pinch, six frames
@@ -804,7 +807,8 @@ std::string table_to_json(const Table& t, bool stamp) {
          "enabled: manual reload runs for this weapon (a weapon with no entry of its own, or one with false, reloads the game's "
          "own way; the menu's 'Create reload entry for held weapon' adds one, switched off, and its toggle switches it on). "
          "useChargeHandle: false = no rack whatever chargeHandle says. twoHandNeedsMagazine: no two-handed grip while the "
-         "magazine is out. magazine: the magazine by the weapon's own animation -- each *Anim is null or { anim: the "
+         "magazine is out. loadGripHolds: true = a hand still closed as the magazine or shell goes in may become the "
+         "two-handed grip; false = the grip must open first (the shotgun). magazine: the magazine by the weapon's own animation -- each *Anim is null or { anim: the "
          "AnimSequence's name, from, to: seconds into it, rate }. ejectButton: drop (ejectAnim plays, else pullOutAnim plays "
          "and the magazine falls, else it just drops) or unlock (unlockAnim plays and unlockSound sounds; the hand pulls it "
          "out). hideOnEjectEnd: parts hidden when ejectAnim ends, shown again when a magazine goes in. ammoParts: parts that "
@@ -901,6 +905,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // entry of the same name, so a calibrated file gets the Covenant weapons' behaviour without being rewritten.
         if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
+        if (b != nullptr) w.load_grip_holds = b->load_grip_holds;   // came after version 8 without a bump, as "chamber" did
         if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;

@@ -1782,6 +1782,12 @@
     //              unregistered for real), so it never goes stale across rooms.
     // Default: the value manual reload is tuned with.
     int   ak_mimic = 7;
+    // reloadakmimic 7's emitter (user 2026-11-19, "a muffled shotgun pump", heard a few times a session). The pump and
+    // shell sounds play on a game emitter we take over when the game lets it go. Any emitter was taken -- an enemy's
+    // shot, an impact -- and it kept that sound's mix (its RTPC_PlayerNonPlayer among them), so some of the hand's pumps
+    // played as another character's. False: only an emitter that played the player's own reload sounds is taken, and the
+    // player's recorded switches and RTPCs are put on it before each post. True: any emitter, the old way (dev A/B).
+    bool  ak_adopt_any = false;
     // akmimic4event: in mode 4 the plugin posts THIS event (hashed) on the sim's emitter in place
     // of the game's reload sound, so the test cannot be mistaken for the game's own audio. Empty =
     // re-issue the game's sound.

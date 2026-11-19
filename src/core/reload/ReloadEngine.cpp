@@ -93,6 +93,9 @@ void wpn_mem_clear(const std::string& key) { if (auto* m = wpn_mem_find(key)) *m
 bool s_restoring_mag_out = false;   // set_state must not drop a second magazine on a restore
 static Vec3             s_grab_pos{};            // the fetch hand (VR room) where it took the magazine or shell
 static bool             s_grab_live = true;      // false: a dev grab, which the hand must never seat on its own
+// A GRIP CLOSED THROUGH A LOAD ON A WEAPON WHOSE LOADS DO NOT HAND OVER (halo_vr_reloads.json loadGripHolds false, the
+// shotgun): the two-handed hold is refused until that grip opens (reload_engine_support_hand_busy).
+static bool             s_load_grip_block = false;
 bool s_reload_on = true;   // one release on the off edge (at a boot with reloadvr 0 there is nothing to release)
 // A reload tap made while a reset's window held the tick, dropped at the next press test. Declared
 // here because reload_release_windows (the reload state fragment) sets it and the press test below reads it.
@@ -619,6 +622,7 @@ void reload_seat_complete(long long nowt) {
         // reload button does nothing now: a shotgun fired dry stayed locked -- trigger dead, every shell
         // refused, the record carried across swaps (field report 2026-11-12, "I think I broke it").
         hidden_lock_end("shell in");
+        if (!rw_held().load_grip_holds && holster_grip_held(g_cfg.aim_left_hand)) s_load_grip_block = true;
         // ONE SHELL, ONE ROUND (user 2026-11-12: one shell in an empty shotgun filled the whole count).
         reload_slide_reset();
         am_shell_seated();
@@ -635,7 +639,9 @@ void reload_seat_complete(long long nowt) {
     // THE MAGAZINE IS THE SUPPORT GRIP (twoHandNeedsMagazine, the Spike Rifle): a hand still closed on it as it seats is
     // already holding the gun two-handed (user 2026-11-14: "we don't want to have to insert the mag and then regrip").
     // The same handover the pump gives: the hold may take that grip although it is older than its grab window.
-    if (rw_held().two_hand_needs_mag && !two_hand_latched() && holster_grip_held(g_cfg.aim_left_hand))
+    const bool grip_holds = rw_held().load_grip_holds;
+    if (!grip_holds && holster_grip_held(g_cfg.aim_left_hand)) s_load_grip_block = true;
+    if (grip_holds && rw_held().two_hand_needs_mag && !two_hand_latched() && holster_grip_held(g_cfg.aim_left_hand))
         g_sl_two_hand_handover_until.store(now_ticks() + ms_to_ticks(300), std::memory_order_relaxed);
     reload_haptic_step("seated", 3, 0.08f, 1.0f);
     if (!rw_held().insert_sound.empty()) ak_post_event_named(rw_held().insert_sound, "insert");   // the weapon's chosen insert sound
@@ -650,7 +656,7 @@ void reload_seat_complete(long long nowt) {
     // player eventually opened and closed it in the zone). The hand is empty now; the grab window guards the carry
     // BEFORE the seat, while it still holds a magazine. Ends when the grip opens (reload_engine_two_hand_handover).
     // Not when a rack is due: that hand is on its way to the handle, and a latched hold would refuse the rack.
-    if (!rack_first && !two_hand_latched() && holster_grip_held(g_cfg.aim_left_hand))
+    if (grip_holds && !rack_first && !two_hand_latched() && holster_grip_held(g_cfg.aim_left_hand))
         g_sl_two_hand_handover_until.store(now_ticks() + ms_to_ticks(10000), std::memory_order_relaxed);
     if (rack_first) {
         s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false;
