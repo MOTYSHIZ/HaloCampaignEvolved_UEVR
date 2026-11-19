@@ -14481,9 +14481,9 @@ public:
         // unconditionally meant no vehicles and no interaction for an entire chapter, and the left
         // grip is Throw Grenade, so every magazine grab lobbed a frag.
         //
-        // Reload button: withheld only while the press is still short enough to be a tap. Past the
-        // hold threshold it is released to the game, which gets a press starting slightly late
-        // rather than never.
+        // Reload button: by default never withheld (reloadwithhold, Config.hpp) -- the game's own
+        // reload runs hidden. With reloadwithhold=1, withheld only while the press is still short
+        // enough to be a tap; past the hold threshold the game gets a press starting late.
         if (reload_swallow_reload_button()) {
             state->Gamepad.wButtons &= (WORD)~g_cfg.reload_mask;
         }

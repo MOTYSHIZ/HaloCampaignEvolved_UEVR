@@ -272,13 +272,13 @@ first time the layer loads into the game.
 | Right stick **down** | Crouch |
 | Right stick **click** | Melee — or squeeze a grip and swing that hand (either hand; `meleegrip=0` to swing without the grip) |
 | Right trigger | Fire |
-| Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); a "Grip" prompt shows when you're in range |
+| Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); a "Grip" prompt shows when you're in range. With [manual reload](#configuration): grip at your belt to take a fresh magazine or shell, and grip the slide, pump or charging handle to rack it |
 | Left trigger | Throw grenade — or, while gripping two-handed, hold for the scope (`scopehold=0` to tap it open and shut; `scope`/`scopezoom` to tune) |
 | Right grip | Reach over your right shoulder and squeeze to switch weapons; over your left shoulder or at your right hip to put the weapon away and free your hand (squeeze there again to bring it back) |
 | Right A | Jump |
 | Left Y | Switch weapon — with a controller near your head, **pause** instead |
 | Left X | Equipment / overshield |
-| Right B | Reload — also the game's interact and get-into-vehicle button (in menus: **Back**) |
+| Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). **Hold:** the game's interact, weapon swap and get-into-vehicle, as quick as in the flat game (a press longer than 250 ms, `reloadhold`, is never a tap). A weapon without a manual reload, or `reloadvr=0`, leaves B entirely to the game. In menus: **Back** |
 
 ### How to zoom
 

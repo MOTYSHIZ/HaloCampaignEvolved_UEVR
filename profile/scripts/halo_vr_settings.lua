@@ -223,6 +223,7 @@ local HINTS = {
     aimbore       = { t = "enum", items = { "By your hand", "Along the drawn barrel" }, values = { 0, 1 } },
     reloadseat     = { t = "drag", min = 0.05, max = 1 },
     reloadholdfire = { t = "bool" },
+    reloadwithhold = { t = "bool" },
     reloadvrlog    = { t = "bool" },
     reloadresetholds = { t = "bool" },
     reloadposefreeze = { t = "bool" },
@@ -365,6 +366,8 @@ local LABELS = {
     reloadakmimic = "Reload step sounds",
     reloadpresspartial = "Round chambered: when the game reloads",
     reloadring = "Reload ring around the crosshair",
+    reloadhold = "Reload button: longest press that counts as a tap (ms)",
+    reloadwithhold = "Reload button: keep presses from the game until they are holds (old)",
     meleespeed = "Swing speed needed", holstermarkers = "Holster markers", holsterradius = "Holster reach",
     wristradar = "Radar dots on the motion tracker", wristhudplacement = "HUD placement", forcetubekick = "Kick strength",
     vehview = "View turns with the vehicle", vehhidebody = "Hide your body while seated",
@@ -1245,7 +1248,7 @@ local RELOAD_ADVANCED = {
                     "reloadgunholdramp", "reloadanimrate", "reloadresetholds" } },
     { "Each weapon's reload state", { "reloadstate", "reloadstatesave", "reloadstatehide", "reloadstatewaitms",
                     "reloadstatedrop", "reloadstatedeath", "reloadstatelevel" } },
-    { "Grip and measuring", { "gripexclusive", "zonesnap" } },
+    { "Reload button and grip", { "reloadhold", "reloadwithhold", "gripexclusive", "zonesnap" } },
 }
 local RELOAD_OWN = { reloadvr = true, slidevr = true }
 for _, k in ipairs(RELOAD_BASICS) do RELOAD_OWN[k] = true end

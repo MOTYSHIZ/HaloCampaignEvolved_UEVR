@@ -159,7 +159,10 @@ void reload_note_buttons(unsigned short buttons) {
 
 bool reload_swallow_reload_button() {
     if (!g_cfg.reload_vr || g_cfg.reload_mask == 0 || g_reload_weapon_off.load(std::memory_order_relaxed)) return false;
-    // Withhold only while the press is still short enough to be a tap.
+    // By default the press goes straight to the game (reload_withhold, Config.hpp): its own reload
+    // runs hidden, and its own hold time is the only one. Withheld only when asked, and then only
+    // while the press is still short enough to be a tap.
+    if (!g_cfg.reload_withhold) return false;
     return s_reload_down_at.load(std::memory_order_relaxed) != 0 &&
            !s_reload_passing.load(std::memory_order_relaxed);
 }
@@ -218,6 +221,12 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
     const unsigned short rising = (unsigned short)(btn & ~s_prev_buttons);
     s_prev_buttons = btn;
     features_reload_buttons_read();
+
+    // The weapon in hand BEFORE the press, kept while the button is up and no tap waits: the game
+    // sees the press too, and a press long enough to swap must not also drop the new gun's magazine.
+    if (g_cfg.reload_mask != 0 && (btn & (unsigned short)g_cfg.reload_mask) == 0 &&
+        !s_reload_tap.load(std::memory_order_relaxed))
+        features_reload_weapon_before_press();
 
     // A completed TAP, not a rising edge. The rising edge cannot tell a reload from the start of
     // an Interact hold, and treating them alike is what cost a chapter of vehicles.
