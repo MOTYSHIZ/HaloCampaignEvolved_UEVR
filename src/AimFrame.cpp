@@ -138,7 +138,11 @@ void retwidget_describe(API::UObject* w, int depth, int* budget, std::string* ou
     // is up, yet are not seen in it. Size, scale, offset and colour alpha are what is left to differ.
     {
         const std::string nm = fn != nullptr ? narrow(fn->to_string()) : std::string();
-        if (nm.rfind("HitMarker", 0) == 0 || nm.rfind("Hitmarkers", 0) == 0 || nm == "Reticle_Image") {
+        // The scope layers too: they draw AFTER the markers in the reticle overlay, so a zoomed scope's art
+        // covers them -- the sniper shows no markers in the frame where the assault rifle does.
+        if (nm.rfind("HitMarker", 0) == 0 || nm.rfind("Hitmarkers", 0) == 0 || nm == "Reticle_Image" ||
+            nm == "Scope_Image" || nm == "ScopeSlot" || nm == "HaloUICanvasPanel_0" ||
+            nm.rfind("WBP_WeaponAim_Scope", 0) == 0 || nm == "Shared_Overlay") {
             alignas(16) uint8_t q[64] = {0};
             double dsx = -1.0, dsy = -1.0;
             if (auto* cls = w->get_class(); cls != nullptr && cls->find_function(L"GetDesiredSize") != nullptr) {
