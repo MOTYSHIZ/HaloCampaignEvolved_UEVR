@@ -1774,14 +1774,20 @@ end
 -- ---------------------------------------------------------------- feature tiers
 -- Every switchable feature, from the plugin's registry, in a section per tier. The tier decides the
 -- default; the player's own switch always wins, and the 'x' puts a feature back on its default.
+-- A catalog entry by key, through a table built once per catalog load: the pages, the presets and the search ask for
+-- hundreds of entries a frame, and a walk of the whole catalog for each one cost milliseconds while the menu is open.
+local entry_map, entry_map_for = nil, nil
 local function find_entry(key)
     if user_catalog == nil then return nil end
-    for _, section in ipairs(user_catalog) do
-        for _, e in ipairs(section.keys) do
-            if e.key == key then return e end
+    if entry_map_for ~= user_catalog then
+        entry_map, entry_map_for = {}, user_catalog
+        for _, section in ipairs(user_catalog) do
+            for _, e in ipairs(section.keys) do
+                if entry_map[e.key] == nil then entry_map[e.key] = e end
+            end
         end
     end
-    return nil
+    return entry_map[key]
 end
 
 -- Which tiers each panel draws. devexperimental is deliberately NOT in TIER_ORDER: it belongs under
@@ -2683,17 +2689,7 @@ local BIND_ROWS = {
              "Unbound = grenades are on the LEFT TRIGGER whenever you are not gripping two-handed." },
 }
 
--- Catalog lookup, so this panel shows the same defaults and tooltips as the main settings list
--- rather than a second copy that can drift out of step with the shipped catalog.
-local function find_entry(key)
-    if user_catalog == nil then return nil end
-    for _, section in ipairs(user_catalog) do
-        for _, e in ipairs(section.keys) do
-            if e.key == key then return e end
-        end
-    end
-    return nil
-end
+
 
 -- Returns exactly ONE value. The parentheses are load-bearing: effective() returns
 -- (value, overridden), and a bare `return effective(...)` forwards BOTH -- which then arrive as
