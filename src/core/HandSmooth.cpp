@@ -5,9 +5,11 @@
 #include "DevTools.hpp"
 #include "Math.hpp"
 #include "core/Services.hpp"
+#include "TwoHandAim.hpp"   // two_hand_latched: the line is steadied only during a two-handed hold
 #include "uevr/API.hpp"
 
 #include <Windows.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -144,6 +146,81 @@ bool step(HandState& h, const Vec3& rp, const Quat& rq, long long t, const Confi
     return true;
 }
 
+// ---- THE HANDS' LINE, STEADIED (config: hand_smooth_two_hand_line). Ported from the MCC VR mod's
+// two_hand_line_steady.h. Hand smoothing holds each hand's turn firmly but its POSITION lightly (the
+// position cutoff opens by posbeta Hz per m/s, and a trembling hand moves a few cm/s), so the line between
+// the hands -- which steers a two-handed aim -- keeps their tremor, and a zoom magnifies it. The line is
+// filtered as a DIRECTION with a 1 Euro filter, settings per zoom stage; a change of settings only changes
+// how fast it follows from then on, so nothing jumps. It starts again at the measured line on a new hold
+// and after kLineStaleS with no line. Render thread only, like the hands' own filter state.
+std::atomic<int> g_zoom_stage{0};
+constexpr float kLineStaleS  = 0.1f;    // no line this long: start again at the line as measured
+constexpr float kLineRepeatS = 0.025f;  // the same line again this soon: a frame that outran the tracker
+constexpr float kLineSpeedHz = 10.0f;   // the cutoff of the line's turn-speed estimate
+
+struct LineState {
+    bool  have = false;
+    Vec3  line{};      // the steadied line (unit)
+    Vec3  line_raw{};  // the last line as measured (unit)
+    float rate = 0.0f; // turn speed estimate, rad/s
+    float wait = 0.0f; // seconds since the filter last stepped
+};
+LineState g_line;
+
+bool v_unit(const Vec3& v, Vec3* out) {
+    const float l = v_len(v);
+    if (!std::isfinite(l) || l < 1e-6f) return false;
+    *out = Vec3{v.x / l, v.y / l, v.z / l};
+    return true;
+}
+float v_dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec3  v_cross(const Vec3& a, const Vec3& b) {
+    return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+float v_angle(const Vec3& a, const Vec3& b) { return std::atan2(v_len(v_cross(a, b)), v_dot(a, b)); }
+
+// `t` of the way from unit `from` to unit `to` along the great circle.
+Vec3 v_slerp_dir(const Vec3& from, const Vec3& to, float t) {
+    const float ang = v_angle(from, to);
+    Vec3 out{};
+    if (!(ang > 1e-4f)) return v_unit(v_lerp(from, to, t), &out) ? out : to;
+    const float s = std::sin(ang), a = std::sin((1.0f - t) * ang) / s, b = std::sin(t * ang) / s;
+    return v_unit(Vec3{from.x * a + to.x * b, from.y * a + to.y * b, from.z * a + to.z * b}, &out) ? out : to;
+}
+
+// One frame: `raw` the line as measured, `dt` seconds since the last frame. Returns the line to use (unit).
+// Off (min_hz 0), or a line that cannot be normalised: the line as measured, and the history is dropped.
+Vec3 line_step(const Vec3& raw, float dt, float min_hz, float beta) {
+    Vec3 m{};
+    if (!v_unit(raw, &m) || !(min_hz > 0.0f) || !std::isfinite(min_hz)) { g_line.have = false; return m; }
+    const float add = std::isfinite(dt) ? clampf(dt, 0.0f, 0.25f) : 2.0f * kLineStaleS;
+    g_line.wait = (std::min)(g_line.wait + add, 10.0f);
+    if (!g_line.have || g_line.wait > kLineStaleS) {
+        g_line = LineState{true, m, m, 0.0f, 0.0f};
+        return m;
+    }
+    if (std::memcmp(&m, &g_line.line_raw, sizeof(Vec3)) == 0 && g_line.wait <= kLineRepeatS) return g_line.line;
+    const float d = g_line.wait;
+    g_line.wait = 0.0f;
+    if (!(d > 0.0f)) return g_line.line;
+    const float turn = v_angle(g_line.line_raw, m);
+    if (std::isfinite(turn)) g_line.rate += (turn / d - g_line.rate) * alpha_for(kLineSpeedHz, d);
+    const float b = std::isfinite(beta) ? (std::max)(beta, 0.0f) : 0.0f;
+    const Vec3 next = v_slerp_dir(g_line.line, m, alpha_for(min_hz + b * g_line.rate, d));
+    g_line.line_raw = m;
+    if (std::isfinite(next.x) && std::isfinite(next.y) && std::isfinite(next.z) && v_dot(next, next) > 0.8f) {
+        g_line.line = next;
+    } else {
+        g_line.line = m;
+        g_line.rate = 0.0f;
+    }
+    return g_line.line;
+}
+
+#if HALO_VR_DEV
+float s_line_max_deg = 0.0f;   // the largest turn the line filter applied in the log window
+#endif
+
 void withdraw(int slot) {
     AcquireSRWLockExclusive(&g_pub_lock);
     g_pub[slot].valid = false;
@@ -169,6 +246,13 @@ void log_frame(long long t, const Config& cfg) {
                          g_serves.exchange(0, std::memory_order_relaxed) / secs, s_max_pos_mm, s_max_rot_deg,
                          cfg.hand_smooth_pos_min, cfg.hand_smooth_pos_beta, cfg.hand_smooth_rot_min,
                          cfg.hand_smooth_rot_beta, cfg.hand_smooth_dcut, cfg.hand_smooth_melee ? "smoothed" : "raw");
+    API::get()->log_info("[Halo-CampE-UEVR] HANDSMOOTH line: %s, zoom stage %d, largest line turn %.3f deg  "
+                         "[min %.2f/%.2f/%.2f beta %.1f/%.1f/%.1f]",
+                         cfg.hand_smooth_two_hand_line ? "on" : "off", g_zoom_stage.load(std::memory_order_relaxed),
+                         s_line_max_deg, cfg.hand_smooth_line_min_hz[0], cfg.hand_smooth_line_min_hz[1],
+                         cfg.hand_smooth_line_min_hz[2], cfg.hand_smooth_line_beta[0],
+                         cfg.hand_smooth_line_beta[1], cfg.hand_smooth_line_beta[2]);
+    s_line_max_deg = 0.0f;
     s_frames = s_steps = 0; s_max_pos_mm = s_max_rot_deg = 0.0f; s_log_t = t;
 }
 #endif
@@ -191,6 +275,8 @@ void hand_smooth_frame() {
 #endif
 
     const int32_t ids[2] = {API::VR::get_left_controller_index(), API::VR::get_right_controller_index()};
+    Published pub[2]{};
+    bool have_pub[2] = {false, false};
     for (int s = 0; s < 2; ++s) {
         const int32_t idx = ids[s];
         const bool is_aim = (s == 0) == g_cfg.aim_left_hand;
@@ -220,9 +306,8 @@ void hand_smooth_frame() {
         p.aim.rotation.x = fa.x; p.aim.rotation.y = fa.y; p.aim.rotation.z = fa.z; p.aim.rotation.w = fa.w;
         p.aim.position.x += fp.x - rp.x; p.aim.position.y += fp.y - rp.y; p.aim.position.z += fp.z - rp.z;
 
-        AcquireSRWLockExclusive(&g_pub_lock);
-        g_pub[s] = p;
-        ReleaseSRWLockExclusive(&g_pub_lock);
+        pub[s] = p;
+        have_pub[s] = true;
 
 #if HALO_VR_DEV
         if (g_cfg.hand_smooth_log) {
@@ -236,7 +321,46 @@ void hand_smooth_frame() {
         (void)stepped;
 #endif
     }
+
+    // THE HANDS' LINE, during a two-handed hold: steady it, and turn the support hand about the aim hand onto
+    // it, so every reader of the hands (the hold, the aim, the arms) sees the one steadied line.
+    {
+        const int ai = g_cfg.aim_left_hand ? 0 : 1, si = 1 - ai;
+        static long long s_line_t = 0;
+        const float dt = (s_line_t != 0) ? (float)(t - s_line_t) * 1e-6f : 0.0f;
+        s_line_t = t;
+        if (g_cfg.hand_smooth_two_hand_line && have_pub[ai] && have_pub[si] && two_hand_latched()) {
+            const int stage = (std::min)((std::max)(g_zoom_stage.load(std::memory_order_relaxed), 0), 2);
+            const Vec3 a = to_vec(pub[ai].grip.position), sp = to_vec(pub[si].grip.position);
+            const Vec3 raw{sp.x - a.x, sp.y - a.y, sp.z - a.z};
+            const float len = v_len(raw);
+            const Vec3 line = line_step(raw, dt, g_cfg.hand_smooth_line_min_hz[stage],
+                                        g_cfg.hand_smooth_line_beta[stage]);
+            if (len > 1e-4f && std::isfinite(line.x) && std::isfinite(line.y) && std::isfinite(line.z)) {
+                const Vec3 d{a.x + line.x * len - sp.x, a.y + line.y * len - sp.y, a.z + line.z * len - sp.z};
+                pub[si].grip.position.x += d.x; pub[si].grip.position.y += d.y; pub[si].grip.position.z += d.z;
+                pub[si].aim.position.x  += d.x; pub[si].aim.position.y  += d.y; pub[si].aim.position.z  += d.z;
+#if HALO_VR_DEV
+                if (g_cfg.hand_smooth_log) {
+                    Vec3 ru{};
+                    if (v_unit(raw, &ru)) s_line_max_deg = (std::max)(s_line_max_deg, RAD2DEG * v_angle(ru, line));
+                }
+#endif
+            }
+        } else {
+            g_line.have = false;
+        }
+    }
+    for (int s = 0; s < 2; ++s) {
+        if (!have_pub[s]) continue;
+        AcquireSRWLockExclusive(&g_pub_lock);
+        g_pub[s] = pub[s];
+        ReleaseSRWLockExclusive(&g_pub_lock);
+    }
 }
+
+void hand_smooth_set_zoom_stage(int stage) { g_zoom_stage.store(stage, std::memory_order_relaxed); }
+int  hand_smooth_zoom_stage() { return g_zoom_stage.load(std::memory_order_relaxed); }
 
 bool hand_smooth_get(int32_t idx, API::VR::Pose* grip, API::VR::Pose* aim) {
     if (idx < 0) return false;
@@ -271,6 +395,17 @@ bool hand_smooth_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "handsmoothrotbeta") == 0) { g_cfg.hand_smooth_rot_beta = clampf((float)v, 0.0f, 1000.0f); return true; }
     if (_stricmp(key, "handsmoothdcut")    == 0) { g_cfg.hand_smooth_dcut     = clampf((float)v, 0.1f, 100.0f); return true; }
     if (_stricmp(key, "handsmoothmelee")   == 0) { g_cfg.hand_smooth_melee    = (v != 0.0); return true; }
+    if (_stricmp(key, "handsmoothline")    == 0) { g_cfg.hand_smooth_two_hand_line = (v != 0.0); return true; }
+    {
+        static const char* const kStage[3] = { "", "zoom1", "zoom2" };
+        for (int i = 0; i < 3; ++i) {
+            char mk[48], bk[48];
+            snprintf(mk, sizeof(mk), "handsmoothline%smin", kStage[i]);
+            snprintf(bk, sizeof(bk), "handsmoothline%sbeta", kStage[i]);
+            if (_stricmp(key, mk) == 0) { g_cfg.hand_smooth_line_min_hz[i] = clampf((float)v, 0.0f, 30.0f); return true; }
+            if (_stricmp(key, bk) == 0) { g_cfg.hand_smooth_line_beta[i]   = clampf((float)v, 0.0f, 1000.0f); return true; }
+        }
+    }
     // Parsed in every build so a dev cfg line is never an unknown key; it only acts in dev builds.
     if (_stricmp(key, "handsmoothlog")     == 0) { g_cfg.hand_smooth_log      = (v != 0.0); return true; }
     return false;

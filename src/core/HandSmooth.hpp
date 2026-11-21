@@ -58,6 +58,11 @@ bool hand_smooth_get(int32_t idx, uevr::API::VR::Pose* grip, uevr::API::VR::Pose
 // get_pose's read (the handsmooth feature's pose_latched slot).
 bool hand_smooth_lookup(int32_t idx, bool use_aim, uevr::API::VR::Pose* out);
 
+// The game's zoom stage for the hands' line filter: 0 not zoomed, 1 the first zoom, 2 a further one.
+// Written by the game thread (AimFrame.cpp, from the game's FOV), read by the render thread.
+void hand_smooth_set_zoom_stage(int stage);
+int  hand_smooth_zoom_stage();
+
 // Core keys (core/CoreKeys.cpp).
 bool hand_smooth_parse_key(const char* key, const char* val, double v);
 
