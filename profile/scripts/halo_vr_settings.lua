@@ -3385,11 +3385,35 @@ local function parse_query(q)
     return groups
 end
 
+-- One letter off: added, missing, changed, or two neighbours swapped (only for the close-match pass).
+local function one_off(a, b)
+    local la, lb = #a, #b
+    if math.abs(la - lb) > 1 or a == b then return a == b end
+    if la == lb then
+        local diff = {}
+        for i = 1, la do if a:sub(i, i) ~= b:sub(i, i) then diff[#diff + 1] = i; if #diff > 2 then return false end end end
+        if #diff == 1 then return true end
+        return #diff == 2 and diff[2] == diff[1] + 1 and a:sub(diff[1], diff[1]) == b:sub(diff[2], diff[2])
+               and a:sub(diff[2], diff[2]) == b:sub(diff[1], diff[1])
+    end
+    if la > lb then a, b, la, lb = b, a, lb, la end
+    local i = 1
+    while i <= la and a:sub(i, i) == b:sub(i, i) do i = i + 1 end
+    return a:sub(i) == b:sub(i + 1)
+end
+local function near_hit(text, field)
+    for w in field:gmatch("[%w%-']+") do
+        if #w >= #text - 1 and (one_off(text, w) or (#w > #text and one_off(text, w:sub(1, #text)))) then return true end
+    end
+    return false
+end
+
 local function term_hits(t, fields)
     for _, f in ipairs(fields) do
         if f ~= "" then
             if t.compare == "partial" then
                 if f:find(t.text, 1, true) then return true end
+                if t.near and near_hit(t.text, f) then return true end
             elseif t.compare == "exact" then
                 if f == t.text then return true end
             elseif t.compare == "starts" then
@@ -3447,6 +3471,27 @@ local function index_stamp()
     return tostring(user_catalog) .. tostring(features)
 end
 
+-- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
+-- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
+local KEYWORDS = {
+    turnmode = "rotate rotation spin comfort motion sickness", snapdeg = "rotate rotation", smoothdps = "rotate rotation",
+    roomscale = "walk walking physical room movement play space", headblock = "clip clipping lean",
+    hmdleash = "leash drift recenter", handsmooth = "jitter shake shaky stabilise stabilize smoothing",
+    cutscenesize = "movie video cinema", cutsceneup = "movie video", heightcal = "tall short floor",
+    heightmode = "sit sitting chair standing stand", heighttrim = "taller shorter offset",
+    heightcrouch = "duck ducking", aimwidgetscale = "bigger smaller larger reticle reticule dot",
+    aimwidgetgain = "bright dim dark visible glow reticle", aimreticule = "crosshair reticle dot",
+    xrlayer = "crisp sharp blurry dim crosshair reticle", hudhide = "hud screen reticle",
+    xrlayernav = "objective marker navpoint", xrtext = "notification message popup",
+    twohand = "both hands two hands stock support", scope = "sniper aim", scopehold = "toggle sniper",
+    scopeframe = "scope sniper", meleeswing = "punch hit bash", holster = "shoulder swap stow switch weapon",
+    holstergren = "throw chest", reloadvr = "magazine mag ammo", vehtp = "warthog ghost banshee scorpion tank",
+    vehaim = "steer drive turret warthog", cullfix = "pop popping disappear vanish lod fps performance",
+    culldist = "view distance fps performance lod", perflog = "stutter lag fps", mapbtnlog = "controller",
+    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", maprstickup = "run",
+    gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows", ["act:presets"] = "layout scheme profile",
+}
+
 local function build_index()
     local idx, seen = {}, {}
     local function add(e)
@@ -3454,8 +3499,14 @@ local function build_index()
             if seen[e.id] then return end
             seen[e.id] = true
         end
+        -- What is found: the name, the section, the page, the help, the key, the choices a dropdown offers
+        -- ("Smooth turn"), and the everyday words above.
+        local choices = ""
+        local h = e.key ~= nil and (HINTS[e.key] or (e.entry and infer_hint(e.entry))) or nil
+        if h ~= nil then choices = table.concat(h.names or h.items or {}, " ") end
         e.fields = { (e.label or ""):lower(), (e.section or ""):lower(), (e.page and e.page.title or ""):lower(),
-                     (e.notes or ""):lower(), (e.key or ""):lower() }
+                     (e.notes or ""):lower(), (e.key or ""):lower(), choices:lower(),
+                     (KEYWORDS[e.key or ""] or KEYWORDS[e.id or ""] or "") }
         idx[#idx + 1] = e
     end
     local function add_key(p, section, k, help)
@@ -3551,11 +3602,35 @@ local function draw_search_results()
         for _, e in ipairs(search.index) do
             if query_matches(groups, e.fields) then list[#list + 1] = e end
         end
-        search.matched, search.matched_q = list, search.query
+        -- NOTHING FOUND: a slip of the finger ("crosshiar", "reloda") should not end the search. Each plain word of
+        -- four letters or more may then match a word of the text that is one letter off (one added, missing, changed
+        -- or two swapped). Only when the exact search finds nothing, so a correct word is never crowded out.
+        search.close = false
+        if #list == 0 then
+            for _, g in ipairs(groups) do
+                for _, t in ipairs(g) do
+                    if t.compare == "partial" and not t.exclude and #t.text >= 4 then t.near = true end
+                end
+            end
+            for _, e in ipairs(search.index) do
+                if query_matches(groups, e.fields) then list[#list + 1] = e end
+            end
+            search.close = (#list > 0)
+        end
+        -- Page order, as MCC VR lists them -- but the settings a page shows up front come before any page's
+        -- Advanced ones, so "crosshair" opens on the crosshair rather than on the zoom lens's internals.
+        local front, back = {}, {}
+        for _, e in ipairs(list) do
+            if (e.section or ""):find("^Advanced") then back[#back + 1] = e else front[#front + 1] = e end
+        end
+        for _, e in ipairs(back) do front[#front + 1] = e end
+        search.matched, search.matched_q = front, search.query
     end
     local matched = search.matched
     if #matched == 0 then
         dim_block("No setting matches.")
+    elseif search.close then
+        dim_block("Nothing matches exactly. Close matches:")
     else
         dim_block(#matched == 1 and "1 setting matches. Change it here, or Go to its page."
                   or (#matched .. " settings match. Change them here, or Go to one's page."))
@@ -3563,7 +3638,7 @@ local function draw_search_results()
     local last = nil
     for i, e in ipairs(matched) do
         if i > 40 then break end
-        local grp = e.page.title .. "  " .. RAQUO .. "  " .. e.section
+        local grp = (e.section == e.page.title) and e.page.title or (e.page.title .. "  " .. RAQUO .. "  " .. e.section)
         if grp ~= last then
             imgui.spacing()
             imgui.text_colored(grp, C.accent)
