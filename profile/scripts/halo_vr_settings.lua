@@ -2739,17 +2739,25 @@ end
 -- WHY CAPTURE NEEDS THE MENU CLOSED. With UEVR's overlay open the VR mod zeroes the pad upstream,
 -- so no controller input reaches the plugin at all. The menu can only ARM; the player closes it
 -- and presses. Exactly the flow the Calibration panel already uses, for exactly the same reason.
+-- `builtin` is the control that does the action with no button bound, shown in the row instead of "not bound" (the
+-- MCC VR rule: every action shows what it is really on). `keeps` = a bound button is ADDED and the built-in control
+-- still works (the plugin injects the same mask the built-in sends; it consumes only the bound button).
 local BIND_ROWS = {
     { key = "bindcrouch",    name = "Crouch",           def = "0x0000",
+      builtin = "Right stick down", keeps = true,
       note = "Unbound = crouch is on RIGHT STICK DOWN (the shipped default)." },
     { key = "bindmelee",     name = "Melee",            def = "0x0000",
+      builtin = "Right stick click, or swing your fist", keeps = true,
       note = "Unbound = melee is RIGHT STICK CLICK, plus the swing gesture." },
     { key = "bindreload",    name = "Reload",           def = "0x0000",
+      builtin = "Right B, or the magazine gesture", keeps = true,
       note = "Unbound = reload is the game's own button (right B), or the magazine gesture\n" ..
              "while Manual reload is on (the default)." },
     { key = "bindscope",     name = "Scope toggle",     def = "0x0000",
+      builtin = "Left trigger", keeps = true,
       note = "Unbound = the scope is on the LEFT TRIGGER. Binding a button keeps the trigger too." },
     { key = "binddpadshift", name = "D-pad shift",      def = "0x0000",
+      builtin = "Reach for your head", keeps = true,
       note = "Hold to turn the left stick into the d-pad.\n" ..
              "Unbound = reach for your head for the d-pad (right stick UP is sprint)." },
     { key = "mapfrom",       name = "Swap a button: press this",     def = "0x2000",
@@ -2760,8 +2768,10 @@ local BIND_ROWS = {
     { key = "mapmenuback",   name = "Menu: Back",       def = "0x4000",
       note = "Acts as Back while a menu is open. Gameplay binds pause automatically there." },
     { key = "bindequip",     name = "Equipment",        def = "0x0004",
+      builtin = "Left X only (through the swap above)",
       note = "Overshield or active camo. Also on left X. Unbound = left X only." },
     { key = "grenadefrom",   name = "Grenade",          def = "0x0000",
+      builtin = "Left trigger, when one-handed",
       note = "The left grip belongs to the mod (the two-handed hold), so grenades moved.\n" ..
              "Unbound = grenades are on the LEFT TRIGGER whenever you are not gripping two-handed." },
 }
@@ -2788,11 +2798,15 @@ end
 -- The gamepad name and, where it is known, the controller button that sends it: on Touch-style controllers left X
 -- arrives as the gamepad's B and right B as its X (measured on this profile with "Log button presses").
 local PHYSICAL = { [0x2000] = "your left X", [0x4000] = "your right B" }
-local function mask_label(v)
+local function mask_label(v, row)
     local n = tonumber(v)
     if n == nil then return tostring(v) .. " (unreadable)" end
     n = math.floor(n)
-    if n == 0 then return "not bound" end
+    if n == 0 then return (row and row.builtin) or "not bound" end
+    if row and row.keeps and row.builtin then
+        local label = mask_label(n)
+        return label .. ", or " .. row.builtin:sub(1, 1):lower() .. row.builtin:sub(2)
+    end
     local nm = named_lookup(BTN_NAMES, n)
     if nm ~= nil and PHYSICAL[n] ~= nil then return nm .. " (" .. PHYSICAL[n] .. ")" end
     if nm ~= nil then return nm end
@@ -2816,7 +2830,8 @@ local function draw_controls()
     end
     -- How to rebind, short; why capture rather than a list is in the tooltip (button names differ between runtimes:
     -- on Quest the right controller's B arrives as "X", so a list would bind the wrong button).
-    dim_block("Press Rebind, close this menu, then press the button you want: it is recorded, not fired. " ..
+    dim_block("Each action shows what it is on now. Press Rebind, close this menu, then press the button you " ..
+              "want: it is recorded, not fired, and the control already listed keeps working. " ..
               "Reopen the menu to see it.")
 
     -- Conflict scan. Two actions on one mask is not illegal (the apply order is defined), but it
@@ -2854,7 +2869,7 @@ local function draw_controls()
             imgui.table_next_column()
             imgui.text(row.name)
             local hovered = imgui.is_item_hovered()
-            imgui.text_colored(mask_label(cur) .. (shared and "  -- shared with another action" or ""),
+            imgui.text_colored(mask_label(cur, row) .. (shared and "  -- shared with another action" or ""),
                                shared and C.warn or C.dim)
             if hovered or imgui.is_item_hovered() then
                 local entry = find_entry(row.key)
@@ -2881,7 +2896,11 @@ local function draw_controls()
             imgui.same_line()
             if imgui.button("Unbind") then queue("user", row.key, "0x0000") end
             if imgui.is_item_hovered() then
-                imgui.set_tooltip("Set this action to no button.\n" .. row.note)
+                if row.keeps then
+                    imgui.set_tooltip("Remove the extra button. " .. row.builtin .. " keeps doing it.")
+                else
+                    imgui.set_tooltip("Set this action to no button.\n" .. row.note)
+                end
             end
 
             if user_over[row.key] ~= nil or pending_user[row.key] ~= nil then
