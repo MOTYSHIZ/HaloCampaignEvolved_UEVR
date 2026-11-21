@@ -133,6 +133,31 @@ void retwidget_describe(API::UObject* w, int depth, int* budget, std::string* ou
     snprintf(b, sizeof(b), " %.*s%s(%s) v%d o%.2f", depth, ">>>>>>>>>", fn != nullptr ? narrow(fn->to_string()).c_str() : "?",
              narrow(class_name_of(w)).c_str(), vis != nullptr ? (int)*vis : -1, op != nullptr ? *op : -1.0f);
     *out += b;
+    // HOW THE HIT MARKERS AND THE CROSSHAIR ARE DRAWN: the markers turn visible and time out while the frame
+    // is up, yet are not seen in it. Size, scale, offset and colour alpha are what is left to differ.
+    {
+        const std::string nm = fn != nullptr ? narrow(fn->to_string()) : std::string();
+        if (nm.rfind("HitMarker", 0) == 0 || nm.rfind("Hitmarkers", 0) == 0 || nm == "Reticle_Image") {
+            alignas(16) uint8_t q[64] = {0};
+            double dsx = -1.0, dsy = -1.0;
+            if (auto* cls = w->get_class(); cls != nullptr && cls->find_function(L"GetDesiredSize") != nullptr) {
+                w->call_function(L"GetDesiredSize", q);
+                dsx = reinterpret_cast<double*>(q)[0];
+                dsy = reinterpret_cast<double*>(q)[1];
+            }
+            // FWidgetTransform: Translation, Scale, Shear (FVector2D, doubles), Angle.
+            const auto* rt = w->get_property_data<double>(L"RenderTransform");
+            const auto* col = w->get_property_data<float>(L"ColorAndOpacity");   // UImage: FLinearColor
+            const auto* wo = w->get_property_data<float>(L"WidthOverride");      // USizeBox
+            const auto* ho = w->get_property_data<float>(L"HeightOverride");
+            char e[200];
+            snprintf(e, sizeof(e), "[ds %.0fx%.0f sc %.2f,%.2f tr %.0f,%.0f a%.2f wo%.0f ho%.0f]", dsx, dsy,
+                     rt != nullptr ? rt[2] : -1.0, rt != nullptr ? rt[3] : -1.0, rt != nullptr ? rt[0] : 0.0,
+                     rt != nullptr ? rt[1] : 0.0, col != nullptr ? col[3] : -1.0f, wo != nullptr ? *wo : -1.0f,
+                     ho != nullptr ? *ho : -1.0f);
+            *out += e;
+        }
+    }
     // A user widget: its own tree.
     if (API::UObject* tree = retwidget_ptr(w, L"WidgetTree")) {
         retwidget_describe(retwidget_ptr(tree, L"RootWidget"), depth + 1, budget, out);
@@ -185,10 +210,17 @@ void retwidget_probe(uint32_t tick, bool up) {
     int budget = 120;
     retwidget_describe(w, 0, &budget, &sig);
     if (sig == s_last && up == s_last_up) return;
+    // Only the samples that answer the question: a marker showing, or the frame coming up or down. The
+    // crosshair's own recoil changes the description every few ticks and would spend the cap on nothing.
+    const bool marker = sig.find("HitMarker_Default(Image) v3") != std::string::npos ||
+                        sig.find("HitMarker_Critical(Image) v3") != std::string::npos ||
+                        sig.find("HitMarker_Kill(Image) v3") != std::string::npos;
+    const bool edge = (up != s_last_up);
     s_last = sig;
     s_last_up = up;
+    if (!marker && !edge) return;
     static int s_lines = 0;
-    if (++s_lines > 300) return;
+    if (++s_lines > 1500) return;
     API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET frame=%s %s:%s", up ? "UP" : "down",
                          narrow(class_name_of(w)).c_str(), sig.c_str());
 }
