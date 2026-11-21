@@ -1265,7 +1265,8 @@ end
 -- imgui.text does not wrap, and this build's Lua bindings expose no wrapped-text call, so long
 -- lines clip at the panel edge. Wrap to the panel's MEASURED width instead: each source line is
 -- kept as its own line (so aligned value tables survive), and only over-long lines are
--- soft-wrapped at word boundaries with a two-space hanging indent.
+-- soft-wrapped at word boundaries. Prose continues flush left; a list item's continuation hangs
+-- under its text, not under its number or dash.
 local char_w = nil
 local function avail_cols()
     if char_w == nil then
@@ -1313,7 +1314,7 @@ local function print_text_block(s)
         local line = unit
         -- continuation lines hang under a list item's text, not under its number
         local lead = line:match("^(%s*%d+[%.%)=]%s)") or line:match("^(%s*[-*]%s)")
-        local hang = lead ~= nil and string.rep(" ", #lead) or "  "
+        local hang = lead ~= nil and string.rep(" ", #lead) or ""
         while #line > cols do
             local cut = nil
             for i = cols, math.max(1, cols - 40), -1 do
@@ -1826,10 +1827,11 @@ local function draw_pages(nav_id, pages, intro, list_name, force_narrow)
     end
 
     if intro then intro() end
-    local col_w = math.floor(250 * UI.s)
+    -- the column is widened by the scrollbar it may grow, and the rows keep clear of it
+    local col_w = math.floor(250 * UI.s) + UI.scroll_w
     push_col(COL.ChildBg, C.column)
     begin_child("##nav_" .. nav_id, col_w, 0, WF_PADDING)
-    local rw = col_w - UI.win_pad * 2
+    local rw = col_w - UI.win_pad * 2 - UI.scroll_w
     for i, p in ipairs(pages) do
         if nav_row(nav_id .. i, p.short, p == page, note_for(p), rw) then nav_sel[nav_id] = p.id end
     end
@@ -4039,10 +4041,11 @@ local function draw_body()
         return
     end
 
-    local col_w = math.floor(240 * UI.s)
+    -- the column is widened by the scrollbar it may grow, and the rows keep clear of it
+    local col_w = math.floor(240 * UI.s) + UI.scroll_w
     push_col(COL.ChildBg, C.column)
     begin_child("##nav", col_w, 0, WF_PADDING)
-    local rw = col_w - UI.win_pad * 2
+    local rw = col_w - UI.win_pad * 2 - UI.scroll_w
     for _, p in ipairs(pages) do
         local note, ncol = page_note(p)
         if nav_row("nav_" .. p.id, p.title, (not searching) and p == page, note, rw, ncol) then open_page(p.id) end
