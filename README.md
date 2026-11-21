@@ -429,7 +429,7 @@ thumbsticks) and pick **Halo VR** in the overlay's left column (under LuaLoader)
 on your monitor while it is open, so you can use it there with the mouse and keyboard.
 
 - **Pages.** Quick setup (the settings most players change first), Comfort, Height and crouch,
-  Controls, Weapons, Manual reload, Reticle and HUD, Vehicles, Calibration, Graphics and performance,
+  Controls, Weapons, Manual reload, Crosshair and HUD, Vehicles, Calibration, Graphics and performance,
   Experimental and Support. Each page shows the settings players usually want, with a line of help
   under each, and keeps the fine tuning in a closed **Advanced settings** section at its foot.
   Point at a setting for its full description.
@@ -461,8 +461,9 @@ on your monitor while it is open, so you can use it there with the mouse and key
   and more, contributed by [blindcowboy24](https://github.com/blindcowboy24). They are works in
   progress and may break things or feel unfinished.
 
-A setting you changed is marked with a cyan bar and gets a **Reset** button, and each page in the
-list shows how many of its settings you changed. Changes save to `halo_vr_user.cfg`, exactly as a hand
+A setting you changed is marked with a cyan bar and gets a **Reset** button, each page in the list
+shows how many of its settings you changed, and **Reset this page to defaults** at the foot of a page
+takes the whole page back (it never touches your calibration). Changes save to `halo_vr_user.cfg`, exactly as a hand
 edit would, and apply within a couple of seconds. While a calibration or a rebind is armed, the top
 of the menu says so. The developers' research settings are on a **Developer** page that shows only
 if you switch it on under Support; leave them alone unless troubleshooting asks. Drag the overlay

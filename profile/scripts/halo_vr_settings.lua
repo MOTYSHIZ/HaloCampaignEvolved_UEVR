@@ -44,14 +44,17 @@
 --                                                                      weapon placement capture
 -- If the catalog mirror is missing, the plugin is not loaded/current -- the menu says so.
 
-local REF_FILE    = "halo_vr_user_reference.txt"
-local USER_FILE   = "halo_vr_user_mirror.cfg"
-local DEV_FILE    = "halo_vr_dev_mirror.cfg"
-local CALIB_FILE  = "halo_vr_calib_mirror.cfg"
-local STATUS_FILE = "halo_vr_status.txt"
-local CMD_FILE    = "halo_vr_menu_set.txt"
-local EFF_FILE    = "halo_vr_effective.txt"
-local FEAT_FILE   = "halo_vr_features.txt"
+-- One table, not eight locals: Lua allows a chunk 200 locals and this file is near the limit.
+local FILES = {
+    REF    = "halo_vr_user_reference.txt",
+    USER   = "halo_vr_user_mirror.cfg",
+    DEV    = "halo_vr_dev_mirror.cfg",
+    CALIB  = "halo_vr_calib_mirror.cfg",
+    STATUS = "halo_vr_status.txt",
+    CMD    = "halo_vr_menu_set.txt",
+    EFF    = "halo_vr_effective.txt",
+    FEAT   = "halo_vr_features.txt",
+}
 
 -- NOT DRAWN. The fork's weapon placement driver (palettewpn, armdriver 3) is deprecated in favour of
 -- the base mod's own arms: its switch, its two capture keys and its calibration resets are left out
@@ -65,7 +68,7 @@ local PLAYER_HIDDEN = { handsvr = true, handmesh = true, handscale = true, hando
     handoffz = true, handshowaim = true, magshow = true, magmesh = true, magscale = true, magoffx = true,
     magoffy = true, magoffz = true, armhidebone = true, armhideall = true, armhidemode = true, armkeeppose = true,
     reloadbeltdrop = true, reloadbeltrad = true, reloadjoin = true, reloadnofire = true, reloadcancel = true,
-    reloadtimeout = true, wpngrip = true, wpnscope = true }
+    reloadtimeout = true, wpngrip = true, wpnscope = true, holstergswitchmask = true }
 
 -- Which calibration keys belong to which gesture (mirror of the plugin's own lists) -- used
 -- only to show the per-gesture "overridden" state and its 'x'.
@@ -484,7 +487,7 @@ local MORE_LABELS = {
     dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause",
     maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
     bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
-    xrlayernav = "Draw waypoints on the headset layer", cutsceneup = "Cutscene screen height",
+    xrlayernav = "Sharp waypoints (drawn by the headset)", cutsceneup = "Cutscene screen height",
     cutscenepitch = "Cutscene screen tilt", reloadvr = "Manual reload",
     holster = "Holsters: reach over a shoulder to switch or stow", holstergren = "Grab grenades from chest pouches",
     holstermarkers = "Show the pouches", holstergrenhand = "Hand that takes grenades",
@@ -500,9 +503,22 @@ local MORE_LABELS = {
     vehaim = "Aim vehicles with your hand", vehtp = "Vehicle cameras", vehstick = "Right stick in a vehicle",
     vehorbitrate = "View turn speed in vehicles", cullfix = "Keep distant objects drawn", culldist = "Draw distance (cm)",
     xrtext = "Text notes in front of you", xrtextscale = "Note text size",
-    turnmode = "Turning", headblock = "Keep your head out of walls", hmdleash = "Keep the game camera with you (for no roomscale)",
+    xrtextdist = "Note distance (cm)", xrtextup = "Note height (cm)", xrtextright = "Note sideways (cm)",
+    xrtextwidth = "Note width (cm)", xrtextfadein = "Note fade in (ms)", xrtexthold = "Note hold (ms)",
+    xrtextfadeout = "Note fade out (ms)", xrtextbg = "Note backing",
+    turnmode = "Turn style", headblock = "Keep your head out of walls", hmdleash = "Keep the game camera with you (for no roomscale)",
     roomscale = "Roomscale: walking in your room moves you", handsmooth = "Steady my hands", handsmoothhands = "Hands to steady",
-    cutscenesize = "Cutscene screen size", aimreticule = "Show the reticule", xrlayer = "Draw the reticule on the headset layer",
+    cutscenesize = "Cutscene screen size", aimreticule = "Show the crosshair where your shots land",
+    xrlayer = "Sharp crosshair (drawn by the headset)", aimwidget = "Use the game's own crosshair art",
+    aimwidgettint = "Crosshair tint strength", aimreticuletrace = "Put the crosshair on what you aim at",
+    aimreticulemaxdist = "Farthest crosshair distance (cm)", aimreticulesurfaceoff = "Lift the crosshair off walls (cm)",
+    aimreticuleminscale = "Smallest crosshair size", aimreticuleminscaledist = "Crosshair fade-in distance (cm)",
+    aimreticulemaxscale = "Largest crosshair size", aimreticuledist = "Crosshair distance when nothing is hit (cm)",
+    aimreticuledistveh = "Crosshair distance in vehicles (cm)", aimreticulescaleveh = "Crosshair size in vehicles",
+    aimreticulesmoothms = "Crosshair smoothing (ms)", aimreticulesmoothctrlms = "Crosshair steadiness while still (ms)",
+    aimmesh = "Show a ring around the crosshair", xrlayerhidescope = "Hide the main crosshair while zoomed",
+    xrlayerscopereticle = "Crosshair on the lens", xrlayerscopereticlesize = "Lens crosshair size",
+    xrlayerscopereticledepth = "Lens crosshair depth (cm)", reloadring = "Reload ring around the crosshair",
     hudhide = "Hide the game's flat crosshair", perflog = "Record performance (for a stutter report)",
     mapbtnlog = "Log button presses (for a controls report)", rigfast = "Fast weapon tracking",
     armhide = "Hide the game's own arms", armdriver = "Arm system", wpnoffsets = "Use per-weapon pose fits",
@@ -547,8 +563,8 @@ local ADV_LABELS = {
     holsteryawlookdown = "Looking this far down holds your gear still (degrees)",
     holsteryawcatch = "Gear catch-up time (s)", holsterneckdown = "Neck pivot below your eyes (m)",
     holsterneckback = "Neck pivot behind your eyes (m)",
-    xrlayerringradius = "Fallback ring radius", xrlayerringthick = "Fallback ring thickness",
-    xrlayerringdot = "Fallback ring dot",
+    xrlayerringradius = "Stand-in ring radius", xrlayerringthick = "Stand-in ring thickness",
+    xrlayerringdot = "Stand-in ring dot",
     shotkick = "Shot kick per weapon (Name:ms/strength)", reloadringalpha = "Reload ring opacity",
     reloadringscale = "Reload ring size", reloadringthick = "Reload ring thickness",
     reloadwellmarker = "Ring at the magazine well", reloadroomanchor = "Reload markers stay put in the room",
@@ -563,6 +579,7 @@ local ADV_LABELS = {
     vehwheelsteersign = "Steering direction", vehfacing = "Vehicle facing",
 }
 for k, v in pairs(ADV_LABELS) do LABELS[k] = v end
+for k, v in pairs(MORE_LABELS) do LABELS[k] = v end   -- the up-front names win over both
 local SIGN = { t = "enum", items = { "Standard", "Flipped" }, values = { -1, 1 } }
 for k, v in pairs({ reloadwellmarker = { t = "bool" }, reloadroomanchor = { t = "bool" }, shotpumpwait = { t = "bool" },
                     slidefire = { t = "bool" }, roomscalethrottleysign = SIGN, vehwheelsteersign = SIGN,
@@ -582,23 +599,23 @@ local HELP = {
     smoothdps = "How fast smooth turning turns you.",
     roomscale = "Step around your play space and your Spartan walks with you.",
     headblock = "Your view stops at walls instead of passing through them when you lean in.",
-    hmdleash = "Only for playing without roomscale: the world follows you once you step away.",
-    handsmooth = "Holds still hands steady; fast moves pass straight through.",
+    hmdleash = "Without roomscale, the world follows you once you step away, so your view stays with the Spartan.",
+    handsmooth = "Holds still hands steady; fast moves pass straight through. Still shaky? Lower the two \"steadiness\" values under Advanced.",
     handsmoothhands = "\"The other hand only\" steadies two-handed holds without touching your aim.",
-    cutscenesize = "Cutscenes play on one flat screen in front of you. This is its size.",
+    cutscenesize = "Cutscenes play on one flat screen in front of you. 1 fills the view; smaller is like a screen further away.",
     cutsceneup = "Raise or lower that screen (cm).",
     heightcal = "Your view height follows your real head height, so ducking lowers it.",
-    heightmode = "Seated raises your view to Chief's height while you sit.",
+    heightmode = "Seated raises your view to Chief's height. The Seated controls preset sets this, with roomscale and physical crouch off.",
     heighttrim = "Raise or lower your view a little if it feels off.",
     heightcrouch = "Duck in your room and Chief crouches, so he fits under things.",
     heightcrouchfrac = "How far you duck before Chief crouches.",
     heightstickcrouch = "When you crouch with the stick, your view goes down with Chief.",
-    aimreticule = "The crosshair out in the world, where your shots land.",
-    xrlayer = "Sharper and never dimmed by the game's lighting. Falls back by itself if your setup cannot.",
+    aimreticule = "The crosshair out in the world, exactly where your shots land.",
+    xrlayer = "Sharp, and never dimmed by the game's lighting. Falls back by itself if your setup cannot.",
     aimwidgetscale = "How big the crosshair is.",
     aimwidgetgain = "Raise it if the crosshair is hard to see outdoors.",
     hudhide = "Hides the crosshair stuck to the middle of the screen.",
-    xrlayernav = "Waypoints stay readable and are never hidden behind walls.",
+    xrlayernav = "Waypoints stay readable and are never hidden behind walls. Off: drawn in the world as the game does.",
     xrtext = "Short notes such as the vehicle camera readout.",
     xrtextscale = "Size of the writing in those notes.",
     twohand = "Bring your other hand to the barrel and squeeze its grip to steady your aim.",
@@ -616,7 +633,7 @@ local HELP = {
     holstermarkers = "Spheres that mark where the pouches are.",
     reloadvr = "Drop the magazine, take a fresh one from your belt and push it in.",
     vehtp = "Your own cameras in every seat. Off gives the game's chase camera and gamepad controls.",
-    vehaim = "The vehicle aims where your controller points. The left stick click switches a seat to stick aiming.",
+    vehaim = "The vehicle aims where your controller points. Off: seats aim with the right stick. The left stick click switches one seat.",
     vehstick = "With hand aiming, the right stick turns your view.",
     vehorbitrate = "How fast the right stick turns your view in a vehicle.",
     vehseatgrip = "Which button switches seats, since left X steps the camera mode.",
@@ -627,14 +644,15 @@ local HELP = {
     vehcamreadout = "A short note in front of you whenever the vehicle camera changes.",
     cullfix = "Stops things vanishing when your hand points away from them.",
     culldist = "Further costs frame rate; nearer buys it back. 40000 is 400 metres.",
-    maprstickup = "What pushing the right stick up does. Normally sprint.",
+    maprstickup = "Pushing the right stick up presses this button. L3 (left stick click) is sprint, the default.",
     mapdpadshift = "Hold right stick up to turn the left stick into the d-pad (the old way).",
     dpadhead = "Bring a hand near your head and the right stick becomes the d-pad.",
     pausehead = "Opens the pause menu, even when the game window is not focused.",
     rgripswallow = "The right grip switches weapons over your shoulder, so the game never sees it.",
-    gripexclusive = "The left grip is for holding things: it never throws a grenade.",
-    perflog = "Turn on, play a minute or two, turn off, then send log.txt.",
-    mapbtnlog = "Writes every button press to the log, to report a controls problem.",
+    gripexclusive = "The left grip is for holding things, so it never throws a grenade (the left trigger does).",
+    perflog = "Turn on, play a minute or two, turn off, then send log.txt from the profile folder.",
+    rigfast = "Leave on. Off switches weapon tracking to an older, slower path, only for comparison when asked.",
+    mapbtnlog = "Writes every button press to log.txt in the profile folder, to report a controls problem.",
 }
 
 -- ---------------------------------------------------------------- state
@@ -964,7 +982,13 @@ local function parse_file(text)
     local desc = {}
     local preamble = nil   -- non-nil while collecting section text
     local last_was_key = false
-    for line in text:gmatch("[^\r\n]+") do
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        line = line:gsub("\r$", "")
+        -- A truly blank line (not an empty "#") ends a block: what came before it belonged to something else
+        -- (another key's notes, a file-format example), not to the next key.
+        if line == "" then
+            if preamble == nil then desc = {}; last_was_key = false end
+        end
         local banner = line:match("^#%s*=+%s(.-)%s=+%s*$")
         if banner == nil then
             local m = line:match("^#%s*=+%s+(.+)$")
@@ -1004,6 +1028,11 @@ local function parse_file(text)
                     else
                         preamble[#preamble + 1] = c
                     end
+                elseif c:match("^%-%-%-%-") then
+                    -- A dashed sub-heading ("---- TWO-ARM RECON ----") starts a new block: whatever came before it
+                    -- belonged to something else, and the heading itself is not anyone's description.
+                    desc = {}
+                    last_was_key = false
                 elseif c ~= "" then
                     if last_was_key then
                         desc = {}
@@ -1028,7 +1057,7 @@ local function write_commands()
     for _, c in ipairs(once_cmds) do
         lines[#lines + 1] = c
     end
-    fs.write(CMD_FILE, table.concat(lines, "\n") .. "\n")
+    fs.write(FILES.CMD, table.concat(lines, "\n") .. "\n")
     once_cmds = {}
 end
 
@@ -1051,21 +1080,21 @@ local function refresh()
     frame = frame + 1
     if (frame % 60) ~= 1 then return end
     -- command file gone = the plugin consumed it; the mirrors refresh in the same poll
-    if (next(pending_user) ~= nil or next(pending_dev) ~= nil) and fs.read(CMD_FILE) == "" then
+    if (next(pending_user) ~= nil or next(pending_dev) ~= nil) and fs.read(FILES.CMD) == "" then
         pending_user = {}
         pending_dev = {}
     end
     local _
-    _, user_over  = parse_file(fs.read(USER_FILE))
-    _, calib_over = parse_file(fs.read(CALIB_FILE))
-    dev_catalog, dev_over = parse_file(fs.read(DEV_FILE))
+    _, user_over  = parse_file(fs.read(FILES.USER))
+    _, calib_over = parse_file(fs.read(FILES.CALIB))
+    dev_catalog, dev_over = parse_file(fs.read(FILES.DEV))
     if dev_catalog ~= nil and #dev_catalog == 0 then dev_catalog = nil end
     if user_catalog == nil then
-        local s = parse_file(fs.read(REF_FILE))
+        local s = parse_file(fs.read(FILES.REF))
         if #s > 0 then user_catalog = s end
     end
-    _, eff_vals = parse_file(fs.read(EFF_FILE))
-    local status = fs.read(STATUS_FILE)
+    _, eff_vals = parse_file(fs.read(FILES.EFF))
+    local status = fs.read(FILES.STATUS)
     status_seen = (status ~= nil and status ~= "")
     calib_mode = tonumber(status:match("calibmode=(%d+)") or "0") or 0
     -- The plugin is the authority on this too: the arm is CONSUMED by the capture, so a button
@@ -1098,7 +1127,7 @@ local function refresh()
     reload_engine   = tonumber(status:match("reloadengine=(%d+)") or "0") or 0
     reload_wpn_name = status:match("reloadwpnname=([^\r\n]*)") or ""
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
-    local ftext = fs.read(FEAT_FILE)
+    local ftext = fs.read(FILES.FEAT)
     if ftext ~= nil and ftext ~= "" then
         local list, tl, byk, subs = {}, {}, {}, {}
         for line in ftext:gmatch("[^\r\n]+") do
@@ -1350,6 +1379,25 @@ local function jump_after(id, p0)
     stroke(wx + 4 * UI.s, p0.y, wx + 4 * UI.s, p0.y + h, C.accent, 4 * UI.s)
 end
 
+-- Tooltips come from the catalog, written for the settings file: "set mapbtnlog=1". In the menu that reads as
+-- "\"Log button presses\" on". Only keys the catalog knows are rewritten.
+local plain_map, plain_for = nil, nil
+local function plain_text(s)
+    if s == nil or user_catalog == nil then return s end
+    if plain_for ~= user_catalog then
+        plain_map, plain_for = {}, user_catalog
+        for _, section in ipairs(user_catalog) do for _, e in ipairs(section.keys) do plain_map[e.key] = e end end
+    end
+    return (s:gsub("([%a][%w_]*)=([%w%.%-]*)", function(k, v)
+        local e = plain_map[k:lower()]
+        if e == nil or PLAYER_HIDDEN[e.key] then return nil end
+        local h = HINTS[e.key] or infer_hint(e)
+        if v == "" then return "\"" .. label_for(e) .. "\"" end
+        if h ~= nil and h.t == "bool" and (v == "0" or v == "1") then v = (v == "1") and "on" or "off" end
+        return "\"" .. label_for(e) .. "\" " .. v
+    end))
+end
+
 local function draw_entry(entry, layer, opts)
     if MENU_HIDDEN[entry.key] then return end
     local key = entry.key
@@ -1487,6 +1535,13 @@ local function draw_entry(entry, layer, opts)
     if not (hint ~= nil and hint.textdesc) and (label_hovered or imgui.is_item_hovered()) then
         local tip = entry.desc
         if tip == nil or tip == "" then tip = lbl end
+        if layer == "user" then tip = plain_text(tip) end
+        -- A tooltip is a few lines to read in a headset, not the reference: past ~600 characters it stops at a
+        -- sentence and points at the full text.
+        if #tip > 600 then
+            local cut = tip:sub(1, 600):match("^.*()%.%s") or 600
+            tip = tip:sub(1, cut) .. " (More in halo_vr_user_reference.txt.)"
+        end
         if hint ~= nil and hint.needs ~= nil then
             tip = tip .. "\n\nneeds: " .. need_names(hint.needs)
         end
@@ -2209,7 +2264,7 @@ local function draw_dev()
     end
     if dev_catalog == nil then
         intro()
-        dim_block("Waiting for the dev catalog mirror (data/" .. DEV_FILE .. ").")
+        dim_block("Waiting for the dev catalog mirror (data/" .. FILES.DEV .. ").")
         return
     end
     local pages = catalog_pages(dev_catalog, "dev")
@@ -2614,9 +2669,9 @@ local BIND_ROWS = {
     { key = "binddpadshift", name = "D-pad shift",      def = "0x0000",
       note = "Hold to turn the left stick into the d-pad.\n" ..
              "Unbound = reach for your head for the d-pad (right stick UP is sprint)." },
-    { key = "mapfrom",       name = "Rebind: from",     def = "0x2000",
+    { key = "mapfrom",       name = "Swap a button: press this",     def = "0x2000",
       note = "Press this button..." },
-    { key = "mapto",         name = "Rebind: to",       def = "0x0200",
+    { key = "mapto",         name = "...and the game gets this",       def = "0x0200",
       note = "...and the game receives this one instead. Shipped: left X (which arrives as the\n" ..
              "crouch button) becomes equipment, since crouch moved onto the right stick." },
     { key = "mapmenuback",   name = "Menu: Back",       def = "0x4000",
@@ -2663,8 +2718,8 @@ local function mask_label(v)
     n = math.floor(n)
     if n == 0 then return "not bound" end
     local nm = named_lookup(BTN_NAMES, n)
-    if nm ~= nil then return string.format("%s  (0x%04X)", nm, n) end
-    return string.format("0x%04X  (no standard name)", n)
+    if nm ~= nil then return nm end
+    return string.format("button code 0x%04X", n)
 end
 
 local function draw_controls()
@@ -2728,7 +2783,8 @@ local function draw_controls()
                 local entry = find_entry(row.key)
                 local tip = row.note
                 if entry ~= nil and entry.desc ~= nil and entry.desc ~= "" then tip = entry.desc end
-                imgui.set_tooltip(tip .. "\n\ncfg key: " .. row.key)
+                local code = tonumber(cur)
+                imgui.set_tooltip(plain_text(tip) .. (code ~= nil and string.format("\n\nButton code: 0x%04X", math.floor(code)) or ""))
             end
 
             imgui.table_next_column()
@@ -2787,17 +2843,17 @@ end
 -- ---------------------------------------------------------------- the menu's own memory
 -- What the menu remembers for itself (the controls preset you chose, the page you were on, whether the Developer
 -- page shows) lives in a file of its own in data\, never in a settings file: deleting it changes no setting.
-local STATE_FILE = "halo_vr_menu_state.txt"
+FILES.STATE = "halo_vr_menu_state.txt"
 local mstate = { preset = nil, page = nil, devpage = false }
 local function load_state()
-    local t = fs.read(STATE_FILE) or ""
+    local t = fs.read(FILES.STATE) or ""
     local p = t:match("preset=([^\r\n]*)")
     mstate.preset = (p ~= nil and trim(p) ~= "") and trim(p) or nil
     mstate.page = t:match("page=([%w_]+)")
     mstate.devpage = (t:match("devpage=(%d)") == "1")
 end
 local function save_state()
-    fs.write(STATE_FILE, "# The settings menu's own memory. Deleting this file changes no setting.\n" ..
+    fs.write(FILES.STATE, "# The settings menu's own memory. Deleting this file changes no setting.\n" ..
              "preset=" .. (mstate.preset or "") .. "\npage=" .. (mstate.page or "") ..
              "\ndevpage=" .. (mstate.devpage and "1" or "0") .. "\n")
 end
@@ -2850,7 +2906,7 @@ for _, k in ipairs(SCHEME) do SCHEME_SET[k] = true end
 
 local BUILTIN_PRESETS = {
     { name = "Default", builtin = true, values = {},
-      desc = "The layout the mod ships: snap turning, roomscale, physical crouch, melee by swinging a fist, " ..
+      desc = "The controls the mod ships: snap turning, roomscale, physical crouch, melee by swinging a fist, " ..
              "holsters, manual reload, the d-pad by reaching for your head, and vehicles aimed with your hand." },
     { name = "Seated", builtin = true,
       values = { roomscale = "0", hmdleash = "1", heightmode = "seated", heightcrouch = "0" },
@@ -3074,10 +3130,10 @@ local ACT = {
     binds = { id = "act:binds", label = "Action buttons",
               notes = "Rebind crouch, melee, reload, zoom, equipment, grenade, the d-pad shift and menu Back.",
               draw = function() draw_controls() end, live = false },
-    devpage = { id = "act:devpage", label = "Show the Developer page",
+    devpage = { id = "act:devpage", label = "Show the Developer page (for testing)",
                 notes = "Internal research settings. Wrong values can break aim or cost frame rate.",
                 draw = function()
-                    local c, v = imgui.checkbox("Show the Developer page", mstate.devpage)
+                    local c, v = imgui.checkbox("Show the Developer page (for testing)", mstate.devpage)
                     if c then mstate.devpage = v; save_state() end
                     push_col(COL.Text, C.dim)
                     print_text_block("Internal research settings. Wrong values can break aim or cost frame rate.")
@@ -3087,7 +3143,7 @@ local ACT = {
 
 
 local PAGES = {
-    { id = "quick", title = "Quick setup", no_index = true,
+    { id = "quick", title = "Quick setup", no_index = true, no_reset = true,
       blurb = "The settings most players change first. Each one is also on its own page.",
       sections = { { items = { ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
                                { key = "smoothdps", show = when_turn(2) }, "heightmode", "roomscale", "heightcrouch",
@@ -3097,7 +3153,8 @@ local PAGES = {
       sections = {
           { name = "Turning", items = { "turnmode", { key = "snapdeg", show = when_turn(1) },
                                         { key = "smoothdps", show = when_turn(2) } } },
-          { name = "Moving in your room", items = { "roomscale", "headblock", "hmdleash" } },
+          { name = "Moving in your room", items = { "roomscale", "headblock",
+                                                    { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
           { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
           { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
       advanced = {
@@ -3158,20 +3215,20 @@ local PAGES = {
     { id = "reload", title = "Manual reload",
       blurb = "Drop the magazine, fetch a fresh one, rack the slide. Calibrate each weapon here.",
       draw = function() draw_reload_panel() end },
-    { id = "reticle", title = "Reticle and HUD",
-      blurb = "The reticule, crosshair, waypoints and notes in front of you.",
+    { id = "reticle", title = "Crosshair and HUD",
+      blurb = "The crosshair, waypoints and text notes in front of you.",
       sections = {
-          { name = "Reticule", items = { "aimreticule", "xrlayer", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
+          { name = "Crosshair", items = { "aimreticule", "xrlayer", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
           { name = "Waypoints", items = { "xrlayernav" } },
           { name = "Notes in front of you", items = { "xrtext", { key = "xrtextscale", show = when_on("xrtext") } } } },
       advanced = {
-          { "Reticule placement", { "aimreticuletrace", "aimreticulemaxdist", "aimreticulesurfaceoff", "aimreticuledist" } },
-          { "Reticule size", { "aimreticuleminscale", "aimreticuleminscaledist", "aimreticulemaxscale" } },
-          { "Reticule steadiness", { "aimreticulesmoothms", "aimreticulesmoothctrlms" } },
-          { "Crosshair", { "aimwidget", "aimwidgettint" } },
-          { "Fallback ring (when the game's crosshair art cannot be read)", { "xrlayerringradius", "xrlayerringthick",
+          { "Crosshair placement", { "aimreticuletrace", "aimreticulemaxdist", "aimreticulesurfaceoff", "aimreticuledist" } },
+          { "Crosshair size", { "aimreticuleminscale", "aimreticuleminscaledist", "aimreticulemaxscale" } },
+          { "Crosshair steadiness", { "aimreticulesmoothms", "aimreticulesmoothctrlms" } },
+          { "Crosshair art", { "aimwidget", "aimwidgettint" } },
+          { "Stand-in ring (when the game's crosshair art cannot be read)", { "xrlayerringradius", "xrlayerringthick",
                                                                             "xrlayerringdot" } },
-          { "Extra ring reticule", { "aimmesh", "aimmeshscale", "aimmeshcr", "aimmeshcg", "aimmeshcb", "aimtexfile" } },
+          { "Ring around the crosshair", { "aimmesh", "aimmeshscale", "aimmeshcr", "aimmeshcg", "aimmeshcb", "aimtexfile" } },
           { "Notes", { "xrtextdist", "xrtextup", "xrtextright", "xrtextwidth", "xrtextfadein", "xrtexthold",
                        "xrtextfadeout", "xrtextbg" } } } },
     { id = "vehicles", title = "Vehicles",
@@ -3184,7 +3241,7 @@ local PAGES = {
           { "View", { "vehorbitreturn", "vehcamrecenter", "vehcamrecenterpos", "vehcamresethold" } },
           { "Vehicle aim ring", { "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
                                   "vehmarkercg", "vehmarkercb", "vehmarkeralpha" } },
-          { "Reticule in vehicles", { "aimreticuledistveh", "aimreticulescaleveh" } } } },
+          { "Crosshair in vehicles", { "aimreticuledistveh", "aimreticulescaleveh" } } } },
     { id = "calib", title = "Calibration",
       blurb = "Fit the weapon to your hand, place the zoom, and set the two-handed grip.",
       draw = function() draw_calib() end },
@@ -3192,7 +3249,6 @@ local PAGES = {
       blurb = "Draw distance and what it costs.",
       sections = { { items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
     { id = "exp", title = "Experimental",
-      blurb = "Features still being tested, off until you switch them on.",
       draw = function() draw_experimental() end },
     { id = "support", title = "Support",
       blurb = "Logs for a bug report, and the Developer page.",
@@ -3317,6 +3373,43 @@ local function draw_advanced(p)
     end
 end
 
+-- Back to the defaults for one page: every setting it shows, Advanced included, loses your line. Two steps, so a
+-- stray click costs nothing; calibration is never touched (it is not a page's setting).
+local reset_ask = nil   -- page id whose reset is waiting for its second click
+local function draw_page_reset(p)
+    if p.no_reset or p.sections == nil then return end
+    local keys = page_keys(p)
+    if p.id == "controls" then for _, r in ipairs(BIND_ROWS) do keys[#keys + 1] = r.key end end
+    if p.leftovers then for _, k in ipairs(leftover_keys()) do keys[#keys + 1] = k end end
+    local mine = {}
+    for _, k in ipairs(keys) do
+        local pend = pending_user[k]
+        if (pend ~= nil and pend ~= false) or (pend == nil and user_over[k] ~= nil) then mine[#mine + 1] = k end
+    end
+    imgui.spacing()
+    if #mine == 0 then
+        if reset_ask == p.id then reset_ask = nil end
+        imgui.text_colored("Everything on this page is at its default.", C.dim)
+        return
+    end
+    if reset_ask ~= p.id then
+        push_col(COL.Button, C.clear)
+        push_col(COL.Text, C.dim)
+        if imgui.button("Reset this page to defaults...##reset_" .. p.id) then reset_ask = p.id end
+        pop_col(2)
+    else
+        push_col(COL.Button, C.armed)
+        if imgui.button("Yes: reset " .. #mine .. (#mine == 1 and " setting##resetyes_" or " settings##resetyes_") .. p.id) then
+            for _, k in ipairs(mine) do pending_user[k] = false end
+            write_commands()
+            reset_ask = nil
+        end
+        pop_col(1)
+        imgui.same_line()
+        if imgui.button("Cancel##resetno_" .. p.id) then reset_ask = nil end
+    end
+end
+
 local function draw_page_content(p)
     heading(p.title)
     if p.blurb then dim_block(p.blurb) end
@@ -3326,6 +3419,7 @@ local function draw_page_content(p)
         for _, it in ipairs(s.items) do draw_item(it) end
     end
     draw_advanced(p)
+    draw_page_reset(p)
 end
 
 -- ---------------------------------------------------------------- SEARCH
@@ -3449,14 +3543,16 @@ end
 
 -- The calibration buttons, for search only (each "Go to" opens the page that has the button).
 local CALIB_ACTIONS = {
-    { "calib", "Weapon in your hand", "Calibrate weapon pose", "How the weapon sits in your hand, for every weapon." },
+    { "calib", "Weapon in your hand", "Calibrate weapon pose", "How the weapon sits in your hand, for every weapon.",
+      "gun position sits wrong hold angle fit offset" },
     { "calib", "Weapon in your hand", "Calibrate weapon pose: this weapon only", "When one gun sits wrong and the rest are fine." },
     { "calib", "Weapon in your hand", "Capture this weapon's barrel line", "For a weapon that shoots off its barrel (or Page Down in game)." },
     { "calib", "Scope", "Per-weapon scope trim", "Place the zoom lens for the weapon in your hand only." },
     { "calib", "Scope", "Base scope calibration", "Place the zoom lens for every weapon." },
     { "calib", "Two-handed grip", "Calibrate support grip zone", "Where your other hand grabs the weapon to hold it two-handed." },
     { "calib", "Two-handed grip", "Calibrate support hand", "Where your other hand sits inside its controller." },
-    { "calib", "Start over", "Use shipped calibration for everything", "Remove your calibration and go back to the mod's own fit." },
+    { "calib", "Start over", "Use shipped calibration for everything", "Remove your calibration and go back to the mod's own fit.",
+      "undo reset restore default defaults gun position" },
     { "reload", "Calibration", "Calibrate belt magazine spot", "Where your spare magazines hang on your belt." },
     { "reload", "Calibration", "Calibrate magazine hold", "How your hand holds this weapon's magazine." },
     { "reload", "Calibration", "Calibrate receiver zone", "How near a magazine must come to the gun to go in." },
@@ -3474,22 +3570,33 @@ end
 -- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
-    turnmode = "rotate rotation spin comfort motion sickness", snapdeg = "rotate rotation", smoothdps = "rotate rotation",
-    roomscale = "walk walking physical room movement play space", headblock = "clip clipping lean",
-    hmdleash = "leash drift recenter", handsmooth = "jitter shake shaky stabilise stabilize smoothing",
+    turnmode = "rotate rotation spin comfort motion sickness nausea", snapdeg = "rotate rotation smaller steps",
+    smoothdps = "rotate rotation faster slower",
+    roomscale = "walk walking physical room movement play space furniture bump bumping",
+    headblock = "clip clipping lean wall",
+    hmdleash = "leash drift recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
+    handsmoothposmin = "shake shaky jitter wobble", handsmoothrotmin = "shake shaky jitter wobble",
     cutscenesize = "movie video cinema", cutsceneup = "movie video", heightcal = "tall short floor",
-    heightmode = "sit sitting chair standing stand", heighttrim = "taller shorter offset",
+    heightmode = "sit sitting chair couch sofa standing stand wheelchair", heighttrim = "taller shorter offset",
     heightcrouch = "duck ducking", aimwidgetscale = "bigger smaller larger reticle reticule dot",
     aimwidgetgain = "bright dim dark visible glow reticle", aimreticule = "crosshair reticle dot",
     xrlayer = "crisp sharp blurry dim crosshair reticle", hudhide = "hud screen reticle",
-    xrlayernav = "objective marker navpoint", xrtext = "notification message popup",
+    xrlayernav = "objective marker navpoint waypoints", xrtext = "notification notifications message popup popups notice notices",
     twohand = "both hands two hands stock support", scope = "sniper aim", scopehold = "toggle sniper",
     scopeframe = "scope sniper", meleeswing = "punch hit bash", holster = "shoulder swap stow switch weapon",
     holstergren = "throw chest", reloadvr = "magazine mag ammo", vehtp = "warthog ghost banshee scorpion tank",
-    vehaim = "steer drive turret warthog", cullfix = "pop popping disappear vanish lod fps performance",
+    vehaim = "steer drive turret warthog thumbstick stick", vehorbitrate = "faster slower camera",
+    vehseatgrip = "switch seat change seat", vehcamhidebody = "chief body master",
+    cullfix = "pop popping pop-in popin disappear vanish lod fps performance cull",
     culldist = "view distance fps performance lod", perflog = "stutter lag fps", mapbtnlog = "controller",
     dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", maprstickup = "run",
-    gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows", ["act:presets"] = "layout scheme profile",
+    gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
+    ["act:presets"] = "layout scheme profile default defaults restore reset factory couch sofa",
+    aimmesh = "colour color circle", aimmeshcr = "colour color", aimmeshcg = "colour color", aimmeshcb = "colour color",
+    vehmarkercr = "colour color", vehmarkercg = "colour color", vehmarkercb = "colour color",
+    grabguider = "colour color", grabguideg = "colour color", grabguideb = "colour color",
+    scopeframesize = "bigger scope sniper", scopeframestrength = "magnification scope sniper",
+    meleegrip = "fist", meleeleft = "left hand punch", reloadvr = "magazine mag ammo manual",
 }
 
 local function build_index()
@@ -3506,7 +3613,7 @@ local function build_index()
         if h ~= nil then choices = table.concat(h.names or h.items or {}, " ") end
         e.fields = { (e.label or ""):lower(), (e.section or ""):lower(), (e.page and e.page.title or ""):lower(),
                      (e.notes or ""):lower(), (e.key or ""):lower(), choices:lower(),
-                     (KEYWORDS[e.key or ""] or KEYWORDS[e.id or ""] or "") }
+                     (KEYWORDS[e.key or ""] or KEYWORDS[e.id or ""] or e.tags or "") }
         idx[#idx + 1] = e
     end
     local function add_key(p, section, k, help)
@@ -3562,7 +3669,8 @@ local function build_index()
             end
             for _, a in ipairs(CALIB_ACTIONS) do
                 if a[1] == p.id then
-                    add({ page = p, section = a[2], id = "calibact:" .. a[3], label = a[3], notes = a[4], live = false })
+                    add({ page = p, section = a[2], id = "calibact:" .. a[3], label = a[3], notes = a[4], live = false,
+                          tags = a[5] })
                 end
             end
         end
@@ -3619,12 +3727,26 @@ local function draw_search_results()
         end
         -- Page order, as MCC VR lists them -- but the settings a page shows up front come before any page's
         -- Advanced ones, so "crosshair" opens on the crosshair rather than on the zoom lens's internals.
-        local front, back = {}, {}
-        for _, e in ipairs(list) do
-            if (e.section or ""):find("^Advanced") then back[#back + 1] = e else front[#front + 1] = e end
+        -- ...and within each, a setting whose NAME holds every word comes before one found by its help or section.
+        local function named(e)
+            for _, g in ipairs(groups) do
+                local all = (#g > 0)
+                for _, t in ipairs(g) do
+                    if not t.exclude and not term_hits(t, { e.fields[1], e.fields[7] }) then all = false end
+                end
+                if all then return true end
+            end
+            return false
         end
-        for _, e in ipairs(back) do front[#front + 1] = e end
-        search.matched, search.matched_q = front, search.query
+        local tiers = { {}, {}, {}, {} }
+        for _, e in ipairs(list) do
+            local adv = (e.section or ""):find("^Advanced") ~= nil
+            local t = (adv and 3 or 1) + (named(e) and 0 or 1)
+            tiers[t][#tiers[t] + 1] = e
+        end
+        local ordered = {}
+        for _, t in ipairs(tiers) do for _, e in ipairs(t) do ordered[#ordered + 1] = e end end
+        search.matched, search.matched_q = ordered, search.query
     end
     local matched = search.matched
     if #matched == 0 then
