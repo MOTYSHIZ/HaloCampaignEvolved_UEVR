@@ -6,6 +6,7 @@
 #include "MotionAimControl.hpp"   // desired_aim_now: the aim the hand asks for at this instant
 #include "Rig.hpp"          // RIG_PARAM_BUF, call_ret_vec3
 #include "XrLayer.hpp"
+#include "core/HandSmooth.hpp"   // hand_smooth_set_zoom_stage: the hands' line filter's settings
 #include "core/WorldScale.hpp"
 #include "uevr/API.hpp"
 
@@ -377,6 +378,34 @@ float game_fov() {
     return (fov > 1.0f && fov < 170.0f) ? fov : 0.0f;
 }
 
+// THE ZOOM STAGE, for the hands' line filter (HandSmooth.cpp): 0 not zoomed, 1 the game's first zoom, 2 a
+// further one. From the game's FOV, so it needs no per-weapon table of magnifications (a first stage is 2x
+// on one weapon and 4x on another): the first zoom to SETTLE in a press is stage 1, and one 1.6x deeper
+// than that in the same press is stage 2. "Zoomed" is the frame's own rule (kZoomedBelow, kZoomedTicks)
+// against the widest FOV seen, so the two agree. One reflected call per tick, only while the filter is on,
+// and every tick whether or not the frame is on.
+void zoom_stage_step() {
+    static float    s_base = 0.0f, s_last = 0.0f, s_stage1_mag = 0.0f;
+    static uint32_t s_below = 0, s_still = 0;
+    const auto off = [] {
+        s_stage1_mag = 0.0f;
+        s_below = 0;
+        hand_smooth_set_zoom_stage(0);
+    };
+    if (!g_cfg.hand_smooth || !g_cfg.hand_smooth_two_hand_line) { s_base = 0.0f; off(); return; }
+    const float fov = game_fov();
+    if (!(fov > 0.0f)) { s_base = 0.0f; off(); return; }   // a menu or a load: learn the FOV again after
+    if (fov > s_base) s_base = fov;
+    s_still = (std::fabs(fov - s_last) < 0.15f) ? s_still + 1 : 0;
+    s_last = fov;
+    s_below = (fov < s_base * kZoomedBelow) ? s_below + 1 : 0;
+    if (s_below < kZoomedTicks) { off(); return; }
+    const float t_fov = std::tan(fov * 0.5f * kDeg2Rad);
+    const float mag = t_fov > 1e-4f ? std::tan(s_base * 0.5f * kDeg2Rad) / t_fov : 1.0f;
+    if (s_stage1_mag <= 0.0f && s_still >= 4) s_stage1_mag = mag;   // the press's first settled zoom
+    hand_smooth_set_zoom_stage((s_stage1_mag > 0.0f && mag >= 1.6f * s_stage1_mag) ? 2 : 1);
+}
+
 void disengage(const char* why) {
     if (!s_engaged.exchange(false, std::memory_order_acq_rel)) return;
     aimframeproj_set(0.0f);
@@ -437,6 +466,7 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
 }
 
 void aimframe_tick(uint32_t tick) {
+    zoom_stage_step();   // above the frame's own early returns: the filter wants the stage with the frame off
 #if HALO_VR_DEV
     if (g_cfg.scope_frame) retwidget_probe(tick, s_engaged.load(std::memory_order_relaxed));
 #endif

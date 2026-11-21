@@ -1351,6 +1351,15 @@
     float hand_smooth_dcut = 10.0f;
     bool  hand_smooth_melee = false;
     bool  hand_smooth_log = false;   // dev builds only (HALO_VR_DEV)
+    // THE HANDS' LINE, STEADIED PER ZOOM STAGE (HandSmooth.cpp). A two-handed aim is steered by the line
+    // between the hands, and hand smoothing holds positions only lightly, so the line keeps their tremor,
+    // which a zoom magnifies. During a two-handed hold the line is filtered as a direction (1 Euro: a still
+    // line's cutoff in Hz, opened by beta Hz per rad/s of turn) and the support hand is turned about the aim
+    // hand onto it. Settings per zoom stage: [0] not zoomed, [1] the game's first zoom, [2] a further one.
+    // Ported from the MCC VR mod with its starting values (1.3 Hz, 5 on every stage). Needs handsmooth.
+    bool  hand_smooth_two_hand_line = true;
+    float hand_smooth_line_min_hz[3] = { 1.3f, 1.3f, 1.3f };
+    float hand_smooth_line_beta[3]   = { 5.0f, 5.0f, 5.0f };
 
     // ---- (after the author's Config.hpp line 4529)
     // ---- HANDS ON THE WHEEL (Vehicle.hpp). The record's movement pair steers the vehicle while
