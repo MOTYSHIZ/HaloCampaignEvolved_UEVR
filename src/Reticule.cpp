@@ -987,6 +987,32 @@ void reticule_mode3_reassert_raw() {
     }
 }
 
+// THE CROSSHAIR MUST KEEP DRAWING WHILE A SCOPED WEAPON ZOOMS. The game hides the sniper rifle and the beam
+// rifle when they zoom (their scope art replaces them), and the hide reaches the crosshair's widget component
+// through what it is attached to: bVisible goes false, and a hidden UWidgetComponent stops drawing its render
+// target. The compositor layer then shows the last frame drawn before the zoom, so the hit and kill markers
+// the widget turns on while zoomed never appear (user 2026-11-21: they show zoomed on the assault rifle and the
+// magnum, whose zoom hides nothing, and not on the sniper; the probe read visible=0 on every zoomed sniper
+// and beam rifle sample and a byte-identical picture across minutes). Setting the component alone visible
+// again (not its children) costs nothing in the world: how it is kept out of the main view is the hide_ws
+// mode's business (alpha, hidden in game or capture-only), none of which is bVisible.
+extern bool g_ret_widget_hosted_once;   // defined with the hosting code below
+void reticule_keep_drawing() {
+    if (!g_ret_widget_hosted_once || !g_cfg.xr_layer) return;
+    auto* comp = g_ret_widget_comp.get_checked(L"WidgetComponent");
+    if (comp == nullptr) return;
+    if (read_bitfield_bool(comp, L"bVisible") != 0) return;   // visible, or the flag cannot be read
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    p[0] = 1; p[1] = 0;   // SetVisibility(true, bPropagateToChildren=false)
+    comp->call_function(L"SetVisibility", p);
+    static uint32_t s_said = 0;
+    if (++s_said <= 5) {
+        API::get()->log_info("[Halo-CampE-UEVR] reticule: the crosshair component was hidden (a scoped weapon's "
+                             "zoom hides the weapon it hangs from); shown again so it keeps drawing "
+                             "(%u of 5 lines)", s_said);
+    }
+}
+
 void reticule_mode3_reassert() {
     if (g_cfg.xr_layer_hide_ws != 3 && g_cfg.xr_layer_hide_ws != 4) return;
 
