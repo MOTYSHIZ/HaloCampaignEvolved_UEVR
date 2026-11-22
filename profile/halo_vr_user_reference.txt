@@ -280,7 +280,7 @@
 # elements out toward the sides and past them, and widens the zoom art with them. Live.
 #scopeframehudwidth=1.0
 # Tap or hold to zoom in the frame. 1 = a quick tap of the left trigger zooms and stays zoomed, another
-# tap steps to the sniper's second zoom (or zooms out on a weapon with one zoom), and a tap at the last
+# tap steps to the second zoom of the sniper or beam rifle (or zooms out on a weapon with one zoom), and a tap at the last
 # level zooms out; holding the trigger zooms while held (first level) and zooms out when you let go.
 # 0 = the game's own zoom: zoomed only while the trigger is held.
 #zoomtaphold=1
