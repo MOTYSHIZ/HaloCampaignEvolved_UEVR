@@ -582,15 +582,19 @@ bool aimframe_owns_zoom() {
 }
 
 namespace {
-// Does the weapon in hand have a second zoom level? Of Halo CE's weapons only the sniper rifle does (2x
-// and 8x). Read on the game thread while the frame is up, about 8 times a second (one reflected call),
-// and read by the input hook. The game's own count is on BlamUnitComponent, which has no cheap path.
+// Does the weapon in hand have a second zoom level? The sniper rifle (FP_SniperRifle) and the beam rifle
+// (FP_BeamRifle) do. Read on the game thread while the frame is up, about 8 times a second (one reflected
+// call), and read by the input hook. The game's own count is on BlamUnitComponent, which has no cheap path,
+// so a weapon missing here zooms out on its second tap rather than risking the right-stick click (melee on
+// a weapon with no second level).
 std::atomic<bool> s_weapon_steps{false};
 
 void zoom_weapon_step(uint32_t tick) {
     if (!g_cfg.zoom_tap_hold || !s_engaged.load(std::memory_order_relaxed)) return;
     if ((tick & 3) != 0) return;
-    s_weapon_steps.store(weapon_key().find("Sniper") != std::string::npos, std::memory_order_relaxed);
+    const std::string key = weapon_key();
+    s_weapon_steps.store(key.find("Sniper") != std::string::npos || key.find("BeamRifle") != std::string::npos,
+                         std::memory_order_relaxed);
 }
 
 // The input hook's half: the trigger as pressed, and what the game is given.
