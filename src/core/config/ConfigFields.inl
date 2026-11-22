@@ -1141,8 +1141,8 @@
     // THE HELD MAGAZINE FOLLOWS THE DRAWN HAND EVERY FRAME (user 2026-11-21: walking or jumping, the magazine "doesn't
     // track" the hand, worst with the Assault Rifle). 1 = once a frame, after the marker registry, the Wrist_L socket is
     // read again and the magazine put on it with the same hold, so it is placed from the hand at the instant it is
-    // drawn rather than from the tick's read. Only the free hold in the drawn hand; on the gun and in the slide the
-    // magazine keeps its own frame. 0 = the tick placement alone (dev A/B). DEV KEY reloadheldrender; live.
+    // drawn rather than from the tick's read. The push in and the pull out ride the gun mesh the same way (its component
+    // read again each frame). 0 = the tick placement alone (dev A/B). DEV KEY reloadheldrender; live.
     bool  reload_held_render = true;
     float reload_well_fwd = 0.15f;
     // PER-WEAPON WELL + INSERT MARKER (2026-09-01, from a tester video: testers had no idea
