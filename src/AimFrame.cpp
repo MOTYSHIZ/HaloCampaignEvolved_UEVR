@@ -182,6 +182,49 @@ void retwidget_describe(API::UObject* w, int depth, int* budget, std::string* ou
     }
 }
 
+// THE CROSSHAIR'S PICTURE, saved once per case: the widget tree shows the markers identically on the
+// weapon that shows them zoomed and the one that does not, so the difference is in what the widget
+// actually draws into the render target the layer shows. Saves that target as a PNG next to the log
+// (UKismetRenderingLibrary::ExportRenderTarget, a GPU readback: a hitch, so at most 8 files a session).
+void retwidget_export(const std::string& tag) {
+    static std::vector<std::string> s_done;
+    if (s_done.size() >= 8) return;
+    for (const std::string& d : s_done) if (d == tag) return;
+    s_done.push_back(tag);
+    API::UObject* comp = g_ret_widget_comp.get();
+    auto* pc = API::get()->get_player_controller(0);
+    auto* cls = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.KismetRenderingLibrary");
+    auto* krl = (cls != nullptr) ? cls->get_class_default_object() : nullptr;
+    auto* fn = (cls != nullptr) ? cls->find_function(L"ExportRenderTarget") : nullptr;
+    const char* appdata = std::getenv("APPDATA");
+    if (comp == nullptr || pc == nullptr || krl == nullptr || fn == nullptr || appdata == nullptr) return;
+    API::UObject* rt = nullptr;
+    {
+        alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+        comp->call_function(L"GetRenderTarget", p);
+        rt = *reinterpret_cast<API::UObject**>(p);
+    }
+    if (rt == nullptr || !uobject_slot_valid(rt)) return;
+    auto* p_wc = fn->find_property(L"WorldContextObject");
+    auto* p_rt = fn->find_property(L"TextureRenderTarget");
+    auto* p_path = fn->find_property(L"FilePath");
+    auto* p_name = fn->find_property(L"FileName");
+    if (p_wc == nullptr || p_rt == nullptr || p_path == nullptr || p_name == nullptr) return;
+    std::string dir = std::string(appdata) + "\\UnrealVRMod\\HaloCampaignEvolved";
+    std::wstring wdir(dir.begin(), dir.end());
+    const std::string file = "retprobe_" + tag + ".png";
+    std::wstring wfile(file.begin(), file.end());
+    struct FStr { const wchar_t* data; int32_t num; int32_t max; };
+    alignas(16) uint8_t q[128] = {0};
+    *reinterpret_cast<API::UObject**>(q + p_wc->get_offset()) = pc;
+    *reinterpret_cast<API::UObject**>(q + p_rt->get_offset()) = rt;
+    *reinterpret_cast<FStr*>(q + p_path->get_offset()) = FStr{wdir.c_str(), (int32_t)wdir.size() + 1, (int32_t)wdir.size() + 1};
+    *reinterpret_cast<FStr*>(q + p_name->get_offset()) = FStr{wfile.c_str(), (int32_t)wfile.size() + 1, (int32_t)wfile.size() + 1};
+    krl->call_function(L"ExportRenderTarget", q);
+    API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET picture saved: %s (render target %s)", file.c_str(),
+                         narrow(class_name_of(rt)).c_str());
+}
+
 void retwidget_probe(uint32_t tick, bool up) {
     static std::string s_last;
     static bool s_last_up = false;
@@ -228,6 +271,14 @@ void retwidget_probe(uint32_t tick, bool up) {
     if (++s_lines > 1500) return;
     API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET frame=%s %s:%s", up ? "UP" : "down",
                          narrow(class_name_of(w)).c_str(), sig.c_str());
+    // The picture for this case: which scope layer the weapon has, frame up or down, a marker or not.
+    std::string scope = "none";
+    const size_t k = sig.find("WBP_WeaponAim_Scope_");
+    if (k != std::string::npos) {
+        const size_t e = sig.find("_C", k + 20);
+        if (e != std::string::npos) scope = sig.substr(k + 20, e - (k + 20));
+    }
+    retwidget_export(scope + (up ? "_up" : "_down") + (marker ? "_marker" : "_nomarker"));
 }
 
 void tick_trace_step(uint32_t tick, const Vec3& dir, const Vec3& look, float hit_cm) {
