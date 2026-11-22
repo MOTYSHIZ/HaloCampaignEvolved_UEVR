@@ -88,6 +88,7 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "shotpumpwait")   == 0) { g_cfg.shot_pump_wait = v != 0.0; return true; }
     if (_stricmp(key, "reloadlift")     == 0) { g_cfg.reload_lift = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "reloadpawnlead") == 0) { g_cfg.reload_pawn_lead = v != 0.0; return true; }
+    if (_stricmp(key, "reloadheldrender") == 0) { g_cfg.reload_held_render = v != 0.0; return true; }
     if (_stricmp(key, "reloadwellfwd")  == 0) { g_cfg.reload_well_fwd = clampf((float)v, 0.0f, 0.6f); return true; }
     if (_stricmp(key, "reloadwellmarker") == 0) { g_cfg.reload_well_marker = (v != 0.0); return true; }
     if (_stricmp(key, "reloadslidems")  == 0) { g_cfg.reload_slide_ms = (int)clampf((float)v, 0.0f, 2000.0f); return true; }
