@@ -32,6 +32,13 @@
 # How far the stick must move before a turn registers.
 #turndz=0.30
 
+# ---- Your game's own controller layout.
+# The VR controls keep their meaning whatever controller layout the game is set to (Bumper Jumper,
+# Recon, your own swaps...): the mod reads the game's layout and presses whichever gamepad button it
+# now uses for each action. Every button value on this page is written for the game's DEFAULT layout.
+# 0 = send those buttons as they are, so the VR buttons follow the game's layout instead (as before).
+#vrmapping=1
+
 # ---- Button remaps.
 # Pushing the right stick UP presses this button. Default: left stick click, which is sprint.
 # 0 = right stick up does nothing.

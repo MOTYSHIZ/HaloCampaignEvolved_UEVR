@@ -54,6 +54,9 @@ local FILES = {
     CMD    = "halo_vr_menu_set.txt",
     EFF    = "halo_vr_effective.txt",
     FEAT   = "halo_vr_features.txt",
+    LAYOUT = "halo_vr_layout.txt",
+    -- The game's controller layout as the plugin last read it (core/ControlsLayout), parsed in refresh().
+    layout = { state = "", notes = {} },
 }
 
 -- NOT DRAWN. The fork's weapon placement driver (palettewpn, armdriver 3) is deprecated in favour of
@@ -1208,6 +1211,11 @@ local function refresh()
     reload_wpn      = tonumber(status:match("reloadwpn=(%d+)") or "0") or 0
     reload_engine   = tonumber(status:match("reloadengine=(%d+)") or "0") or 0
     reload_wpn_name = status:match("reloadwpnname=([^\r\n]*)") or ""
+    -- The game's own controller layout: whether the mod is re-sending the VR buttons in it.
+    local ltext = fs.read(FILES.LAYOUT) or ""
+    local lnotes = {}
+    for n in ltext:gmatch("note=([^\r\n]*)") do lnotes[#lnotes + 1] = n end
+    FILES.layout = { state = ltext:match("state=(%a+)") or "", notes = lnotes }
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FILES.FEAT)
     if ftext ~= nil and ftext ~= "" then
@@ -2847,6 +2855,23 @@ local function draw_controls()
         end
         imgui.spacing()
     end
+    -- The game's own controller layout. The labels below name VR controls, and they stay true on any
+    -- layout the game is set to: the plugin presses that layout's button for each action. Said only
+    -- when it matters -- a layout that differs, one that could not be read, or matching switched off.
+    do
+        local gl = FILES.layout
+        if gl.state == "moved" then
+            dim_block("Your game's controller layout is not the default one. The controls below still do what " ..
+                      "they say: the mod presses your layout's button for each action.")
+        elseif gl.state == "unread" then
+            warn_block("The game's controller layout could not be read, so the controls below are only right " ..
+                       "on the game's Default layout.")
+        elseif gl.state == "off" then
+            warn_block("Matching the game's layout is off (vrmapping=0): the controls below are only right on " ..
+                       "the game's Default controller layout.")
+        end
+        for _, n in ipairs(gl.notes) do dim_block(n) end
+    end
     -- How to rebind, short; why capture rather than a list is in the tooltip (button names differ between runtimes:
     -- on Quest the right controller's B arrives as "X", so a list would bind the wrong button).
     dim_block("Each action shows what it is on now. Press Rebind, close this menu, then press the button you " ..
@@ -3297,7 +3322,7 @@ local PAGES = {
           { items = { ACT.presets_full } },
           { name = "Action buttons", items = { ACT.binds } },
           { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead",
-                                                     "rgripswallow", "gripexclusive" } } },
+                                                     "rgripswallow", "gripexclusive", "vrmapping" } } },
       advanced = {
           { "The d-pad by your head", { "dpadheadcm", "dpadheadhyst", "dpadheaddwell" } },
           { "Sticks", { "mapdpaddz", "maprstickdz", "maprstickdown" } },
