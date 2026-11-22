@@ -14261,6 +14261,7 @@ public:
         // stripped it right back out again a few lines later, because holster_throw_mask is the
         // SAME 0x0100. Trigger grenades therefore never reached the game at all.
         bool lt_throw_pending = false;
+        bool zoom_step_pending = false;   // the Aim Frame's next-zoom-level press, injected with melee below
         {
             const bool gripping = g_cfg.grip_zoom && halo::two_hand_latched();
 
@@ -14304,10 +14305,18 @@ public:
                 s_grip_prev = gripping;
             }
 
+            // The Aim Frame's tap/hold zoom: the trigger the game is given, while the zoom has it. Called on
+            // every poll, so its press timing and state follow the trigger whether or not it is routed.
+            const bool af_routed = (gripping || !g_cfg.grip_zoom) && halo::aimframe_owns_zoom() &&
+                                   !g_in_menu.load() && !g_stick_mode.load();
+            const uint8_t af_lt = halo::aimframe_zoom_trigger(state->Gamepad.bLeftTrigger, af_routed,
+                                                              &zoom_step_pending);
             if (gripping || !g_cfg.grip_zoom) {
                 if (scope_handle_lt(state->Gamepad.bLeftTrigger, g_in_menu.load(),
                                     g_stick_mode.load())) {
                     state->Gamepad.bLeftTrigger = 0;
+                } else if (af_routed) {
+                    state->Gamepad.bLeftTrigger = af_lt;
                 }
             } else {
                 // The trigger is not reaching the scope this poll; keep the scope's edge detector
@@ -14429,6 +14438,9 @@ public:
         if (g_cfg.melee_mask != 0 && melee_press_active()) {
             state->Gamepad.wButtons |= (WORD)g_cfg.melee_mask;
         }
+        // The Aim Frame's next zoom level: the game's own right-stick click, which steps the zoom while
+        // zoomed (IA_BlamScopeZoomRotateContextual on the default controls). Sent only while zoomed.
+        if (zoom_step_pending) state->Gamepad.wButtons |= (WORD)XINPUT_GAMEPAD_RIGHT_THUMB;
         // ...and put ours back. After the steal, so the steal cannot eat our own synthetic press.
         if (g_cfg.holster_swap_mask != 0 && holster_swap_press_active())
             state->Gamepad.wButtons |= (WORD)g_cfg.holster_swap_mask;

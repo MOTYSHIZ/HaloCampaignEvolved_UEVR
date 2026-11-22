@@ -180,6 +180,8 @@ local HINTS = {
     scopeframesize = { t = "drag", min = 10, max = 170 },
     scopeframestrength = { t = "drag", min = 0.25, max = 8, speed = 0.05 },
     scopeframehudwidth = { t = "slider", min = 0.5, max = 2 },
+    zoomtaphold    = { t = "bool", needs = { "scopeframe" } },
+    zoomtapms      = { t = "slider", min = 80, max = 1000, int = true, needs = { "scopeframe", "zoomtaphold" } },
     -- Rows the generic widget got wrong: armdriver drew as a raw integer over +-1,000,000 (a drag
     -- could swap the arms out), and these floats drew as integer drags because their catalog default
     -- is spelled without a decimal point ("#roomscalegain=4").
@@ -321,6 +323,7 @@ local HINTS = {
 local LABELS = {
     scopeframe = "Aim Frame Zoom", scopeframesize = "Aim Frame size",
     scopeframestrength = "Aim Frame zoom strength", scopeframehudwidth = "HUD width in the frame",
+    zoomtaphold = "Tap or hold to zoom", zoomtapms = "Tap length (ms)",
     turnmode = "Turning", snapdeg = "Snap turn angle", smoothdps = "Smooth turn speed",
     turndz = "Turn stick dead zone", mapdpadshift = "Right stick up is the d-pad shift (not sprint)",
     mapdpaddz = "D-pad stick threshold", maprstickdz = "Right stick gesture threshold",

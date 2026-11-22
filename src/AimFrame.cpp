@@ -5,6 +5,7 @@
 #include "DevTools.hpp"
 #include "MotionAimControl.hpp"   // desired_aim_now: the aim the hand asks for at this instant
 #include "Rig.hpp"          // RIG_PARAM_BUF, call_ret_vec3
+#include "WeaponCalib.hpp"  // weapon_key: does the weapon in hand have a second zoom level
 #include "XrLayer.hpp"
 #include "core/HandSmooth.hpp"   // hand_smooth_set_zoom_stage: the hands' line filter's settings
 #include "core/WorldScale.hpp"
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <string>
 #if HALO_VR_DEV
 #include "Reticule.hpp"     // reticule_hosted_widget: the crosshair widget probe
 #include "UeObject.hpp"     // uobject_slot_valid, class_name_of
@@ -478,6 +480,93 @@ bool aimframe_owns_zoom() {
     return g_cfg.scope_frame && g_cfg.xr_layer && !aimframeproj_failed();
 }
 
+namespace {
+// Does the weapon in hand have a second zoom level? Of Halo CE's weapons only the sniper rifle does (2x
+// and 8x). Read on the game thread while the frame is up, about 8 times a second (one reflected call),
+// and read by the input hook. The game's own count is on BlamUnitComponent, which has no cheap path.
+std::atomic<bool> s_weapon_steps{false};
+
+void zoom_weapon_step(uint32_t tick) {
+    if (!g_cfg.zoom_tap_hold || !s_engaged.load(std::memory_order_relaxed)) return;
+    if ((tick & 3) != 0) return;
+    s_weapon_steps.store(weapon_key().find("Sniper") != std::string::npos, std::memory_order_relaxed);
+}
+
+// The input hook's half: the trigger as pressed, and what the game is given.
+constexpr uint64_t kStepPressMs = 80;    // how long the next-level press is held
+constexpr uint64_t kZoomGraceMs = 600;   // how long the game may take to zoom before a latch is dropped
+constexpr uint64_t kStepWaitMs  = 500;   // a step asked for before the game reads zoomed waits this long
+bool     s_lt_phys = false;    // the physical trigger, with hysteresis
+bool     s_latched = false;    // zoom held by a tap
+bool     s_was_latched = false;// the latch as this press began
+bool     s_stepped = false;    // the next level was pressed during this latch
+uint64_t s_press_ms = 0, s_latch_ms = 0, s_step_until = 0, s_step_wanted = 0;
+
+void zoom_log(const char* what) {
+#if HALO_VR_DEV
+    API::get()->log_info("[Halo-CampE-UEVR] ZOOMTAP %s (weapon steps %d, frame %s)", what,
+                         (int)s_weapon_steps.load(std::memory_order_relaxed),
+                         s_engaged.load(std::memory_order_relaxed) ? "up" : "down");
+#else
+    (void)what;
+#endif
+}
+} // namespace
+
+uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step) {
+    *step = false;
+    const uint8_t on_t = (uint8_t)(g_cfg.scope_thresh * 255.0f), off_t = (uint8_t)(on_t / 2);
+    const bool was = s_lt_phys;
+    if (!was && lt_raw >= on_t) s_lt_phys = true;
+    else if (was && lt_raw <= off_t) s_lt_phys = false;
+    if (!routed || !g_cfg.zoom_tap_hold) {
+        // Following the trigger anyway, so a trigger already held when the zoom gets it is no fresh press.
+        if (s_latched) zoom_log("dropped: the trigger is not the zoom's");
+        s_latched = s_stepped = false;
+        s_step_until = s_step_wanted = 0;
+        return lt_raw;
+    }
+    const uint64_t now = GetTickCount64();
+    const bool zoomed = s_engaged.load(std::memory_order_relaxed);
+    if (s_lt_phys && !was) {
+        s_press_ms = now;
+        s_was_latched = s_latched;
+    } else if (!s_lt_phys && was) {
+        const bool tap = (double)(now - s_press_ms) < (double)g_cfg.zoom_tap_ms;
+        if (!tap) {
+            s_latched = s_stepped = false;
+            s_step_wanted = 0;
+            zoom_log("hold released: zoom out");
+        } else if (!s_was_latched) {
+            s_latched = true;
+            s_stepped = false;
+            s_latch_ms = now;
+            zoom_log("tap: zoom held");
+        } else if (!s_stepped && s_weapon_steps.load(std::memory_order_relaxed)) {
+            s_stepped = true;
+            s_step_wanted = now;
+            zoom_log("tap: next zoom level");
+        } else {
+            s_latched = s_stepped = false;
+            s_step_wanted = 0;
+            zoom_log("tap: zoom out");
+        }
+    }
+    // The game zoomed out on its own (hurt, a weapon swap): let go, so the next tap zooms in again.
+    if (s_latched && !s_lt_phys && !zoomed && now - s_latch_ms > kZoomGraceMs && s_step_until <= now) {
+        s_latched = s_stepped = false;
+        s_step_wanted = 0;
+        zoom_log("dropped: the game is not zoomed");
+    }
+    // The next-level press goes out only while the game reads zoomed: unzoomed it is a melee.
+    if (s_step_wanted != 0) {
+        if (zoomed) { s_step_until = now + kStepPressMs; s_step_wanted = 0; }
+        else if (now - s_step_wanted > kStepWaitMs) { s_step_wanted = 0; zoom_log("next level not sent: not zoomed"); }
+    }
+    *step = (s_step_until > now);
+    return (s_lt_phys || s_latched) ? (uint8_t)255 : (uint8_t)0;
+}
+
 void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick) {
     if (!g_cfg.scope_frame) return;
     Vec3 dir{target.x - origin.x, target.y - origin.y, target.z - origin.z};
@@ -522,6 +611,7 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
 
 void aimframe_tick(uint32_t tick) {
     zoom_stage_step();   // above the frame's own early returns: the filter wants the stage with the frame off
+    zoom_weapon_step(tick);
 #if HALO_VR_DEV
     if (g_cfg.scope_frame) retwidget_probe(tick, s_engaged.load(std::memory_order_relaxed));
 #endif

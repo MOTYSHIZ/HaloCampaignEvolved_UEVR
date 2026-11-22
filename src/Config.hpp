@@ -3303,6 +3303,12 @@ struct Config {
     // AIM FRAME ZOOM (scopeframe). The left trigger reaches the game, and its real zoom shows on a plane
     // on the aim line, with its own art and no scene capture. See AimFrame.hpp. 0 = the lens.
     bool  scope_frame = true;
+    // The left trigger's zoom in the frame, as in the MCC VR mod: a quick TAP toggles the zoom on and leaves
+    // it on, another tap steps to the weapon's next level (the sniper's second) or, without one, zooms out,
+    // and a tap at the last level zooms out. A HOLD longer than zoom_tap_ms zooms while held, first level
+    // only, and zooms out on release. 0 = the game's own hold-to-zoom, the trigger passed straight through.
+    bool  zoom_tap_hold = true;
+    float zoom_tap_ms = 250.0f;          // a press shorter than this is a tap
     float scope_frame_size = 100.0f;    // frame width, degrees as seen from the eye
     float scope_frame_strength = 1.0f;  // multiplies the game's zoom; 1 = the flat game's picture
     float scope_frame_hud_width = 1.0f; // the game's HUD across the frame: above 1 moves its elements outward
