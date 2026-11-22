@@ -509,7 +509,8 @@ local MORE_LABELS = {
     grabguide = "Show when the two-handed grip is in reach", grabguidemode = "Grip guide style",
     scope = "Zoom with the left trigger", scopeframe = "Aim Frame Zoom (the game's zoom on a large frame)",
     scopeframesize = "Aim Frame size (degrees)", scopeframestrength = "Aim Frame zoom strength",
-    scopehold = "How the zoom trigger works", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
+    scopehold = "How the zoom trigger works", zoomtaphold = "Tap to stay zoomed, hold to zoom while held",
+    handsmoothline = "Steady two-handed aim (per zoom level)", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
     snapdeg = "Snap turn angle (degrees)", smoothdps = "Smooth turn speed (degrees a second)",
     heightmode = "How you play", heighttrim = "Nudge your view height (cm)",
     heightcrouch = "Physical crouch: duck to crouch", heightstickcrouch = "Stick crouch lowers your view too",
@@ -623,6 +624,8 @@ end
 -- The tooltip of an up-front setting: what the one line of help leaves out, in a sentence or two. A setting with help
 -- and no entry here shows only its default: the catalog's text was written for the settings file.
 local TIPS = {
+    zoomtaphold = "Off: the game's own zoom, zoomed only while the trigger is held. How short a tap is: Advanced, Tap length.",
+    handsmoothline = "Still shaky zoomed in? Under Advanced, lower the two-handed steadiness for that zoom level.",
     roomscale = "Pushing your own stick always wins while you push it. Turn it off if you play seated or in a small space.",
     headblock = "\"With a sphere\" feels for walls all round your head; \"Only limit how far you lean\" never looks for walls.",
     hmdleash = "How far you can move freely before it follows is under Advanced.",
@@ -664,6 +667,8 @@ end
 -- One short line under each up-front setting, in the secondary colour: what it does for you, not how it works.
 -- The catalog's full text stays in the tooltip. Search reads these too.
 local HELP = {
+    zoomtaphold = "A quick tap zooms and stays zoomed; tap again for the sniper's second zoom, or to zoom out. Hold the trigger instead to zoom only while you hold it.",
+    handsmoothline = "Steadies the line between your hands that aims a two-handed weapon, with its own settings for each zoom level.",
     turnmode = "How the right stick turns you. Snap turns in steps, which most people find more comfortable.",
     snapdeg = "How far each snap turns you.",
     smoothdps = "How fast smooth turning turns you.",
@@ -3228,6 +3233,8 @@ local num_of = Presets.num_of
 -- Settings that only make sense in one mode show only in that mode (search still finds them).
 local function when_turn(m) return function() local v = num_of("turnmode"); return v == nil or v == m end end
 local function when_on(key) return function() local v = num_of(key); return v == nil or v ~= 0 end end
+-- The lens's hold/toggle choice does nothing while the Aim Frame has the zoom (it has its own, zoomtaphold).
+local function when_off(key) return function() local v = num_of(key); return v ~= nil and v == 0 end end
 
 local ACT = {
     height = { id = "act:height", label = "Calibrate height", notes = "Measure your standing height again.",
@@ -3266,7 +3273,8 @@ local PAGES = {
                                         { key = "smoothdps", show = when_turn(2) } } },
           { name = "Moving in your room", items = { "roomscale", "headblock",
                                                     { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
-          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
+          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") },
+                                             { key = "handsmoothline", show = when_on("handsmooth") } } },
           { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
       advanced = {
           { "Turning", { "turndz" } },
@@ -3300,7 +3308,9 @@ local PAGES = {
       blurb = "Holding, zooming, melee, holsters and grenades.",
       sections = {
           { name = "Two-handed aiming", items = { "twohand", "grabguide" } },
-          { name = "Zoom", items = { "scope", "scopehold", "scopeframe", { key = "scopeframesize", show = when_on("scopeframe") },
+          { name = "Zoom", items = { "scope", { key = "scopehold", show = when_off("scopeframe") }, "scopeframe",
+                                     { key = "zoomtaphold", show = when_on("scopeframe") },
+                                     { key = "scopeframesize", show = when_on("scopeframe") },
                                      { key = "scopeframestrength", show = when_on("scopeframe") } } },
           { name = "Melee", items = { "meleeswing", { key = "meleegrip", show = when_on("meleeswing") },
                                       { key = "meleeleft", show = when_on("meleeswing") } } },
@@ -3696,6 +3706,7 @@ local KEYWORDS = {
     xrlayer = "crisp sharp blurry dim crosshair reticle", hudhide = "hud screen reticle",
     xrlayernav = "objective marker navpoint waypoints", xrtext = "notification notifications message popup popups notice notices",
     twohand = "both hands two hands stock support", scope = "sniper aim", scopehold = "toggle sniper",
+    zoomtaphold = "toggle tap hold sniper second zoom level", handsmoothline = "shake shaky jitter wobble two hands zoom sniper",
     scopeframe = "scope sniper", meleeswing = "punch hit bash", holster = "shoulder swap stow switch weapon",
     holstergren = "throw chest", reloadvr = "magazine mag ammo", vehtp = "warthog ghost banshee scorpion tank",
     vehaim = "steer drive turret warthog thumbstick stick", vehorbitrate = "faster slower camera",
