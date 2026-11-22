@@ -1772,10 +1772,11 @@ bool reload_engine_mag_cands_stale(int rank) {
 // part sits on the left wrist bone), composed with the wrist bone as it stands this tick. False -- and the
 // controller placement below -- when the arms are hidden or are the old ones, the weapon has no hold, the aim
 // hand is the left (the hold is the left hand's), or the bone cannot be read.
-static bool drawn_wrist_world(Vec3* pos, QD* q, double* scale) {
+static bool drawn_wrist_world(Vec3* pos, QD* q, double* scale, API::UObject** arms_out = nullptr) {
     if (g_cfg.arm_driver != 2 || g_cfg.arm_hide || g_cfg.aim_left_hand) return false;
     auto* arms = follow_object(fp_weapon_root(), L"AttachParent");
     if (arms == nullptr || class_name_of(arms).find(L"BPC_FP_SkeletalMesh_C") == std::wstring::npos) return false;
+    if (arms_out != nullptr) *arms_out = arms;
     static const API::FName s_wrist = make_fname(L"Wrist_L");
     XformD wx{};
     if (!sc_socket_world(arms, s_wrist, &wx)) return false;
@@ -1854,13 +1855,19 @@ static void held_hold_now(const reloadweapons::Weapon& w, float h[7]) {
 
 static double   s_drawn_ws = 1.0;       // the drawn wrist's scale, as hand_hold_world last read it, and when
 static unsigned s_drawn_ws_tick = ~0u;
+static API::UObject* s_hh_arms = nullptr;   // the arms and the hold hand_hold_world last used (reload_engine_render_held)
+static float    s_hh_h[7] = {0, 0, 0, 0, 0, 0, 1};
+static Vec3     s_hh_wrist{};
 static bool hand_hold_world(Vec3* place, float* pd, float* yd, float* rd) {
     const auto& w = rw_held();
     if (!held_have_hold(w)) return false;
     Vec3 wp{}; QD wq{0.0, 0.0, 0.0, 1.0}; double ws = 1.0;
-    if (!drawn_wrist_world(&wp, &wq, &ws)) return false;
+    API::UObject* arms = nullptr;
+    if (!drawn_wrist_world(&wp, &wq, &ws, &arms)) return false;
     s_drawn_ws = ws; s_drawn_ws_tick = s_engine_tick;
     float h[7]; held_hold_now(w, h);
+    s_hh_arms = arms; s_hh_wrist = wp;
+    for (int i = 0; i < 7; ++i) s_hh_h[i] = h[i];
     QD q{};
     hold_to_world(wp, wq, ws, h, place, &q);
     quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, pd, yd, rd);
@@ -1993,6 +2000,108 @@ int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { retu
 
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
 
+// ---- THE HELD MAGAZINE, RE-PLACED ON THE DRAWN HAND EVERY FRAME (reloadheldrender, default on). The tick places the
+// magazine from the drawn wrist as the TICK read it, and the render registry re-anchors that against the camera, so
+// any move of the arms between that read and the frame that draws them (walking, a jump, the camera's own travel)
+// left the magazine behind the hand: user 2026-11-21, "if I start walking ... the mag starts moving in my hand and
+// doesn't track", worst with the Assault Rifle and in a jump, the magazine clear of the hand mid-move. The arms are
+// what the player sees, so the frame here re-reads the Wrist_L socket and puts the same hold on it: the magazine is
+// placed in the hand's own frame, read at the instant it is drawn. Only for the free hold in the drawn hand; on the
+// gun and in the slide the magazine has its own frame. The socket call is prepared on the tick (function and
+// parameters), so a frame pays one reflected call and no lookup. 0 = the tick placement alone (dev A/B).
+namespace {
+struct HeldRender {
+    TrackedObject mag, arms;
+    API::UFunction* fn = nullptr;
+    uint32_t ret_off = 0;
+    alignas(16) uint8_t params[RIG_PARAM_BUF] = {0};
+    float h[7] = {0, 0, 0, 0, 0, 0, 1};
+    Vec3 tick_wrist{};
+    unsigned long long at_ms = 0;
+};
+HeldRender s_hr;
+std::atomic<uint32_t> s_hr_seq{0};   // odd while the tick writes s_hr
+std::atomic<bool>     s_hr_on{false};
+API::UObject*         s_hr_fn_for = nullptr;   // the arms the prepared call was built for (tick only)
+}
+static void held_render_note(API::UObject* m, bool on) {
+    if (!on || m == nullptr || s_hh_arms == nullptr || !g_cfg.reload_held_render) { s_hr_on.store(false, std::memory_order_release); return; }
+    s_hr_seq.fetch_add(1, std::memory_order_acq_rel);
+    if (s_hr.mag.ptr != m) s_hr.mag.set(m);
+    if (s_hr.arms.ptr != s_hh_arms || s_hr_fn_for != s_hh_arms) {
+        s_hr.arms.set(s_hh_arms);
+        s_hr.fn = sc_fn(s_hh_arms, L"GetSocketTransform");
+        s_hr_fn_for = s_hh_arms;
+        bool ok = s_hr.fn != nullptr;
+        if (ok) {
+            static const API::FName s_wrist = make_fname(L"Wrist_L");
+            const uint8_t space = 0;   // RTS_World
+            memset(s_hr.params, 0, sizeof(s_hr.params));
+            sm_put(s_hr.fn, s_hr.params, sizeof(s_hr.params), L"InSocketName", &s_wrist, sizeof(int32_t) * 2, &ok);
+            sm_put(s_hr.fn, s_hr.params, sizeof(s_hr.params), L"TransformSpace", &space, 1, &ok);
+            auto* r = s_hr.fn->find_property(L"ReturnValue");
+            if (r == nullptr || (size_t)r->get_offset() + sizeof(XformD) > sizeof(s_hr.params)) ok = false;
+            else s_hr.ret_off = (uint32_t)r->get_offset();
+        }
+        if (!ok) s_hr.fn = nullptr;
+    }
+    for (int i = 0; i < 7; ++i) s_hr.h[i] = s_hh_h[i];
+    s_hr.tick_wrist = s_hh_wrist;
+    s_hr.at_ms = GetTickCount64();
+    s_hr_seq.fetch_add(1, std::memory_order_acq_rel);
+    s_hr_on.store(s_hr.fn != nullptr, std::memory_order_release);
+}
+
+void reload_engine_render_held() {
+    CFG_HOOK_READ;   // off the game thread: see core/config/CfgRead.hpp
+    if (!g_cfg.reload_held_render || g_cfg.mag_render == 0 || !service_active(SVC_MARKER_ANCHOR)) return;
+    if (!s_hr_on.load(std::memory_order_acquire)) return;
+    const uint32_t s0 = s_hr_seq.load(std::memory_order_acquire);
+    if (s0 & 1u) return;
+    TrackedObject mag = s_hr.mag, arms = s_hr.arms;
+    API::UFunction* fn = s_hr.fn;
+    const uint32_t ret_off = s_hr.ret_off;
+    alignas(16) uint8_t p[RIG_PARAM_BUF];
+    memcpy(p, s_hr.params, sizeof(p));
+    float h[7]; for (int i = 0; i < 7; ++i) h[i] = s_hr.h[i];
+    const Vec3 tw = s_hr.tick_wrist;
+    const unsigned long long at = s_hr.at_ms;
+    if (s_hr_seq.load(std::memory_order_acquire) != s0) return;   // the tick got in: this frame keeps the registry's place
+    if (fn == nullptr || GetTickCount64() - at > 100ull) return;   // no fresh hold: the hand let go or the ticks stopped
+    auto* m = mag.get();
+    auto* a = arms.get();
+    if (m == nullptr || a == nullptr) return;
+    fn->call(a, p);
+    XformD wx{};
+    memcpy(&wx, p + ret_off, sizeof(XformD));
+    const double qn = std::sqrt(wx.qx * wx.qx + wx.qy * wx.qy + wx.qz * wx.qz + wx.qw * wx.qw);
+    if (!(qn > 0.5) || !std::isfinite(wx.tx) || !std::isfinite(wx.ty) || !std::isfinite(wx.tz)) return;
+    const Vec3 wp{(float)wx.tx, (float)wx.ty, (float)wx.tz};
+    // A socket read far from the tick's (a respawn, a swap mid-frame) is not the hand: keep the registry's place.
+    const float jx = wp.x - tw.x, jy = wp.y - tw.y, jz = wp.z - tw.z;
+    const float jump = std::sqrt(jx * jx + jy * jy + jz * jz);
+    if (jump > 150.0f) return;
+    Vec3 place{}; QD q{};
+    hold_to_world(wp, QD{wx.qx / qn, wx.qy / qn, wx.qz / qn, wx.qw / qn}, wx.sx > 1e-6 ? wx.sx : 1.0, h, &place, &q);
+    float pd = 0.0f, yd = 0.0f, rd = 0.0f;
+    quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
+    holster_marker_place_rot(m, place, pd, yd, rd);
+#if HALO_VR_DEV
+    // The correction, once a second: how far the drawn wrist moved between the tick's read and the frame -- what the
+    // magazine used to trail the hand by.
+    if (g_cfg.reload_vr_log) {
+        static unsigned long long s_said = 0, s_n = 0; static float s_max = 0.0f, s_sum = 0.0f;
+        ++s_n; s_sum += jump; if (jump > s_max) s_max = jump;
+        const unsigned long long now = GetTickCount64();
+        if (now - s_said > 1000ull) {
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD held render: the drawn wrist moved %.1f cm on average (max %.1f) between the tick's read and the frame, over %llu frames; the magazine follows it",
+                                 s_n ? s_sum / (float)s_n : 0.0f, s_max, s_n);
+            s_said = now; s_n = 0; s_sum = 0.0f; s_max = 0.0f;
+        }
+    }
+#endif
+}
+
 bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hpos, float pitchr, float yawr, float rollr) {
     Vec3  place = holster_room_to_world(gpos, hpos);
     float pd = pitchr * RAD2DEG, yd = yawr * RAD2DEG, rd = rollr * RAD2DEG;
@@ -2059,6 +2168,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
             holster_marker_place_rot(m, mp, p2, y2, r2);
             marker_render_anchor_rot(m, held_anchor_room(mp, hpos), p2, y2, r2);
             if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq, ma_on_gun());
+            held_render_note(nullptr, false);
             return true;
         }
     }
@@ -2090,6 +2200,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
     }
     holster_marker_place_rot(m, place, pd, yd, rd);
     marker_render_anchor_rot(m, held_anchor_room(place, hpos), pd, yd, rd);
+    held_render_note(m, in_drawn_hand && st < 0.0f && !s_slide_rel_ok);
     // The slide into the well rides the gun's frame too: the magazine is drawn where this tick placed it, so a hand
     // placed from the live controller swung off it whenever the controller turned between ticks (user 2026-11-15,
     // Battle Rifle -- a weapon without animation ranges takes this path, not the one above).

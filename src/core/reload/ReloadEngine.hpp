@@ -215,5 +215,8 @@ bool reload_engine_mag_pick_final(uevr::API::UObject* mesh, int his_rank);
 bool reload_engine_mag_resurvey(int rank);
 void reload_engine_mag_drawn(uevr::API::UObject* m, bool wanted);
 bool reload_engine_mag_in_hand(uevr::API::UObject* m, const Vec3& gpos, const Vec3& hpos, float pitchr, float yawr, float rollr);
+// The render pass (once per frame, after the marker registry): the magazine held in the drawn hand is placed on the
+// Wrist_L socket as read now (reloadheldrender).
+void reload_engine_render_held();
 
 } // namespace halo
