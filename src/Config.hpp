@@ -2833,8 +2833,9 @@ struct Config {
     // WHAT THE GRAB GUIDE DRAWS. 0 = the "Grip" LABEL at the off hand (default: it makes no claim
     // about WHICH object, so it cannot be wrong about one). 1 = the BEAM from hand to latch point,
     // which answers "which one" and becomes the better answer once grenades and magazines are
-    // grabbable and there is more than one candidate.
-    int   grab_guide_mode = 0;
+    // grabbable and there is more than one candidate. 2 = NONE (the default since Player IK draws the
+    // left arm: the hand on the barrel is its own cue; user 2026-11-21).
+    int   grab_guide_mode = 2;
     // WHICH BASIS THE BEAM QUAD IS BUILT FROM. 0 is derived from xr_look_rotation's actual
     // convention (z = -fwd, x = cross(up, z)), so x -- the quad's WIDTH, which is the axis scaled
     // to the beam's length -- lands along the beam while the quad still faces the viewer.

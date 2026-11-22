@@ -1364,7 +1364,11 @@
     // hand onto it. Settings per zoom stage: [0] not zoomed, [1] the game's first zoom, [2] a further one.
     // Ported from the MCC VR mod with its starting values (1.3 Hz, 5 on every stage). Needs handsmooth.
     bool  hand_smooth_two_hand_line = true;
-    float hand_smooth_line_min_hz[3] = { 1.3f, 1.3f, 1.3f };
+    // Steadiness STRENGTH per zoom stage (not zoomed, first zoom, further zoom): 0 = off, every +10 doubles
+    // it, no upper limit. Turned into the filter's cutoff by hand_smooth_line_cutoff_hz (HandSmooth.cpp):
+    // 30 = about 1.25 Hz. A higher strength steadies slow, small movement more; the let-go speed (beta)
+    // still releases a fast swing at any strength.
+    float hand_smooth_line_strength[3] = { 30.0f, 30.0f, 30.0f };
     float hand_smooth_line_beta[3]   = { 5.0f, 5.0f, 5.0f };
 
     // ---- (after the author's Config.hpp line 4529)

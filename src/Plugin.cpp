@@ -6932,6 +6932,7 @@ void update() {
     // Cheap enough to be unconditional: it returns immediately unless hide_ws == 3, and then costs
     // one property lookup and a masked byte compare, writing ONLY when the bit disagrees.
     reticule_mode3_reassert();
+    reticule_keep_drawing();   // the same cost shape: a masked read, a write only when it was hidden
 
     // STAGE 2's game-thread half: resolve the widget reticule's render target down to an
     // ID3D12Resource so the layer can present the game's OWN animated crosshair. Here rather than
@@ -10955,7 +10956,8 @@ void update() {
                     // in_zone is the hold's own acquisition gate: true exactly when a grip press
                     // right now would latch. Showing the beam on anything looser would make it a
                     // hint rather than a promise, and a promise is what makes it worth drawing.
-                    if (reach.valid && reach.in_zone && !reach.latched && meas.valid) {
+                    // Style None (grabguidemode=2) takes the retire path below, like leaving the zone.
+                    if (reach.valid && reach.in_zone && !reach.latched && meas.valid && g_cfg.grab_guide_mode != 2) {
                         // Both already in the gun's frame, which is the frame the component draws
                         // in. The target is simply "this far down the barrel" -- the SAME number
                         // the zone test used, so the beam cannot point somewhere that will not

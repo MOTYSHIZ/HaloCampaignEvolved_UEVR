@@ -241,11 +241,12 @@ local HINTS = {
     handsmoothdcut    = { t = "drag", min = 0.1, max = 100 },
     handsmoothmelee   = { t = "bool" },
     handsmoothline    = { t = "bool", needs = { "handsmooth" } },
-    handsmoothlinemin      = { t = "drag", min = 0, max = 30, needs = { "handsmooth", "handsmoothline" } },
+    -- min = max = 0: a drag with no limit (ImGui's rule); the plugin clamps a negative to 0 (off).
+    handsmoothlinestrength      = { t = "drag", min = 0, max = 0, speed = 0.5, needs = { "handsmooth", "handsmoothline" } },
     handsmoothlinebeta     = { t = "drag", min = 0, max = 100, needs = { "handsmooth", "handsmoothline" } },
-    handsmoothlinezoom1min  = { t = "drag", min = 0, max = 30, needs = { "handsmooth", "handsmoothline" } },
+    handsmoothlinezoom1strength = { t = "drag", min = 0, max = 0, speed = 0.5, needs = { "handsmooth", "handsmoothline" } },
     handsmoothlinezoom1beta = { t = "drag", min = 0, max = 100, needs = { "handsmooth", "handsmoothline" } },
-    handsmoothlinezoom2min  = { t = "drag", min = 0, max = 30, needs = { "handsmooth", "handsmoothline" } },
+    handsmoothlinezoom2strength = { t = "drag", min = 0, max = 0, speed = 0.5, needs = { "handsmooth", "handsmoothline" } },
     handsmoothlinezoom2beta = { t = "drag", min = 0, max = 100, needs = { "handsmooth", "handsmoothline" } },
     handsmoothlog     = { t = "bool" },
     aimbore       = { t = "enum", items = { "By your hand", "Along the drawn barrel" }, values = { 0, 1 } },
@@ -429,9 +430,9 @@ local LABELS = {
     handsmoothrotbeta = "Angle follow speed", handsmoothdcut = "Speed estimate smoothing",
     handsmoothmelee = "Melee uses the steadied hands",
     handsmoothline = "Steady the two-handed aim line",
-    handsmoothlinemin = "Two-handed steadiness (not zoomed)", handsmoothlinebeta = "Two-handed follow speed (not zoomed)",
-    handsmoothlinezoom1min = "Two-handed steadiness (zoom 1)", handsmoothlinezoom1beta = "Two-handed follow speed (zoom 1)",
-    handsmoothlinezoom2min = "Two-handed steadiness (zoom 2)", handsmoothlinezoom2beta = "Two-handed follow speed (zoom 2)",
+    handsmoothlinestrength = "Two-handed steadiness (not zoomed)", handsmoothlinebeta = "Two-handed follow speed (not zoomed)",
+    handsmoothlinezoom1strength = "Two-handed steadiness (zoom 1)", handsmoothlinezoom1beta = "Two-handed follow speed (zoom 1)",
+    handsmoothlinezoom2strength = "Two-handed steadiness (zoom 2)", handsmoothlinezoom2beta = "Two-handed follow speed (zoom 2)",
     -- Rows whose first comment line is a sub-heading or another key's orphaned paragraph (blank lines
     -- never reach the parser), so the fallback in label_for would name them wrongly.
     armdriver = "Arms", twohand = "Two-handed aiming", twohandgrabms = "Two-handed grab window (ms)", meleeswing = "Melee by swinging",
@@ -468,7 +469,7 @@ local MORE_HINTS = {
     meleeleft      = { t = "bool", needs = { "meleeswing" } },
     meleespeed     = { t = "slider", min = 0.8, max = 4, needs = { "meleeswing" } },
     grabguide      = { t = "bool", needs = { "twohand" } },
-    grabguidemode  = { t = "enum", items = { "The word \"Grip\" at your hand", "A beam to the grab spot" }, values = { 0, 1 }, needs = { "twohand" } },
+    grabguidemode  = { t = "enum", items = { "None", "The word \"Grip\" at your hand", "A beam to the grab spot" }, values = { 2, 0, 1 }, needs = { "twohand" } },
     xrlayernav     = { t = "bool" },
     cutsceneup     = { t = "slider", min = -60, max = 60 },
     cutscenepitch  = { t = "slider", min = -45, max = 45 },
@@ -556,9 +557,9 @@ for k, v in pairs(MORE_LABELS) do LABELS[k] = v end
 
 -- Names for the Advanced sections, where the catalog's first words used to stand in ("Colour, 0", "How far").
 local ADV_LABELS = {
-    handsmoothlinemin = "Not zoomed: steadiness (lower = steadier)", handsmoothlinebeta = "Not zoomed: let-go speed",
-    handsmoothlinezoom1min = "First zoom: steadiness (lower = steadier)", handsmoothlinezoom1beta = "First zoom: let-go speed",
-    handsmoothlinezoom2min = "Second zoom: steadiness (lower = steadier)", handsmoothlinezoom2beta = "Second zoom: let-go speed",
+    handsmoothlinestrength = "Not zoomed: steadiness (higher = steadier, 0 = off)", handsmoothlinebeta = "Not zoomed: let-go speed",
+    handsmoothlinezoom1strength = "First zoom: steadiness (higher = steadier, 0 = off)", handsmoothlinezoom1beta = "First zoom: let-go speed",
+    handsmoothlinezoom2strength = "Second zoom: steadiness (higher = steadier, 0 = off)", handsmoothlinezoom2beta = "Second zoom: let-go speed",
     zoomtapms = "Tap length (ms): shorter presses count as a tap",
     roomscalemin = "Slowest stick push (stick route)", handsmoothposmin = "Still hand: position (lower = steadier)",
     handsmoothrotmin = "Still hand: angle (lower = steadier)", handsmoothposbeta = "Moving hand: position let-go speed",
@@ -637,7 +638,7 @@ end
 -- and no entry here shows only its default: the catalog's text was written for the settings file.
 local TIPS = {
     zoomtaphold = "Off: the game's own zoom, zoomed only while the trigger is held. How short a tap is: Advanced, Tap length.",
-    handsmoothline = "Still shaky zoomed in? Under Advanced, lower the two-handed steadiness for that zoom level.",
+    handsmoothline = "Still shaky zoomed in? Under Advanced, raise the two-handed steadiness for that zoom level.",
     roomscale = "Pushing your own stick always wins while you push it. Turn it off if you play seated or in a small space.",
     headblock = "\"With a sphere\" feels for walls all round your head; \"Only limit how far you lean\" never looks for walls.",
     hmdleash = "How far you can move freely before it follows is under Advanced.",
@@ -3390,8 +3391,9 @@ local PAGES = {
           { "Walls and the game camera", { "headblockradius", "hmdleashlat", "hmdleashvert" } },
           { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
                                 "handsmoothdcut", "handsmoothmelee" } },
-          { "Two-handed steadiness, per zoom level", { "handsmoothlinemin", "handsmoothlinebeta", "handsmoothlinezoom1min",
-                                "handsmoothlinezoom1beta", "handsmoothlinezoom2min", "handsmoothlinezoom2beta" } },
+          { "Two-handed steadiness, per zoom level", { "handsmoothlinestrength", "handsmoothlinezoom1strength",
+                                "handsmoothlinezoom2strength", "handsmoothlinebeta", "handsmoothlinezoom1beta",
+                                "handsmoothlinezoom2beta" } },
           { "Cutscenes", { "cutscenepitch" } },
 } },
     { id = "height", title = "Height and crouch",
