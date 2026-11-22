@@ -157,6 +157,13 @@ void reload_note_buttons(unsigned short buttons) {
     }
 }
 
+// The pause chord (Y+B) holds B as part of a pause, not a reload: the tap detector above saw the same B first (it reads
+// the buttons before the chord block), so without this a quick chord paused the game AND dropped the magazine. Marking
+// the press as passed makes its release no tap; the next press starts clean.
+void reload_cancel_tap() {
+    if (s_reload_down_at.load(std::memory_order_relaxed) != 0) s_reload_passing.store(true, std::memory_order_relaxed);
+}
+
 bool reload_swallow_reload_button() {
     if (!g_cfg.reload_vr || g_cfg.reload_mask == 0 || g_reload_weapon_off.load(std::memory_order_relaxed)) return false;
     // By default the press goes straight to the game (reload_withhold, Config.hpp): its own reload

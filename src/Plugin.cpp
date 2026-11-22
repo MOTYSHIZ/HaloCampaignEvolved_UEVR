@@ -14798,7 +14798,10 @@ public:
                             ? "no START (the head-tap already paused on this Y)" : "inject START");
                 }
             }
-            if (s_chord_latched) state->Gamepad.wButtons &= (WORD)~(kChordY | kChordB);
+            if (s_chord_latched) {
+                state->Gamepad.wButtons &= (WORD)~(kChordY | kChordB);
+                reload_cancel_tap();   // B in the chord is a pause, not the manual reload's tap
+            }
             if (s_chord_pulse > 0) {
                 state->Gamepad.wButtons |= XINPUT_GAMEPAD_START;
                 --s_chord_pulse;
