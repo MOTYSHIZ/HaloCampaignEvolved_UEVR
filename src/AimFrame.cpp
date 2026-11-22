@@ -186,8 +186,30 @@ void retwidget_describe(API::UObject* w, int depth, int* budget, std::string* ou
 
 // THE CROSSHAIR'S PICTURE, saved once per case: the widget tree shows the markers identically on the
 // weapon that shows them zoomed and the one that does not, so the difference is in what the widget
-// actually draws into the render target the layer shows. Saves that target as a PNG next to the log
-// (UKismetRenderingLibrary::ExportRenderTarget, a GPU readback: a hitch, so at most 8 files a session).
+// actually draws into the render target the layer shows. Saved as a BMP next to the log from one bulk
+// readback (UKismetRenderingLibrary::ReadRenderTarget: a GPU flush, a hitch, so at most 8 files a
+// session). The first version asked ExportRenderTarget for a PNG, which wrote nothing on this build and
+// said nothing; every step that can stop this one now says why.
+void retwidget_say(const std::string& tag, const char* why) {
+    API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET picture %s NOT saved: %s", tag.c_str(), why);
+}
+
+bool write_bmp(const std::string& path, const uint8_t* bgra, int w, int h) {
+    FILE* f = nullptr;
+    if (fopen_s(&f, path.c_str(), "wb") != 0 || f == nullptr) return false;
+    const uint32_t img = (uint32_t)w * (uint32_t)h * 4u;
+    uint8_t hd[54] = {0};
+    hd[0] = 'B'; hd[1] = 'M';
+    const uint32_t fsz = 54u + img, off = 54u, dib = 40u, planes_bpp = 1u | (32u << 16);
+    std::memcpy(hd + 2, &fsz, 4); std::memcpy(hd + 10, &off, 4); std::memcpy(hd + 14, &dib, 4);
+    const int32_t wi = w, hi = -h;   // negative height: rows top to bottom, as the render target stores them
+    std::memcpy(hd + 18, &wi, 4); std::memcpy(hd + 22, &hi, 4); std::memcpy(hd + 26, &planes_bpp, 4);
+    std::memcpy(hd + 34, &img, 4);
+    const bool ok = std::fwrite(hd, 1, 54, f) == 54 && std::fwrite(bgra, 1, img, f) == img;
+    std::fclose(f);
+    return ok;
+}
+
 void retwidget_export(const std::string& tag) {
     static std::vector<std::string> s_done;
     if (s_done.size() >= 8) return;
@@ -197,34 +219,49 @@ void retwidget_export(const std::string& tag) {
     auto* pc = API::get()->get_player_controller(0);
     auto* cls = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.KismetRenderingLibrary");
     auto* krl = (cls != nullptr) ? cls->get_class_default_object() : nullptr;
-    auto* fn = (cls != nullptr) ? cls->find_function(L"ExportRenderTarget") : nullptr;
+    auto* fn = (cls != nullptr) ? cls->find_function(L"ReadRenderTarget") : nullptr;
     const char* appdata = std::getenv("APPDATA");
-    if (comp == nullptr || pc == nullptr || krl == nullptr || fn == nullptr || appdata == nullptr) return;
+    if (comp == nullptr) { retwidget_say(tag, "no crosshair component"); return; }
+    if (pc == nullptr) { retwidget_say(tag, "no player controller"); return; }
+    if (krl == nullptr || fn == nullptr) { retwidget_say(tag, "KismetRenderingLibrary.ReadRenderTarget not found"); return; }
+    if (appdata == nullptr) { retwidget_say(tag, "no APPDATA"); return; }
     API::UObject* rt = nullptr;
     {
         alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
         comp->call_function(L"GetRenderTarget", p);
         rt = *reinterpret_cast<API::UObject**>(p);
     }
-    if (rt == nullptr || !uobject_slot_valid(rt)) return;
+    if (rt == nullptr || !uobject_slot_valid(rt)) { retwidget_say(tag, "the component has no render target"); return; }
+    const auto* sx = rt->get_property_data<int32_t>(L"SizeX");
+    const auto* sy = rt->get_property_data<int32_t>(L"SizeY");
+    const int w = sx != nullptr ? *sx : 0, h = sy != nullptr ? *sy : 0;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) { retwidget_say(tag, "render target size unreadable"); return; }
     auto* p_wc = fn->find_property(L"WorldContextObject");
     auto* p_rt = fn->find_property(L"TextureRenderTarget");
-    auto* p_path = fn->find_property(L"FilePath");
-    auto* p_name = fn->find_property(L"FileName");
-    if (p_wc == nullptr || p_rt == nullptr || p_path == nullptr || p_name == nullptr) return;
-    std::string dir = std::string(appdata) + "\\UnrealVRMod\\HaloCampaignEvolved";
-    std::wstring wdir(dir.begin(), dir.end());
-    const std::string file = "retprobe_" + tag + ".png";
-    std::wstring wfile(file.begin(), file.end());
-    struct FStr { const wchar_t* data; int32_t num; int32_t max; };
+    auto* p_out = fn->find_property(L"OutSamples");
+    auto* p_norm = fn->find_property(L"bNormalize");
+    auto* p_ret = fn->find_property(L"ReturnValue");
+    if (p_wc == nullptr || p_rt == nullptr || p_out == nullptr) { retwidget_say(tag, "ReadRenderTarget's parameters not found"); return; }
+    struct RawArray { uint8_t* data; int32_t num; int32_t max; };
     alignas(16) uint8_t q[128] = {0};
     *reinterpret_cast<API::UObject**>(q + p_wc->get_offset()) = pc;
     *reinterpret_cast<API::UObject**>(q + p_rt->get_offset()) = rt;
-    *reinterpret_cast<FStr*>(q + p_path->get_offset()) = FStr{wdir.c_str(), (int32_t)wdir.size() + 1, (int32_t)wdir.size() + 1};
-    *reinterpret_cast<FStr*>(q + p_name->get_offset()) = FStr{wfile.c_str(), (int32_t)wfile.size() + 1, (int32_t)wfile.size() + 1};
-    krl->call_function(L"ExportRenderTarget", q);
-    API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET picture saved: %s (render target %s)", file.c_str(),
-                         narrow(class_name_of(rt)).c_str());
+    if (p_norm != nullptr) q[p_norm->get_offset()] = 1;
+    krl->call_function(L"ReadRenderTarget", q);
+    const RawArray out = *reinterpret_cast<RawArray*>(q + p_out->get_offset());
+    const bool ret = p_ret == nullptr || q[p_ret->get_offset()] != 0;
+    // The engine allocated OutSamples; it is left allocated (8 small arrays a session, dev build only) rather
+    // than freed with an allocator that may not be the engine's.
+    if (!ret || out.data == nullptr || out.num != w * h || IsBadReadPtr(out.data, (size_t)out.num * 4)) {
+        char why[128];
+        snprintf(why, sizeof(why), "ReadRenderTarget returned %d with %d samples for %dx%d", (int)ret, out.num, w, h);
+        retwidget_say(tag, why);
+        return;
+    }
+    const std::string path = std::string(appdata) + "\\UnrealVRMod\\HaloCampaignEvolved\\retprobe_" + tag + ".bmp";
+    if (!write_bmp(path, out.data, w, h)) { retwidget_say(tag, "could not write the file"); return; }   // FColor is BGRA
+    API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET picture saved: retprobe_%s.bmp (%dx%d, render target %s)",
+                         tag.c_str(), w, h, narrow(class_name_of(rt)).c_str());
 }
 
 void retwidget_probe(uint32_t tick, bool up) {
