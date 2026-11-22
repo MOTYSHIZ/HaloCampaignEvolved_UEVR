@@ -218,8 +218,8 @@ this — the built-in default should be changed to whatever survives.
 **The scope won't open.**
 The scope needs both hands on the weapon: put your left hand where you'd really hold the front of
 the gun — the foregrip on a rifle, the front handle on weapons like the rocket launcher and sentinel
-beam, just under your firing hand on a pistol — and squeeze the left grip until the "Grip" prompt
-takes hold, then hold the left trigger. Without the grip, the left trigger throws a grenade. If a
+beam, just under your firing hand on a pistol — and squeeze the left grip until it takes hold (the
+controller buzzes), then hold the left trigger. Without the grip, the left trigger throws a grenade. If a
 weapon never takes hold where you naturally hold it, record its handle with **Calibrate weapon
 grip** on the Halo VR menu's **Calibration** page.
 If it never opens, check that `scope=1` and `twohand=1` (both the defaults) — an old

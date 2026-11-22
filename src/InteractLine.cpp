@@ -193,7 +193,7 @@ bool interact_line_parse_key(const char* key, double v, const char* val) {
     // ~70 s now, so "try 5, try 8" as a rebuild loop costs minutes to answer what the eye settles
     // in seconds -- and finding a sign flip by rebuilding is the worst version of that.
     if (_stricmp(key, "grabguidelabelcm")  == 0) { g_cfg.grab_guide_label_cm = clampf((float)v, 0.5f, 40.0f); return true; }
-    if (_stricmp(key, "grabguidemode")     == 0) { g_cfg.grab_guide_mode       = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "grabguidemode")     == 0) { g_cfg.grab_guide_mode       = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "grabguidebeambasis")== 0) { g_cfg.grab_guide_beam_basis = (int)clampf((float)v, 0.0f, 3.0f); return true; }
     // Beam thickness -- only has an effect in grabguidemode=1; the label is square.
     if (_stricmp(key, "grabguidethick") == 0) { g_cfg.grab_guide_thick_cm = clampf((float)v, 0.05f, 10.0f); return true; }
@@ -214,7 +214,7 @@ bool interact_line_parse_key(const char* key, double v, const char* val) {
 
 void interact_line_update(API::UObject* rig, const Vec3& hand_rel, const Vec3& target_rel,
                           bool show, float alpha) {
-    if (!g_cfg.grab_guide) {
+    if (!g_cfg.grab_guide || g_cfg.grab_guide_mode == 2) {   // off, or style None
         auto* c = g_line.get_checked(L"StaticMeshComponent");
         if (c != nullptr) set_visible(c, false);
         return;
