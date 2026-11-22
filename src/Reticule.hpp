@@ -148,6 +148,9 @@ void reticule_widget_set_scene_hidden(bool hidden);
 // succeeded. It previously hung off reticule_widget_move(), which is gated behind a successful
 // pick and is therefore skipped at exactly the moments a re-host happens.
 void reticule_mode3_reassert();
+// Keeps the hosted crosshair's component VISIBLE, so it keeps drawing what the compositor layer shows.
+// Game thread, every tick; a masked bit read, and a write only when the bit is clear.
+void reticule_keep_drawing();
 // Re-applies the mode 3/4 hide using a CACHED property offset and no reflection at all, so it
 // can run while reflection is paused after a fault. Call it ABOVE the pause gate in update().
 void reticule_mode3_reassert_raw();

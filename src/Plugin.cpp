@@ -6928,6 +6928,7 @@ void update() {
     // Cheap enough to be unconditional: it returns immediately unless hide_ws == 3, and then costs
     // one property lookup and a masked byte compare, writing ONLY when the bit disagrees.
     reticule_mode3_reassert();
+    reticule_keep_drawing();   // the same cost shape: a masked read, a write only when it was hidden
 
     // STAGE 2's game-thread half: resolve the widget reticule's render target down to an
     // ID3D12Resource so the layer can present the game's OWN animated crosshair. Here rather than
