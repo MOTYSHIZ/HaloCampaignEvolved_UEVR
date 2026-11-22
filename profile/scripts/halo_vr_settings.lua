@@ -56,7 +56,11 @@ local FILES = {
     FEAT   = "halo_vr_features.txt",
     LAYOUT = "halo_vr_layout.txt",
     -- The game's controller layout as the plugin last read it (core/ControlsLayout), parsed in refresh().
-    layout = { state = "", notes = {} },
+    layout = { state = "", notes = {},
+               -- What each mask the mod sends DOES, named by action. The plugin publishes these from the
+               -- game's default layout (action= lines); this is the fallback until it has.
+               actions = { [0x2000] = "Crouch", [0x0080] = "Melee", [0x4000] = "Reload / Use",
+                           [0x0200] = "Equipment", [0x0100] = "Throw grenade", [0x0040] = "Sprint" } },
 }
 
 -- NOT DRAWN. The fork's weapon placement driver (palettewpn, armdriver 3) is deprecated in favour of
@@ -1221,7 +1225,14 @@ local function refresh()
     local ltext = fs.read(FILES.LAYOUT) or ""
     local lnotes = {}
     for n in ltext:gmatch("note=([^\r\n]*)") do lnotes[#lnotes + 1] = n end
-    FILES.layout = { state = ltext:match("state=(%a+)") or "", notes = lnotes }
+    local lactions = {}
+    local any_action = false
+    for code, name in ltext:gmatch("action=0x(%x+)|([^\r\n]*)") do
+        lactions[tonumber(code, 16)] = name
+        any_action = true
+    end
+    if not any_action then lactions = FILES.layout.actions end
+    FILES.layout = { state = ltext:match("state=(%a+)") or "", notes = lnotes, actions = lactions }
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FILES.FEAT)
     if ftext ~= nil and ftext ~= "" then
@@ -2793,11 +2804,11 @@ local BIND_ROWS = {
       builtin = "Reach for your head", keeps = true,
       note = "Hold to turn the left stick into the d-pad.\n" ..
              "Unbound = reach for your head for the d-pad (right stick UP is sprint)." },
-    { key = "mapfrom",       name = "Swap a button: press this",     def = "0x2000",
+    { key = "mapfrom",       name = "Extra button: press this",      def = "0x2000",
       note = "Press this button..." },
-    { key = "mapto",         name = "...and the game gets this",       def = "0x0200",
-      note = "...and the game receives this one instead. Shipped: left X (which arrives as the\n" ..
-             "crouch button) becomes equipment, since crouch moved onto the right stick." },
+    { key = "mapto",         name = "...to do this",                  def = "0x0200", dest = true,
+      note = "...and it does this action instead of its own. Shipped: left X does equipment, since crouch\n" ..
+             "moved onto the right stick. The action follows your game's controller layout." },
     { key = "mapmenuback",   name = "Menu: Back",       def = "0x4000",
       note = "Acts as Back while a menu is open. Gameplay binds pause automatically there." },
     { key = "bindequip",     name = "Equipment",        def = "0x0004",
@@ -2841,7 +2852,13 @@ local function mask_label(v, row)
         return label .. ", or " .. row.builtin:sub(1, 1):lower() .. row.builtin:sub(2)
     end
     local nm = named_lookup(BTN_NAMES, n)
-    if nm ~= nil and PHYSICAL[n] ~= nil then return nm .. " (" .. PHYSICAL[n] .. ")" end
+    if row and row.dest then
+        local act = FILES.layout.actions and FILES.layout.actions[n]
+        if act ~= nil and act ~= "" then return act end
+    end
+    if nm ~= nil and PHYSICAL[n] ~= nil then
+        return PHYSICAL[n]:sub(1, 1):upper() .. PHYSICAL[n]:sub(2) .. " (gamepad " .. nm .. ")"
+    end
     if nm ~= nil then return nm end
     return string.format("button code 0x%04X", n)
 end
@@ -2960,7 +2977,7 @@ local function draw_controls()
                 if imgui.button("Default") then queue("user", row.key, false) end
                 pop_col(2)
                 if imgui.is_item_hovered() then
-                    imgui.set_tooltip("Back to the shipped binding (" .. mask_label(row.def) .. ")")
+                    imgui.set_tooltip("Back to the shipped binding (" .. mask_label(row.def, row.dest and row or nil) .. ")")
                 end
             end
             imgui.pop_id()
@@ -3936,7 +3953,7 @@ local function draw_search_results()
             draw_feature(e.feature, "master")
             dim_block(e.notes)
         elseif e.bind ~= nil then
-            imgui.text(e.label .. ":  " .. mask_label(bind_value(e.bind)))
+            imgui.text(e.label .. ":  " .. mask_label(bind_value(e.bind), e.bind.dest and e.bind or nil))
             dim_block(e.notes)
         elseif e.draw ~= nil and e.live then
             imgui.new_line()

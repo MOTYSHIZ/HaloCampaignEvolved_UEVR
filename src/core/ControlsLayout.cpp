@@ -304,6 +304,17 @@ void rebuild_and_report() {
     std::string log_moves;
     const bool moved = foot.active || seat.active;
     text += moved ? "state=moved\r\n" : "state=default\r\n";
+    // What each pad mask MEANS (the default layout's on-foot actions), so the menu can name the action
+    // a mask sends -- "Equipment" rather than "RB" -- which stays true on any layout the game is set to.
+    for (int i = 0; i < kPadSlots; ++i) {
+        const uint32_t bit = 1u << i;
+        if (bit > 0xFFFFu) break;   // the triggers have no mask in the config
+        const std::string what = slot_actions(g_def, bit);
+        if (what.empty()) continue;
+        char line[160];
+        sprintf_s(line, sizeof(line), "action=0x%04X|%s\r\n", (unsigned)bit, what.c_str());
+        text += line;
+    }
     if (moved) {
         for (int i = 0; i < kPadSlots; ++i) {
             const uint32_t bit = 1u << i;
