@@ -4550,6 +4550,11 @@ struct Config {
     // calibrating, and latched only when it has held still, so neither recoil nor a reload reaches
     // the other hand. DEV KEY pasupmirror. 0 = the authored convention (the behaviour to date).
     bool  pa_support_mirror = true;
+    // ...AT A SET VALUE. 1 = the free support hand takes the baked relation (measured with the Assault Rifle on the
+    // shipped calibration) on every gun and nothing is learned, so it never moves on its own. 0 = learn it from the aim
+    // hand while that holds still (the behaviour to 2026-11-21), which moved the empty hand 3-8 cm whenever the aim hand
+    // settled somewhere new. DEV KEY pasupfixed; live.
+    bool  pa_support_fixed = true;
     // DEV: record the STOCK first-person palette (every node, before this route edits it) to
     // <profile>\data\handrec.bin, one frame per live build, while > 0. The value is a cap in frames
     // (60/s), so a forgotten key cannot fill the disk. Used to lift hand shapes (open hand, fist)
