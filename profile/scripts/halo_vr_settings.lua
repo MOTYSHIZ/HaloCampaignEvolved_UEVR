@@ -955,12 +955,56 @@ local function accent_rule(w)
     imgui.item_size({ p.x, p.y }, { p.x + w, p.y + 4 * UI.s }, nil)
 end
 
+-- A search result's "Go to" lands here. go_to() only says where to go: the jump ARMS on the next frame, when the page
+-- itself draws, because the result row draws the same setting right after its button and would otherwise take the
+-- jump there, in the search list (the page then opened no section and scrolled to wherever that row had been). The
+-- page opens every section holding the target, scrolls its row to the top of the view, washes it in the accent for a
+-- moment, and keeps a screen of room under its end so a row near the bottom can still reach the top.
+local jump = nil      -- { id, page, armed, wait, scrolled, until_frame }
+local JUMP = { land = nil } -- land: { page, id } once landed; cleared when you leave that page or search again
+function JUMP.wants(ids)
+    if jump == nil or not jump.armed or jump.scrolled then return false end
+    if type(ids) ~= "table" then return jump.id == ids end
+    for _, k in ipairs(ids) do if k == jump.id then return true end end
+    return false
+end
+-- Call right before a tree node that holds any of ids.
+function JUMP.open_if(ids)
+    if JUMP.wants(ids) then pcall(function() imgui.set_next_item_open(true) end) end
+end
+-- Call right before the row is drawn (set_scroll_here_y would aim at the row ABOVE: it uses the last item).
+function JUMP.before(id)
+    if not JUMP.wants(id) then return end
+    pcall(function()
+        local y = imgui.get_cursor_screen_pos().y - imgui.get_window_pos().y
+        imgui.set_scroll_from_pos_y(y - UI.gap_y, 0.0)
+    end)
+    jump.scrolled = true
+    jump.until_frame = frame + 150
+    JUMP.land = { page = jump.page, id = id }
+end
+function JUMP.after(id, p0)
+    if jump == nil or jump.id ~= id or jump.until_frame == nil then return end
+    if frame >= jump.until_frame then jump = nil; return end
+    local p1 = imgui.get_cursor_screen_pos()
+    local wx, ww = imgui.get_window_pos().x, imgui.get_window_size().x
+    local h = math.max(4, p1.y - p0.y - UI.gap_y * 0.5)
+    local fade = (jump.until_frame - frame) / 150
+    stroke(wx + 2, p0.y + h / 2, wx + ww - 2, p0.y + h / 2, rgba(0x2BD9EE, 0.18 * fade), h)
+    stroke(wx + 4 * UI.s, p0.y, wx + 4 * UI.s, p0.y + h, C.accent, 4 * UI.s)
+end
+
+-- A heading is a jump target too ("head:<text>"): a calibration button found by search lands on its heading.
 local function heading(text, color)
     imgui.spacing()
+    local id = "head:" .. text
+    JUMP.before(id)
+    local p0 = imgui.get_cursor_screen_pos()
     push_font(fonts and fonts.head)
     imgui.text_colored(text, color or C.text)
     pop_font(fonts and fonts.head)
     accent_rule(avail_w())
+    JUMP.after(id, p0)
 end
 
 -- A row of a page list: as tall as two lines of text, the selected one washed in the accent with a bar at its
@@ -1448,26 +1492,6 @@ local function infer_hint(entry)
     return h or nil
 end
 
--- A search result's "Go to" lands here: the page scrolls the row a quarter of the way down and washes it in the
--- accent for a moment, so the eye finds it.
-local jump = nil      -- { id = row id, scrolled = bool, until_frame = n }
-local function jump_before(id)
-    if jump ~= nil and jump.id == id and not jump.scrolled then
-        pcall(function() imgui.set_scroll_here_y(0.25) end)
-        jump.scrolled = true
-        jump.until_frame = frame + 150
-    end
-end
-local function jump_after(id, p0)
-    if jump == nil or jump.id ~= id or jump.until_frame == nil then return end
-    if frame >= jump.until_frame then jump = nil; return end
-    local p1 = imgui.get_cursor_screen_pos()
-    local wx, ww = imgui.get_window_pos().x, imgui.get_window_size().x
-    local h = math.max(4, p1.y - p0.y - UI.gap_y * 0.5)
-    local fade = (jump.until_frame - frame) / 150
-    stroke(wx + 2, p0.y + h / 2, wx + ww - 2, p0.y + h / 2, rgba(0x2BD9EE, 0.18 * fade), h)
-    stroke(wx + 4 * UI.s, p0.y, wx + 4 * UI.s, p0.y + h, C.accent, 4 * UI.s)
-end
 
 -- Tooltips come from the catalog, written for the settings file: "set mapbtnlog=1". In the menu that reads as
 -- "\"Log button presses\" on". Only keys the catalog knows are rewritten.
@@ -1496,7 +1520,7 @@ local function draw_entry(entry, layer, opts)
     -- gets the right widget.
     if layer == "dev" or hint == nil then hint = infer_hint(entry) end
 
-    if layer == "user" then jump_before(key) end
+    if layer == "user" then JUMP.before(key) end
     local jp0 = imgui.get_cursor_screen_pos()
     imgui.push_id(layer .. ":" .. key)
 
@@ -1677,7 +1701,7 @@ local function draw_entry(entry, layer, opts)
     end
 
     imgui.pop_id()
-    if layer == "user" then jump_after(key, jp0) end
+    if layer == "user" then JUMP.after(key, jp0) end
 end
 
 -- A catalog entry that belongs to a switchable feature (its master or one of its sub-settings) is
@@ -1955,7 +1979,9 @@ local function draw_feature(f, part)
     if p == false then cur = tostring(f.value) end
     local on = (tonumber(cur) or 0) ~= 0
     if part ~= "subs" then
-        local y0 = imgui.get_cursor_screen_pos().y
+        JUMP.before("feat:" .. f.key)
+        local jp0 = imgui.get_cursor_screen_pos()
+        local y0 = jp0.y
         local missing = unmet_needs(f)
         if missing ~= nil then imgui.text_colored("Needs " .. need_names(missing) .. " on", C.warn) end
         -- Greyed only while off: a feature whose prerequisite went away can still be switched off.
@@ -1976,6 +2002,7 @@ local function draw_feature(f, part)
             local wx = imgui.get_window_pos().x + 4 * UI.s
             stroke(wx, y0, wx, imgui.get_cursor_screen_pos().y - UI.gap_y, C.accent, 3 * UI.s)
         end
+        JUMP.after("feat:" .. f.key, jp0)
     end
     if part ~= "master" and #f.subkeys > 0 then
         if part == "subs" then imgui.text_colored(f.name .. " settings", C.dim) end
@@ -2248,14 +2275,14 @@ draw_reload_panel = function()
     rows(RELOAD_BASICS)
     imgui.spacing()
     -- A search's "Go to" opens the section its target is in.
-    local function open_for(keys)
-        if jump == nil or jump.scrolled then return end
-        for _, k in ipairs(keys) do
-            if k == jump.id then pcall(function() imgui.set_next_item_open(true) end); return end
-        end
-    end
+    local open_for = JUMP.open_if
     open_for({ "reload:calibration", "slidemarker", "gripzonemarker", "slidemarkeralpha" })
-    if imgui.tree_node("Calibration") then
+    -- A calibration button found by search lands on this section's own line.
+    JUMP.before("reload:calibration")
+    local cal_p0 = imgui.get_cursor_screen_pos()
+    local cal_open = imgui.tree_node("Calibration")
+    JUMP.after("reload:calibration", cal_p0)
+    if cal_open then
         draw_reload_calibration()
         imgui.tree_pop()
     end
@@ -2312,6 +2339,12 @@ local function draw_tier_sections(order, no_heading)
                 tier_switch_row(tier)
                 imgui.spacing()
                 for _, g in ipairs(order) do
+                    if g ~= "" then
+                        local held = {}
+                        for _, f in ipairs(groups[g]) do held[#held + 1] = "feat:" .. f.key end
+                        for _, xk in ipairs(GROUP_EXTRAS[g] or {}) do held[#held + 1] = xk end
+                        JUMP.open_if(held)
+                    end
                     local open = (g == "") or imgui.tree_node(g)
                     if open then
                         local lead = {}
@@ -3236,11 +3269,38 @@ local num_of = Presets.num_of
 -- page, which shows only when you ask for it (Support). A key in the player catalog that no page places still shows,
 -- under Support > Advanced, so nothing a release adds is ever lost from the menu.
 
--- Settings that only make sense in one mode show only in that mode (search still finds them).
-local function when_turn(m) return function() local v = num_of("turnmode"); return v == nil or v == m end end
-local function when_on(key) return function() local v = num_of(key); return v == nil or v ~= 0 end end
+-- Settings that only make sense in one mode show only in that mode (search still finds them). Each condition remembers
+-- what it tests, so a row shown because a search went to it can say why the page usually hides it.
+JUMP.why = setmetatable({}, { __mode = "k" })
+local function when_turn(m)
+    local f = function() local v = num_of("turnmode"); return v == nil or v == m end
+    JUMP.why[f] = { key = "turnmode", value = m }
+    return f
+end
+local function when_on(key)
+    local f = function() local v = num_of(key); return v == nil or v ~= 0 end
+    JUMP.why[f] = { key = key, on = true }
+    return f
+end
 -- The lens's hold/toggle choice does nothing while the Aim Frame has the zoom (it has its own, zoomtaphold).
-local function when_off(key) return function() local v = num_of(key); return v ~= nil and v == 0 end end
+local function when_off(key)
+    local f = function() local v = num_of(key); return v ~= nil and v == 0 end
+    JUMP.why[f] = { key = key, on = false }
+    return f
+end
+function JUMP.why_text(fn)
+    local w = JUMP.why[fn]
+    if w == nil then return "This page shows it only in some setups; it is here because you went to it." end
+    local e = find_entry(w.key)
+    local name = e ~= nil and label_for(e) or w.key
+    if w.value ~= nil then
+        local h = HINTS[w.key]
+        local choice = h ~= nil and h.items ~= nil and h.items[w.value + 1] or tostring(w.value)
+        choice = tostring(choice):gsub("^%d+%s*%-%s*", "")
+        return 'Used only when "' .. name .. '" is ' .. choice .. '. Shown here because you went to it.'
+    end
+    return 'Used only while "' .. name .. '" is ' .. (w.on and "on" or "off") .. '. Shown here because you went to it.'
+end
 
 local ACT = {
     height = { id = "act:height", label = "Calibrate height", notes = "Measure your standing height again.",
@@ -3459,18 +3519,26 @@ end
 -- A custom row (a button, the preset picker): drawn, and found by a search's "Go to" like any setting.
 local function draw_item(it)
     local spec = (type(it) == "string") and { key = it } or it
-    if spec.show ~= nil and not spec.show() then return end
+    local why = nil
+    if spec.show ~= nil and not spec.show() then
+        -- Hidden in the current mode, but a search went to it: show it while you stay on the page, and say why it
+        -- is usually hidden (the search list shows it either way, so going to it must too).
+        local id = spec.key or spec.id
+        if not (JUMP.wants(id) or (JUMP.land ~= nil and JUMP.land.id == id)) then return end
+        why = JUMP.why_text(spec.show)
+    end
     if spec.key ~= nil then
         local e = find_entry(spec.key)
         if e ~= nil then draw_entry(e, "user") end   -- draw_entry answers a jump itself
+        if why ~= nil then dim_block(why) end
         return
     end
-    jump_before(spec.id)
+    JUMP.before(spec.id)
     local p0 = imgui.get_cursor_screen_pos()
     imgui.push_id(spec.id)
     if spec.draw ~= nil then spec.draw() end
     imgui.pop_id()
-    jump_after(spec.id, p0)
+    JUMP.after(spec.id, p0)
 end
 
 local function section_title(name)
@@ -3484,13 +3552,7 @@ local function draw_advanced(p)
     local groups = page_advanced(p)
     if #groups == 0 then return end
     imgui.spacing()
-    if jump ~= nil and not jump.scrolled then
-        for _, g in ipairs(groups) do
-            for _, k in ipairs(g[2]) do
-                if k == jump.id then pcall(function() imgui.set_next_item_open(true) end) end
-            end
-        end
-    end
+    for _, g in ipairs(groups) do JUMP.open_if(g[2]) end
     if imgui.tree_node("Advanced settings##adv_" .. p.id) then
         dim_block("Fine tuning, rarely needed. The defaults are what the mod is tested with; hover a setting for what it does.")
         for _, g in ipairs(groups) do
@@ -3551,6 +3613,11 @@ local function draw_page_content(p)
     end
     draw_advanced(p)
     draw_page_reset(p)
+    -- After a search's "Go to": a screen of room under the page, so a row near its end can still sit at the top.
+    if JUMP.land ~= nil and JUMP.land.page == p.id then
+        local c = imgui.get_cursor_screen_pos()
+        imgui.item_size({ c.x, c.y }, { c.x + 1, c.y + imgui.get_window_size().y }, nil)
+    end
 end
 
 -- ---------------------------------------------------------------- SEARCH
@@ -3816,14 +3883,16 @@ local function go_to(e)
     nav_home = false
     mstate.page = nav_cur
     save_state()
-    jump = { id = e.id, wait = 0 }
-    if e.bind ~= nil then jump.id = "act:binds" end
-    -- A feature switch and a calibration button are not rows of their own: the page opens at its top (and a reload
-    -- calibration opens its section).
-    if e.feature ~= nil or e.live == false then
-        jump = nil
-        if e.page.id == "reload" and e.section == "Calibration" then jump = { id = "reload:calibration", wait = 0 } end
+    -- This window is the one the page draws in: start it at the top, so a jump that never lands still opens the
+    -- page at its top rather than where the search list had been scrolled.
+    pcall(function() imgui.set_scroll_y(0) end)
+    local id = e.id                                       -- a setting, a custom row, or "feat:<key>" for a switch
+    if e.bind ~= nil then id = "act:binds" end            -- an action button: the Action buttons row
+    if tostring(e.id):find("^calibact:") then             -- a calibration button: its section
+        id = (e.page.id == "reload") and "reload:calibration" or ("head:" .. e.section)
     end
+    jump = { id = id, page = e.page.id, wait = 0, armed = false }
+    JUMP.land = nil
 end
 
 local function draw_search_results()
@@ -3927,6 +3996,12 @@ local function draw_search_results()
     end
     imgui.spacing()
     dim_block('Words can come in any order. "Quotes" keep words together, -word leaves one out, and OR finds either.')
+end
+-- The offline test (Scripts\Test-SettingsMenu.lua) sets this table to try "Go to" on every result. UEVR never does.
+if HALO_VR_MENU_TEST ~= nil then
+    HALO_VR_MENU_TEST.index = build_index
+    HALO_VR_MENU_TEST.go_to = go_to
+    HALO_VR_MENU_TEST.jump = function() return jump, JUMP.land end
 end
 return draw_search_results
 end)()
@@ -4069,12 +4144,14 @@ local function draw_body()
     local page = page_by_id(nav_cur)
     if page == nil or (page.hidden ~= nil and page.hidden()) then page = pages[1]; nav_cur = page.id end
     local wide = w >= 760 * UI.s
-    -- A jump whose row never draws (its page changed under it) gives up after a few frames, so the page's
-    -- scroll-to-top is never held off for good.
+    -- A search's "Go to" arms here, the frame after its click (see jump_wants). A jump whose row never draws (its
+    -- page changed under it) gives up after a few frames, so the page's scroll-to-top is never held off for good.
     if jump ~= nil and not jump.scrolled then
-        jump.wait = (jump.wait or 0) + 1
-        if jump.wait > 10 then jump = nil end
+        if not jump.armed then jump.armed = true else jump.wait = jump.wait + 1 end
+        if jump.wait > 30 then jump = nil end
     end
+    -- Leaving the page, or searching again, ends what a landed jump kept (the room under the page, a hidden row).
+    if JUMP.land ~= nil and (searching or JUMP.land.page ~= page.id or nav_home) then JUMP.land = nil end
 
     if not wide then
         local shown = searching and "search" or (nav_home and "" or page.id)
