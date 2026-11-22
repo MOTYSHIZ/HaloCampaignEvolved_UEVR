@@ -500,6 +500,7 @@ bool     s_lt_phys = false;    // the physical trigger, with hysteresis
 bool     s_latched = false;    // zoom held by a tap
 bool     s_was_latched = false;// the latch as this press began
 bool     s_stepped = false;    // the next level was pressed during this latch
+bool     s_press_eaten = false;// this press zoomed out: the trigger stays released until it is let go
 uint64_t s_press_ms = 0, s_latch_ms = 0, s_step_until = 0, s_step_wanted = 0;
 
 void zoom_log(const char* what) {
@@ -522,7 +523,7 @@ uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step) {
     if (!routed || !g_cfg.zoom_tap_hold) {
         // Following the trigger anyway, so a trigger already held when the zoom gets it is no fresh press.
         if (s_latched) zoom_log("dropped: the trigger is not the zoom's");
-        s_latched = s_stepped = false;
+        s_latched = s_stepped = s_press_eaten = false;
         s_step_until = s_step_wanted = 0;
         return lt_raw;
     }
@@ -531,26 +532,35 @@ uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step) {
     if (s_lt_phys && !was) {
         s_press_ms = now;
         s_was_latched = s_latched;
+        // ALREADY ZOOMED BY A TAP: the press itself steps or zooms out, at once. Waiting for the release to
+        // tell a tap from a hold put the trigger's whole travel and the tap window between the press and the
+        // zoom (user 2026-11-21: "a delay for going into second zoom level and exiting"). A press while
+        // latched is always the next step, however long it is held.
+        if (s_latched) {
+            if (!s_stepped && s_weapon_steps.load(std::memory_order_relaxed)) {
+                s_stepped = true;
+                s_step_wanted = now;
+                zoom_log("press: next zoom level");
+            } else {
+                s_latched = s_stepped = false;
+                s_step_wanted = 0;
+                s_press_eaten = true;   // the rest of this press does not zoom back in
+                zoom_log("press: zoom out");
+            }
+        }
     } else if (!s_lt_phys && was) {
         const bool tap = (double)(now - s_press_ms) < (double)g_cfg.zoom_tap_ms;
-        if (!tap) {
-            s_latched = s_stepped = false;
-            s_step_wanted = 0;
-            zoom_log("hold released: zoom out");
-        } else if (!s_was_latched) {
+        if (s_was_latched) {
+            // Acted on at the press.
+        } else if (tap) {
             s_latched = true;
             s_stepped = false;
             s_latch_ms = now;
             zoom_log("tap: zoom held");
-        } else if (!s_stepped && s_weapon_steps.load(std::memory_order_relaxed)) {
-            s_stepped = true;
-            s_step_wanted = now;
-            zoom_log("tap: next zoom level");
         } else {
-            s_latched = s_stepped = false;
-            s_step_wanted = 0;
-            zoom_log("tap: zoom out");
+            zoom_log("hold released: zoom out");
         }
+        s_press_eaten = false;
     }
     // The game zoomed out on its own (hurt, a weapon swap): let go, so the next tap zooms in again.
     if (s_latched && !s_lt_phys && !zoomed && now - s_latch_ms > kZoomGraceMs && s_step_until <= now) {
@@ -564,7 +574,7 @@ uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step) {
         else if (now - s_step_wanted > kStepWaitMs) { s_step_wanted = 0; zoom_log("next level not sent: not zoomed"); }
     }
     *step = (s_step_until > now);
-    return (s_lt_phys || s_latched) ? (uint8_t)255 : (uint8_t)0;
+    return ((s_lt_phys && !s_press_eaten) || s_latched) ? (uint8_t)255 : (uint8_t)0;
 }
 
 void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick) {
