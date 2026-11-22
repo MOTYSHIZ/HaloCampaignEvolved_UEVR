@@ -549,6 +549,10 @@ for k, v in pairs(MORE_LABELS) do LABELS[k] = v end
 
 -- Names for the Advanced sections, where the catalog's first words used to stand in ("Colour, 0", "How far").
 local ADV_LABELS = {
+    handsmoothlinemin = "Not zoomed: steadiness (lower = steadier)", handsmoothlinebeta = "Not zoomed: let-go speed",
+    handsmoothlinezoom1min = "First zoom: steadiness (lower = steadier)", handsmoothlinezoom1beta = "First zoom: let-go speed",
+    handsmoothlinezoom2min = "Second zoom: steadiness (lower = steadier)", handsmoothlinezoom2beta = "Second zoom: let-go speed",
+    zoomtapms = "Tap length (ms): shorter presses count as a tap",
     roomscalemin = "Slowest stick push (stick route)", handsmoothposmin = "Still hand: position (lower = steadier)",
     handsmoothrotmin = "Still hand: angle (lower = steadier)", handsmoothposbeta = "Moving hand: position let-go speed",
     handsmoothrotbeta = "Moving hand: angle let-go speed", handsmoothdcut = "Hand speed smoothing",
@@ -668,7 +672,7 @@ end
 -- One short line under each up-front setting, in the secondary colour: what it does for you, not how it works.
 -- The catalog's full text stays in the tooltip. Search reads these too.
 local HELP = {
-    zoomtaphold = "A quick tap zooms and stays zoomed; tap again for the sniper's second zoom, or to zoom out. Hold the trigger instead to zoom only while you hold it.",
+    zoomtaphold = "A quick tap zooms and stays zoomed; tap again for the second zoom of the sniper or beam rifle, or to zoom out. Hold the trigger instead to zoom only while you hold it.",
     handsmoothline = "Steadies the line between your hands that aims a two-handed weapon, with its own settings for each zoom level.",
     turnmode = "How the right stick turns you. Snap turns in steps, which most people find more comfortable.",
     snapdeg = "How far each snap turns you.",
@@ -3284,6 +3288,8 @@ local PAGES = {
           { "Walls and the game camera", { "headblockradius", "hmdleashlat", "hmdleashvert" } },
           { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
                                 "handsmoothdcut", "handsmoothmelee" } },
+          { "Two-handed steadiness, per zoom level", { "handsmoothlinemin", "handsmoothlinebeta", "handsmoothlinezoom1min",
+                                "handsmoothlinezoom1beta", "handsmoothlinezoom2min", "handsmoothlinezoom2beta" } },
           { "Cutscenes", { "cutscenepitch" } },
 } },
     { id = "height", title = "Height and crouch",
@@ -3322,7 +3328,7 @@ local PAGES = {
           { "Two-handed aiming", { "twohandgrabms", "twohanddeny", "gripoffsets", "gripfixaim" } },
           { "Grip guide", { "grabguidemode", "grabguider", "grabguideg", "grabguideb", "grabguidelabelcm",
                             "grabguidethick", "grabguidemin" } },
-          { "Zoom", { "scopeframehudwidth", "scopethresh", "xrlayerhidescope" } },
+          { "Zoom", { "zoomtapms", "scopeframehudwidth", "scopethresh", "xrlayerhidescope" } },
           { "Old lens zoom (only with Aim Frame Zoom off)", { "scopezoom", "scoperes", "scopediv", "scopeshape", "scopebright",
                             "scopecamroll", "scopecamlock", "scopeparent", "scopefpdepth", "xrlayerscopereticle",
                             "xrlayerscopereticlesize", "xrlayerscopereticledepth", "scopedist", "scopesize",
