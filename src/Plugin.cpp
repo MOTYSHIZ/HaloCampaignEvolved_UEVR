@@ -98,6 +98,7 @@
 #include "core/PalettePose.hpp"     // the on-foot reticule's STOMPLOG marks
 #include "core/ReticuleDepth.hpp"   // the on-foot reticule's trace depth publish
 #include "core/UnitState.hpp"
+#include "core/ControlsLayout.hpp"   // VR controls independent of the game's controller layout
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hook: startup resolved-state log
 #include "DevTools.hpp"
 // The address-verification harness (signature scan that refuses ambiguity, PE identity). Used
@@ -6789,6 +6790,9 @@ void update() {
         aim_watch_tick();
         aim_direct_tick();
         game_settings_tick(g_stick_mode.load());
+        // The game's controller layout: re-read only when its applied mappings change, and the hook's
+        // last pass re-sends every button in it (core/ControlsLayout).
+        controls_layout_tick();
         // The culling fix (shipping code): re-applies the cull distance on value/level change
         // and a slow insurance timer. Poll cadence is exactly right for all three triggers.
         cull_fix_tick();
@@ -14821,6 +14825,24 @@ public:
                                       mlx * mlx + mly * mly > 0.25f,
                                       g_cfg.reload_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.reload_mask) != 0,
                                       halo::melee_press_active());   // a swing's melee, not a button's
+        }
+
+        // ---- THE PLAYER'S CONTROLLER LAYOUT (core/ControlsLayout, MCC VR parity). Everything above
+        // wrote the pad in the DEFAULT layout's terms -- every mask in the config means "the button
+        // the default layout uses for this action" -- and this one pass re-sends it in the layout the
+        // player picked in the game, so the VR controls keep their meaning on any preset or swap.
+        // AFTER the palette arms' read above (they want the default-layout meaning) and BEFORE the
+        // logger below (it should show what the game receives). Not in menus: menus read the fixed
+        // UI keys, which no gameplay layout changes. An exact identity on the default layout.
+        if (!g_in_menu.load()) {
+            const WORD    b0  = state->Gamepad.wButtons;
+            const uint8_t lt0 = state->Gamepad.bLeftTrigger, rt0 = state->Gamepad.bRightTrigger;
+            halo::controls_layout_apply(g_stick_mode.load(), state->Gamepad.wButtons,
+                                        state->Gamepad.bLeftTrigger, state->Gamepad.bRightTrigger);
+            if (state->Gamepad.wButtons != b0 || state->Gamepad.bLeftTrigger != lt0 ||
+                state->Gamepad.bRightTrigger != rt0) {
+                state->dwPacketNumber++;
+            }
         }
 
         // ---- WHAT THE GAME ACTUALLY RECEIVES. The companion to the raw logger far above, and the

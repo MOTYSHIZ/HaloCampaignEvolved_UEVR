@@ -2375,6 +2375,19 @@ struct Config {
     // assumed. Off by default; it is noisy.
     bool  map_btn_log     = false;
 
+    // ---- VR CONTROLS INDEPENDENT OF THE GAME'S CONTROLLER LAYOUT (core/ControlsLayout, MCC VR parity)
+    //
+    // Every pad mask in this file is the button the game's DEFAULT controller layout uses for the
+    // action. With this on, the plugin reads the layout the game actually applied (reflection, both
+    // store builds) and the last pass of the XInput hook re-sends each finished pad state in the
+    // player's layout -- so a player on another preset, or with swapped actions, keeps the same VR
+    // controls and the menu's labels stay true. On the default layout it is an exact identity.
+    // 0 = send the default-layout buttons as they are: the VR buttons then follow whatever layout
+    // the game is set to, which is how every release before this behaved.
+    bool  vr_mapping      = true;
+    // Dev: dump the default and every newly applied layout table to the log (HALO_VR_DEV builds).
+    bool  layout_log      = false;
+
     // ---- ACTION BINDS (the in-game "Halo VR Controls" panel) --------------------------------
     //
     // Each of these names a MOD ACTION and holds the SOURCE button the player presses for it.
