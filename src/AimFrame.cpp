@@ -212,7 +212,7 @@ bool write_bmp(const std::string& path, const uint8_t* bgra, int w, int h) {
 
 void retwidget_export(const std::string& tag) {
     static std::vector<std::string> s_done;
-    if (s_done.size() >= 8) return;
+    if (s_done.size() >= 12) return;
     for (const std::string& d : s_done) if (d == tag) return;
     s_done.push_back(tag);
     API::UObject* comp = g_ret_widget_comp.get();
@@ -264,9 +264,61 @@ void retwidget_export(const std::string& tag) {
                          tag.c_str(), w, h, narrow(class_name_of(rt)).c_str());
 }
 
+// A WIDGET'S OWN VARIABLES, raw: every property its Blueprint class (and the user-widget classes between it
+// and UUserWidget) declares, as name:type=bytes. The zoomed sniper draws no hit marker into the crosshair's
+// picture while the tree says the marker is visible and opaque, and the pistol does, so whatever suppresses
+// it is a variable of the crosshair or of its hit-marker widget: logged per case, the two are diffed.
+std::string retwidget_vars(API::UObject* o) {
+    std::string out;
+    if (o == nullptr) return out;
+    int n = 0;
+    for (API::UStruct* st = o->get_class(); st != nullptr; st = st->get_super_struct()) {
+        const auto* sn = st->get_fname();
+        const std::string cname = sn != nullptr ? narrow(sn->to_string()) : std::string();
+        if (cname == "UserWidget" || cname == "Widget" || cname == "Object") break;
+        for (API::FField* f = st->get_child_properties(); f != nullptr && n < 160; f = f->get_next()) {
+            if (IsBadReadPtr(f, sizeof(void*))) break;
+            const auto* fn = f->get_fname();
+            auto* fc = f->get_class();
+            const std::string type = fc != nullptr ? narrow(fc->get_name()) : "?";
+            size_t size = 0;
+            if (type == "BoolProperty" || type == "ByteProperty" || type == "EnumProperty") size = 1;
+            else if (type == "IntProperty" || type == "FloatProperty") size = 4;
+            else if (type == "DoubleProperty" || type == "ObjectProperty") size = 8;
+            else if (type == "StructProperty") size = 16;
+            else continue;
+            const uint32_t off = (uint32_t)static_cast<API::FProperty*>(f)->get_offset();
+            const uint8_t* at = reinterpret_cast<const uint8_t*>(o) + off;
+            if (IsBadReadPtr(at, size)) continue;
+            char b[96];
+            int k = snprintf(b, sizeof(b), " %s:%c=", fn != nullptr ? narrow(fn->to_string()).c_str() : "?", type[0]);
+            if (type == "FloatProperty") snprintf(b + k, sizeof(b) - k, "%.3f", *reinterpret_cast<const float*>(at));
+            else if (type == "DoubleProperty") snprintf(b + k, sizeof(b) - k, "%.3f", *reinterpret_cast<const double*>(at));
+            else if (type == "IntProperty") snprintf(b + k, sizeof(b) - k, "%d", *reinterpret_cast<const int32_t*>(at));
+            else if (type == "ObjectProperty") snprintf(b + k, sizeof(b) - k, "%s", *reinterpret_cast<API::UObject* const*>(at) != nullptr ? "set" : "null");
+            else for (size_t i = 0; i < size && k < (int)sizeof(b) - 3; ++i) k += snprintf(b + k, sizeof(b) - k, "%02X", at[i]);
+            out += b;
+            ++n;
+        }
+    }
+    return out;
+}
+
 void retwidget_probe(uint32_t tick, bool up) {
     static std::string s_last;
     static bool s_last_up = false;
+    // A SECOND PICTURE 10 ticks after a marker's first: the first is taken on the tick the marker turns visible,
+    // which may be before the widget has drawn it.
+    static std::string s_late_tag;
+    static uint32_t s_late_tick = 0;
+    if (!s_late_tag.empty() && (int32_t)(tick - s_late_tick) >= 0) {
+        if (API::UObject* lw = reticule_hosted_widget()) {
+            API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET vars %s late: reticle%s | hitmarkers%s", s_late_tag.c_str(),
+                                 retwidget_vars(lw).c_str(), retwidget_vars(retwidget_ptr(lw, L"Hitmarkers")).c_str());
+        }
+        retwidget_export(s_late_tag + "_late");
+        s_late_tag.clear();
+    }
     if ((tick & 7) != 0 && up == s_last_up) return;
     API::UObject* w = reticule_hosted_widget();
     if (w == nullptr) return;
@@ -317,7 +369,19 @@ void retwidget_probe(uint32_t tick, bool up) {
         const size_t e = sig.find("_C", k + 20);
         if (e != std::string::npos) scope = sig.substr(k + 20, e - (k + 20));
     }
-    retwidget_export(scope + (up ? "_up" : "_down") + (marker ? "_marker" : "_nomarker"));
+    const std::string tag = scope + (up ? "_up" : "_down") + (marker ? "_marker" : "_nomarker");
+    {
+        static std::vector<std::string> s_vars_done;
+        bool seen = false;
+        for (const std::string& d : s_vars_done) seen = seen || d == tag;
+        if (!seen && s_vars_done.size() < 12) {
+            s_vars_done.push_back(tag);
+            API::get()->log_info("[Halo-CampE-UEVR] RETWIDGET vars %s: reticle%s | hitmarkers%s", tag.c_str(),
+                                 retwidget_vars(w).c_str(), retwidget_vars(retwidget_ptr(w, L"Hitmarkers")).c_str());
+            if (marker && up && s_late_tag.empty()) { s_late_tag = tag; s_late_tick = tick + 10; }
+        }
+    }
+    retwidget_export(tag);
 }
 
 void tick_trace_step(uint32_t tick, const Vec3& dir, const Vec3& look, float hit_cm) {
