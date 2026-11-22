@@ -188,6 +188,15 @@ Vec3 v_slerp_dir(const Vec3& from, const Vec3& to, float t) {
     return v_unit(Vec3{from.x * a + to.x * b, from.y * a + to.y * b, from.z * a + to.z * b}, &out) ? out : to;
 }
 
+// STRENGTH TO CUTOFF. The filter wants a cutoff in Hz, where LOWER is steadier and 0 would be no filter at
+// all -- a scale that runs backwards and ends at a cliff. Players get a strength instead: 0 = off, and each +10
+// halves the cutoff (twice as steady) from 10 Hz, so 30 = 1.25 Hz, with no upper limit. The cutoff is kept
+// above a floor so a huge strength stays a very heavy filter instead of underflowing to "off".
+float hand_smooth_line_cutoff_hz(float strength) {
+    if (!(strength > 0.0f) || !std::isfinite(strength)) return 0.0f;
+    return (std::max)(10.0f * std::exp2(-strength / 10.0f), 1.0e-4f);
+}
+
 // One frame: `raw` the line as measured, `dt` seconds since the last frame. Returns the line to use (unit).
 // Off (min_hz 0), or a line that cannot be normalised: the line as measured, and the history is dropped.
 Vec3 line_step(const Vec3& raw, float dt, float min_hz, float beta) {
@@ -247,10 +256,10 @@ void log_frame(long long t, const Config& cfg) {
                          cfg.hand_smooth_pos_min, cfg.hand_smooth_pos_beta, cfg.hand_smooth_rot_min,
                          cfg.hand_smooth_rot_beta, cfg.hand_smooth_dcut, cfg.hand_smooth_melee ? "smoothed" : "raw");
     API::get()->log_info("[Halo-CampE-UEVR] HANDSMOOTH line: %s, zoom stage %d, largest line turn %.3f deg  "
-                         "[min %.2f/%.2f/%.2f beta %.1f/%.1f/%.1f]",
+                         "[strength %.1f/%.1f/%.1f beta %.1f/%.1f/%.1f]",
                          cfg.hand_smooth_two_hand_line ? "on" : "off", g_zoom_stage.load(std::memory_order_relaxed),
-                         s_line_max_deg, cfg.hand_smooth_line_min_hz[0], cfg.hand_smooth_line_min_hz[1],
-                         cfg.hand_smooth_line_min_hz[2], cfg.hand_smooth_line_beta[0],
+                         s_line_max_deg, cfg.hand_smooth_line_strength[0], cfg.hand_smooth_line_strength[1],
+                         cfg.hand_smooth_line_strength[2], cfg.hand_smooth_line_beta[0],
                          cfg.hand_smooth_line_beta[1], cfg.hand_smooth_line_beta[2]);
     s_line_max_deg = 0.0f;
     s_frames = s_steps = 0; s_max_pos_mm = s_max_rot_deg = 0.0f; s_log_t = t;
@@ -334,7 +343,7 @@ void hand_smooth_frame() {
             const Vec3 a = to_vec(pub[ai].grip.position), sp = to_vec(pub[si].grip.position);
             const Vec3 raw{sp.x - a.x, sp.y - a.y, sp.z - a.z};
             const float len = v_len(raw);
-            const Vec3 line = line_step(raw, dt, g_cfg.hand_smooth_line_min_hz[stage],
+            const Vec3 line = line_step(raw, dt, hand_smooth_line_cutoff_hz(g_cfg.hand_smooth_line_strength[stage]),
                                         g_cfg.hand_smooth_line_beta[stage]);
             if (len > 1e-4f && std::isfinite(line.x) && std::isfinite(line.y) && std::isfinite(line.z)) {
                 const Vec3 d{a.x + line.x * len - sp.x, a.y + line.y * len - sp.y, a.z + line.z * len - sp.z};
@@ -400,9 +409,9 @@ bool hand_smooth_parse_key(const char* key, const char* val, double v) {
         static const char* const kStage[3] = { "", "zoom1", "zoom2" };
         for (int i = 0; i < 3; ++i) {
             char mk[48], bk[48];
-            snprintf(mk, sizeof(mk), "handsmoothline%smin", kStage[i]);
+            snprintf(mk, sizeof(mk), "handsmoothline%sstrength", kStage[i]);
             snprintf(bk, sizeof(bk), "handsmoothline%sbeta", kStage[i]);
-            if (_stricmp(key, mk) == 0) { g_cfg.hand_smooth_line_min_hz[i] = clampf((float)v, 0.0f, 30.0f); return true; }
+            if (_stricmp(key, mk) == 0) { g_cfg.hand_smooth_line_strength[i] = clampf((float)v, 0.0f, 1.0e6f); return true; }
             if (_stricmp(key, bk) == 0) { g_cfg.hand_smooth_line_beta[i]   = clampf((float)v, 0.0f, 1000.0f); return true; }
         }
     }
