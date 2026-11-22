@@ -30,6 +30,13 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick);
 // Game thread, every tick.
 void aimframe_tick(uint32_t tick);
 
+// THE LEFT TRIGGER'S ZOOM, tap or hold (zoomtaphold). Input hook, every poll. `routed`: the trigger is
+// the zoom's this poll (the frame owns the zoom, the support grip is held, no menu, not in stick mode);
+// when it is not, the state is dropped and the trigger is returned as it came. Returns the trigger to
+// hand the game, and sets *step while the game's next-zoom-level press (the right stick click, which
+// steps the zoom only while zoomed and is melee otherwise) should be held.
+uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step);
+
 // The API layer mode the frame needs now, 0 when it needs none.
 int aimframe_layer_mode();
 
