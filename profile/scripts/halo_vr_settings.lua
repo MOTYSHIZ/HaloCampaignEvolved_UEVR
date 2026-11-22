@@ -450,6 +450,7 @@ do   -- merged into HINTS and LABELS; a block of its own keeps the chunk under L
 local MORE_HINTS = {
     dpadhead       = { t = "bool" },
     pausehead      = { t = "bool" },
+    pausechord     = { t = "bool" },
     rgripswallow   = { t = "bool" },
     holster        = { t = "bool" },
     holstergren    = { t = "bool" },
@@ -498,7 +499,7 @@ for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 
 -- Plain names for rows the table above leaves to the catalog's wording (which reads as documentation, not a label).
 local MORE_LABELS = {
-    dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause",
+    dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause", pausechord = "Press Y+B together to pause",
     maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
     bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
     xrlayernav = "Sharp waypoints (drawn by the headset)", cutsceneup = "Cutscene screen height",
@@ -730,6 +731,7 @@ local HELP = {
     mapdpadshift = "Hold right stick up to turn the left stick into the d-pad (the old way).",
     dpadhead = "Bring a hand near your head and the right stick becomes the d-pad.",
     pausehead = "Opens the pause menu, even when the game window is not focused.",
+    pausechord = "Left Y and right B pressed together open the pause menu; the same chord resumes.",
     rgripswallow = "The right grip switches weapons over your shoulder, so the game never sees it.",
     gripexclusive = "The left grip is for holding things, so it never throws a grenade (the left trigger does).",
     perflog = "Turn on, play a minute or two, turn off, then send log.txt from the profile folder.",
@@ -3296,7 +3298,7 @@ local PAGES = {
       sections = {
           { items = { ACT.presets_full } },
           { name = "Action buttons", items = { ACT.binds } },
-          { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead",
+          { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "pausechord",
                                                      "rgripswallow", "gripexclusive" } } },
       advanced = {
           { "The d-pad by your head", { "dpadheadcm", "dpadheadhyst", "dpadheaddwell" } },
@@ -3713,7 +3715,7 @@ local KEYWORDS = {
     vehseatgrip = "switch seat change seat", vehcamhidebody = "chief body master",
     cullfix = "pop popping pop-in popin disappear vanish lod fps performance cull",
     culldist = "view distance fps performance lod", perflog = "stutter lag fps", mapbtnlog = "controller",
-    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", maprstickup = "run",
+    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run",
     gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
     ["act:presets"] = "layout scheme profile default defaults restore reset factory couch sofa",
     aimmesh = "colour color circle", aimmeshcr = "colour color", aimmeshcg = "colour color", aimmeshcb = "colour color",
