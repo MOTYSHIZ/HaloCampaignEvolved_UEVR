@@ -610,6 +610,15 @@ struct GripRelation {
     void reset() { have = false; stable = 0; cand_basis = pa::Mat3{}; cand_offset = pa::Vec3{}; }
 };
 GripRelation s_aim_relation;
+// THE SET VALUE (pasupfixed, default on). The free support hand is an EMPTY hand on its own controller, so where it sits
+// there does not depend on the gun in the other hand. Learning the relation per gun moved it on its own whenever the aim
+// hand settled somewhere new on the same gun (drift probe 2026-11-21: 3-8 cm base moves every 15-80 s with no takeover,
+// flipping between two places on the Sniper). With the key on, the free hand takes the baked relation and nothing is
+// learned; 0 = learn from the aim hand as before.
+const GripRelation& support_relation() {
+    static const GripRelation baked{};
+    return g_cfg.pa_support_fixed ? baked : s_aim_relation;
+}
 std::atomic<float> s_dbg_mirror_pos_cm{-1.0f}, s_dbg_mirror_rot_deg{-1.0f};   // dev: left vs mirrored right
 float s_sup_curl = 0.0f;                        // the support hand's current curl, eased (0 = relaxed)
 // EMPTY-HAND GESTURES (pagesture; see Config.hpp). The controller inputs are sampled on the GAME
@@ -2669,17 +2678,17 @@ bool drive_palette(const pa::PaletteAccess& access) {
             // The relation is a RIGHT hand's (it is only ever measured off a right aim hand, and the
             // baked default is one). A LEFT support hand takes its mirror image; a RIGHT support
             // hand -- left-handed aim -- takes it as it stands.
-            const pa::Mat3& r = s_aim_relation.basis;
+            const GripRelation& rel = support_relation();
+            const pa::Mat3& r = rel.basis;
             if (plan.left_side) {
                 const pa::Mat3 mirrored{ pa::Vec3{-r.forward.x, r.forward.y, -r.forward.z},
                                          pa::Vec3{-r.left.x,    r.left.y,    -r.left.z},
                                          pa::Vec3{-r.up.x,      r.up.y,      -r.up.z} };
                 desired_wrist = pa::multiply(pa::multiply(stage_basis, controller_raw), mirrored);
-                mirror_offset = pa::Vec3{s_aim_relation.offset.x, -s_aim_relation.offset.y,
-                                         s_aim_relation.offset.z};
+                mirror_offset = pa::Vec3{rel.offset.x, -rel.offset.y, rel.offset.z};
             } else {
                 desired_wrist = pa::multiply(pa::multiply(stage_basis, controller_raw), r);
-                mirror_offset = s_aim_relation.offset;
+                mirror_offset = rel.offset;
             }
         }
         if (!pa::valid_basis(desired_wrist)) { HALO_VR_DEV_ONLY(if (!plan.is_aim) ++s_bail[4];); continue; }
@@ -2880,7 +2889,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // drift probe's mark 2026-11-13: base (-2 7 13) -> (14 27 21) -> (30 2 30) cm, no takeover).
                 // ...and never while the manual reload has the gun or the hands (a magazine pushed along the weapon's
                 // own reload animation was learned as the grip: drift mark 2026-11-14 15:03, 18 cm in one settle).
-                if (!access.is_capture_bank && g_cfg.pa_support_mirror && s_rigw_used.load() &&
+                if (!access.is_capture_bank && g_cfg.pa_support_mirror && !g_cfg.pa_support_fixed && s_rigw_used.load() &&
                     aim_on_grip && s_action.weight <= 0.0f && !::halo::features_pa_reload_owns_hands() &&
                     !s_rigw_frozen.load(std::memory_order_relaxed) &&
                     ::halo::two_hand_hold_weight() <= 0.0f) {

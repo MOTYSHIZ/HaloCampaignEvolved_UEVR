@@ -1509,6 +1509,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "parecoil")      == 0) { g_cfg.pa_recoil         = (float)v; return true; }
     if (_stricmp(key, "parecoilmax")   == 0) { g_cfg.pa_recoil_max_cm  = (float)v; return true; }
     if (_stricmp(key, "pasupmirror")   == 0) { g_cfg.pa_support_mirror = (v != 0.0); return true; }
+    if (_stricmp(key, "pasupfixed")    == 0) { g_cfg.pa_support_fixed  = (v != 0.0); return true; }
     if (_stricmp(key, "pawpnlift")     == 0) { g_cfg.pa_wpn_lift      = (int)v; return true; }
     if (_stricmp(key, "pawpnyaw")      == 0) { g_cfg.pa_wpn_yaw       = (float)v; return true; }
     if (_stricmp(key, "pawpnpitch")    == 0) { g_cfg.pa_wpn_pitch     = (float)v; return true; }
