@@ -14767,6 +14767,45 @@ public:
             }
         }
 
+        // ---- PAUSE BY Y+B (pausechord), the MCC VR mod's chord. Physical left Y arrives as 0x8000 and
+        // physical right B as 0x4000 on this profile's pad map (the raw logger's masks). The second press must
+        // come within 250 ms of the first; then START goes out once and both buttons are kept from the game
+        // until both are released, so the chord neither swaps weapons nor does what B does. The first press
+        // has already reached the game by then, as in MCC. Not while the head-tap has just paused on the same
+        // Y: one gesture, one START. Placed after the head-tap block for that reason.
+        if (g_cfg.pause_chord) {
+            constexpr WORD kChordY = 0x8000, kChordB = 0x4000;
+            static ULONGLONG s_chord_first = 0;
+            static bool s_chord_latched = false, s_chord_expired = false;
+            static int s_chord_pulse = 0;
+            const bool y_dn = (raw_btn & kChordY) != 0, b_dn = (raw_btn & kChordB) != 0;
+            const ULONGLONG now_ms = GetTickCount64();
+            if (halo::g_frontend_active.load(std::memory_order_relaxed) || (!y_dn && !b_dn)) {
+                s_chord_first = 0;
+                s_chord_latched = s_chord_expired = false;
+            } else if (!s_chord_latched) {
+                if (s_chord_first == 0) s_chord_first = now_ms;
+                if (!s_chord_expired && now_ms - s_chord_first > 250) s_chord_expired = true;
+                if (!s_chord_expired && y_dn && b_dn) {
+                    s_chord_latched = true;
+                    const bool head_paused = g_pause_head_at != 0 && now_ms - g_pause_head_at < 400;
+                    if (!head_paused) {
+                        s_chord_pulse = 3;
+                        g_pause_head_at = now_ms;   // the seated left Y lane leaves this press alone, as for the head-tap
+                    }
+                    if (g_cfg.map_btn_log)
+                        API::get()->log_info("[Halo-CampE-UEVR] PAUSE-CHORD: Y+B -> %s", head_paused
+                            ? "no START (the head-tap already paused on this Y)" : "inject START");
+                }
+            }
+            if (s_chord_latched) state->Gamepad.wButtons &= (WORD)~(kChordY | kChordB);
+            if (s_chord_pulse > 0) {
+                state->Gamepad.wButtons |= XINPUT_GAMEPAD_START;
+                --s_chord_pulse;
+                state->dwPacketNumber++;
+            }
+        }
+
         // ---- ...and what the PALETTE ARMS need to know about it: melee, swap and throw as the game
         // is about to see them, gesture-injected or thumbed. The animation preferences key off these
         // because a butt stroke and a reload cannot be told apart from the pose.
