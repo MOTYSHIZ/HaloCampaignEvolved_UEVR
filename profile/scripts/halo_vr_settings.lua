@@ -44,19 +44,31 @@
 --                                                                      weapon placement capture
 -- If the catalog mirror is missing, the plugin is not loaded/current -- the menu says so.
 
-local REF_FILE    = "halo_vr_user_reference.txt"
-local USER_FILE   = "halo_vr_user_mirror.cfg"
-local DEV_FILE    = "halo_vr_dev_mirror.cfg"
-local CALIB_FILE  = "halo_vr_calib_mirror.cfg"
-local STATUS_FILE = "halo_vr_status.txt"
-local CMD_FILE    = "halo_vr_menu_set.txt"
-local EFF_FILE    = "halo_vr_effective.txt"
-local FEAT_FILE   = "halo_vr_features.txt"
+-- One table, not eight locals: Lua allows a chunk 200 locals and this file is near the limit.
+local FILES = {
+    REF    = "halo_vr_user_reference.txt",
+    USER   = "halo_vr_user_mirror.cfg",
+    DEV    = "halo_vr_dev_mirror.cfg",
+    CALIB  = "halo_vr_calib_mirror.cfg",
+    STATUS = "halo_vr_status.txt",
+    CMD    = "halo_vr_menu_set.txt",
+    EFF    = "halo_vr_effective.txt",
+    FEAT   = "halo_vr_features.txt",
+}
 
 -- NOT DRAWN. The fork's weapon placement driver (palettewpn, armdriver 3) is deprecated in favour of
 -- the base mod's own arms: its switch, its two capture keys and its calibration resets are left out
 -- of every panel. The keys still work from a cfg file. Deleting the driver starts with this list.
 local MENU_HIDDEN = { palettewpn = true, palettecalibkey = true, palettewpncalibkey = true }
+
+-- Developer leftovers in the player catalog: placeholder hand and magazine meshes from before Player IK, the arm-hide
+-- internals, the first reload's belt keys, and the calibration-written per-weapon lines. Kept off the player's pages;
+-- the Developer page lists them.
+local PLAYER_HIDDEN = { handsvr = true, handmesh = true, handscale = true, handoffx = true, handoffy = true,
+    handoffz = true, handshowaim = true, magshow = true, magmesh = true, magscale = true, magoffx = true,
+    magoffy = true, magoffz = true, armhidebone = true, armhideall = true, armhidemode = true, armkeeppose = true,
+    reloadbeltdrop = true, reloadbeltrad = true, reloadjoin = true, reloadnofire = true, reloadcancel = true,
+    reloadtimeout = true, wpngrip = true, wpnscope = true, holstergswitchmask = true }
 
 -- Which calibration keys belong to which gesture (mirror of the plugin's own lists) -- used
 -- only to show the per-gesture "overridden" state and its 'x'.
@@ -432,6 +444,294 @@ local LABELS = {
 -- Prerequisites that are not player features.
 local NEED_TEXT = { blamangles = "the aim hook (a developer setting)" }
 
+do   -- merged into HINTS and LABELS; a block of its own keeps the chunk under Lua's 200 locals
+-- Widget shapes for the rows the menu shows up front (the curated pages below). Only what the table above
+-- does not already say: a 0/1 setting is a checkbox, a mode is a dropdown of named choices, a range is a slider.
+local MORE_HINTS = {
+    dpadhead       = { t = "bool" },
+    pausehead      = { t = "bool" },
+    rgripswallow   = { t = "bool" },
+    holster        = { t = "bool" },
+    holstergren    = { t = "bool" },
+    holstermarkers = { t = "enum", items = { "Off", "When your hand comes near", "Always" }, values = { 0, 1, 2 } },
+    holstergrenhand = { t = "enum", items = { "Aim hand only", "Other hand only", "Either hand" }, values = { 0, 1, 2 } },
+    meleeswing     = { t = "bool" },
+    meleegrip      = { t = "bool", needs = { "meleeswing" } },
+    meleeleft      = { t = "bool", needs = { "meleeswing" } },
+    meleespeed     = { t = "slider", min = 0.8, max = 4, needs = { "meleeswing" } },
+    grabguide      = { t = "bool", needs = { "twohand" } },
+    grabguidemode  = { t = "enum", items = { "The word \"Grip\" at your hand", "A beam to the grab spot" }, values = { 0, 1 }, needs = { "twohand" } },
+    xrlayernav     = { t = "bool" },
+    cutsceneup     = { t = "slider", min = -60, max = 60 },
+    cutscenepitch  = { t = "slider", min = -45, max = 45 },
+    reloadvr       = { t = "bool" },
+    aimwidgetscale = { t = "slider", min = 0.05, max = 1 },
+    aimwidgetgain  = { t = "slider", min = 0.5, max = 40 },
+    scopeframesize = { t = "slider", min = 40, max = 170, needs = { "scopeframe" } },
+    scopeframestrength = { t = "slider", min = 0.5, max = 4, needs = { "scopeframe" } },
+    scopeframehudwidth = { t = "slider", min = 0.5, max = 2, needs = { "scopeframe" } },
+    scopehold      = { t = "enum", items = { "Tap to open, tap to close", "Hold the trigger" }, values = { 0, 1 } },
+    snapdeg        = { t = "slider", min = 10, max = 90, int = true },
+    smoothdps      = { t = "slider", min = 30, max = 360, int = true },
+    turnmode       = { t = "enum", items = { "Off (head only)", "Snap turn", "Smooth turn" }, values = { 0, 1, 2 } },
+    heighttrim     = { t = "slider", min = -30, max = 30, needs = { "heightcal" } },
+    heightmode     = { t = "choice", items = { "absolute", "seated", "eyes" },
+                       names = { "Standing: your real height", "Seated", "Eyes at Chief's eye height" }, needs = { "heightcal" } },
+    vehorbitrate   = { t = "slider", min = 30, max = 360, needs = { "vehaim" } },
+    vehtp          = { t = "bool" },
+    xrtextscale    = { t = "slider", min = 0.5, max = 2, needs = { "xrtext" } },
+    twohandgrabms  = { t = "slider", min = -1, max = 1000, int = true, needs = { "twohand" } },
+    armhide        = { t = "bool" },
+    wpnoffsets     = { t = "bool" },
+    scopeoffsets   = { t = "bool" },
+    gripoffsets    = { t = "bool" },
+    gripfixaim     = { t = "bool" },
+    meleeaimmode   = { t = "enum", items = { "Where you were looking", "Along the swing" }, values = { 0, 1 } },
+    holsterhaptic  = { t = "bool" },
+    xrlayerhidescope = { t = "bool" },
+    xrlayerscopereticle = { t = "bool" },
+    scopeparent    = { t = "enum", items = { "The arms (older)", "The weapon" }, values = { 0, 1 } },
+    scopefpdepth   = { t = "bool" },
+    rigfast        = { t = "bool" },
+}
+for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
+
+-- Plain names for rows the table above leaves to the catalog's wording (which reads as documentation, not a label).
+local MORE_LABELS = {
+    dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause",
+    maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
+    bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
+    xrlayernav = "Sharp waypoints (drawn by the headset)", cutsceneup = "Cutscene screen height",
+    cutscenepitch = "Cutscene screen tilt", reloadvr = "Manual reload",
+    holster = "Holsters: reach over a shoulder to switch or stow", holstergren = "Grab grenades from chest pouches",
+    holstermarkers = "Show the pouches", holstergrenhand = "Hand that takes grenades",
+    meleeswing = "Melee by swinging", meleegrip = "Only while you make a fist (grip held)", meleeleft = "Punch with your other hand too",
+    grabguide = "Show when the two-handed grip is in reach", grabguidemode = "Grip guide style",
+    scope = "Zoom with the left trigger", scopeframe = "Aim Frame Zoom (the game's zoom on a large frame)",
+    scopeframesize = "Aim Frame size (degrees)", scopeframestrength = "Aim Frame zoom strength",
+    scopehold = "How the zoom trigger works", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
+    snapdeg = "Snap turn angle (degrees)", smoothdps = "Smooth turn speed (degrees a second)",
+    heightmode = "How you play", heighttrim = "Nudge your view height (cm)",
+    heightcrouch = "Physical crouch: duck to crouch", heightstickcrouch = "Stick crouch lowers your view too",
+    heightcrouchfrac = "Crouch line (share of your height; 0 = automatic)",
+    vehaim = "Aim vehicles with your hand", vehtp = "Vehicle cameras", vehstick = "Right stick in a vehicle",
+    vehorbitrate = "View turn speed in vehicles", cullfix = "Keep distant objects drawn", culldist = "Draw distance (cm)",
+    xrtext = "Text notes in front of you", xrtextscale = "Note text size",
+    xrtextdist = "Note distance (cm)", xrtextup = "Note height (cm)", xrtextright = "Note sideways (cm)",
+    xrtextwidth = "Note width (cm)", xrtextfadein = "Note fade in (ms)", xrtexthold = "Note hold (ms)",
+    xrtextfadeout = "Note fade out (ms)", xrtextbg = "Note backing",
+    turnmode = "Turn style", headblock = "Keep your head out of walls", hmdleash = "Keep the game camera with you (for no roomscale)",
+    roomscale = "Roomscale: walking in your room moves you", handsmooth = "Steady my hands", handsmoothhands = "Hands to steady",
+    cutscenesize = "Cutscene screen size", aimreticule = "Show the crosshair where your shots land",
+    xrlayer = "Sharp crosshair (drawn by the headset)", aimwidget = "Use the game's own crosshair art",
+    aimwidgettint = "Crosshair tint strength", aimreticuletrace = "Put the crosshair on what you aim at",
+    aimreticulemaxdist = "Farthest crosshair distance (cm)", aimreticulesurfaceoff = "Lift the crosshair off walls (cm)",
+    aimreticuleminscale = "Smallest crosshair size", aimreticuleminscaledist = "Crosshair fade-in distance (cm)",
+    aimreticulemaxscale = "Largest crosshair size", aimreticuledist = "Crosshair distance when nothing is hit (cm)",
+    aimreticuledistveh = "Crosshair distance in vehicles (cm)", aimreticulescaleveh = "Crosshair size in vehicles",
+    aimreticulesmoothms = "Crosshair smoothing (ms)", aimreticulesmoothctrlms = "Crosshair steadiness while still (ms)",
+    aimmesh = "Show a ring around the crosshair", xrlayerhidescope = "Hide the main crosshair while zoomed",
+    xrlayerscopereticle = "Crosshair on the lens", xrlayerscopereticlesize = "Lens crosshair size",
+    xrlayerscopereticledepth = "Lens crosshair depth (cm)", reloadring = "Reload ring around the crosshair",
+    hudhide = "Hide the game's flat crosshair", perflog = "Record performance (for a stutter report)",
+    mapbtnlog = "Log button presses (for a controls report)", rigfast = "Fast weapon tracking",
+    armhide = "Hide the game's own arms", armdriver = "Arm system", wpnoffsets = "Use per-weapon pose fits",
+    scopeoffsets = "Use per-weapon scope trims", gripoffsets = "Use recorded front-handle positions",
+    gripfixaim = "Correct aim for off-centre handles", twohanddeny = "Weapons that never two-hand",
+    meleeaimmode = "Melee strikes", holsterhaptic = "Buzz on a holster grab",
+    stabilitygrenminthrow = "Slowest swing that still throws (m/s)",
+    xrlayerhidescope = "Hide the main reticule while zoomed", xrlayerscopereticle = "Reticule on the lens",
+    scopeparent = "Lens hangs off", scopefpdepth = "Keep the arms from drawing over the lens",
+}
+for k, v in pairs(MORE_LABELS) do LABELS[k] = v end
+
+-- Names for the Advanced sections, where the catalog's first words used to stand in ("Colour, 0", "How far").
+local ADV_LABELS = {
+    roomscalemin = "Slowest stick push (stick route)", handsmoothposmin = "Still hand: position (lower = steadier)",
+    handsmoothrotmin = "Still hand: angle (lower = steadier)", handsmoothposbeta = "Moving hand: position let-go speed",
+    handsmoothrotbeta = "Moving hand: angle let-go speed", handsmoothdcut = "Hand speed smoothing",
+    aimreticuleminscale = "Smallest crosshair scale (by distance)", aimreticulemaxscale = "Largest crosshair scale (by distance)",
+    mapdpadshift = "Right stick up is the d-pad shift (old way)", roomscaledz = "Game's stick dead zone (stick route)",
+    roomscalethrottleysign = "Sidestep direction", roomscalegain = "Walking response",
+    dpadheadcm = "How near your head (cm)", dpadheadhyst = "Extra distance before it lets go (cm)",
+    dpadheaddwell = "How long your hand must stay there (ms)", rgripmask = "Right grip's button code",
+    bindcapturems = "How long a rebind waits for a press (ms)", meleemask = "Button a melee presses",
+    holsterswapmask = "Button the weapon-switch reach presses", holsterthrowmask = "Button the grenade reach presses",
+    holstergswitchmask = "Grenade type switch button (not used yet)", reloadmask = "Reload button code",
+    reloadgrip = "Magazine grip button code", scopecalibkey = "Lens placement key", wpncalibkey = "Per-weapon pose key",
+    grabguider = "Grip guide red", grabguideg = "Grip guide green", grabguideb = "Grip guide blue",
+    grabguidelabelcm = "\"Grip\" label size (cm)", grabguidethick = "Beam thickness (cm)",
+    grabguidemin = "Hide the beam when shorter than (cm)", scopethresh = "How far to squeeze to zoom",
+    scopezoom = "Lens magnification", scopediv = "Update the lens every Nth frame", scopeshape = "Round lens (off: square)",
+    scopebright = "Lens brightness", scopecamroll = "Lens picture rotation (degrees)",
+    scopecamlock = "Lens picture tilts with the gun", xrlayerscopereticlesize = "Lens reticule size",
+    xrlayerscopereticledepth = "Lens reticule depth (cm)", scopedist = "Lens distance (cm)", scopesize = "Lens size (cm)",
+    scoperight = "Lens sideways (cm)", scopeup = "Lens height (cm)",
+    meleedisp = "Chop travel (m)", meleefwd = "Share of a swing that must go forward (0 to 1)",
+    meleeext = "Arm extension speed needed (m/s)", meleereach = "Reach needed (m)",
+    meleemaxspeed = "Fastest believable swing (m/s)", meleemaxreach = "Longest believable reach (m)",
+    meleetau = "Swing speed smoothing (ms)", meleecooldown = "Time between melees (ms)",
+    meleehold = "Melee button hold (ms)", meleeaimhold = "Strike direction hold (ms)",
+    meleeaimramp = "Strike direction blend back (ms)", holsterradius = "Holster reach (m)",
+    holstergradius = "Grenade pouch reach (m)", holsterrs = "Right shoulder spot (m: right, up, back)",
+    holsterls = "Left shoulder spot (m: right, up, back)", holsterrh = "Right hip spot (m: right, up, back)",
+    holsterlc = "Frag grenade pouch spot (m: right, up, back)", holsterrc = "Plasma grenade pouch spot (m: right, up, back)",
+    holstermarkerscale = "Pouch sphere size (m)", holsteraimhold = "Grenade direction hold (ms)",
+    holsteryawdead = "Look-around cone (degrees)", holsteryawrate = "Body re-centre speed (degrees a second)",
+    holsteryawlookdown = "Looking this far down holds your gear still (degrees)",
+    holsteryawcatch = "Gear catch-up time (s)", holsterneckdown = "Neck pivot below your eyes (m)",
+    holsterneckback = "Neck pivot behind your eyes (m)",
+    xrlayerringradius = "Stand-in ring radius", xrlayerringthick = "Stand-in ring thickness",
+    xrlayerringdot = "Stand-in ring dot",
+    shotkick = "Shot kick per weapon (Name:ms/strength)", reloadringalpha = "Reload ring opacity",
+    reloadringscale = "Reload ring size", reloadringthick = "Reload ring thickness",
+    reloadwellmarker = "Ring at the magazine well", reloadroomanchor = "Reload markers stay put in the room",
+    shotpumpwait = "Pump waits for the recoil", slidefire = "Rack through the fire animation (older method)",
+    slidefireback = "Fire-animation rack length (s)", slidefireentry = "Fire-animation rack start (s)",
+    reloadmagrad = "Belt magazine reach (m)", reloadlift = "Magazine travel before it can go in (m)",
+    reloadalign = "Magazine alignment (degrees)", reloadslidems = "Magazine slide-in time (ms)",
+    slidetravel = "Rack pull length", reloadmagoffw = "Belt spot for each weapon", reloadhandoff = "Magazine position in your hand (m)",
+    reloadhandrot = "Magazine angle in your hand (degrees)", reloadmagbelt = "Belt magazine spot (m: right, up, back)",
+    reloadmagbeltrot = "Belt magazine turn (degrees)", slideoff = "Rack zone fallback position (m)",
+    slidezoneback = "Rack zone shift back (m)", slidepartrotaxis = "Hinge axis", reloadpumphapticms = "Pump buzz length (ms)",
+    vehwheelsteersign = "Steering direction", vehfacing = "Vehicle facing",
+}
+for k, v in pairs(ADV_LABELS) do LABELS[k] = v end
+for k, v in pairs(MORE_LABELS) do LABELS[k] = v end   -- the up-front names win over both
+local SIGN = { t = "enum", items = { "Standard", "Flipped" }, values = { -1, 1 } }
+local UNIT = { t = "slider", min = 0, max = 1 }
+for _, k in ipairs({ "grabguider", "grabguideg", "grabguideb", "xrtextbg", "reloadringalpha", "slidemarkeralpha" }) do HINTS[k] = UNIT end
+for k, v in pairs({ holsterradius = { t = "slider", min = 0.05, max = 0.4 }, holstergradius = { t = "slider", min = 0.05, max = 0.4 },
+                    holstermarkerscale = { t = "slider", min = 0.02, max = 0.2 },
+                    xrlayerringradius = { t = "slider", min = 0.02, max = 0.48 },
+                    xrlayerringthick = { t = "slider", min = 0.001, max = 0.1 },
+                    xrlayerringdot = { t = "slider", min = 0, max = 0.1 },
+                    reloadringscale = { t = "slider", min = 0.5, max = 4 }, reloadringthick = { t = "slider", min = 0.2, max = 3 },
+                    meleecooldown = { t = "slider", min = 100, max = 2000, int = true },
+                    reloadhidearms = { t = "enum", items = { "Never", "Always", "Always (another way)", "Only during a reload" },
+                                       values = { 0, 1, 2, 3 } } }) do HINTS[k] = v end
+for k, v in pairs({ reloadwellmarker = { t = "bool" }, reloadroomanchor = { t = "bool" }, shotpumpwait = { t = "bool" },
+                    slidefire = { t = "bool" }, roomscalethrottleysign = SIGN, vehwheelsteersign = SIGN,
+                    slidepartrotaxis = { t = "enum", items = { "Pitch", "Yaw", "Roll" }, values = { 0, 1, 2 } },
+                    vehfacing = { t = "enum", items = { "Worked out from how it moves", "Read from the vehicle" },
+                                  values = { 0, 1 } } }) do
+    HINTS[k] = v
+end
+end
+
+
+-- The tooltip of an up-front setting: what the one line of help leaves out, in a sentence or two. A setting with help
+-- and no entry here shows only its default: the catalog's text was written for the settings file.
+local TIPS = {
+    roomscale = "Pushing your own stick always wins while you push it. Turn it off if you play seated or in a small space.",
+    headblock = "\"With a sphere\" feels for walls all round your head; \"Only limit how far you lean\" never looks for walls.",
+    hmdleash = "How far you can move freely before it follows is under Advanced.",
+    handsmooth = "Your headset is never smoothed. Melee reads your hands unsmoothed unless you change that under Advanced.",
+    cutscenesize = "The size does not change how far away the screen sits.",
+    heightcal = "Calibrate height measures you again. In a seat, a ride or a cutscene your on-foot height is kept.",
+    heightmode = "Standing uses your real height above the floor. Seated lifts your view to Chief's height while you sit. "
+              .. "Eyes at Chief's eye height uses the headset alone, for setups that report no floor.",
+    heightcrouch = "Your standing height is measured while you stand still. Crouching with the stick pauses it until you stand up.",
+    heightcrouchfrac = "0.8 crouches Chief once your head drops below 80% of your standing height.",
+    aimwidgetgain = "The game's auto-exposure dims the crosshair along with the scenery; this fights it.",
+    twohand = "Squeezing in the grab spot keeps the hold until you let go of the grip. One-handed weapons never two-hand.",
+    scope = "Without the two-handed grip, the left trigger throws a grenade instead.",
+    scopeframe = "Off: the older zoom lens on the gun (its settings are under Advanced).",
+    meleeswing = "Never in vehicles, cutscenes, after death or while calibrating.",
+    holster = "Y still switches weapons as well. While your gun is put away, the trigger does not fire.",
+    holstergren = "Off by default, because it throws a grenade with no button pressed. Left chest: frag; right chest: plasma.",
+    reloadvr = "Off: the game's own reload, on right B.",
+    vehtp = "Left Y steps to the next camera, left X through its tethering modes; hold either to reset the view.",
+    cullfix = "Off brings back the game's own behaviour after a restart.",
+    dpadhead = "If it triggers when you did not mean it, raise the distance or the wait under Advanced.",
+    pausehead = "Works everywhere but the main menu, and the same gesture resumes.",
+    rgripswallow = "Off hands the right grip back to the game, where it is the equipment button.",
+}
+
+-- Catalog text, as a tooltip: setting names instead of file keys (plain_text, below), no file names in brackets,
+-- no shouting, no double dashes.
+local function tidy_tip(s)
+    s = s:gsub("%s*%([^%)]*%.json[^%)]*%)", ""):gsub("%s*%([^%)]*%.cfg[^%)]*%)", "")
+    s = s:gsub(" %-%- ", ", ")
+    s = s:gsub("%f[%w](%u%u%u%u+)%f[^%w]", function(w)
+        if w == "UEVR" or w == "OPENXR" then return w end
+        return w:lower()
+    end)
+    s = s:gsub("^%l", string.upper):gsub("\n%l", function(c) return c:upper() end)
+    return s
+end
+
+-- One short line under each up-front setting, in the secondary colour: what it does for you, not how it works.
+-- The catalog's full text stays in the tooltip. Search reads these too.
+local HELP = {
+    turnmode = "How the right stick turns you. Snap turns in steps, which most people find more comfortable.",
+    snapdeg = "How far each snap turns you.",
+    smoothdps = "How fast smooth turning turns you.",
+    roomscale = "Step around your play space and your Spartan walks with you.",
+    headblock = "Your view stops at walls instead of passing through them when you lean in.",
+    hmdleash = "Without roomscale, the world follows you once you step away, so your view stays with the Spartan.",
+    handsmooth = "Holds still hands steady; fast moves pass straight through. Still shaky? Under Advanced, lower the two \"still hand\" values.",
+    handsmoothhands = "\"The other hand only\" steadies two-handed holds without touching your aim.",
+    cutscenesize = "Cutscenes play on one flat screen in front of you. 1 fills the view; smaller is like a screen further away.",
+    cutsceneup = "Raise or lower that screen (cm).",
+    heightcal = "Your view height follows your real head height, so ducking lowers it.",
+    heightmode = "Seated raises your view to Chief's height. The Seated controls preset sets this, with roomscale and physical crouch off.",
+    heighttrim = "Raise or lower your view a little if it feels off.",
+    heightcrouch = "Duck in your room and Chief crouches, so he fits under things.",
+    heightcrouchfrac = "How far you duck before Chief crouches.",
+    heightstickcrouch = "When you crouch with the stick, your view goes down with Chief.",
+    aimreticule = "The crosshair out in the world, exactly where your shots land.",
+    xrlayer = "Sharp, and never dimmed by the game's lighting. Falls back by itself if your setup cannot.",
+    aimwidgetscale = "How big the crosshair is.",
+    aimwidgetgain = "Raise it if the crosshair is hard to see outdoors.",
+    hudhide = "Hides the crosshair stuck to the middle of the screen.",
+    xrlayernav = "Waypoints stay readable and are never hidden behind walls. Off: drawn in the world as the game does.",
+    xrtext = "Short notes such as the vehicle camera readout.",
+    xrtextscale = "Size of the writing in those notes.",
+    twohand = "Bring your other hand to the barrel and squeeze its grip to steady your aim.",
+    grabguide = "A marker at your hand whenever squeezing the grip would take hold.",
+    scope = "Hold the gun two-handed and squeeze the left trigger to zoom.",
+    scopeframe = "Shows the game's own zoom, art and all, on a large frame where you aim.",
+    scopeframesize = "How wide the Aim Frame is.",
+    scopeframestrength = "1 is the flat game's zoom; higher zooms further.",
+    scopehold = "Hold to zoom like the flat game, or tap to open and tap again to close.",
+    meleeswing = "Swing your hand to melee.",
+    meleegrip = "Stops fast reaches and quick aim turns from counting as a punch.",
+    meleeleft = "Your free hand can punch as well.",
+    holster = "Over your right shoulder switches weapons; over your left puts your gun away.",
+    holstergren = "Reach to your chest, grab a grenade and throw it by hand.",
+    holstermarkers = "Spheres that mark where the pouches are.",
+    reloadvr = "Drop the magazine, take a fresh one from your belt and push it in.",
+    reloadring = "A thin ring round the crosshair fills while the game finishes its reload, so you know when you can fire.",
+    reloadhaptic = "A buzz as the magazine drops out and as the new one goes home.",
+    reloadhapticamp = "1 as designed, 2 doubles it, 0 turns it off.",
+    reloadholdfire = "The trigger does nothing until the new magazine is in. Off makes the reload for show only.",
+    reloadhidearms = "Hide your arms while you reload, or only during the reload itself.",
+    slidemarker = "Shows every grab zone (slide, magazine, the gun's well) as a see-through sphere, to set them by eye.",
+    gripzonemarker = "Shows where your other hand takes the gun two-handed, as a see-through tube.",
+    vehtp = "Your own cameras in every seat. Off gives the game's chase camera and gamepad controls.",
+    vehaim = "The vehicle aims where your controller points. Off: seats aim with the right stick. The left stick click switches one seat.",
+    vehstick = "With hand aiming, the right stick turns your view.",
+    vehorbitrate = "How fast the right stick turns your view in a vehicle.",
+    vehseatgrip = "Which button switches seats, since left X steps the camera mode.",
+    vehpassswap = "In a passenger seat, the left trigger switches your weapon instead of zooming.",
+    vehctrlclick = "Clicking the left stick in a seat switches between hand and stick aiming.",
+    vehcamhidebody = "Hide Chief's body in the cameras that sit at your seat.",
+    vehmarker = "A ring where the vehicle itself is aiming, beside your crosshair.",
+    vehcamreadout = "A short note in front of you whenever the vehicle camera changes.",
+    cullfix = "Stops distant things popping out of view, which happens when your hand points away from them.",
+    culldist = "Further costs frame rate; nearer buys it back. 40000 is 400 metres.",
+    maprstickup = "Pushing the right stick up presses this button. L3 (left stick click) is sprint, the default.",
+    mapdpadshift = "Hold right stick up to turn the left stick into the d-pad (the old way).",
+    dpadhead = "Bring a hand near your head and the right stick becomes the d-pad.",
+    pausehead = "Opens the pause menu, even when the game window is not focused.",
+    rgripswallow = "The right grip switches weapons over your shoulder, so the game never sees it.",
+    gripexclusive = "The left grip is for holding things, so it never throws a grenade (the left trigger does).",
+    perflog = "Turn on, play a minute or two, turn off, then send log.txt from the profile folder.",
+    rigfast = "Leave on. Off switches weapon tracking to an older, slower path, only for comparison when asked.",
+    mapbtnlog = "Writes every button press to log.txt in the profile folder, to report a controls problem.",
+}
+
 -- ---------------------------------------------------------------- state
 local user_catalog = nil   -- sections parsed from the reference
 local dev_catalog  = nil   -- sections parsed from the dev mirror
@@ -654,7 +954,7 @@ end
 
 -- A row of a page list: as tall as two lines of text, the selected one washed in the accent with a bar at its
 -- left, and an optional note at its right (how many settings on that page you changed). True when clicked.
-local function nav_row(id, label, selected, note, w)
+local function nav_row(id, label, selected, note, w, note_col)
     local h = math.floor(UI.base * 2.2 + 0.5)
     local p0 = imgui.get_cursor_screen_pos()
     local v = push_var2(VAR.ButtonTextAlign, 0, 0.5)
@@ -673,7 +973,7 @@ local function nav_row(id, label, selected, note, w)
         local after = imgui.get_cursor_screen_pos()
         local tw = imgui.calc_text_size(note).x
         imgui.set_cursor_screen_pos({ p0.x + w - tw - UI.pad_x * 2, p0.y + (h - UI.base) / 2 })
-        imgui.text_colored(note, C.accent)
+        imgui.text_colored(note, note_col or C.accent)
         imgui.set_cursor_screen_pos({ after.x, after.y })
     end
     return clicked
@@ -742,7 +1042,7 @@ local function need_names(list)
     local out = {}
     for _, k in ipairs(list) do
         local f = feature_by_key[k]
-        out[#out + 1] = (f ~= nil and f.name) or LABELS[k] or NEED_TEXT[k] or "another setting"
+        out[#out + 1] = LABELS[k] or (f ~= nil and f.name) or NEED_TEXT[k] or "another setting"
     end
     return table.concat(out, ", ")
 end
@@ -759,7 +1059,13 @@ local function parse_file(text)
     local desc = {}
     local preamble = nil   -- non-nil while collecting section text
     local last_was_key = false
-    for line in text:gmatch("[^\r\n]+") do
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        line = line:gsub("\r$", "")
+        -- A truly blank line (not an empty "#") ends a block: what came before it belonged to something else
+        -- (another key's notes, a file-format example), not to the next key.
+        if line == "" then
+            if preamble == nil then desc = {}; last_was_key = false end
+        end
         local banner = line:match("^#%s*=+%s(.-)%s=+%s*$")
         if banner == nil then
             local m = line:match("^#%s*=+%s+(.+)$")
@@ -799,6 +1105,11 @@ local function parse_file(text)
                     else
                         preamble[#preamble + 1] = c
                     end
+                elseif c:match("^%-%-%-%-") then
+                    -- A dashed sub-heading ("---- TWO-ARM RECON ----") starts a new block: whatever came before it
+                    -- belonged to something else, and the heading itself is not anyone's description.
+                    desc = {}
+                    last_was_key = false
                 elseif c ~= "" then
                     if last_was_key then
                         desc = {}
@@ -823,7 +1134,7 @@ local function write_commands()
     for _, c in ipairs(once_cmds) do
         lines[#lines + 1] = c
     end
-    fs.write(CMD_FILE, table.concat(lines, "\n") .. "\n")
+    fs.write(FILES.CMD, table.concat(lines, "\n") .. "\n")
     once_cmds = {}
 end
 
@@ -846,21 +1157,21 @@ local function refresh()
     frame = frame + 1
     if (frame % 60) ~= 1 then return end
     -- command file gone = the plugin consumed it; the mirrors refresh in the same poll
-    if (next(pending_user) ~= nil or next(pending_dev) ~= nil) and fs.read(CMD_FILE) == "" then
+    if (next(pending_user) ~= nil or next(pending_dev) ~= nil) and fs.read(FILES.CMD) == "" then
         pending_user = {}
         pending_dev = {}
     end
     local _
-    _, user_over  = parse_file(fs.read(USER_FILE))
-    _, calib_over = parse_file(fs.read(CALIB_FILE))
-    dev_catalog, dev_over = parse_file(fs.read(DEV_FILE))
+    _, user_over  = parse_file(fs.read(FILES.USER))
+    _, calib_over = parse_file(fs.read(FILES.CALIB))
+    dev_catalog, dev_over = parse_file(fs.read(FILES.DEV))
     if dev_catalog ~= nil and #dev_catalog == 0 then dev_catalog = nil end
     if user_catalog == nil then
-        local s = parse_file(fs.read(REF_FILE))
+        local s = parse_file(fs.read(FILES.REF))
         if #s > 0 then user_catalog = s end
     end
-    _, eff_vals = parse_file(fs.read(EFF_FILE))
-    local status = fs.read(STATUS_FILE)
+    _, eff_vals = parse_file(fs.read(FILES.EFF))
+    local status = fs.read(FILES.STATUS)
     status_seen = (status ~= nil and status ~= "")
     calib_mode = tonumber(status:match("calibmode=(%d+)") or "0") or 0
     -- The plugin is the authority on this too: the arm is CONSUMED by the capture, so a button
@@ -893,7 +1204,7 @@ local function refresh()
     reload_engine   = tonumber(status:match("reloadengine=(%d+)") or "0") or 0
     reload_wpn_name = status:match("reloadwpnname=([^\r\n]*)") or ""
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
-    local ftext = fs.read(FEAT_FILE)
+    local ftext = fs.read(FILES.FEAT)
     if ftext ~= nil and ftext ~= "" then
         local list, tl, byk, subs = {}, {}, {}, {}
         for line in ftext:gmatch("[^\r\n]+") do
@@ -902,7 +1213,8 @@ local function refresh()
             if p[1] == "tier" and #p >= 4 then
                 tl[p[2]] = { on = tonumber(p[3]) or 0, source = p[4] }
             elseif p[1] == "feature" and #p >= 11 then
-                local f = { key = p[2], on = p[3], tier = p[4], group = p[5], name = p[6], desc = p[7],
+                local FEATURE_NAMES = { worldscalefollow = "UEVR's world scale sets the arm scale" }
+                local f = { key = p[2], on = p[3], tier = p[4], group = p[5], name = FEATURE_NAMES[p[2]] or p[6], desc = p[7],
                             subkeys = {}, needs = {}, value = tonumber(p[10]) or 0, source = p[11] }
                 for k in p[8]:gmatch("[^,]+") do f.subkeys[#f.subkeys + 1] = k; subs[k] = f end
                 for k in p[9]:gmatch("[^,]+") do f.needs[#f.needs + 1] = k end
@@ -967,7 +1279,8 @@ end
 -- imgui.text does not wrap, and this build's Lua bindings expose no wrapped-text call, so long
 -- lines clip at the panel edge. Wrap to the panel's MEASURED width instead: each source line is
 -- kept as its own line (so aligned value tables survive), and only over-long lines are
--- soft-wrapped at word boundaries with a two-space hanging indent.
+-- soft-wrapped at word boundaries. Prose continues flush left; a list item's continuation hangs
+-- under its text, not under its number or dash.
 local char_w = nil
 local function avail_cols()
     if char_w == nil then
@@ -1015,7 +1328,7 @@ local function print_text_block(s)
         local line = unit
         -- continuation lines hang under a list item's text, not under its number
         local lead = line:match("^(%s*%d+[%.%)=]%s)") or line:match("^(%s*[-*]%s)")
-        local hang = lead ~= nil and string.rep(" ", #lead) or "  "
+        local hang = lead ~= nil and string.rep(" ", #lead) or ""
         while #line > cols do
             local cut = nil
             for i = cols, math.max(1, cols - 40), -1 do
@@ -1058,15 +1371,125 @@ local function default_label(entry, hint)
     return entry.default
 end
 
-local function draw_entry(entry, layer)
+-- THE RIGHT WIDGET FOR A SETTING NOBODY WROTE A HINT FOR. Read from the setting itself: a key or button code is a
+-- named dropdown; a setting whose text lists its numbered choices ("0 = off, 1 = on, 2 = ...", or "(0 off, 1 hide,
+-- 2 hide and shrink)") is a dropdown of those choices, or a checkbox when the choices are just 0 and 1; a 0/1 setting
+-- whose text says what 0 or 1 does is a checkbox. Anything less certain stays a number: a checkbox on a setting that
+-- takes 0..2 would silently replace a chosen 2 with a 1.
+local function parse_choices(desc, default)
+    if desc == nil or desc == "" then return nil end
+    local dv = tonumber(default)
+    if dv == nil or dv ~= math.floor(dv) then return nil end
+    local function collect(iter)
+        local vals, items, seen = {}, {}, {}
+        for v, t in iter do
+            local n = tonumber(v)
+            t = trim(t or "")
+            if n ~= nil and t ~= "" and not seen[n] then
+                seen[n] = true
+                vals[#vals + 1] = n
+                items[#items + 1] = (t:gsub("^%l", string.upper))
+            end
+        end
+        return vals, items, seen
+    end
+    local vals, items, seen = collect(desc:gmatch("(%-?%d+)%s*=%s*([^,;%.\n%)]+)"))
+    if #vals < 2 or not seen[dv] then
+        local inner = desc:match("%((%-?%d+ [^%)]+)%)")
+        if inner == nil then return nil end
+        local parts = {}
+        for part in (inner .. ","):gmatch("%s*([^,]+),") do
+            local v, t = part:match("^(%-?%d+)%s+(.+)$")
+            if v == nil then return nil end
+            parts[#parts + 1] = { v, t }
+        end
+        local i = 0
+        vals, items, seen = collect(function() i = i + 1; if parts[i] then return parts[i][1], parts[i][2] end end)
+        if #vals < 2 or not seen[dv] then return nil end
+    end
+    for _, v in ipairs(vals) do if v ~= math.floor(v) then return nil end end
+    return vals, items
+end
+
+local inferred = {}
+local function infer_hint(entry)
+    local cached = inferred[entry.key]
+    if cached ~= nil then return cached or nil end
+    local d, desc = entry.default or "", entry.desc or ""
+    local h = false
+    if d:match("^0x%x+$") then
+        h = { t = (#d <= 4) and "key" or "btn" }
+    else
+        local vals, items = parse_choices(desc, d)
+        if vals ~= nil then
+            local only01 = (#vals == 2 and ((vals[1] == 0 and vals[2] == 1) or (vals[1] == 1 and vals[2] == 0)))
+            if only01 then h = { t = "bool" } else h = { t = "enum", items = items, values = vals } end
+        elseif (d == "0" or d == "1") and not desc:find("[2-9]%s*=") and not desc:find("[,;:]%s*[2-9]%s+%a") then
+            local l = " " .. desc:lower()
+            for _, cue in ipairs({ "[^%d%.]0 = ", "[^%d%.]1 = ", " 0 is off", " 0 turns", " 0 off", " 1 on",
+                                   "set to 0", "set 0", " 0 never", " 0 ignores", " 0 hides", " 0 disables",
+                                   " 0 leaves", " 0 keeps", " 0 makes", " 0 = " }) do
+                if l:find(cue) then h = { t = "bool" }; break end
+            end
+        end
+    end
+    inferred[entry.key] = h
+    return h or nil
+end
+
+-- A search result's "Go to" lands here: the page scrolls the row a quarter of the way down and washes it in the
+-- accent for a moment, so the eye finds it.
+local jump = nil      -- { id = row id, scrolled = bool, until_frame = n }
+local function jump_before(id)
+    if jump ~= nil and jump.id == id and not jump.scrolled then
+        pcall(function() imgui.set_scroll_here_y(0.25) end)
+        jump.scrolled = true
+        jump.until_frame = frame + 150
+    end
+end
+local function jump_after(id, p0)
+    if jump == nil or jump.id ~= id or jump.until_frame == nil then return end
+    if frame >= jump.until_frame then jump = nil; return end
+    local p1 = imgui.get_cursor_screen_pos()
+    local wx, ww = imgui.get_window_pos().x, imgui.get_window_size().x
+    local h = math.max(4, p1.y - p0.y - UI.gap_y * 0.5)
+    local fade = (jump.until_frame - frame) / 150
+    stroke(wx + 2, p0.y + h / 2, wx + ww - 2, p0.y + h / 2, rgba(0x2BD9EE, 0.18 * fade), h)
+    stroke(wx + 4 * UI.s, p0.y, wx + 4 * UI.s, p0.y + h, C.accent, 4 * UI.s)
+end
+
+-- Tooltips come from the catalog, written for the settings file: "set mapbtnlog=1". In the menu that reads as
+-- "\"Log button presses\" on". Only keys the catalog knows are rewritten.
+local plain_map, plain_for = nil, nil
+local function plain_text(s)
+    if s == nil or user_catalog == nil then return s end
+    if plain_for ~= user_catalog then
+        plain_map, plain_for = {}, user_catalog
+        for _, section in ipairs(user_catalog) do for _, e in ipairs(section.keys) do plain_map[e.key] = e end end
+    end
+    return (s:gsub("([%a][%w_]*)=([%w%.%-]*)", function(k, v)
+        local e = plain_map[k:lower()]
+        if e == nil or PLAYER_HIDDEN[e.key] then return nil end
+        local h = HINTS[e.key] or infer_hint(e)
+        if v == "" then return "\"" .. label_for(e) .. "\"" end
+        if h ~= nil and h.t == "bool" and (v == "0" or v == "1") then v = (v == "1") and "on" or "off" end
+        return "\"" .. label_for(e) .. "\" " .. v
+    end))
+end
+
+local function draw_entry(entry, layer, opts)
     if MENU_HIDDEN[entry.key] then return end
     local key = entry.key
     local hint = HINTS[key]
-    if layer == "dev" then hint = nil end   -- dev knobs render generically; hints are player UX
+    -- Dev knobs never take the player hints (their ranges are player UX), but a 0/1 or numbered-choice knob still
+    -- gets the right widget.
+    if layer == "dev" or hint == nil then hint = infer_hint(entry) end
 
+    if layer == "user" then jump_before(key) end
+    local jp0 = imgui.get_cursor_screen_pos()
     imgui.push_id(layer .. ":" .. key)
 
-    if hint ~= nil and hint.hide then
+    if hint ~= nil and (hint.hide or hint.t == "hide") then
         imgui.pop_id()
         return
     end
@@ -1122,14 +1545,19 @@ local function draw_entry(entry, layer)
         for i, val in ipairs(hint.values) do
             if val == math.floor((num or 0) + 0.5) then idx = i end
         end
-        local changed, sel = imgui.combo(wl, idx, hint.items)
+        -- Choices read as names, so each starts with a capital (the tables keep their own spelling).
+        if hint.disp == nil then
+            hint.disp = {}
+            for i, s in ipairs(hint.items) do hint.disp[i] = (s:gsub("^%l", string.upper)) end
+        end
+        local changed, sel = imgui.combo(wl, idx, hint.disp)
         if changed and hint.values[sel] ~= nil then queue(layer, key, fmt_num(hint.values[sel], true)) end
     elseif hint ~= nil and hint.t == "choice" then
         local idx = 1
         for i, s in ipairs(hint.items) do
-            if s == cur then idx = i end
+            if s == tostring(cur):lower() or tostring(i - 1) == tostring(cur) then idx = i end
         end
-        local changed, sel = imgui.combo(wl, idx, hint.items)
+        local changed, sel = imgui.combo(wl, idx, hint.names or hint.items)
         if changed and hint.items[sel] ~= nil then queue(layer, key, hint.items[sel]) end
     elseif hint ~= nil and (hint.t == "key" or hint.t == "btn") then
         -- named dropdown: the file stores a numeric code, the player picks a name
@@ -1186,10 +1614,28 @@ local function draw_entry(entry, layer)
     if not (hint ~= nil and hint.textdesc) and (label_hovered or imgui.is_item_hovered()) then
         local tip = entry.desc
         if tip == nil or tip == "" then tip = lbl end
+        if layer == "user" then tip = tidy_tip(plain_text(tip)) end
+        if layer == "user" and HELP[key] ~= nil then tip = TIPS[key] or "" end
+        -- A tooltip is a few lines to read in a headset, not the reference: past ~600 characters it stops at a
+        -- sentence and points at the full text.
+        if #tip > 600 then
+            local cut = tip:sub(1, 600):match("^.*()%.%s") or 600
+            tip = tip:sub(1, cut) .. " (More in halo_vr_user_reference.txt.)"
+        end
         if hint ~= nil and hint.needs ~= nil then
             tip = tip .. "\n\nneeds: " .. need_names(hint.needs)
         end
-        imgui.set_tooltip(tip .. "\n\ndefault: " .. default_label(entry, hint))
+        local def = default_label(entry, hint)
+        if hint ~= nil and (hint.t == "enum" or hint.t == "choice") then
+            local dv = tonumber(entry.default)
+            for i, v in ipairs(hint.values or {}) do if v == dv then def = (hint.disp or hint.names or hint.items)[i] or def end end
+            if hint.t == "choice" then
+                for i, v in ipairs(hint.items) do if v == entry.default then def = (hint.names or hint.items)[i] end end
+            end
+        elseif hint ~= nil and hint.t == "bool" then
+            def = (tonumber(entry.default) or 0) ~= 0 and "on" or "off"
+        end
+        imgui.set_tooltip((tip ~= "" and (tip .. "\n\n") or "") .. "Default: " .. def)
     end
 
     if overridden then
@@ -1212,7 +1658,15 @@ local function draw_entry(entry, layer)
         stroke(wx, y0, wx, y1, C.accent, 3 * UI.s)
     end
 
+    -- The one line of help under an up-front setting (the full text stays in the tooltip).
+    if layer == "user" and HELP[key] ~= nil and not (opts and opts.no_help) then
+        push_col(COL.Text, C.dim)
+        print_text_block(HELP[key])
+        pop_col(1)
+    end
+
     imgui.pop_id()
+    if layer == "user" then jump_after(key, jp0) end
 end
 
 -- A catalog entry that belongs to a switchable feature (its master or one of its sub-settings) is
@@ -1262,7 +1716,7 @@ local RELOAD_ADVANCED = {
                     "reloadgunholdramp", "reloadanimrate", "reloadresetholds" } },
     { "Each weapon's reload state", { "reloadstate", "reloadstatesave", "reloadstatehide", "reloadstatewaitms",
                     "reloadstatedrop", "reloadstatedeath", "reloadstatelevel" } },
-    { "Reload button and grip", { "reloadhold", "reloadwithhold", "gripexclusive", "zonesnap" } },
+    { "Reload button and grip", { "reloadhold", "reloadwithhold", "zonesnap" } },
 }
 local RELOAD_OWN = { reloadvr = true, slidevr = true }
 for _, k in ipairs(RELOAD_BASICS) do RELOAD_OWN[k] = true end
@@ -1355,9 +1809,9 @@ end
 -- to the list. Wide (the menu dragged bigger): the list as a column beside the page. `intro` draws above.
 local nav_sel  = {}   -- nav id -> page id shown ("" or nil = the list, in the narrow layout)
 local nav_last = {}   -- nav id -> page id drawn last frame, to start a newly opened page at its top
-local function draw_pages(nav_id, pages, intro, list_name)
+local function draw_pages(nav_id, pages, intro, list_name, force_narrow)
     local w = avail_w()
-    local wide = w >= 760 * UI.s
+    local wide = (not force_narrow) and w >= 760 * UI.s
     local sel = nav_sel[nav_id]
     local page = nil
     for _, p in ipairs(pages) do if p.id == sel then page = p end end
@@ -1387,10 +1841,11 @@ local function draw_pages(nav_id, pages, intro, list_name)
     end
 
     if intro then intro() end
-    local col_w = math.floor(250 * UI.s)
+    -- the column is widened by the scrollbar it may grow, and the rows keep clear of it
+    local col_w = math.floor(250 * UI.s) + UI.scroll_w
     push_col(COL.ChildBg, C.column)
     begin_child("##nav_" .. nav_id, col_w, 0, WF_PADDING)
-    local rw = col_w - UI.win_pad * 2
+    local rw = col_w - UI.win_pad * 2 - UI.scroll_w
     for i, p in ipairs(pages) do
         if nav_row(nav_id .. i, p.short, p == page, note_for(p), rw) then nav_sel[nav_id] = p.id end
     end
@@ -1410,14 +1865,20 @@ end
 -- ---------------------------------------------------------------- feature tiers
 -- Every switchable feature, from the plugin's registry, in a section per tier. The tier decides the
 -- default; the player's own switch always wins, and the 'x' puts a feature back on its default.
+-- A catalog entry by key, through a table built once per catalog load: the pages, the presets and the search ask for
+-- hundreds of entries a frame, and a walk of the whole catalog for each one cost milliseconds while the menu is open.
+local entry_map, entry_map_for = nil, nil
 local function find_entry(key)
     if user_catalog == nil then return nil end
-    for _, section in ipairs(user_catalog) do
-        for _, e in ipairs(section.keys) do
-            if e.key == key then return e end
+    if entry_map_for ~= user_catalog then
+        entry_map, entry_map_for = {}, user_catalog
+        for _, section in ipairs(user_catalog) do
+            for _, e in ipairs(section.keys) do
+                if entry_map[e.key] == nil then entry_map[e.key] = e end
+            end
         end
     end
-    return nil
+    return entry_map[key]
 end
 
 -- Which tiers each panel draws. devexperimental is deliberately NOT in TIER_ORDER: it belongs under
@@ -1775,13 +2236,25 @@ draw_reload_panel = function()
     end
     rows(RELOAD_BASICS)
     imgui.spacing()
+    -- A search's "Go to" opens the section its target is in.
+    local function open_for(keys)
+        if jump == nil or jump.scrolled then return end
+        for _, k in ipairs(keys) do
+            if k == jump.id then pcall(function() imgui.set_next_item_open(true) end); return end
+        end
+    end
+    open_for({ "reload:calibration", "slidemarker", "gripzonemarker", "slidemarkeralpha" })
     if imgui.tree_node("Calibration") then
         draw_reload_calibration()
         imgui.tree_pop()
     end
+    local all_adv = {}
+    for _, g in ipairs(RELOAD_ADVANCED) do for _, k in ipairs(g[2]) do all_adv[#all_adv + 1] = k end end
+    open_for(all_adv)
     if imgui.tree_node("Advanced") then
-        print_text_block("Fine tuning. The defaults are what the mod is tested with; each setting's tooltip says what it does.")
+        dim_block("Fine tuning, rarely needed. The defaults are what the mod is tested with; hover a setting for what it does.")
         for _, g in ipairs(RELOAD_ADVANCED) do
+            open_for(g[2])
             if imgui.tree_node(g[1]) then
                 rows(g[2])
                 imgui.tree_pop()
@@ -1888,7 +2361,7 @@ local function draw_dev()
     end
     if dev_catalog == nil then
         intro()
-        dim_block("Waiting for the dev catalog mirror (data/" .. DEV_FILE .. ").")
+        dim_block("Waiting for the dev catalog mirror (data/" .. FILES.DEV .. ").")
         return
     end
     local pages = catalog_pages(dev_catalog, "dev")
@@ -1902,7 +2375,23 @@ local function draw_dev()
                                   draw = function() draw_tier_sections(TIER_ORDER_DEV, true) end }
         end
     end
-    draw_pages("dev", pages, intro, "All developer settings")
+    -- The player catalog's developer leftovers (PLAYER_HIDDEN): their switches still work, so they stay reachable.
+    if user_catalog ~= nil then
+        local rows = {}
+        for _, section in ipairs(user_catalog) do
+            for _, e in ipairs(section.keys) do if PLAYER_HIDDEN[e.key] then rows[#rows + 1] = e end end
+        end
+        if #rows > 0 then
+            pages[#pages + 1] = { id = "dev:retired", title = "Retired and placeholder settings", short = "Retired settings",
+                                  draw = function()
+                                      dim_block("Player-catalog settings from before Player IK and the manual reload " ..
+                                                "rework, and lines the calibrations write. They still work.")
+                                      for _, e in ipairs(rows) do draw_entry(e, "user") end
+                                  end }
+        end
+    end
+    -- Inside the Developer page the list never becomes a second column beside the main one.
+    draw_pages("dev", pages, intro, "All developer settings", true)
 end
 
 local function any_key_active(keys)
@@ -1925,23 +2414,15 @@ local function draw_calib()
         if imgui.button("Cancel calibration mode") then fire("calib:off") end
         imgui.spacing()
     end
-    dim_block("The shipped fit was measured on Quest Touch controllers; calibrating " ..
-              "writes YOUR fit to halo_vr_calib.cfg, which overrides it and survives updates.")
-    dim_block("The buttons below ARM a calibration; the triggers then save it:")
-    dim_block("  1. Press a Calibrate button, then CLOSE this menu -- controller input " ..
-              "does not reach the game (or the mod) while the UEVR menu is open.\n" ..
-              "  2. Align: pose match = hold your controller on the on-screen weapon; " ..
-              "support hand = put your real off hand where the frozen one is.\n" ..
-              "  3. RIGHT trigger = save & finish. LEFT trigger = save & re-arm on " ..
-              "release, for consecutive passes. Triggers will not fire your weapon while " ..
-              "armed.")
-    dim_block("The mode STAYS ARMED until a right-trigger save or Cancel -- if you get " ..
-              "distracted, check back here for the ARMED banner.")
+    -- Short on purpose: each button's tooltip carries its own steps.
+    dim_block("The mod ships a fit made on Quest Touch controllers. Calibrate only if yours feels off: " ..
+              "press a button, close this menu, line up, then the RIGHT trigger saves (the LEFT saves and " ..
+              "lets you go again). The triggers never fire while a calibration is armed.")
 
     -- The resets go LAST, under their own heading: the one button here that throws work away should not be
     -- the first thing under the pointer. Defined here, drawn at the bottom.
     local function reset_rows()
-    if imgui.button("Use shipped calibration for EVERYTHING") then fire("calibreset:all") end
+    if imgui.button("Use the shipped calibration for everything") then fire("calibreset:all") end
     if imgui.is_item_hovered() then
         imgui.set_tooltip("Deletes halo_vr_calib.cfg (this hand) -- the shipped Quest Touch fit\n" ..
                           "applies again within ~2 s. That is everything in it at once: weapon\n" ..
@@ -2007,7 +2488,7 @@ local function draw_calib()
     local wpose_on = (calib_mode == 4)
     if wpose_on then imgui.push_style_color(21, C.armed) end
     if imgui.button(wpose_on and "ARMED: this weapon's pose -- RIGHT trigger saves"
-                              or  "Calibrate weapon pose -- THIS WEAPON only") then
+                              or  "Calibrate weapon pose: this weapon only") then
         fire(wpose_on and "calib:off" or "calib:wpnpose")
     end
     if wpose_on then imgui.pop_style_color(1) end
@@ -2026,7 +2507,7 @@ local function draw_calib()
     imgui.pop_id()
 
     imgui.push_id("calaim")
-    if imgui.button("Capture this weapon's barrel line (Page Down)") then fire("calib:aim") end
+    if imgui.button("Capture this weapon's barrel line") then fire("calib:aim") end
     if imgui.is_item_hovered() then
         imgui.set_tooltip("Where shots go relative to the weapon. Aim needs no calibration unless a\n" ..
                           "weapon shoots off its barrel. The capture happens the moment you press\n" ..
@@ -2057,7 +2538,7 @@ local function draw_calib()
     -- packed ABGR (0xAABBGGRR); C.armed is the amber that reads as "waiting on you".
     local armed = (scope_arm == 1)
     if armed then imgui.push_style_color(21, C.armed) end
-    local label = armed and "ARMED -- now do the scope calibration" or "Arm per-weapon scope trim"
+    local label = armed and "Armed: place the zoom lens for this weapon" or "Place the zoom lens: this weapon only"
     if imgui.button(label) then fire(armed and "calib:wpnscopeoff" or "calib:wpnscope") end
     if armed then imgui.pop_style_color(1) end
     if imgui.is_item_hovered() then
@@ -2167,8 +2648,8 @@ local function draw_calib()
     imgui.push_id("scopebase")
     local base_armed = (scope_base_arm == 1)
     if base_armed then imgui.push_style_color(21, C.armed) end
-    local base_label = base_armed and "ARMED -- now do the BASE scope calibration"
-                                   or "Arm BASE scope calibration (all weapons)"
+    local base_label = base_armed and "Armed: place the zoom lens for every weapon"
+                                   or "Place the zoom lens: every weapon"
     if imgui.button(base_label) then
         fire(base_armed and "calib:scopebaseoff" or "calib:scopebase")
     end
@@ -2220,7 +2701,7 @@ local function draw_calib()
     if hand_ready ~= 0 or have_hand then
         imgui.push_id("calhand")
         if hand_ready == 2 then
-            if imgui.button("Calibrate support hand (menu only)") then fire("calib:hand") end
+            if imgui.button("Calibrate support hand") then fire("calib:hand") end
             if imgui.is_item_hovered() then
                 imgui.set_tooltip("Where your OFF hand sits inside its controller -- the left hand,\n" ..
                                   "unless you have set aimhand=left. The hand freezes in place; put\n" ..
@@ -2272,42 +2753,44 @@ end
 -- WHY CAPTURE NEEDS THE MENU CLOSED. With UEVR's overlay open the VR mod zeroes the pad upstream,
 -- so no controller input reaches the plugin at all. The menu can only ARM; the player closes it
 -- and presses. Exactly the flow the Calibration panel already uses, for exactly the same reason.
+-- `builtin` is the control that does the action with no button bound, shown in the row instead of "not bound" (the
+-- MCC VR rule: every action shows what it is really on). `keeps` = a bound button is ADDED and the built-in control
+-- still works (the plugin injects the same mask the built-in sends; it consumes only the bound button).
 local BIND_ROWS = {
     { key = "bindcrouch",    name = "Crouch",           def = "0x0000",
+      builtin = "Right stick down", keeps = true,
       note = "Unbound = crouch is on RIGHT STICK DOWN (the shipped default)." },
     { key = "bindmelee",     name = "Melee",            def = "0x0000",
+      builtin = "Right stick click, or swing your fist", keeps = true,
       note = "Unbound = melee is RIGHT STICK CLICK, plus the swing gesture." },
     { key = "bindreload",    name = "Reload",           def = "0x0000",
+      builtin = "Right B, or the magazine gesture", keeps = true,
       note = "Unbound = reload is the game's own button (right B), or the magazine gesture\n" ..
              "while Manual reload is on (the default)." },
     { key = "bindscope",     name = "Scope toggle",     def = "0x0000",
+      builtin = "Left trigger", keeps = true,
       note = "Unbound = the scope is on the LEFT TRIGGER. Binding a button keeps the trigger too." },
     { key = "binddpadshift", name = "D-pad shift",      def = "0x0000",
+      builtin = "Reach for your head", keeps = true,
       note = "Hold to turn the left stick into the d-pad.\n" ..
              "Unbound = reach for your head for the d-pad (right stick UP is sprint)." },
-    { key = "mapfrom",       name = "Rebind: from",     def = "0x2000",
+    { key = "mapfrom",       name = "Swap a button: press this",     def = "0x2000",
       note = "Press this button..." },
-    { key = "mapto",         name = "Rebind: to",       def = "0x0200",
+    { key = "mapto",         name = "...and the game gets this",       def = "0x0200",
       note = "...and the game receives this one instead. Shipped: left X (which arrives as the\n" ..
              "crouch button) becomes equipment, since crouch moved onto the right stick." },
     { key = "mapmenuback",   name = "Menu: Back",       def = "0x4000",
       note = "Acts as Back while a menu is open. Gameplay binds pause automatically there." },
+    { key = "bindequip",     name = "Equipment",        def = "0x0004",
+      builtin = "Left X only (through the swap above)",
+      note = "Overshield or active camo. Also on left X. Unbound = left X only." },
     { key = "grenadefrom",   name = "Grenade",          def = "0x0000",
+      builtin = "Left trigger, when one-handed",
       note = "The left grip belongs to the mod (the two-handed hold), so grenades moved.\n" ..
              "Unbound = grenades are on the LEFT TRIGGER whenever you are not gripping two-handed." },
 }
 
--- Catalog lookup, so this panel shows the same defaults and tooltips as the main settings list
--- rather than a second copy that can drift out of step with the shipped catalog.
-local function find_entry(key)
-    if user_catalog == nil then return nil end
-    for _, section in ipairs(user_catalog) do
-        for _, e in ipairs(section.keys) do
-            if e.key == key then return e end
-        end
-    end
-    return nil
-end
+
 
 -- Returns exactly ONE value. The parentheses are load-bearing: effective() returns
 -- (value, overridden), and a bare `return effective(...)` forwards BOTH -- which then arrive as
@@ -2326,14 +2809,22 @@ local function bind_value(row)
     return row.def
 end
 
-local function mask_label(v)
+-- The gamepad name and, where it is known, the controller button that sends it: on Touch-style controllers left X
+-- arrives as the gamepad's B and right B as its X (measured on this profile with "Log button presses").
+local PHYSICAL = { [0x2000] = "your left X", [0x4000] = "your right B" }
+local function mask_label(v, row)
     local n = tonumber(v)
     if n == nil then return tostring(v) .. " (unreadable)" end
     n = math.floor(n)
-    if n == 0 then return "not bound" end
+    if n == 0 then return (row and row.builtin) or "not bound" end
+    if row and row.keeps and row.builtin then
+        local label = mask_label(n)
+        return label .. ", or " .. row.builtin:sub(1, 1):lower() .. row.builtin:sub(2)
+    end
     local nm = named_lookup(BTN_NAMES, n)
-    if nm ~= nil then return string.format("%s  (0x%04X)", nm, n) end
-    return string.format("0x%04X  (no standard name)", n)
+    if nm ~= nil and PHYSICAL[n] ~= nil then return nm .. " (" .. PHYSICAL[n] .. ")" end
+    if nm ~= nil then return nm end
+    return string.format("button code 0x%04X", n)
 end
 
 local function draw_controls()
@@ -2351,18 +2842,11 @@ local function draw_controls()
         end
         imgui.spacing()
     end
-    dim_block("Bind the mod's own actions to whatever buttons suit you. Changes save to " ..
-              "halo_vr_user.cfg and survive updates.")
-    dim_block("HOW TO REBIND:\n" ..
-              "  1. Press Rebind on a row.\n" ..
-              "  2. CLOSE THIS MENU -- controller input does not reach the mod while the " ..
-              "UEVR overlay is open, so nothing can be captured until you do.\n" ..
-              "  3. Press the button you want. It is recorded and does NOT fire in game.\n" ..
-              "  4. Reopen this menu to see it. An arm you never use expires on its own.")
-    dim_block("Captured rather than picked from a list on purpose: button names differ " ..
-              "between runtimes (on Quest the right controller's B arrives as 'X'), so " ..
-              "capturing what your controller really sends is the only reliable way.")
-    heading("Actions")
+    -- How to rebind, short; why capture rather than a list is in the tooltip (button names differ between runtimes:
+    -- on Quest the right controller's B arrives as "X", so a list would bind the wrong button).
+    dim_block("Each action shows what it is on now. Press Rebind, close this menu, then press the button you " ..
+              "want: it is recorded, not fired, and the control already listed keeps working. " ..
+              "Reopen the menu to see it.")
 
     -- Conflict scan. Two actions on one mask is not illegal (the apply order is defined), but it
     -- is almost always a mistake, and it is invisible in a per-row view -- which is exactly the
@@ -2399,13 +2883,14 @@ local function draw_controls()
             imgui.table_next_column()
             imgui.text(row.name)
             local hovered = imgui.is_item_hovered()
-            imgui.text_colored(mask_label(cur) .. (shared and "  -- shared with another action" or ""),
+            imgui.text_colored(mask_label(cur, row) .. (shared and "  -- shared with another action" or ""),
                                shared and C.warn or C.dim)
             if hovered or imgui.is_item_hovered() then
                 local entry = find_entry(row.key)
                 local tip = row.note
                 if entry ~= nil and entry.desc ~= nil and entry.desc ~= "" then tip = entry.desc end
-                imgui.set_tooltip(tip .. "\n\ncfg key: " .. row.key)
+                local code = tonumber(cur)
+                imgui.set_tooltip(plain_text(tip) .. (code ~= nil and string.format("\n\nButton code: 0x%04X", math.floor(code)) or ""))
             end
 
             imgui.table_next_column()
@@ -2425,7 +2910,11 @@ local function draw_controls()
             imgui.same_line()
             if imgui.button("Unbind") then queue("user", row.key, "0x0000") end
             if imgui.is_item_hovered() then
-                imgui.set_tooltip("Set this action to no button.\n" .. row.note)
+                if row.keeps then
+                    imgui.set_tooltip("Remove the extra button. " .. row.builtin .. " keeps doing it.")
+                else
+                    imgui.set_tooltip("Set this action to no button.\n" .. row.note)
+                end
             end
 
             if user_over[row.key] ~= nil or pending_user[row.key] ~= nil then
@@ -2444,36 +2933,1062 @@ local function draw_controls()
     end
 
     imgui.spacing()
-    dim_block("Not sure what your controller sends? Turn on 'mapbtnlog' on the Settings tab's Support " ..
-              "diagnostics page, and every press is written to the UEVR log by mask.")
+    dim_block("Not sure what your controller sends? Turn on \"Log button presses\" on the Support page.")
 end
 
 -- Experimental is a place you go deliberately: these features are off by default and change between
--- releases, so its tab sits after the settled ones, and opens with its own warning.
+-- releases, so its page sits after the settled ones, and opens with its own warning.
 local function draw_experimental()
-    warn_block("These features are WIP, and they very likely will break things or feel incomplete. " ..
-               "Mainly here if anyone wants to have a preview.")
+    warn_block("Features still being tested. Each is off until you switch it on, may feel unfinished, " ..
+               "and can change between releases.")
     draw_tier_sections(TIER_ORDER)
 end
-
--- ---------------------------------------------------------------- the page
--- THE HALO VR PAGE: a header (title, the mod's state, the tabs) over a body that scrolls on its own, both
--- in the page's colours. UEVR gives a script a page of its own in the menu's left column
--- (uevr.lua.add_script_panel); without that, the same page draws in Script UI at a fixed height.
-local TABS = {
-    { id = "controls", label = "Controls" },
-    { id = "settings", label = "Settings" },
-    { id = "calib",    label = "Calibration" },
-    { id = "exp",      label = "Experimental" },
-    { id = "dev",      label = "DEV" },
-}
-local tab = "settings"
-local header_h = nil   -- measured each frame; the header is sized from the last measurement
 
 local function count_keys(t)
     local n = 0
     for _ in pairs(t) do n = n + 1 end
     return n
+end
+
+-- ---------------------------------------------------------------- the menu's own memory
+-- What the menu remembers for itself (the controls preset you chose, the page you were on, whether the Developer
+-- page shows) lives in a file of its own in data\, never in a settings file: deleting it changes no setting.
+FILES.STATE = "halo_vr_menu_state.txt"
+local mstate = { preset = nil, page = nil, devpage = false }
+local function load_state()
+    local t = fs.read(FILES.STATE) or ""
+    local p = t:match("preset=([^\r\n]*)")
+    mstate.preset = (p ~= nil and trim(p) ~= "") and trim(p) or nil
+    mstate.page = t:match("page=([%w_]+)")
+    mstate.devpage = (t:match("devpage=(%d)") == "1")
+end
+local function save_state()
+    fs.write(FILES.STATE, "# The settings menu's own memory. Deleting this file changes no setting.\n" ..
+             "preset=" .. (mstate.preset or "") .. "\npage=" .. (mstate.page or "") ..
+             "\ndevpage=" .. (mstate.devpage and "1" or "0") .. "\n")
+end
+pcall(load_state)
+
+-- The presets and the search each live in a scope of their own (Lua allows a chunk 200 locals; this file is near it).
+local Presets = (function()
+-- ---------------------------------------------------------------- values the player has chosen
+-- A key's value as the player's own settings make it: queued, else saved, else the catalog default. (Not what the
+-- plugin runs: a preset is about the player's choices, and halo_vr.cfg carries only calibration.)
+local PRESET_FALLBACK_DEFAULTS = { slidevr = "1" }   -- feature switches the catalog does not list
+local function catalog_default(key)
+    local e = find_entry(key)
+    if e ~= nil then return e.default end
+    return PRESET_FALLBACK_DEFAULTS[key]
+end
+local function user_value(key)
+    local p = pending_user[key]
+    if p ~= nil and p ~= false then return p end
+    if p == false then return catalog_default(key) end
+    if user_over[key] ~= nil then return user_over[key] end
+    return catalog_default(key)
+end
+local function same_value(a, b)
+    if a == nil or b == nil then return a == b end
+    local na, nb = tonumber(a), tonumber(b)
+    if na ~= nil and nb ~= nil then return math.abs(na - nb) < 0.0015 end
+    return trim(tostring(a)):lower() == trim(tostring(b)):lower()
+end
+local function num_of(key) return tonumber(user_value(key)) end
+
+-- ---------------------------------------------------------------- CONTROLS PRESETS
+-- As in MCC VR and Halo Infinite VR: a preset is a named set of ONLY the control-scheme settings -- buttons, turning,
+-- gestures, reload, holsters, seated or standing play, vehicle controls -- and never calibration or anything else.
+-- Choosing one copies those settings and leaves every other setting alone. Built-ins cannot be saved over: once you
+-- change one, the name box moves to "User Preset N". Saved presets are one file each in data\Controls Presets, so they
+-- can be shared; a key a saved file does not name keeps your current value, so an older preset still means what it
+-- meant. The menu remembers which preset you chose and says when your settings have moved away from it.
+local PRESET_DIR = "Controls Presets"
+local SCHEME = { "turnmode", "snapdeg", "smoothdps", "turndz",
+    "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "maprstickdown", "mapfrom", "mapto", "rgripswallow",
+    "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "binddpadshift", "mapmenuback",
+    "grenadefrom", "gripexclusive",
+    "twohand", "meleeswing", "meleegrip", "meleeleft", "holster", "holstergren", "holstergrenhand",
+    "scopehold", "reloadvr", "slidevr", "reloadhold",
+    "roomscale", "hmdleash", "heightmode", "heightcrouch", "heightstickcrouch",
+    "vehaim", "vehstick", "vehctrlclick", "vehseatgrip", "vehpassswap" }
+local SCHEME_SET = {}
+for _, k in ipairs(SCHEME) do SCHEME_SET[k] = true end
+
+local BUILTIN_PRESETS = {
+    { name = "Default", builtin = true, values = {},
+      desc = "The controls the mod ships: snap turning, roomscale, physical crouch, melee by swinging a fist, " ..
+             "holsters, manual reload, the d-pad by reaching for your head, and vehicles aimed with your hand." },
+    { name = "Seated", builtin = true,
+      values = { roomscale = "0", hmdleash = "1", heightmode = "seated", heightcrouch = "0" },
+      desc = "Default, for playing in a chair: roomscale and physical crouch off, your view raised to Chief's " ..
+             "height, and the game camera kept with you." },
+    { name = "Fewer gestures", builtin = true,
+      values = { meleeswing = "0", holster = "0", reloadvr = "0", slidevr = "0", dpadhead = "0", mapdpadshift = "1" },
+      desc = "Default with the gestures traded for buttons: melee on the right stick click, Y to switch weapons, " ..
+             "the game's own reload on right B, and right stick up held for the d-pad." },
+}
+
+local saved_presets = {}
+local function parse_preset(text, name)
+    if text == nil or text == "" then return nil end
+    local p = { name = name, values = {}, desc = "", builtin = false }
+    local any = false
+    for line in text:gmatch("[^\r\n]+") do
+        local d = line:match("^%s*description%s*=%s*(.*)$")
+        if d ~= nil then
+            p.desc = trim(d)
+        elseif not line:match("^%s*#") then
+            local k, v = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
+            if k ~= nil and SCHEME_SET[k:lower()] then p.values[k:lower()] = v; any = true end
+        end
+    end
+    return any and p or nil   -- a file naming no control setting is not a preset (an emptied one is a deleted one)
+end
+local function scan_presets()
+    local list = {}
+    local files = fs.glob("Controls Presets[\\\\/][^\\\\/]+\\.cfg")
+    if type(files) == "table" then
+        for _, rel in ipairs(files) do
+            local name = rel:match("([^\\/]+)%.cfg$")
+            if name ~= nil then
+                local p = parse_preset(fs.read(rel), name)
+                if p ~= nil then list[#list + 1] = p end
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+    saved_presets = list
+end
+local function find_preset(name)
+    if name == nil then return nil end
+    for _, b in ipairs(BUILTIN_PRESETS) do if b.name == name then return b end end
+    for _, p in ipairs(saved_presets) do if p.name == name then return p end end
+    return nil
+end
+-- What a preset sets a key to; nil = it leaves that key as it is (a saved file that does not name it).
+local function preset_target(p, key)
+    local v = p.values[key]
+    if v ~= nil then return v end
+    if p.builtin then return catalog_default(key) end
+    return nil
+end
+local function preset_modified(p)
+    if p == nil or user_catalog == nil then return false end
+    for _, k in ipairs(SCHEME) do
+        local t = preset_target(p, k)
+        if t ~= nil and catalog_default(k) ~= nil and not same_value(user_value(k), t) then return true end
+    end
+    return false
+end
+local preset_ui = { name = nil, desc = nil, confirm_delete = false, last_scan = -100000 }
+local function apply_preset(p)
+    for _, k in ipairs(SCHEME) do
+        local t, d = preset_target(p, k), catalog_default(k)
+        if t ~= nil and d ~= nil then
+            if same_value(t, d) then
+                -- Back to the default by removing your line, not by writing the default into your file.
+                if user_over[k] ~= nil or (pending_user[k] ~= nil and pending_user[k] ~= false) then pending_user[k] = false end
+            else
+                pending_user[k] = t
+            end
+        end
+    end
+    write_commands()
+    mstate.preset = p.name
+    save_state()
+    preset_ui.name, preset_ui.desc, preset_ui.confirm_delete = nil, nil, false
+end
+local DEVICE_NAMES = { con = true, prn = true, aux = true, nul = true }
+local function safe_name(s)
+    s = trim(s or "")
+    if s == "" or #s > 48 or s:find("[^%w %-_]") then return nil end
+    local l = s:lower()
+    if DEVICE_NAMES[l] or l:match("^com%d$") or l:match("^lpt%d$") then return nil end
+    for _, b in ipairs(BUILTIN_PRESETS) do if b.name:lower() == l then return nil end end
+    return s
+end
+local function next_user_name()
+    local n = 1
+    while find_preset("User Preset " .. n) ~= nil do n = n + 1 end
+    return "User Preset " .. n
+end
+local function save_preset(name, desc)
+    local lines = { "# Halo VR controls preset, saved by the settings menu (Controls page). Copy this file to share it.",
+                    "description = " .. ((desc or ""):gsub("[\r\n]+", " ")):sub(1, 240) }
+    for _, k in ipairs(SCHEME) do
+        local v = user_value(k)
+        if v ~= nil then lines[#lines + 1] = k .. "=" .. v end
+    end
+    fs.write(PRESET_DIR .. "/" .. name .. ".cfg", table.concat(lines, "\n") .. "\n")
+    mstate.preset = name
+    save_state()
+    pcall(scan_presets)
+    preset_ui.name, preset_ui.desc, preset_ui.confirm_delete = nil, nil, false
+end
+-- The preset the menu shows as chosen: the one you picked, else the first built-in your settings still match.
+local function active_preset()
+    if mstate.preset ~= nil then return find_preset(mstate.preset) end
+    for _, b in ipairs(BUILTIN_PRESETS) do if not preset_modified(b) then return b end end
+    return nil
+end
+
+-- full = the Controls page (pick, undo, save, delete); otherwise just the picker (Quick setup).
+local function draw_presets(full)
+    imgui.push_id(full and "presets_full" or "presets_quick")
+    if frame - preset_ui.last_scan > 120 then preset_ui.last_scan = frame; pcall(scan_presets) end
+    if user_catalog == nil then
+        dim_block("Presets show once the mod's settings have loaded.")
+        imgui.pop_id()
+        return
+    end
+    local active = active_preset()
+    local names, idx = {}, nil
+    for _, b in ipairs(BUILTIN_PRESETS) do names[#names + 1] = b.name end
+    for _, p in ipairs(saved_presets) do names[#names + 1] = p.name end
+    for i, n in ipairs(names) do if active ~= nil and n == active.name then idx = i end end
+    if idx == nil then names[#names + 1] = "(not saved)"; idx = #names end
+    imgui.text("Controls preset")
+    imgui.set_next_item_width(math.max(80, avail_w()))
+    local changed, sel = imgui.combo("##preset", idx, names)
+    if changed and sel ~= idx then
+        local p = find_preset(names[sel])
+        if p ~= nil then apply_preset(p); active = p end
+    end
+    if full then dim_block("Choosing a preset sets all your controls at once, rebinds included. Calibration and other settings stay.") end
+    if mstate.preset ~= nil and active == nil then
+        warn_block("This preset's file is gone. Your settings stay as they are.")
+    elseif active ~= nil and active.desc ~= nil and active.desc ~= "" then
+        dim_block(active.desc)
+    end
+    local modified = active ~= nil and preset_modified(active)
+    if modified then
+        imgui.text_colored("Changed since you chose this preset.", C.warn)
+        imgui.same_line()
+        if imgui.button("Undo changes") then apply_preset(active) end
+        if imgui.is_item_hovered() then imgui.set_tooltip("Set the preset's controls again.") end
+    end
+    if full then
+        imgui.spacing()
+        if preset_ui.name == nil then
+            preset_ui.name = (active ~= nil and not active.builtin) and active.name or next_user_name()
+            preset_ui.desc = (active ~= nil and not active.builtin) and active.desc or ""
+        end
+        imgui.text("Save your controls as a preset")
+        imgui.set_next_item_width(math.max(80, avail_w()))
+        local c1, nv = imgui.input_text("##presetname", preset_ui.name, 0)
+        if c1 then preset_ui.name = nv; preset_ui.confirm_delete = false end
+        imgui.text_colored("Description (optional)", C.dim)
+        imgui.set_next_item_width(math.max(80, avail_w()))
+        local c2, dv = imgui.input_text("##presetdesc", preset_ui.desc or "", 0)
+        if c2 then preset_ui.desc = dv end
+        local name = safe_name(preset_ui.name)
+        local exists = name ~= nil and find_preset(name) ~= nil
+        local dis = begin_disabled(name == nil)
+        if imgui.button(exists and "Save over preset" or "Save as new preset") and name ~= nil then
+            save_preset(name, preset_ui.desc)
+        end
+        end_disabled(dis)
+        if active ~= nil and not active.builtin then
+            imgui.same_line()
+            if not preset_ui.confirm_delete then
+                if imgui.button("Delete preset...") then preset_ui.confirm_delete = true end
+            else
+                push_col(COL.Button, C.armed)
+                if imgui.button("Yes: delete " .. active.name) then
+                    fs.write(PRESET_DIR .. "/" .. active.name .. ".cfg", "")
+                    mstate.preset = nil
+                    save_state()
+                    preset_ui.name, preset_ui.desc, preset_ui.confirm_delete = nil, nil, false
+                    pcall(scan_presets)
+                end
+                pop_col(1)
+            end
+        end
+        if name == nil and trim(preset_ui.name or "") ~= "" then
+            imgui.text_colored("A name uses letters, digits, spaces, - and _, and is not a built-in's.", C.warn)
+        end
+        dim_block("A preset holds your buttons, turning, gestures, reload, holsters, seated or standing play and " ..
+                  "vehicle controls, never your calibration. Saved presets are files in the profile's " ..
+                  "data\\Controls Presets folder: copy one to share it, and copy them out before a fresh install.")
+    end
+    imgui.pop_id()
+end
+
+return { draw = draw_presets, num_of = num_of }
+end)()
+local num_of = Presets.num_of
+
+-- ---------------------------------------------------------------- THE PAGES
+-- One list of pages, as in MCC VR and Halo Infinite VR: no tabs above a second list. Each page puts the settings
+-- most players want first, a line of help under each, and everything else in a closed "Advanced settings" section at
+-- its foot. Settings of features still being tested live on the Experimental page; developer knobs on the Developer
+-- page, which shows only when you ask for it (Support). A key in the player catalog that no page places still shows,
+-- under Support > Advanced, so nothing a release adds is ever lost from the menu.
+
+-- Settings that only make sense in one mode show only in that mode (search still finds them).
+local function when_turn(m) return function() local v = num_of("turnmode"); return v == nil or v == m end end
+local function when_on(key) return function() local v = num_of(key); return v == nil or v ~= 0 end end
+
+local ACT = {
+    height = { id = "act:height", label = "Calibrate height", notes = "Measure your standing height again.",
+               draw = function() draw_height_calibration() end },
+    presets_quick = { id = "act:presets", label = "Controls preset",
+                      notes = "Pick a whole control layout at once: Default, Seated, Fewer gestures, or one you saved.",
+                      draw = function() Presets.draw(false) end },
+    presets_full = { id = "act:presets", label = "Controls preset",
+                     notes = "Pick, save, share or delete a whole control layout: Default, Seated, Fewer gestures.",
+                     draw = function() Presets.draw(true) end },
+    binds = { id = "act:binds", label = "Action buttons",
+              notes = "Rebind crouch, melee, reload, zoom, equipment, grenade, the d-pad shift and menu Back.",
+              draw = function() draw_controls() end, live = false },
+    devpage = { id = "act:devpage", label = "Show the Developer page (for testing)",
+                notes = "Internal research settings. Wrong values can break aim or cost frame rate.",
+                draw = function()
+                    local c, v = imgui.checkbox("Show the Developer page (for testing)", mstate.devpage)
+                    if c then mstate.devpage = v; save_state() end
+                    push_col(COL.Text, C.dim)
+                    print_text_block("Internal research settings. Wrong values can break aim or cost frame rate.")
+                    pop_col(1)
+                end },
+}
+
+
+local PAGES = {
+    { id = "quick", title = "Quick setup", no_index = true, no_reset = true,
+      blurb = "The settings most players change first. Each one is also on its own page.",
+      sections = { { items = { ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
+                               { key = "smoothdps", show = when_turn(2) }, "heightmode", "roomscale", "heightcrouch",
+                               "aimwidgetscale", "scopehold", "reloadvr", "vehaim", ACT.height } } } },
+    { id = "comfort", title = "Comfort",
+      blurb = "Turning, moving around your room, steady hands and cutscenes.",
+      sections = {
+          { name = "Turning", items = { "turnmode", { key = "snapdeg", show = when_turn(1) },
+                                        { key = "smoothdps", show = when_turn(2) } } },
+          { name = "Moving in your room", items = { "roomscale", "headblock",
+                                                    { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
+          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
+          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
+      advanced = {
+          { "Turning", { "turndz" } },
+          { "Roomscale", { "roomscalethrottle", "roomscalegain", "roomscalemin", "roomscaledz", "roomscalethrottleysign" } },
+          { "Walls and the game camera", { "headblockradius", "hmdleashlat", "hmdleashvert" } },
+          { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
+                                "handsmoothdcut", "handsmoothmelee" } },
+          { "Cutscenes", { "cutscenepitch" } },
+} },
+    { id = "height", title = "Height and crouch",
+      blurb = "Your view height, playing seated, and crouching by ducking for real.",
+      sections = {
+          { name = "Height", items = { "heightcal", ACT.height, "heightmode", "heighttrim" } },
+          { name = "Crouching", items = { "heightcrouch", { key = "heightcrouchfrac", show = when_on("heightcrouch") },
+                                          "heightstickcrouch" } } },
+      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
+    { id = "controls", title = "Controls",
+      blurb = "Control presets, the mod's action buttons, and button gestures.",
+      sections = {
+          { items = { ACT.presets_full } },
+          { name = "Action buttons", items = { ACT.binds } },
+          { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead",
+                                                     "rgripswallow", "gripexclusive" } } },
+      advanced = {
+          { "The d-pad by your head", { "dpadheadcm", "dpadheadhyst", "dpadheaddwell" } },
+          { "Sticks", { "mapdpaddz", "maprstickdz", "maprstickdown" } },
+          { "Which button each action sends", { "rgripmask", "grenadeaction", "bindcapturems", "meleemask", "holsterswapmask",
+                              "holsterthrowmask", "holstergswitchmask", "reloadmask", "reloadgrip" } },
+          { "Keyboard keys", { "calibkey", "aimcalibkey", "scopecalibkey", "wpncalibkey" } } } },
+    { id = "weapons", title = "Weapons",
+      blurb = "Holding, zooming, melee, holsters and grenades.",
+      sections = {
+          { name = "Two-handed aiming", items = { "twohand", "grabguide" } },
+          { name = "Zoom", items = { "scope", "scopehold", "scopeframe", { key = "scopeframesize", show = when_on("scopeframe") },
+                                     { key = "scopeframestrength", show = when_on("scopeframe") } } },
+          { name = "Melee", items = { "meleeswing", { key = "meleegrip", show = when_on("meleeswing") },
+                                      { key = "meleeleft", show = when_on("meleeswing") } } },
+          { name = "Holsters and grenades", items = { "holster", "holstergren",
+                                                      { key = "holstermarkers", show = when_on("holstergren") } } } },
+      advanced = {
+          { "Two-handed aiming", { "twohandgrabms", "twohanddeny", "gripoffsets", "gripfixaim" } },
+          { "Grip guide", { "grabguidemode", "grabguider", "grabguideg", "grabguideb", "grabguidelabelcm",
+                            "grabguidethick", "grabguidemin" } },
+          { "Zoom", { "scopeframehudwidth", "scopethresh", "xrlayerhidescope" } },
+          { "Old lens zoom (only with Aim Frame Zoom off)", { "scopezoom", "scoperes", "scopediv", "scopeshape", "scopebright",
+                            "scopecamroll", "scopecamlock", "scopeparent", "scopefpdepth", "xrlayerscopereticle",
+                            "xrlayerscopereticlesize", "xrlayerscopereticledepth", "scopedist", "scopesize",
+                            "scoperight", "scopeup", "scopeoffsets" } },
+          { "Melee", { "meleespeed", "meleedisp", "meleefwd", "meleeext", "meleereach", "meleemaxspeed",
+                       "meleemaxreach", "meleetau", "meleecooldown", "meleehold", "meleeaimmode", "meleeaimhold",
+                       "meleeaimramp" } },
+          { "Holsters and grenades", { "holsterradius", "holstergradius", "holsterrs", "holsterls", "holsterrh",
+                                       "holsterlc", "holsterrc", "holstergrenhand", "stabilitygrenminthrow",
+                                       "holstermarkerscale", "holsteraimhold", "holsterhaptic" } },
+          { "Where your gear sits as you turn", { "holsteryawdead", "holsteryawrate", "holsteryawlookdown",
+                                                  "holsteryawcatch", "holsterneckdown", "holsterneckback" } },
+          { "Arms and weapon fit", { "armdriver", "armhide", "wpnoffsets" } } } },
+    { id = "reload", title = "Manual reload",
+      blurb = "Drop the magazine, fetch a fresh one, rack the slide. Calibrate each weapon here.",
+      draw = function() draw_reload_panel() end },
+    { id = "reticle", title = "Crosshair and HUD",
+      blurb = "The crosshair, waypoints and text notes in front of you.",
+      sections = {
+          { name = "Crosshair", items = { "aimreticule", "xrlayer", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
+          { name = "Waypoints", items = { "xrlayernav" } },
+          { name = "Notes in front of you", items = { "xrtext", { key = "xrtextscale", show = when_on("xrtext") } } } },
+      advanced = {
+          { "Crosshair placement", { "aimreticuletrace", "aimreticulemaxdist", "aimreticulesurfaceoff", "aimreticuledist" } },
+          { "Crosshair size", { "aimreticuleminscale", "aimreticuleminscaledist", "aimreticulemaxscale" } },
+          { "Crosshair steadiness", { "aimreticulesmoothms", "aimreticulesmoothctrlms" } },
+          { "Crosshair art", { "aimwidget", "aimwidgettint" } },
+          { "Stand-in ring (when the game's crosshair art cannot be read)", { "xrlayerringradius", "xrlayerringthick",
+                                                                            "xrlayerringdot" } },
+          { "Ring around the crosshair", { "aimmesh", "aimmeshscale", "aimmeshcr", "aimmeshcg", "aimmeshcb", "aimtexfile" } },
+          { "Notes", { "xrtextdist", "xrtextup", "xrtextright", "xrtextwidth", "xrtextfadein", "xrtexthold",
+                       "xrtextfadeout", "xrtextbg" } } } },
+    { id = "vehicles", title = "Vehicles",
+      blurb = "Cameras, aiming and buttons in vehicle seats.",
+      sections = {
+          { name = "Cameras", items = { "vehtp", "vehcamreadout", "vehcamhidebody" } },
+          { name = "Aiming", items = { "vehaim", "vehstick", "vehorbitrate", "vehmarker" } },
+          { name = "Seat buttons", items = { "vehseatgrip", "vehpassswap", "vehctrlclick" } } },
+      advanced = {
+          { "View", { "vehorbitreturn", "vehcamrecenter", "vehcamrecenterpos", "vehcamresethold" } },
+          { "Vehicle aim ring", { "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
+                                  "vehmarkercg", "vehmarkercb", "vehmarkeralpha" } },
+          { "Crosshair in vehicles", { "aimreticuledistveh", "aimreticulescaleveh" } } } },
+    { id = "calib", title = "Calibration",
+      blurb = "Fit the weapon to your hand, place the zoom, and set the two-handed grip.",
+      draw = function() draw_calib() end },
+    { id = "graphics", title = "Graphics and performance",
+      blurb = "Draw distance and what it costs.",
+      sections = { { items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
+    { id = "exp", title = "Experimental", blurb_list_only = true,
+      blurb = "Features still being tested, each off until you switch it on.",
+      draw = function() draw_experimental() end },
+    { id = "support", title = "Support",
+      blurb = "Logs for a bug report, and the Developer page.",
+      sections = { { items = { "perflog", "mapbtnlog", ACT.devpage } } },
+      advanced = { { "Diagnostics", { "rigfast", "stabilityfixes" } } }, leftovers = true },
+    { id = "dev", title = "Developer",
+      blurb = "Internal research settings.",
+      draw = function() draw_dev() end, no_index = true,
+      hidden = function() return not mstate.devpage and count_keys(dev_over) == 0 end },
+}
+
+local function page_by_id(id)
+    for _, p in ipairs(PAGES) do if p.id == id then return p end end
+    return nil
+end
+
+-- Every key a page draws (sections and Advanced), for "N changed" and for working out the leftovers.
+local function page_keys(p)
+    local keys = {}
+    for _, s in ipairs(p.sections or {}) do
+        for _, it in ipairs(s.items) do
+            local k = (type(it) == "string") and it or it.key
+            if k ~= nil then keys[#keys + 1] = k end
+        end
+    end
+    for _, g in ipairs(p.advanced or {}) do for _, k in ipairs(g[2]) do keys[#keys + 1] = k end end
+    return keys
+end
+
+-- Catalog keys no page places, no feature tier owns and the Manual reload page does not draw.
+local leftovers_cache, leftovers_for = nil, nil
+local function leftover_keys()
+    if user_catalog == nil then return {} end
+    local stamp = tostring(user_catalog) .. tostring(features)
+    if leftovers_for == stamp then return leftovers_cache end
+    local placed = {}
+    for _, p in ipairs(PAGES) do for _, k in ipairs(page_keys(p)) do placed[k] = true end end
+    for _, r in ipairs(BIND_ROWS) do placed[r.key] = true end
+    local list = {}
+    for _, section in ipairs(user_catalog) do
+        for _, e in ipairs(section.keys) do
+            local k = e.key
+            if not placed[k] and not MENU_HIDDEN[k] and not PLAYER_HIDDEN[k] and not owned_by_tier_section(k)
+               and not reload_panel_owns(k) and not (HINTS[k] ~= nil and (HINTS[k].hide or HINTS[k].t == "hide")) then
+                placed[k] = true
+                list[#list + 1] = k
+            end
+        end
+    end
+    leftovers_cache, leftovers_for = list, stamp
+    return list
+end
+
+local function page_advanced(p)
+    local groups = {}
+    for _, g in ipairs(p.advanced or {}) do groups[#groups + 1] = g end
+    if p.leftovers then
+        local rest = leftover_keys()
+        if #rest > 0 then groups[#groups + 1] = { "Everything else", rest } end
+    end
+    return groups
+end
+
+local function page_changed(p)
+    if p.id == "reload" then
+        local keys = {}
+        for k, _ in pairs(user_over) do if reload_panel_owns(k) then keys[#keys + 1] = k end end
+        for k, _ in pairs(pending_user) do if reload_panel_owns(k) and user_over[k] == nil then keys[#keys + 1] = k end end
+        return count_changed(keys, "user")
+    end
+    if p.id == "quick" or p.draw ~= nil then return 0 end
+    local keys = page_keys(p)
+    if p.leftovers then for _, k in ipairs(leftover_keys()) do keys[#keys + 1] = k end end
+    return count_changed(keys, "user")
+end
+
+-- A custom row (a button, the preset picker): drawn, and found by a search's "Go to" like any setting.
+local function draw_item(it)
+    local spec = (type(it) == "string") and { key = it } or it
+    if spec.show ~= nil and not spec.show() then return end
+    if spec.key ~= nil then
+        local e = find_entry(spec.key)
+        if e ~= nil then draw_entry(e, "user") end   -- draw_entry answers a jump itself
+        return
+    end
+    jump_before(spec.id)
+    local p0 = imgui.get_cursor_screen_pos()
+    imgui.push_id(spec.id)
+    if spec.draw ~= nil then spec.draw() end
+    imgui.pop_id()
+    jump_after(spec.id, p0)
+end
+
+local function section_title(name)
+    imgui.spacing()
+    imgui.text_colored(name, C.accent)
+    local p = imgui.get_cursor_screen_pos()
+    stroke(p.x, p.y - 2 * UI.s, p.x + avail_w(), p.y - 2 * UI.s, C.hairline, 1)
+end
+
+local function draw_advanced(p)
+    local groups = page_advanced(p)
+    if #groups == 0 then return end
+    imgui.spacing()
+    if jump ~= nil and not jump.scrolled then
+        for _, g in ipairs(groups) do
+            for _, k in ipairs(g[2]) do
+                if k == jump.id then pcall(function() imgui.set_next_item_open(true) end) end
+            end
+        end
+    end
+    if imgui.tree_node("Advanced settings##adv_" .. p.id) then
+        dim_block("Fine tuning, rarely needed. The defaults are what the mod is tested with; hover a setting for what it does.")
+        for _, g in ipairs(groups) do
+            section_title(g[1])
+            for _, k in ipairs(g[2]) do
+                local e = find_entry(k)
+                if e ~= nil then draw_entry(e, "user", { no_help = true }) end
+            end
+        end
+        imgui.tree_pop()
+    end
+end
+
+-- Back to the defaults for one page: every setting it shows, Advanced included, loses your line. Two steps, so a
+-- stray click costs nothing; calibration is never touched (it is not a page's setting).
+local reset_ask = nil   -- page id whose reset is waiting for its second click
+local function draw_page_reset(p)
+    if p.no_reset or p.sections == nil then return end
+    local keys = page_keys(p)
+    if p.id == "controls" then for _, r in ipairs(BIND_ROWS) do keys[#keys + 1] = r.key end end
+    if p.leftovers then for _, k in ipairs(leftover_keys()) do keys[#keys + 1] = k end end
+    local mine = {}
+    for _, k in ipairs(keys) do
+        local pend = pending_user[k]
+        if (pend ~= nil and pend ~= false) or (pend == nil and user_over[k] ~= nil) then mine[#mine + 1] = k end
+    end
+    imgui.spacing()
+    if #mine == 0 then
+        if reset_ask == p.id then reset_ask = nil end
+        imgui.text_colored("Everything on this page is at its default.", C.dim)
+        return
+    end
+    if reset_ask ~= p.id then
+        push_col(COL.Button, C.clear)
+        push_col(COL.Text, C.dim)
+        if imgui.button("Reset this page to defaults...##reset_" .. p.id) then reset_ask = p.id end
+        pop_col(2)
+    else
+        push_col(COL.Button, C.armed)
+        if imgui.button("Yes: reset " .. #mine .. (#mine == 1 and " setting##resetyes_" or " settings##resetyes_") .. p.id) then
+            for _, k in ipairs(mine) do pending_user[k] = false end
+            write_commands()
+            reset_ask = nil
+        end
+        pop_col(1)
+        imgui.same_line()
+        if imgui.button("Cancel##resetno_" .. p.id) then reset_ask = nil end
+    end
+end
+
+local function draw_page_content(p)
+    heading(p.title)
+    if p.blurb and not p.blurb_list_only then dim_block(p.blurb) end
+    if p.draw ~= nil then p.draw() end
+    for _, s in ipairs(p.sections or {}) do
+        if s.name then section_title(s.name) end
+        for _, it in ipairs(s.items) do draw_item(it) end
+    end
+    draw_advanced(p)
+    draw_page_reset(p)
+end
+
+-- ---------------------------------------------------------------- SEARCH
+-- As MCC VR does it (the way Unreal's Open Asset dialog searches): the box is always at the top; every word must be
+-- found, in any order, as part of a setting's name, its section, its page or its help; "quotes" keep words together,
+-- -word (or !word) leaves one out, OR (or |) finds either side, +word is a whole name, word... starts one and ...word
+-- ends one. AND is ignored. Results replace the page until the box is emptied or a page is chosen, in page order under
+-- a "Page > Section" line, each the live setting itself -- change it right there -- with a "Go to" that opens its page,
+-- scrolls to it and washes it in the accent. The first 40 show. The Developer page and Quick setup's duplicates are
+-- not searched. (Typing needs a keyboard: the menu shows on the desktop window too, and types from there.)
+local search = { query = "", index = nil, stamp = nil, matched = nil, matched_q = nil }
+local nav_cur, nav_home = "quick", true   -- the page shown, and (narrow layout) whether the page list shows instead
+
+local draw_search_results = (function()
+local function parse_query(q)
+    local groups, cur = {}, {}
+    local function close_group() if #cur > 0 then groups[#groups + 1] = cur end; cur = {} end
+    local function add(text, quoted, exclude)
+        if text == nil or text == "" then return end
+        local up = text:upper()
+        if not quoted and (up == "AND" or text == "&&") then return end
+        if not quoted and (up == "OR" or text == "|") then close_group(); return end
+        local t = { exclude = exclude or false, compare = "partial" }
+        if not quoted then
+            local c = text:sub(1, 1)
+            if (c == "-" or c == "!") and #text > 1 then t.exclude = true; text = text:sub(2) end
+            if text:sub(1, 1) == "+" and #text > 1 then
+                t.compare = "exact"; text = text:sub(2)
+            elseif #text > 6 and text:sub(-3) == "..." then
+                t.compare = "starts"; text = text:sub(1, -4)
+            elseif #text > 6 and text:sub(1, 3) == "..." then
+                t.compare = "ends"; text = text:sub(4)
+            end
+        end
+        t.text = text:lower()
+        if t.text ~= "" then cur[#cur + 1] = t end
+    end
+    local i, n = 1, #q
+    while i <= n do
+        local c = q:sub(i, i)
+        if c == " " then
+            i = i + 1
+        elseif c == '"' or ((c == "-" or c == "!") and q:sub(i + 1, i + 1) == '"') then
+            local excl = (c ~= '"')
+            local open = excl and i + 1 or i
+            local j = q:find('"', open + 1, true) or (n + 1)
+            add(q:sub(open + 1, j - 1), true, excl)
+            i = j + 1
+        else
+            local j = i
+            while j <= n and q:sub(j, j) ~= " " do j = j + 1 end
+            add(q:sub(i, j - 1), false, false)
+            i = j
+        end
+    end
+    close_group()
+    return groups
+end
+
+-- One letter off: added, missing, changed, or two neighbours swapped (only for the close-match pass).
+local function one_off(a, b)
+    local la, lb = #a, #b
+    if math.abs(la - lb) > 1 or a == b then return a == b end
+    if la == lb then
+        local diff = {}
+        for i = 1, la do if a:sub(i, i) ~= b:sub(i, i) then diff[#diff + 1] = i; if #diff > 2 then return false end end end
+        if #diff == 1 then return true end
+        return #diff == 2 and diff[2] == diff[1] + 1 and a:sub(diff[1], diff[1]) == b:sub(diff[2], diff[2])
+               and a:sub(diff[2], diff[2]) == b:sub(diff[1], diff[1])
+    end
+    if la > lb then a, b, la, lb = b, a, lb, la end
+    local i = 1
+    while i <= la and a:sub(i, i) == b:sub(i, i) do i = i + 1 end
+    return a:sub(i) == b:sub(i + 1)
+end
+local function near_hit(text, field)
+    for w in field:gmatch("[%w%-']+") do
+        if #w >= #text - 1 and (one_off(text, w) or (#w > #text and one_off(text, w:sub(1, #text)))) then return true end
+    end
+    return false
+end
+
+local function term_hits(t, fields)
+    for _, f in ipairs(fields) do
+        if f ~= "" then
+            if t.compare == "partial" then
+                if f:find(t.text, 1, true) then return true end
+                if t.near and near_hit(t.text, f) then return true end
+            elseif t.compare == "exact" then
+                if f == t.text then return true end
+            elseif t.compare == "starts" then
+                if f:sub(1, #t.text) == t.text then return true end
+            elseif #f >= #t.text and f:sub(-#t.text) == t.text then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function query_matches(groups, fields)
+    for _, g in ipairs(groups) do
+        if #g > 0 then
+            local ok = true
+            for _, t in ipairs(g) do
+                if term_hits(t, fields) == t.exclude then ok = false; break end
+            end
+            if ok then return true end
+        end
+    end
+    return false
+end
+
+local function first_sentence(s)
+    if s == nil or s == "" then return "" end
+    s = s:gsub("\n", " ")
+    local cut = s:find("%. ")
+    if cut ~= nil then s = s:sub(1, cut) end
+    return s
+end
+
+-- The calibration buttons, for search only (each "Go to" opens the page that has the button).
+local CALIB_ACTIONS = {
+    { "calib", "Weapon in your hand", "Calibrate weapon pose", "How the weapon sits in your hand, for every weapon.",
+      "gun position sits wrong hold angle fit offset" },
+    { "calib", "Weapon in your hand", "Calibrate weapon pose: this weapon only", "When one gun sits wrong and the rest are fine." },
+    { "calib", "Weapon in your hand", "Capture this weapon's barrel line", "For a weapon that shoots off its barrel (or Page Down in game)." },
+    { "calib", "Scope", "Per-weapon scope trim", "Place the zoom lens for the weapon in your hand only." },
+    { "calib", "Scope", "Base scope calibration", "Place the zoom lens for every weapon." },
+    { "calib", "Two-handed grip", "Calibrate support grip zone", "Where your other hand grabs the weapon to hold it two-handed." },
+    { "calib", "Two-handed grip", "Calibrate support hand", "Where your other hand sits inside its controller." },
+    { "calib", "Start over", "Use shipped calibration for everything", "Remove your calibration and go back to the mod's own fit.",
+      "undo reset restore default defaults gun position" },
+    { "reload", "Calibration", "Calibrate belt magazine spot", "Where your spare magazines hang on your belt." },
+    { "reload", "Calibration", "Calibrate magazine hold", "How your hand holds this weapon's magazine." },
+    { "reload", "Calibration", "Calibrate receiver zone", "How near a magazine must come to the gun to go in." },
+    { "reload", "Calibration", "Calibrate charge handle grab zone", "Where your hand grabs the slide, pump or handle." },
+    { "reload", "Calibration", "Calibrate charge handle grip and animation", "How your hand works the slide, pump or handle." },
+    { "reload", "Calibration", "Calibrate magazine animations", "Eject, unlock, pull-out, push-in and insert animations." },
+    { "reload", "Calibration", "Choose reload sounds", "The unlock, grab and insert sounds of the weapon in your hand." },
+    { "reload", "Calibration", "Create reload entry for held weapon", "Give a weapon with no manual reload one of its own." },
+}
+
+local function index_stamp()
+    return tostring(user_catalog) .. tostring(features)
+end
+
+-- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
+-- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
+local KEYWORDS = {
+    turnmode = "rotate rotation spin comfort motion sickness nausea", snapdeg = "rotate rotation smaller steps",
+    smoothdps = "rotate rotation faster slower",
+    roomscale = "walk walking physical room movement play space furniture bump bumping",
+    headblock = "clip clipping lean wall",
+    hmdleash = "leash drift recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
+    handsmoothposmin = "shake shaky jitter wobble", handsmoothrotmin = "shake shaky jitter wobble",
+    cutscenesize = "movie video cinema", cutsceneup = "movie video", heightcal = "tall short floor",
+    heightmode = "sit sitting chair couch sofa standing stand wheelchair", heighttrim = "taller shorter offset",
+    heightcrouch = "duck ducking", aimwidgetscale = "bigger smaller larger reticle reticule dot",
+    aimwidgetgain = "bright dim dark visible glow reticle", aimreticule = "crosshair reticle dot",
+    xrlayer = "crisp sharp blurry dim crosshair reticle", hudhide = "hud screen reticle",
+    xrlayernav = "objective marker navpoint waypoints", xrtext = "notification notifications message popup popups notice notices",
+    twohand = "both hands two hands stock support", scope = "sniper aim", scopehold = "toggle sniper",
+    scopeframe = "scope sniper", meleeswing = "punch hit bash", holster = "shoulder swap stow switch weapon",
+    holstergren = "throw chest", reloadvr = "magazine mag ammo", vehtp = "warthog ghost banshee scorpion tank",
+    vehaim = "steer drive turret warthog thumbstick stick", vehorbitrate = "faster slower camera",
+    vehseatgrip = "switch seat change seat", vehcamhidebody = "chief body master",
+    cullfix = "pop popping pop-in popin disappear vanish lod fps performance cull",
+    culldist = "view distance fps performance lod", perflog = "stutter lag fps", mapbtnlog = "controller",
+    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", maprstickup = "run",
+    gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
+    ["act:presets"] = "layout scheme profile default defaults restore reset factory couch sofa",
+    aimmesh = "colour color circle", aimmeshcr = "colour color", aimmeshcg = "colour color", aimmeshcb = "colour color",
+    vehmarkercr = "colour color", vehmarkercg = "colour color", vehmarkercb = "colour color",
+    grabguider = "colour color", grabguideg = "colour color", grabguideb = "colour color",
+    scopeframesize = "bigger scope sniper", scopeframestrength = "magnification scope sniper",
+    meleegrip = "fist", meleeleft = "left hand punch", reloadvr = "magazine mag ammo manual",
+}
+
+local function build_index()
+    local idx, seen = {}, {}
+    local function add(e)
+        if e.id ~= nil then
+            if seen[e.id] then return end
+            seen[e.id] = true
+        end
+        -- What is found: the name, the section, the page, the help, the key, the choices a dropdown offers
+        -- ("Smooth turn"), and the everyday words above.
+        local choices = ""
+        local h = e.key ~= nil and (HINTS[e.key] or (e.entry and infer_hint(e.entry))) or nil
+        if h ~= nil then choices = table.concat(h.names or h.items or {}, " ") end
+        e.fields = { (e.label or ""):lower(), (e.section or ""):lower(), (e.page and e.page.title or ""):lower(),
+                     (e.notes or ""):lower(), (e.key or ""):lower(), choices:lower(),
+                     (KEYWORDS[e.key or ""] or KEYWORDS[e.id or ""] or e.tags or "") }
+        idx[#idx + 1] = e
+    end
+    local function add_key(p, section, k, help)
+        if MENU_HIDDEN[k] then return end
+        local en = find_entry(k)
+        if en == nil then return end
+        add({ page = p, section = section, id = k, key = k, entry = en, label = label_for(en),
+              notes = HELP[k] or help or first_sentence(en.desc) })
+    end
+    for _, p in ipairs(PAGES) do
+        if not p.no_index then
+            for _, s in ipairs(p.sections or {}) do
+                for _, it in ipairs(s.items) do
+                    local spec = (type(it) == "string") and { key = it } or it
+                    if spec.key ~= nil then
+                        add_key(p, s.name or p.title, spec.key)
+                    elseif spec.label ~= nil then
+                        add({ page = p, section = s.name or p.title, id = spec.id, label = spec.label,
+                              notes = spec.notes, draw = spec.draw, live = (spec.live ~= false) })
+                    end
+                end
+            end
+            for _, g in ipairs(page_advanced(p)) do
+                for _, k in ipairs(g[2]) do add_key(p, "Advanced: " .. g[1], k) end
+            end
+            if p.id == "controls" then
+                for _, r in ipairs(BIND_ROWS) do
+                    add({ page = p, section = "Action buttons", id = "bind:" .. r.key, key = r.key, label = r.name,
+                          notes = r.note, bind = r })
+                end
+            elseif p.id == "reload" then
+                local fr, fs2 = feature_by_key["reloadvr"], feature_by_key["slidevr"]
+                for _, f in ipairs({ fr, fs2 }) do
+                    if f ~= nil then
+                        add({ page = p, section = "Manual reload", id = "feat:" .. f.key, label = f.name, notes = f.desc,
+                              feature = f })
+                    end
+                end
+                for _, k in ipairs(RELOAD_BASICS) do add_key(p, "Manual reload", k) end
+                for _, k in ipairs(RELOAD_MARKERS) do add_key(p, "Calibration", k) end
+                for _, g in ipairs(RELOAD_ADVANCED) do
+                    for _, k in ipairs(g[2]) do add_key(p, "Advanced: " .. g[1], k) end
+                end
+            elseif p.id == "exp" and features ~= nil then
+                for _, f in ipairs(features) do
+                    local in_tier = false
+                    for _, t in ipairs(TIER_ORDER) do if f.tier == t then in_tier = true end end
+                    if in_tier and not MENU_HIDDEN[f.key] then
+                        add({ page = p, section = (f.group ~= nil and f.group ~= "") and f.group or TIER_WORD[f.tier],
+                              id = "feat:" .. f.key, label = f.name, notes = f.desc, feature = f })
+                    end
+                end
+            end
+            for _, a in ipairs(CALIB_ACTIONS) do
+                if a[1] == p.id then
+                    add({ page = p, section = a[2], id = "calibact:" .. a[3], label = a[3], notes = a[4], live = false,
+                          tags = a[5] })
+                end
+            end
+        end
+    end
+    return idx
+end
+
+local function go_to(e)
+    search.query = ""
+    nav_cur = e.page.id
+    nav_home = false
+    mstate.page = nav_cur
+    save_state()
+    jump = { id = e.id, wait = 0 }
+    if e.bind ~= nil then jump.id = "act:binds" end
+    -- A feature switch and a calibration button are not rows of their own: the page opens at its top (and a reload
+    -- calibration opens its section).
+    if e.feature ~= nil or e.live == false then
+        jump = nil
+        if e.page.id == "reload" and e.section == "Calibration" then jump = { id = "reload:calibration", wait = 0 } end
+    end
+end
+
+local function draw_search_results()
+    heading("Search")
+    if user_catalog == nil then
+        dim_block("The settings are still loading.")
+        return
+    end
+    local stamp = index_stamp()
+    if search.index == nil or search.stamp ~= stamp then
+        search.index, search.stamp, search.matched_q = build_index(), stamp, nil
+    end
+    if search.matched_q ~= search.query then
+        local groups = parse_query(search.query)
+        local list = {}
+        for _, e in ipairs(search.index) do
+            if query_matches(groups, e.fields) then list[#list + 1] = e end
+        end
+        -- NOTHING FOUND: a slip of the finger ("crosshiar", "reloda") should not end the search. Each plain word of
+        -- four letters or more may then match a word of the text that is one letter off (one added, missing, changed
+        -- or two swapped). Only when the exact search finds nothing, so a correct word is never crowded out.
+        search.close = false
+        if #list == 0 then
+            for _, g in ipairs(groups) do
+                for _, t in ipairs(g) do
+                    if t.compare == "partial" and not t.exclude and #t.text >= 4 then t.near = true end
+                end
+            end
+            for _, e in ipairs(search.index) do
+                if query_matches(groups, e.fields) then list[#list + 1] = e end
+            end
+            search.close = (#list > 0)
+        end
+        -- Page order, as MCC VR lists them -- but the settings a page shows up front come before any page's
+        -- Advanced ones, so "crosshair" opens on the crosshair rather than on the zoom lens's internals.
+        -- ...and within each, a setting whose NAME holds every word comes before one found by its help or section.
+        local function named(e)
+            for _, g in ipairs(groups) do
+                local all = (#g > 0)
+                for _, t in ipairs(g) do
+                    if not t.exclude and not term_hits(t, { e.fields[1], e.fields[7] }) then all = false end
+                end
+                if all then return true end
+            end
+            return false
+        end
+        local tiers = { {}, {}, {}, {} }
+        for _, e in ipairs(list) do
+            local adv = (e.section or ""):find("^Advanced") ~= nil
+            local t = (adv and 3 or 1) + (named(e) and 0 or 1)
+            tiers[t][#tiers[t] + 1] = e
+        end
+        local ordered = {}
+        for _, t in ipairs(tiers) do for _, e in ipairs(t) do ordered[#ordered + 1] = e end end
+        search.matched, search.matched_q = ordered, search.query
+    end
+    local matched = search.matched
+    if #matched == 0 then
+        dim_block("No setting matches.")
+    elseif search.close then
+        dim_block("Nothing matches exactly. Close matches:")
+    else
+        dim_block(#matched == 1 and "1 setting matches. Change it here, or Go to its page."
+                  or (#matched .. " settings match. Change them here, or Go to one's page."))
+    end
+    local last = nil
+    for i, e in ipairs(matched) do
+        if i > 40 then break end
+        local grp = (e.section == e.page.title) and e.page.title or (e.page.title .. "  " .. RAQUO .. "  " .. e.section)
+        if grp ~= last then
+            imgui.spacing()
+            imgui.text_colored(grp, C.accent)
+            last = grp
+        end
+        imgui.push_id("hit" .. i)
+        push_col(COL.Button, C.wash)
+        if imgui.button("Go to") then go_to(e) end
+        pop_col(1)
+        if imgui.is_item_hovered() then imgui.set_tooltip("Go to " .. grp) end
+        imgui.same_line()
+        if e.entry ~= nil then
+            draw_entry(e.entry, "user")
+            if HELP[e.key] == nil and e.notes ~= nil and e.notes ~= "" then dim_block(e.notes) end
+        elseif e.feature ~= nil then
+            draw_feature(e.feature, "master")
+            dim_block(e.notes)
+        elseif e.bind ~= nil then
+            imgui.text(e.label .. ":  " .. mask_label(bind_value(e.bind)))
+            dim_block(e.notes)
+        elseif e.draw ~= nil and e.live then
+            imgui.new_line()
+            e.draw()
+        else
+            imgui.text(e.label)
+            if e.notes ~= nil and e.notes ~= "" then dim_block(e.notes) end
+        end
+        imgui.pop_id()
+    end
+    if #matched > 40 then
+        dim_block((#matched - 40) .. " more match. Add a word to narrow the search.")
+    end
+    imgui.spacing()
+    dim_block('Words can come in any order. "Quotes" keep words together, -word leaves one out, and OR finds either.')
+end
+return draw_search_results
+end)()
+
+-- ---------------------------------------------------------------- the page
+-- THE HALO VR PAGE: a header (title, the mod's state, the search box) over a body that scrolls on its own. In UEVR's
+-- usual menu size the body is a list of pages, then a page with a way back; dragged wider (or on the desktop window),
+-- the list stands as a column beside the page. UEVR gives a script a page of its own in the menu's left column
+-- (uevr.lua.add_script_panel); without that, the same page draws in Script UI at a fixed height.
+nav_cur = page_by_id(mstate.page or "") and mstate.page or "quick"
+local header_h = nil   -- measured each frame; the header is sized from the last measurement
+local nav_last_page = nil
+
+local function visible_pages()
+    local list = {}
+    for _, p in ipairs(PAGES) do
+        if p.hidden == nil or not p.hidden() then list[#list + 1] = p end
+    end
+    return list
+end
+
+local function any_calib_armed()
+    return calib_mode ~= 0 or scope_arm ~= 0 or scope_base_arm ~= 0 or grip_arm ~= 0 or reload_cal ~= 0
+end
+
+-- The note at a page row's right: what is waiting on you there, else how many settings you changed.
+local function page_note(p)
+    if p.id == "calib" and any_calib_armed() then return "armed", C.warn end
+    if p.id == "controls" and bind_capture ~= 0 then return "armed", C.warn end
+    if p.id == "dev" then
+        local n = count_keys(dev_over)
+        if n > 0 then return n .. " on", C.warn end
+        return nil
+    end
+    local n = page_changed(p)
+    if n > 0 then return n .. " changed", C.accent end
+    return nil
+end
+
+local function fit_text(s, w)
+    if s == nil then return "" end
+    local tw = imgui.calc_text_size(s).x
+    if tw <= w then return s end
+    local keep = math.max(4, math.floor(#s * w / tw) - 3)
+    return s:sub(1, keep):gsub("%s+%S*$", "") .. "..."
+end
+
+-- A row of the page list in the narrow layout: the page's name over its one-line summary.
+local function home_row(p, w)
+    local h = math.floor(UI.base * 3.3 + 0.5)
+    local p0 = imgui.get_cursor_screen_pos()
+    push_col(COL.Button, C.clear)
+    push_col(COL.ButtonHovered, C.frame_hover)
+    push_col(COL.ButtonActive, C.frame_held)
+    local clicked = imgui.button("##home_" .. p.id, { w, h })
+    local hovered = imgui.is_item_hovered()
+    pop_col(3)
+    if hovered then stroke(p0.x + 2 * UI.s, p0.y, p0.x + 2 * UI.s, p0.y + h, C.hairline_bright, 4 * UI.s) end
+    local after = imgui.get_cursor_screen_pos()
+    local note, ncol = page_note(p)
+    local note_w = note and (imgui.calc_text_size(note).x + UI.pad_x * 2) or 0
+    imgui.set_cursor_screen_pos({ p0.x + UI.pad_x * 2, p0.y + UI.pad_y })
+    imgui.text(p.title)
+    imgui.set_cursor_screen_pos({ p0.x + UI.pad_x * 2, p0.y + UI.pad_y + UI.base * 1.35 })
+    imgui.text_colored(fit_text(p.blurb or "", w - UI.pad_x * 4 - note_w), C.dim)
+    if note ~= nil then
+        imgui.set_cursor_screen_pos({ p0.x + w - note_w, p0.y + UI.pad_y })
+        imgui.text_colored(note, ncol)
+    end
+    imgui.set_cursor_screen_pos({ after.x, after.y })
+    return clicked
+end
+
+local function open_page(id)
+    if id ~= nav_cur then
+        nav_cur = id
+        mstate.page = id
+        save_state()
+    end
+    nav_home = false
+    search.query = ""
 end
 
 local function draw_header(w)
@@ -2483,7 +3998,7 @@ local function draw_header(w)
     imgui.same_line()
     imgui.text_colored("Campaign Evolved", C.dim)
 
-    -- The mod's state, in one line: running or not, unsaved changes, how many settings you changed.
+    -- The mod's state, in one line: running or not, something armed, unsaved changes, how many settings you changed.
     local state, color
     if user_catalog == nil and ref_missing ~= 0 then
         state, color = "Installation incomplete", C.warn
@@ -2494,33 +4009,89 @@ local function draw_header(w)
     end
     imgui.text_colored(state, color)
     local extra = {}
+    if any_calib_armed() then extra[#extra + 1] = "a calibration is armed: close this menu" end
+    if bind_capture ~= 0 then extra[#extra + 1] = "a rebind is armed: close this menu" end
     if next(pending_user) ~= nil or next(pending_dev) ~= nil or #once_cmds > 0 then extra[#extra + 1] = "saving..." end
     local changed = count_keys(user_over)
     if changed > 0 then extra[#extra + 1] = changed .. (changed == 1 and " setting changed" or " settings changed") end
     if #extra > 0 then
         imgui.same_line()
-        imgui.text_colored(MIDDOT .. "  " .. table.concat(extra, "  " .. MIDDOT .. "  "), C.dim)
+        imgui.text_colored(MIDDOT .. "  " .. table.concat(extra, "  " .. MIDDOT .. "  "),
+                           (bind_capture ~= 0 or any_calib_armed()) and C.warn or C.dim)
     end
 
-    -- Tabs. One that is waiting on you (an armed capture or calibration, active developer overrides) says so.
-    local tabs = {}
-    for i, t in ipairs(TABS) do tabs[i] = { id = t.id, label = t.label } end
-    if bind_capture ~= 0 then tabs[1].label, tabs[1].color = "Controls (armed)", C.warn end
-    if calib_mode ~= 0 or scope_arm ~= 0 or scope_base_arm ~= 0 or grip_arm ~= 0 or reload_cal ~= 0 then
-        tabs[3].label, tabs[3].color = "Calibration (armed)", C.warn
-    end
-    local dev_n = count_keys(dev_over)
-    if dev_n > 0 then tabs[5].label, tabs[5].color = "DEV (" .. dev_n .. " on)", C.warn end
+    -- The search box, always there.
     imgui.spacing()
-    tab = tab_strip(tabs, tab, w)
+    local clear_w = imgui.calc_text_size("Clear").x + UI.pad_x * 2
+    local box_w = math.max(80, w - ((search.query ~= "") and (clear_w + UI.gap_x) or 0))
+    local p = imgui.get_cursor_screen_pos()
+    imgui.set_next_item_width(box_w)
+    local ch, q = imgui.input_text("##search", search.query, 0)
+    if ch and type(q) == "string" then search.query = q end
+    local typing = imgui.is_item_active()
+    if search.query == "" and not typing then
+        local after = imgui.get_cursor_screen_pos()
+        imgui.set_cursor_screen_pos({ p.x + UI.pad_x, p.y + UI.pad_y })
+        imgui.text_colored("Search settings  (type on your keyboard)", C.dim)
+        imgui.set_cursor_screen_pos({ after.x, after.y })
+    end
+    if search.query ~= "" then
+        imgui.same_line()
+        push_col(COL.Button, C.clear)
+        if imgui.button("Clear##search") then search.query = "" end
+        pop_col(1)
+    end
 end
 
 local function draw_body()
-    if tab == "controls" then draw_controls()
-    elseif tab == "calib" then draw_calib()
-    elseif tab == "exp" then draw_experimental()
-    elseif tab == "dev" then draw_dev()
-    else draw_user() end
+    local w = avail_w()
+    local searching = trim(search.query) ~= ""
+    local pages = visible_pages()
+    local page = page_by_id(nav_cur)
+    if page == nil or (page.hidden ~= nil and page.hidden()) then page = pages[1]; nav_cur = page.id end
+    local wide = w >= 760 * UI.s
+    -- A jump whose row never draws (its page changed under it) gives up after a few frames, so the page's
+    -- scroll-to-top is never held off for good.
+    if jump ~= nil and not jump.scrolled then
+        jump.wait = (jump.wait or 0) + 1
+        if jump.wait > 10 then jump = nil end
+    end
+
+    if not wide then
+        local shown = searching and "search" or (nav_home and "" or page.id)
+        if nav_last_page ~= nil and nav_last_page ~= shown and jump == nil then imgui.set_scroll_y(0) end
+        nav_last_page = shown
+        if searching then draw_search_results(); return end
+        if nav_home then
+            imgui.spacing()
+            for _, p in ipairs(pages) do
+                if home_row(p, w) then open_page(p.id) end
+            end
+            return
+        end
+        if nav_row("navback", LAQUO .. "  All pages", false, nil, w) then nav_home = true end
+        draw_page_content(page)
+        return
+    end
+
+    -- the column is widened by the scrollbar it may grow, and the rows keep clear of it
+    local col_w = math.floor(240 * UI.s) + UI.scroll_w
+    push_col(COL.ChildBg, C.column)
+    begin_child("##nav", col_w, 0, WF_PADDING)
+    local rw = col_w - UI.win_pad * 2 - UI.scroll_w
+    for _, p in ipairs(pages) do
+        local note, ncol = page_note(p)
+        if nav_row("nav_" .. p.id, p.title, (not searching) and p == page, note, rw, ncol) then open_page(p.id) end
+    end
+    end_child()
+    pop_col(1)
+    imgui.same_line()
+    begin_child("##page", 0, 0, WF_PADDING)
+    local shown = searching and "search" or page.id
+    if nav_last_page ~= shown and jump == nil then imgui.set_scroll_y(0) end
+    nav_last_page = shown
+    if searching then draw_search_results() else draw_page_content(page) end
+    end_child()
 end
 
 -- body_h: 0 = fill the page (UEVR's own page); a height = a fixed block (inside Script UI, beside other scripts).
@@ -2550,6 +4121,8 @@ local function draw_page(body_h)
     end
 end
 
+-- Its own page in UEVR's left column when this UEVR can give it one (every build our players use can); otherwise the
+-- same page draws under Script UI. Never both: the old Script UI entry is gone.
 local page_registered = false
 do
     local ok = pcall(function()
@@ -2558,16 +4131,8 @@ do
     page_registered = ok
 end
 
-uevr.sdk.callbacks.on_draw_ui(function()
-    if page_registered then
-        -- Where the settings went, for anyone who looks here first.
-        local ok = pcall(function()
-            refresh()
-            imgui.text_colored("Halo VR's settings have a page of their own: choose \"Halo VR\" in this " ..
-                               "menu's left column.", C.accent)
-        end)
-        if not ok then imgui.text("Halo VR's settings: choose \"Halo VR\" in this menu's left column.") end
-        return
-    end
-    draw_page(math.floor(560 * UI.s))
-end)
+if not page_registered then
+    uevr.sdk.callbacks.on_draw_ui(function()
+        draw_page(math.floor(560 * UI.s))
+    end)
+end

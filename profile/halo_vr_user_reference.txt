@@ -92,7 +92,7 @@
 
 # ---- Action binds. Put one of the mod's own actions on a button of your choice.
 #
-# EASIEST WAY: the in-game menu's Controls tab (UEVR overlay > Halo VR). Press Rebind, close the menu, press the
+# EASIEST WAY: the in-game menu's Controls page (UEVR overlay > Halo VR). Press Rebind, close the menu, press the
 # button -- it records what your controller actually sent. Worth doing rather than typing a
 # value here, because button names differ between runtimes: on Quest the right controller's B
 # arrives as "X". A wrong mask silently unbinds an action and looks like a broken mod.
@@ -128,7 +128,7 @@
 #mapmenuback=0x4000
 
 # ---- Keyboard shortcuts.
-# Weapon pose key. Does nothing on its own: the weapon pose is calibrated from the menu's Calibration tab
+# Weapon pose key. Does nothing on its own: the weapon pose is calibrated from the menu's Calibration page
 # and saved with a trigger. Default: End.
 #calibkey=0x23
 # Barrel line key. Tap to capture the held weapon's barrel line as you are holding it: hold the
@@ -580,7 +580,7 @@
 # your hand can pull out of the gun, and at the mouth a magazine is pushed back in at -- red, green while your hand
 # (or the magazine in it) is inside. For setting them by eye: chargeHandle.grabOffset / grabRadius and
 # magazine.grabOffset / grabRadius / pullOut (cm) in halo_vr_reloads.json. It also draws the support grip zone
-# (see the next key). In the menu: Settings > Manual reload > Calibration.
+# (see the next key). In the menu: Manual reload > Calibration.
 #slidemarker=0
 # Show the support grip zone. 1 draws the zone your other hand takes the gun two-handed in, as a see-through tube
 # along the barrel, on its own: red, green while your hand is in it, AMBER while your hand is in it but a grip
@@ -966,7 +966,7 @@
 # points slightly away from its barrel when you do:
 #
 # You can record where a weapon's handle really is, once, and it is remembered for that
-# weapon. On the mod's menu page (Calibration tab), press "Calibrate weapon grip": the weapon FREEZES in place.
+# weapon. On the mod's menu (Calibration page), press "Calibrate weapon grip": the weapon FREEZES in place.
 # Put your support hand where that weapon's handle actually is, then press the button again
 # to save. Nothing else about the weapon's fit changes.
 #
@@ -1378,7 +1378,7 @@
 # wpnoff=RocketLauncher,0.0,-1.0,3.0
 
 # PER-WEAPON CAPTURE KEY. Does nothing on its own. A per-weapon fit is captured
-# from the menu's Calibration tab ("Calibrate weapon pose -- THIS WEAPON only") and
+# from the menu's Calibration page ("Calibrate weapon pose -- THIS WEAPON only") and
 # saved with a trigger; it stores a DELTA for the weapon in your hands and
 # leaves the global calibration alone.
 #
@@ -1483,7 +1483,7 @@
 # differ from your global scope fit WITHOUT re-fitting everything: each entry is a DELTA, and a
 # weapon with no entry sits exactly where the global fit puts it.
 #
-# You do not normally hand-write these. Open the mod's menu page (Calibration tab), press "Arm per-weapon scope
+# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Arm per-weapon scope
 # trim", then do the ordinary scope calibration while holding that weapon: raise the scope, hold
 # the scope calibration key, move the pane where you want it, release. The result is stored for
 # that weapon alone and written to halo_vr_weapons.cfg.
