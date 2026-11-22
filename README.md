@@ -34,7 +34,8 @@ appropriately.
   can't hide them.
 - **Two-handed aiming** — bring your off hand to the weapon's front handle and squeeze its grip: the
   gun is held at both points and steers like a rifle, including weapons whose handle sits off to the
-  side of the barrel. A "Grip" prompt shows when your hand is in reach.
+  side of the barrel. The controller buzzes when it takes hold, and a "Grip" prompt can show when
+  your hand is in reach (Grip guide style in the settings menu).
 - **Aim follows the barrel** — shots go where the weapon's barrel actually points, measured from the
   weapon itself, so there is no aim calibration to do. Most weapons ship with their barrel
   pre-measured.
@@ -272,7 +273,7 @@ first time the layer loads into the game.
 | Right stick **down** | Crouch |
 | Right stick **click** | Melee — or squeeze a grip and swing that hand (either hand; `meleegrip=0` to swing without the grip) |
 | Right trigger | Fire |
-| Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); a "Grip" prompt shows when you're in range. With [manual reload](#configuration): grip at your belt to take a fresh magazine or shell, and grip the slide, pump or charging handle to rack it |
+| Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); the controller buzzes when it takes hold. With [manual reload](#configuration): grip at your belt to take a fresh magazine or shell, and grip the slide, pump or charging handle to rack it |
 | Left trigger | Throw grenade — or, while gripping two-handed, hold for the scope (`scopehold=0` to tap it open and shut; `scope`/`scopezoom` to tune) |
 | Right grip | Reach over your right shoulder and squeeze to switch weapons; over your left shoulder or at your right hip to put the weapon away and free your hand (squeeze there again to bring it back) |
 | Right A | Jump |
@@ -292,7 +293,8 @@ The scope needs **both hands on the weapon**:
      each of those handles sits and moves the grab spot onto it.
    - **Pistols and other one-handers:** cup the gun at or just under your firing hand.
 
-   A "Grip" prompt shows when you're in reach, and the controller buzzes when it takes hold. If a
+   The controller buzzes when it takes hold; for a "Grip" prompt when you're in reach, pick a Grip
+   guide style in the settings menu. If a
    weapon's handle isn't where the mod expects, record it once with **Calibrate weapon grip** (see
    [Custom calibration](#custom-calibration)).
 2. **Hold the left trigger.** A magnified lens rises on the gun, and it drops when you let go.

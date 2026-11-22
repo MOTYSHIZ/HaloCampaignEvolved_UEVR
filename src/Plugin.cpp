@@ -10951,7 +10951,8 @@ void update() {
                     // in_zone is the hold's own acquisition gate: true exactly when a grip press
                     // right now would latch. Showing the beam on anything looser would make it a
                     // hint rather than a promise, and a promise is what makes it worth drawing.
-                    if (reach.valid && reach.in_zone && !reach.latched && meas.valid) {
+                    // Style None (grabguidemode=2) takes the retire path below, like leaving the zone.
+                    if (reach.valid && reach.in_zone && !reach.latched && meas.valid && g_cfg.grab_guide_mode != 2) {
                         // Both already in the gun's frame, which is the frame the component draws
                         // in. The target is simply "this far down the barrel" -- the SAME number
                         // the zone test used, so the beam cannot point somewhere that will not

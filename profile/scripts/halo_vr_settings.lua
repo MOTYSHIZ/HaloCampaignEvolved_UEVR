@@ -461,7 +461,7 @@ local MORE_HINTS = {
     meleeleft      = { t = "bool", needs = { "meleeswing" } },
     meleespeed     = { t = "slider", min = 0.8, max = 4, needs = { "meleeswing" } },
     grabguide      = { t = "bool", needs = { "twohand" } },
-    grabguidemode  = { t = "enum", items = { "The word \"Grip\" at your hand", "A beam to the grab spot" }, values = { 0, 1 }, needs = { "twohand" } },
+    grabguidemode  = { t = "enum", items = { "None", "The word \"Grip\" at your hand", "A beam to the grab spot" }, values = { 2, 0, 1 }, needs = { "twohand" } },
     xrlayernav     = { t = "bool" },
     cutsceneup     = { t = "slider", min = -60, max = 60 },
     cutscenepitch  = { t = "slider", min = -45, max = 45 },

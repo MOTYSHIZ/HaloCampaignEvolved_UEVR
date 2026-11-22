@@ -1018,11 +1018,12 @@
 #grabguide=1
 #
 # What it draws.
-#   0 = the word "Grip" floating at your off hand (the default)
+#   2 = nothing (the default: your hand on the barrel, drawn with your arm, shows it)
+#   0 = the word "Grip" floating at your off hand
 #   1 = a beam drawn from your hand to the spot on the weapon that will latch
 # The label simply tells you the grip is available. The beam also tells you WHERE, which matters
 # more once there is more than one thing within reach.
-#grabguidemode=0
+#grabguidemode=2
 #
 # Colour, 0..1 each. The default is a pale cyan that reads against Halo's greens and browns.
 #grabguider=0.35
