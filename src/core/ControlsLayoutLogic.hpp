@@ -21,8 +21,13 @@
 //   translation and `apply()` changes nothing.
 //
 // KNOWN LIMIT (same as MCC VR): when the player's layout puts two actions on one button, pressing
-//   that button fires both. And an action the player's layout gives no gamepad button at all cannot
-//   be pressed from VR. Both are reported (Slot::shared / Slot::lost) so the menu can say so.
+//   that button fires both (reported as Slot::shared, so the menu can say so).
+//
+// AN ACTION THE CURRENT TABLE DOES NOT LIST KEEPS ITS DEFAULT BUTTON (Slot::unknown). The applied
+//   mappings can leave actions out for a while -- a load, a vehicle's own contexts -- and treating
+//   "not listed" as "has no button" would drop presses for a player on the default layout, the one
+//   case that must never change. The caller keeps a table merged over every read (Table::merge), so
+//   an action seen once keeps its buttons through those gaps.
 //
 // Triggers are pseudo-bits 16 (LT) and 17 (RT), the same convention MCC VR's layout table uses.
 // Sticks are not translated: MCC VR does not handle the game's stick presets either.
@@ -140,6 +145,25 @@ struct Table {
         return 0;
     }
 
+    bool has_action(const char* action) const {
+        for (int i = 0; i < count; ++i) {
+            if (std::strcmp(rows[i].action, action) == 0) return true;
+        }
+        return false;
+    }
+
+    // Fold a fresh read into this table: every action the fresh read lists takes exactly the
+    // buttons it lists there (in its order); actions it does not list keep what they had.
+    void merge(const Table& fresh) {
+        Table out;
+        out.count = 0;
+        for (int i = 0; i < count; ++i) {
+            if (!fresh.has_action(rows[i].action)) out.add(rows[i].action, rows[i].pad);
+        }
+        for (int i = 0; i < fresh.count; ++i) out.add(fresh.rows[i].action, fresh.rows[i].pad);
+        *this = out;
+    }
+
     bool same_as(const Table& o) const {
         if (count != o.count) return false;
         for (int i = 0; i < count; ++i) {
@@ -152,8 +176,8 @@ struct Table {
 // What one pad bit (in default-layout space) turns into.
 struct Slot {
     bool     handled = false;   // the default layout gives this bit at least one action
-    uint32_t out     = 0;       // the pad bits pressed instead (0 = nothing can be pressed)
-    bool     lost    = false;   // one of its actions has no gamepad button in the current layout
+    uint32_t out     = 0;       // the pad bits pressed instead
+    bool     unknown = false;   // one of its actions is not in the current table: kept on this bit
     bool     shared  = false;   // a button in `out` also carries an action this bit does not
 };
 
@@ -177,7 +201,7 @@ inline Translation build(const Table& def, const Table& cur, bool seated, Slot* 
                 if (!seated && is_seat_only_action(d.action)) continue;
                 s.handled = true;
                 const uint32_t now = cur.pads_for(d.action);
-                if (now == 0) { s.lost = true; continue; }
+                if (now == 0) { s.unknown = true; s.out |= bit; continue; }
                 // Still on its default button (perhaps among others): keep that one. Otherwise the
                 // first button the game lists for it, which is the player's main binding.
                 s.out |= ((now & bit) != 0) ? bit : cur.first_pad_for(d.action);
