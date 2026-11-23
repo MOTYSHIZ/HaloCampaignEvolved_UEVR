@@ -114,8 +114,8 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
 }
 // THE EJECTED ROUND (rackeject): a copy of the gun's own cartridge part (its *_bullet* mesh, the rounds shown on the gun,
 // am_bullets_tick) is thrown out from the charging handle or slide -- by the ejection port -- out to the gun's side and up,
-// as a round flies from a racked gun (user 2026-11-22: dropped from where the rounds sit, inside the gun, it fell straight
-// down unseen). A gun without a cartridge part ejects nothing to see; the count still drops.
+// as a round flies from a racked gun; dropped from where the rounds sit, inside the gun, it fell straight down unseen.
+// A gun without a cartridge part ejects nothing to see; the count still drops.
 TrackedObject s_rounddrop;
 long long     s_rounddrop_at = 0;
 void round_eject_spawn() {
@@ -143,9 +143,14 @@ void round_eject_spawn() {
       memcpy(p, &nm, sizeof(int32_t) * 2); p[8] = 1;
       m->call_function(L"SetCollisionProfileName", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 3; m->call_function(L"SetCollisionEnabled", p); }   // QueryAndPhysics
+    // It starts by the charging handle, in the hands and usually inside the player's capsule: blocking Pawn there would
+    // have depenetration throw it anywhere. A spent round has no business hitting the player anyway.
+    { alignas(16) uint8_t p[64] = {0}; p[0] = 2 /* ECC_Pawn */; p[1] = 0 /* ECR_Ignore */;
+      m->call_function(L"SetCollisionResponseToChannel", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; m->call_function(L"SetSimulatePhysics", p); }
-    // THROWN: out to the gun mesh's side (its right vector) and up, about 1.2 m/s and 1.5 m/s in real units (UE cm through
-    // the player's world scale).
+    // THROWN: out to the gun's right and up, about 1.2 m/s and 1.5 m/s in real units (UE cm through the player's world
+    // scale). The weapon's Default mesh has UE +Y as the gun's right and +Z its up (the slide zone reads the drawn
+    // weapon's axes the same way, Engine_rack.inl zone_snap 2).
     if (auto* gun = reload_weapon_default_comp()) {
         Vec3 r{}, u{};
         auto* cls = m->get_class();

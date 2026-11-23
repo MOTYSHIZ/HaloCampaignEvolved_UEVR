@@ -473,11 +473,12 @@ void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the 
 // the shotgun's every shell, even with one chambered) keeps its old meaning, or each of those reloads would cost a round.
 void round_eject_spawn();   // Engine_ammo_dump_magdrop.inl
 bool s_am_eject_said = false;   // the next counter refresh says what it did (reloadvrlog): an eject has no game event
+long long s_am_eject_at = 0;    // ...if it comes within a second; a later change is something else
 void am_on_rack() {
     if (!s_am_have) return;
     if (g_cfg.rack_eject && !s_sl_lock_pending && s_am.rack_eject(g_cfg.rack_eject_lose)) {
         round_eject_spawn();
-        s_am_eject_said = true;
+        s_am_eject_said = true; s_am_eject_at = now_ticks();
         am_log_state(g_cfg.rack_eject_lose ? "racked: the chambered round ejected and lost" : "racked: the chambered round ejected, back to the reserve");
         return;
     }
@@ -656,11 +657,11 @@ void am_tick() {
         if (shown_l != s_am_shown_loaded || shown_r != s_am_shown_reserve) {
             s_am_shown_loaded = shown_l; s_am_shown_reserve = shown_r;
             const int ran = magazine_present_refresh(true);
-            // AFTER A RACK EJECT (user 2026-11-22: the counters did not show the round gone): the one change with no game
-            // event behind it, so what this refresh reached is the evidence.
+            // AFTER A RACK EJECT: the one change with no game event behind it, so what this refresh reached is the
+            // evidence when the counters do not show the round gone.
             if (s_am_eject_said) {
                 s_am_eject_said = false;
-                if (g_cfg.reload_vr_log)
+                if (g_cfg.reload_vr_log && now_ticks() - s_am_eject_at < ms_to_ticks(1000))
                     API::get()->log_info("[Halo-CampE-UEVR] AMMO counters after the rack eject: presenting %d loaded / %d reserve (presentation %s), %d handler and HUD call(s) ran",
                                          shown_l, shown_r, magazine_presenting() ? "on" : "OFF", ran);
             }

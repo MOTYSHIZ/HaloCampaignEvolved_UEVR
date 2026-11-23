@@ -855,19 +855,20 @@ void cover_rest_note() {
     s_cov_rest_ok = true;
     s_cov_rest_w = weapon_key();
 }
-// OPENED BY THE EJECT BUTTON (not the hand): while the cover pops open the left hand plays the game's own push-up (user
-// 2026-11-22: "if I press the reload button ... his left hand is set to automatically just animate that push up").
+// OPENED BY THE EJECT BUTTON (not the hand): while the cover pops open the left hand can play the game's own push-up
+// (coverbuttonhand, off by default: the hand stays on the controller). Set by each eject-button press from whether the
+// held weapon has a cover, and forgotten on a weapon swap, so another weapon's unlock (the Spike Rifle's) never takes it.
 bool s_cov_button = false;
-// Off by default (coverbuttonhand; user 2026-11-22: "more intrusive than I was expecting"): the hand stays on the controller.
 bool ma_cover_hand() {
-    return s_ma == Ma::Cover || (g_cfg.cover_button_hand && s_ma == Ma::Play && s_ma_why == MaWhy::Unlock && s_cov_button);
+    return s_ma == Ma::Cover || (g_cfg.cover_button_hand && s_ma == Ma::Play && s_ma_why == MaWhy::Unlock && s_cov_button &&
+                                 rw_held().rack.cover_close.set());
 }
 // THE GAME'S OWN HAND ON THE COVER, frame by frame (user 2026-11-22: "it looks like it's using the AR's hand animation"):
 // the cover is posed from a stretch of the weapon's reload, and the pose library holds that reload's grip frames
 // (rocket-cover-open / -shut, decoded at 30 frames/s, `src` the frame). The frame for the time the gun is posed at now --
 // the nearest within 2 frames, of this weapon's own grip clips -- gives the wrist on the cover and the fingers, so the
 // hand moves with the cover exactly as the game's animation has it. -1 = none (the weapon's chosen grip, as before).
-// BETWEEN FRAMES (user 2026-11-22: "we're gonna want that smoothed out so that it doesn't look awkwardly stepping"): where
+// BETWEEN FRAMES (a hand moving through a 30-frames-a-second animation must not step from frame to frame): where
 // the posed time falls between two frames of a clip, the earlier one is returned with the next in *second and how far
 // toward it in *blend; the arm blends the wrist and the fingers. Past either end of a clip, the nearest frame alone.
 int cover_grip_pose(const rw::Weapon& w, int* second, float* blend) {
@@ -921,9 +922,9 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
     const auto& m = ma_w();
     if (!cl.set() || !m.unlock.set()) return false;
     // LIFTED BY THE HAND it plays the unlock range, which may run BACKWARDS (to < from): the rocket launcher's is its close
-    // range reversed (user 2026-11-22: the game's opening "just kind of has him popping it open", so a lift the hand drives
-    // did not match it -- "use the reverse of the close ... so Chief actually looks like he's grabbing it"), set by
-    // calibrating its start after its end, so the same choice can be made for any other weapon.
+    // range reversed, because the game's own opening is a flick that pops the cover and a lift the hand drives did not
+    // match it, while the close is the hand on the cover throughout. Set by calibrating a start after its end, so the same
+    // choice can be made for any other weapon.
     if (s_ma == Ma::Cover) {
         const rw::AnimRange& r = s_cov_closing ? cl : m.unlock;
         const float travel = (std::max)(rw_held().rack.cover_travel, 1.0f) / 100.0f;
@@ -1011,7 +1012,8 @@ bool ma_press() {
         if (ma_off_hand_world(&h) && ma_pull_begin(h, m.pull_out.from, "eject pressed with the support hand on the magazine")) return true;
     }
     if (m.eject_button == rw::EjectButton::Unlock && (m.unlock.set() || m.pull_out.set())) {
-        if (rw_held().rack.cover_close.set()) { cover_rest_note(); s_cov_button = true; }   // opened by the button: shut until now
+        s_cov_button = rw_held().rack.cover_close.set();
+        if (s_cov_button) cover_rest_note();   // opened by the button: shut until now
         if (!ma_capture_rest()) return false;
         if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
         if (m.unlock.set()) { if (!ma_play(m.unlock, m.unlock.from, m.unlock.to, MaWhy::Unlock)) return false; }
@@ -1460,6 +1462,8 @@ void rk_forget_failed();   // below, with the charge handle by animation
 void ma_weapon_arrived() {
     rk_forget_failed();   // a sequence that was not loaded yet may be now
     gd_weapon_arrived();  // the class of the game's own drop to hide, looked up now rather than mid-reload
+    s_cov_button = false;     // the last weapon's button-opened cover is not this one's
+    s_am_eject_said = false;  // nor is its rack eject's evidence line
     const auto& m = ma_w();
     for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in, &m.insert_full, &m.push_in_full, &rw_held().rack.anim})
         if (r->set()) ma_seq(r->anim, nullptr);
