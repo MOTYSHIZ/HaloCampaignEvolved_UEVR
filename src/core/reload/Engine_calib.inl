@@ -568,7 +568,10 @@ void cal_panel_ma() {
         std::string md = std::string("# ") + kCalRangeName[s_cal_rng] + ": " + cal_weapon_name(s_cal_weapon) + "\n";
         if (s_cal_rng == kCalAmmoShow) md += "## Choose the moment its effects show them coming out\n";
         else if (s_cal_stage == 0) md += "## Choose where it STARTS\n";
-        else { sprintf_s(b, sizeof(b), "## Now where it ENDS (it starts at %.2f s)\n", s_cal_from); md += b; }
+        else {
+            sprintf_s(b, sizeof(b), "## Now where it ENDS (it starts at %.2f s)\n", s_cal_from); md += b;
+            md += "*An end before the start plays the range backwards.*\n";
+        }
         if (!s_cal_seqs.empty()) {
             const CalSeq& q = s_cal_seqs[(size_t)s_cal_seq];
             sprintf_s(b, sizeof(b), "- *%s* (%d of %d): **%.2f s**, frame %d of %d\n", q.name.c_str(), s_cal_seq + 1, (int)s_cal_seqs.size(),

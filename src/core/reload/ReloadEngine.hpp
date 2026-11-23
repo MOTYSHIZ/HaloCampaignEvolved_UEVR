@@ -129,6 +129,8 @@ struct ReloadHandNow {
     // the held item's (handPose, or the hold calibration's scrub) and the rack grip's (rack.handPose, or its calibration's).
     int   finger_pose = -1;
     int   grip_pose = -1;
+    int   grip_pose2 = -1;      // the next frame of grip_pose's clip, blended toward by grip_blend (0..1); -1 = none
+    float grip_blend = 0.0f;
     int   replay_pose = -1;     // the slide-grab calibration: the grip frame played whole on the arms (-1 = none)
     // The grip from the player's own hand (rack.handGrip): the wrist from the part's grip point, marker frame, palette
     // units, then its forward / left / up. And the slide-grab calibration's "your own hand": send the hand on the gun back.

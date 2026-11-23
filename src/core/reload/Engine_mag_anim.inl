@@ -855,21 +855,33 @@ void cover_rest_note() {
     s_cov_rest_ok = true;
     s_cov_rest_w = weapon_key();
 }
-bool ma_cover_hand() { return s_ma == Ma::Cover; }
+// OPENED BY THE EJECT BUTTON (not the hand): while the cover pops open the left hand plays the game's own push-up (user
+// 2026-11-22: "if I press the reload button ... his left hand is set to automatically just animate that push up").
+bool s_cov_button = false;
+bool ma_cover_hand() { return s_ma == Ma::Cover || (s_ma == Ma::Play && s_ma_why == MaWhy::Unlock && s_cov_button); }
 // THE GAME'S OWN HAND ON THE COVER, frame by frame (user 2026-11-22: "it looks like it's using the AR's hand animation"):
 // the cover is posed from a stretch of the weapon's reload, and the pose library holds that reload's grip frames
 // (rocket-cover-open / -shut, decoded at 30 frames/s, `src` the frame). The frame for the time the gun is posed at now --
 // the nearest within 2 frames, of this weapon's own grip clips -- gives the wrist on the cover and the fingers, so the
 // hand moves with the cover exactly as the game's animation has it. -1 = none (the weapon's chosen grip, as before).
-int cover_grip_pose(const rw::Weapon& w) {
-    const int want = (int)std::lround(s_ma_t * 30.0f);
-    int best = -1, bd = 3;
+// BETWEEN FRAMES (user 2026-11-22: "we're gonna want that smoothed out so that it doesn't look awkwardly stepping"): where
+// the posed time falls between two frames of a clip, the earlier one is returned with the next in *second and how far
+// toward it in *blend; the arm blends the wrist and the fingers. Past either end of a clip, the nearest frame alone.
+int cover_grip_pose(const rw::Weapon& w, int* second, float* blend) {
+    *second = -1; *blend = 0.0f;
+    const float want = s_ma_t * 30.0f;
+    int best = -1; float bd = 2.5f;
     for (int c = 0; c < palettearm::pose_clip_count(); ++c) {
         if (palettearm::pose_clip_kind(c) != palettearm::PoseKind::Grip || _stricmp(palettearm::pose_clip_weapon(c), w.name.c_str()) != 0) continue;
         for (int i = palettearm::pose_clip_first(c); i >= 0 && palettearm::pose_clip_of(i) == c; ++i) {
             const auto* f = palettearm::pose_at(i);
             if (f == nullptr) break;
-            const int d = std::abs(f->src - want);
+            const auto* n = palettearm::pose_clip_of(i + 1) == c ? palettearm::pose_at(i + 1) : nullptr;
+            if (n != nullptr && n->src == f->src + 1 && want >= (float)f->src && want < (float)n->src) {
+                *second = i + 1; *blend = want - (float)f->src;
+                return i;
+            }
+            const float d = std::fabs((float)f->src - want);
             if (d < bd) { bd = d; best = i; }
         }
     }
@@ -905,6 +917,10 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
     const auto& cl = rw_held().rack.cover_close;
     const auto& m = ma_w();
     if (!cl.set() || !m.unlock.set()) return false;
+    // LIFTED BY THE HAND it plays the unlock range, which may run BACKWARDS (to < from): the rocket launcher's is its close
+    // range reversed (user 2026-11-22: the game's opening "just kind of has him popping it open", so a lift the hand drives
+    // did not match it -- "use the reverse of the close ... so Chief actually looks like he's grabbing it"), set by
+    // calibrating its start after its end, so the same choice can be made for any other weapon.
     if (s_ma == Ma::Cover) {
         const rw::AnimRange& r = s_cov_closing ? cl : m.unlock;
         const float travel = (std::max)(rw_held().rack.cover_travel, 1.0f) / 100.0f;
@@ -948,6 +964,7 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
     s_cov_closing = s_ma == Ma::Unlocked;
     if (!s_cov_closing) {
         cover_rest_note();   // the cover shut, before the gun is posed: its grip offset turns from here
+        s_cov_button = false;
         if (!ma_capture_rest()) return true;
         if (!ma_pose(m.unlock, m.unlock.from)) return true;
         if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
@@ -991,7 +1008,7 @@ bool ma_press() {
         if (ma_off_hand_world(&h) && ma_pull_begin(h, m.pull_out.from, "eject pressed with the support hand on the magazine")) return true;
     }
     if (m.eject_button == rw::EjectButton::Unlock && (m.unlock.set() || m.pull_out.set())) {
-        if (rw_held().rack.cover_close.set()) cover_rest_note();   // opened by the button: the cover is shut until now
+        if (rw_held().rack.cover_close.set()) { cover_rest_note(); s_cov_button = true; }   // opened by the button: shut until now
         if (!ma_capture_rest()) return false;
         if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
         if (m.unlock.set()) { if (!ma_play(m.unlock, m.unlock.from, m.unlock.to, MaWhy::Unlock)) return false; }

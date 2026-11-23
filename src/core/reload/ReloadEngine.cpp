@@ -156,7 +156,7 @@ bool ma_hand_busy();
 bool ma_on_gun();
 bool ma_cover_hand();   // the hand is lifting or shutting a cover (Engine_mag_anim.inl)
 bool cover_grip_anchor(const reloadweapons::Weapon& w, float out[3], bool with_zone);
-int  cover_grip_pose(const reloadweapons::Weapon& w);   // the game's grip frame for the cover's posed time (-1 none)
+int  cover_grip_pose(const reloadweapons::Weapon& w, int* second, float* blend);   // the cover's grip frame by time (-1 none)
 void ma_tick();
 bool ma_fire_blocked();
 bool ma_two_hand_blocked();
@@ -1330,7 +1330,8 @@ std::atomic<bool>  s_hn_hoff_apply{false}, s_hn_hoff_freeze{false};
 std::atomic<float> s_hn_hoff[12];
 std::atomic<bool>  s_hn_anchor_ok{false};
 std::atomic<float> s_hn_ax{0.0f}, s_hn_ay{0.0f}, s_hn_az{0.0f};
-std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1}, s_hn_replay{-1};
+std::atomic<int>   s_hn_fpose{-1}, s_hn_gpose{-1}, s_hn_replay{-1}, s_hn_gpose2{-1};
+std::atomic<float> s_hn_gblend{0.0f};
 std::atomic<bool>  s_hn_hgrip_ok{false}, s_hn_gnote{false};
 std::atomic<float> s_hn_goff[3];
 char s_hn_ovr[2][48] = {};        // the pose override's name, double-buffered for the reader on the build thread
@@ -1429,8 +1430,11 @@ void reload_hand_publish() {
     const bool cover_hand = s_cal_mode == 0 && !s_port_active && ma_cover_hand();
     if (cover_hand) { place = 2; on_rack = true; pull = 0.0f; }
     // ...in the game's own grip for this moment of the range, where the library has it (fingers and wrist both).
-    const int cover_pose = cover_hand ? cover_grip_pose(w) : -1;
+    int cover_pose2 = -1; float cover_blend = 0.0f;
+    const int cover_pose = cover_hand ? cover_grip_pose(w, &cover_pose2, &cover_blend) : -1;
     if (cover_pose >= 0) s_hn_gpose.store(cover_pose, std::memory_order_relaxed);
+    s_hn_gpose2.store(cover_pose >= 0 ? cover_pose2 : -1, std::memory_order_relaxed);
+    s_hn_gblend.store(cover_pose >= 0 ? cover_blend : 0.0f, std::memory_order_relaxed);
     const int grip_pose = cover_pose >= 0 ? cover_pose : grip_pose_now(w);
     // THE HOLD OFFSET: while a magazine or a shell is in the hand, not on its way in, the hand sits on the controller
     // where the weapon's calibration put it (or, calibrating, where the calibration has it now).
@@ -1527,6 +1531,8 @@ ReloadHandNow reload_engine_hand_now() {
     n.hoff_freeze = s_hn_hoff_freeze.load(std::memory_order_relaxed);
     n.finger_pose = s_hn_fpose.load(std::memory_order_relaxed);
     n.grip_pose = s_hn_gpose.load(std::memory_order_relaxed);
+    n.grip_pose2 = s_hn_gpose2.load(std::memory_order_relaxed);
+    n.grip_blend = s_hn_gblend.load(std::memory_order_relaxed);
     n.replay_pose = s_hn_replay.load(std::memory_order_relaxed);
     n.grip_note = s_hn_gnote.load(std::memory_order_relaxed);
     for (int i = 0; i < 3; ++i) n.grip_off[i] = s_hn_goff[i].load(std::memory_order_relaxed);
