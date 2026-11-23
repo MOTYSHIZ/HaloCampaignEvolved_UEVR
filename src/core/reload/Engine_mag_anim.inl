@@ -835,6 +835,15 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why) {
 Vec3  s_cov_grab{};
 bool  s_cov_closing = false;
 float s_cov_frac = 0.0f;
+bool  s_cov_sounded = false;   // this grab's open or close sound has played (it re-arms below half way)
+// THE COVER'S SOUNDS (chargeHandle.cover*Sound): open falls back to the magazine's unlock sound, as the button plays it.
+void cover_sound(int which) {
+    const auto& rk = rw_held().rack;
+    const std::string& ev = which == 0 ? rk.cover_grab_sound
+                          : which == 1 ? (rk.cover_open_sound.empty() ? ma_w().unlock_sound : rk.cover_open_sound)
+                                       : rk.cover_close_sound;
+    if (!ev.empty()) ak_post_event_named(ev, which == 0 ? "cover grab" : which == 1 ? "cover open" : "cover close");
+}
 // THE HAND ON THE COVER (user 2026-11-22: "the hand doesn't go to the cover's proper grip when I am lifting or closing
 // it"): while the hand lifts or shuts it, the drawn hand rides the cover's grip point as the gun is posed from the range,
 // as a charge handle posed from its animation does (reload_hand_publish, place 2). The cover HINGES (~87 deg), so the grab
@@ -933,8 +942,12 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
         const float t = r.from + (r.to - r.from) * frac;
         if (std::fabs(frac - s_cov_frac) > 1e-3f) ma_pose(r, t);
         s_cov_frac = frac;
+        // Its sound as it REACHES open or shut, the hand still on it; worked back past half way, it can sound again.
+        if (frac >= 0.95f && !s_cov_sounded) { s_cov_sounded = true; cover_sound(s_cov_closing ? 2 : 1); }
+        else if (frac < 0.5f) s_cov_sounded = false;
         if (grip) return true;
         const bool through = frac >= 0.5f;
+        if (through && !s_cov_sounded) { s_cov_sounded = true; cover_sound(s_cov_closing ? 2 : 1); }   // let go to finish it
         const int sup = reload_gun_hand() ? 1 : 2;
         if (s_cov_closing) {
             if (through) { reload_haptic_step("cover shut", sup, 0.05f, 0.7f); ma_play(r, t, r.to, MaWhy::CoverClose); }
@@ -971,7 +984,6 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
         s_cov_button = false;
         if (!ma_capture_rest()) return true;
         if (!ma_pose(m.unlock, m.unlock.from)) return true;
-        if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
     } else if (!ma_pose(cl, cl.from)) {
         // A COVER THAT CANNOT BE DRAWN SHUTTING still shuts: open, the trigger is dead, so a missing close animation would
         // keep the gun from firing for good. The gun goes back to its own animation, closed.
@@ -979,12 +991,15 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
             if (g_cfg.reload_vr_log)
                 API::get()->log_info("[Halo-CampE-UEVR] COVER the close animation '%s' is not loaded: the cover is shut without it", cl.anim.c_str());
             reload_haptic_step("cover shut", reload_gun_hand() ? 1 : 2, 0.05f, 0.7f);
+            cover_sound(0); cover_sound(2);
             ma_release("the cover is shut (no animation)"); ma_set(Ma::None, "the cover is shut"); s_ma_rest_ok = false;
         }
         return true;
     }
     s_cov_grab = hand;
     s_cov_frac = 0.0f;
+    s_cov_sounded = false;
+    cover_sound(0);
     s_ma_weapon = weapon_key();
     ma_set(Ma::Cover, s_cov_closing ? "the hand pushes the cover down" : "the hand lifts the cover");
     return true;
@@ -1015,7 +1030,8 @@ bool ma_press() {
         s_cov_button = rw_held().rack.cover_close.set();
         if (s_cov_button) cover_rest_note();   // opened by the button: shut until now
         if (!ma_capture_rest()) return false;
-        if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
+        if (s_cov_button) cover_sound(1);   // a cover's open sound (its unlock sound when it has none of its own)
+        else if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
         if (m.unlock.set()) { if (!ma_play(m.unlock, m.unlock.from, m.unlock.to, MaWhy::Unlock)) return false; }
         else { s_ma_weapon = weapon_key(); ma_set(Ma::Unlocked, "unlocked (no unlock animation)"); }
         reload_haptic_step("unlock", reload_gun_hand() ? 2 : 1, 0.04f, 0.5f);
@@ -1471,6 +1487,8 @@ void ma_weapon_arrived() {
     // hand takes a magazine.
     if (!rw_held().grab_sound.empty()) ak_find_event(rw_held().grab_sound);
     if (!rw_held().insert_sound.empty()) ak_find_event(rw_held().insert_sound);
+    for (const std::string* ev : {&rw_held().rack.cover_grab_sound, &rw_held().rack.cover_open_sound, &rw_held().rack.cover_close_sound})
+        if (!ev->empty()) ak_find_event(*ev);
 }
 
 // ---- THE CHARGE HANDLE BY ANIMATION (halo_vr_reloads.json chargeHandle.anim; user 2026-11-15: "turn the slide hand pose
