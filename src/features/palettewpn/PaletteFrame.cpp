@@ -968,6 +968,7 @@ void palette_wpn_stereo_pre_eye_instruments(int index) {
             const Vec3 v0{halo::g_meshV0_x.load(std::memory_order_relaxed), halo::g_meshV0_y.load(std::memory_order_relaxed), halo::g_meshV0_z.load(std::memory_order_relaxed)};
             const Vec3 off = quat_rotate(pr, v0);
             if (std::isfinite(mp) && std::isfinite(my) && std::isfinite(off.x))
+                // TWO-CLOCKS: render rate -- the eye callback (palette_wpn_stereo_pre_eye_instruments); a dev instrument
                 halo::holster_marker_place_rot(pinc, Vec3{ppos.x + off.x, ppos.y + off.y, ppos.z + off.z}, mp, my, mr);
         }
     }

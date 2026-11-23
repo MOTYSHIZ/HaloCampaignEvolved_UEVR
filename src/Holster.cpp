@@ -699,6 +699,7 @@ void holster_update(float dt) {
             holster_marker_show(m, show);
             if (!show) { marker_render_drop(m); return; }
             const Vec3 room{anchor.x + o.x * c + o.z * s, anchor.y + o.y, anchor.z + (-o.x * s + o.z * c)};
+            // TWO-CLOCKS: room (marker_render_anchor below) -- the render pass re-places it every frame
             holster_marker_place(m, holster_room_to_world(room, hpos));
             marker_render_anchor(m, room);
             // 12.5x: holstermarkerscale keeps its meaning (0.08 = "natural size") across the move
@@ -714,6 +715,7 @@ void holster_update(float dt) {
             holster_marker_show(m, s_grenade_armed);
             if (!s_grenade_armed) marker_render_drop(m);
             if (s_grenade_armed) {
+                // TWO-CLOCKS: room (marker_render_anchor below) -- the render pass re-places it every frame
                 holster_marker_place(m, holster_room_to_world(s_carry_off ? gpos : pos, hpos));
                 marker_render_anchor(m, s_carry_off ? gpos : pos);
                 holster_marker_scale(m, (double)g_cfg.holster_marker_scale * 12.5);
@@ -842,6 +844,7 @@ void holster_update(float dt) {
                 float bpd = 0.0f, byd = 0.0f, brd = 0.0f;
                 quat_to_rotator(bq.x, bq.y, bq.z, bq.w, &bpd, &byd, &brd);
                 holster_marker_show(m, true);
+                // TWO-CLOCKS: room (marker_render_anchor_rot below) -- the render pass re-places it every frame
                 holster_marker_place_rot(m, bw, bpd, byd, brd);
                 marker_render_anchor_rot(m, room, bpd, byd, brd);
                 holster_marker_scale(m, (double)g_cfg.reload_mag_scale);
@@ -862,6 +865,7 @@ void holster_update(float dt) {
                                                U.x * up0.x + U.y * up0.y + U.z * up0.z);
                 holster_marker_show(m, true);
                 if (!features_holster_mag_in_hand(m, gpos, hpos, pitchr, yawr, rollr)) {
+                // TWO-CLOCKS: UNANCHORED (fallback only) -- the reload engine's render-rate held magazine takes it (features_holster_mag_in_hand); without the engine it is placed in the hand on the tick only
                 holster_marker_place_rot(m, holster_room_to_world(gpos, hpos),
                                          pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
                 }

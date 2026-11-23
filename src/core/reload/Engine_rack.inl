@@ -436,6 +436,7 @@ void zone_recolour(ZoneSphere& z, API::UObject* d, int state) {
 void zone_sphere_show(ZoneSphere& z, const Vec3& room, const Vec3& world, float diam_m, bool hot_now, const char* what) {
     auto* d = zone_spawn(z, L"StaticMesh /Engine/BasicShapes/Sphere.Sphere", what);
     if (d == nullptr) return;
+    // TWO-CLOCKS: room (marker_render_anchor) -- the render pass re-places it; a zone on the gun follows the hand at tick rate (a debug sphere)
     holster_marker_place(d, world); zone_show_now(z, d); marker_render_anchor(d, room);
     if (std::fabs(diam_m - z.scale) > 1e-4f) { z.scale = diam_m; holster_marker_scale(d, (double)diam_m); }
     zone_recolour(z, d, hot_now ? 1 : 0);
@@ -447,6 +448,7 @@ void zone_tube_show(ZoneSphere& z, const Vec3& room, const Vec3& world, const Qu
     if (d == nullptr) return;
     float pd = 0.0f, yd = 0.0f, rd = 0.0f;
     quat_to_rotator(q.x, q.y, q.z, q.w, &pd, &yd, &rd);
+    // TWO-CLOCKS: room (marker_render_anchor_rot) -- the render pass re-places it; a zone on the gun follows the hand at tick rate (a debug tube)
     holster_marker_place_rot(d, world, pd, yd, rd); zone_show_now(z, d); marker_render_anchor_rot(d, room, pd, yd, rd);
     if (std::fabs(diam_m - z.scale) > 1e-4f || std::fabs(len_m - z.scale2) > 1e-4f) {
         z.scale = diam_m; z.scale2 = len_m;
