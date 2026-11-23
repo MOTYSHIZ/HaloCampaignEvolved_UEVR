@@ -884,7 +884,17 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
         if (!ma_capture_rest()) return true;
         if (!ma_pose(m.unlock, m.unlock.from)) return true;
         if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
-    } else if (!ma_pose(cl, cl.from)) return true;
+    } else if (!ma_pose(cl, cl.from)) {
+        // A COVER THAT CANNOT BE DRAWN SHUTTING still shuts: open, the trigger is dead, so a missing close animation would
+        // keep the gun from firing for good. The gun goes back to its own animation, closed.
+        if (ma_seq(cl.anim, nullptr) == nullptr) {
+            if (g_cfg.reload_vr_log)
+                API::get()->log_info("[Halo-CampE-UEVR] COVER the close animation '%s' is not loaded: the cover is shut without it", cl.anim.c_str());
+            reload_haptic_step("cover shut", reload_gun_hand() ? 1 : 2, 0.05f, 0.7f);
+            ma_release("the cover is shut (no animation)"); ma_set(Ma::None, "the cover is shut"); s_ma_rest_ok = false;
+        }
+        return true;
+    }
     s_cov_grab = hand;
     s_cov_frac = 0.0f;
     s_ma_weapon = weapon_key();
@@ -1159,6 +1169,15 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     if (g_cfg.reload_vr_log)
         API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the %s gun's push: '%s' %.2f -> %.2f s", s_sl_empty_at_drop ? "empty" : "full",
                              r.anim.c_str(), r.from, r.to);
+    // THE PUSH'S ANIMATION IS NOT IN MEMORY (a wrong name in the table, or one the game has not loaded): the magazine at the
+    // mouth goes home at once rather than being refused every tick for as long as the player tries (user 2026-11-22, the
+    // rocket launcher: 463 refusals, the reload never finished). ma_seq remembers a miss for 30 s, so this costs no walk.
+    if (ma_seq(r.anim, nullptr) == nullptr) {
+        if (g_cfg.reload_vr_log)
+            API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the push animation '%s' is not loaded: the magazine goes home without it", r.anim.c_str());
+        ma_seat_now("at the mouth, its push animation not loaded");
+        return 1;
+    }
     // The push runs the line back, from the mouth to the rest where the magazine seats, entered where the magazine is.
     if (!ma_line_begin(is, ie, hw, r.from, r.to, u0)) return 2;
     if (!ma_pose(r, r.from + (r.to - r.from) * u0)) return 2;

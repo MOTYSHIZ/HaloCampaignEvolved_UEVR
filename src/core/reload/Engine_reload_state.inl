@@ -39,6 +39,7 @@ std::string   s_rs_recent[2];            // the last two identities held
 std::string   s_rs_carry[2];             // reloadstate 3: those two, frozen at the last level change
 long long     s_rs_carry_until = 0;
 bool          s_rs_death_cleared = false;
+bool          s_rs_dead_seen = false;    // the death camera was up since the last tick alive (reload_state_track)
 std::string   s_rs_hands[2];             // the two types carried, the one in hand first
 bool          s_rs_after_reset = false;  // the next identity adoption follows a gesture reset
 bool          s_rs_live_no_manual = false;   // the weapon in hand has no manual reload (reloadskipweapons)
@@ -213,6 +214,24 @@ void rs_live_load(const RsRec& r, const char* why) {
 }
 void reload_state_track() {
     const long long nowt = now_ticks();
+    // THE RESPAWN: A DEATH REVERTS TO THE CHECKPOINT, and the game puts every gun back as the checkpoint saved it -- under
+    // the SAME object index, so the counts kept for those guns would carry over (user 2026-11-22: "it feels weird to still
+    // have an unloaded weapon when I reload a checkpoint if it was unloaded when I died"). Forgotten as the death camera
+    // ends, each gun is taken as the game has it when it is next in hand. The forget as the death camera BEGINS (below,
+    // reload_state_on_reset) was latched until a gesture reset made while alive, which an ordinary respawn never makes:
+    // 9 of ~45 deaths in that session cleared anything. The latch now ends with the death camera too.
+    {
+        const bool dead_now = g_dbg_persp.load(std::memory_order_relaxed) == 2;
+        if (dead_now) {
+            s_rs_dead_seen = true;
+        } else {
+            s_rs_death_cleared = false;
+            if (s_rs_dead_seen) {
+                s_rs_dead_seen = false;
+                if (g_cfg.reload_state_death == 1) rs_forget_all("respawn: every gun as the checkpoint left it");
+            }
+        }
+    }
     // A replaced PlayerController is a map load (the aim reference keys off the same change).
     if (auto* pc = API::get()->get_player_controller(0)) {
         if (pc != s_rs_pc) {
@@ -347,6 +366,7 @@ void reload_state_on_reset() {
         s_rs_live_id.clear(); s_rs_live_type.clear(); s_rs_live_datum = -1;
         s_rs_after_reset = true;
     }
+    if (dead) s_rs_dead_seen = true;   // reload_state_track forgets again as the death camera ends
     if (dead && g_cfg.reload_state_death == 1 && !s_rs_death_cleared) {
         // A death drops the guns; the respawn loadout starts with nothing in progress.
         rs_forget_all("death camera");
