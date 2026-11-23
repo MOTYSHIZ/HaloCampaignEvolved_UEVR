@@ -858,7 +858,10 @@ void cover_rest_note() {
 // OPENED BY THE EJECT BUTTON (not the hand): while the cover pops open the left hand plays the game's own push-up (user
 // 2026-11-22: "if I press the reload button ... his left hand is set to automatically just animate that push up").
 bool s_cov_button = false;
-bool ma_cover_hand() { return s_ma == Ma::Cover || (s_ma == Ma::Play && s_ma_why == MaWhy::Unlock && s_cov_button); }
+// Off by default (coverbuttonhand; user 2026-11-22: "more intrusive than I was expecting"): the hand stays on the controller.
+bool ma_cover_hand() {
+    return s_ma == Ma::Cover || (g_cfg.cover_button_hand && s_ma == Ma::Play && s_ma_why == MaWhy::Unlock && s_cov_button);
+}
 // THE GAME'S OWN HAND ON THE COVER, frame by frame (user 2026-11-22: "it looks like it's using the AR's hand animation"):
 // the cover is posed from a stretch of the weapon's reload, and the pose library holds that reload's grip frames
 // (rocket-cover-open / -shut, decoded at 30 frames/s, `src` the frame). The frame for the time the gun is posed at now --

@@ -2040,6 +2040,10 @@
     // ...and that round comes off the reserve for good (rackejectlose). Off by default (user 2026-11-22: "I don't think
     // reserve removal adds too much to the player experience"): the round leaves the gun and is back in the reserve.
     bool  rack_eject_lose = false;
+    // THE LEFT HAND PLAYS THE COVER'S OPENING when the eject button opens it (coverbuttonhand): the drawn hand goes to the
+    // cover and plays the game's own grip frames while it opens. Off by default (user 2026-11-22: "more intrusive than I
+    // was expecting"); the hand stays on the controller. Player key, live.
+    bool  cover_button_hand = false;
     bool  reload_vr_log = false;          // the manual reload's own evidence lines
     bool  holster_throw_log = false;      // the poll-rate throw's own evidence lines
     bool  grenade_swallow_log = false;    // the grenade strip's one-shot evidence line

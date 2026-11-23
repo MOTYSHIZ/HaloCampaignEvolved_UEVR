@@ -113,7 +113,9 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD mag dropped at (%.0f %.0f %.0f), scale %.2f", loc.x, loc.y, loc.z, scl.x);
 }
 // THE EJECTED ROUND (rackeject): a copy of the gun's own cartridge part (its *_bullet* mesh, the rounds shown on the gun,
-// am_bullets_tick) falls from where that part is. A gun without one ejects nothing to see; the count still drops.
+// am_bullets_tick) is thrown out from the charging handle or slide -- by the ejection port -- out to the gun's side and up,
+// as a round flies from a racked gun (user 2026-11-22: dropped from where the rounds sit, inside the gun, it fell straight
+// down unseen). A gun without a cartridge part ejects nothing to see; the count still drops.
 TrackedObject s_rounddrop;
 long long     s_rounddrop_at = 0;
 void round_eject_spawn() {
@@ -126,6 +128,7 @@ void round_eject_spawn() {
     if (!call_ret_vec3(part, L"K2_GetComponentLocation", &loc)) return;
     call_ret_vec3(part, L"K2_GetComponentRotation", &rot);
     call_ret_vec3(part, L"K2_GetComponentScale", &scl);
+    { Vec3 at{}; auto* rack = s_np_slide.get(); if (rack != nullptr && call_ret_vec3(rack, L"K2_GetComponentLocation", &at)) loc = at; }
     auto* owner = API::get()->get_local_pawn(0);
     if (owner == nullptr) return;
     if (auto* old = s_rounddrop.get()) ue_destroy_component(old);   // one at a time
@@ -141,6 +144,21 @@ void round_eject_spawn() {
       m->call_function(L"SetCollisionProfileName", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 3; m->call_function(L"SetCollisionEnabled", p); }   // QueryAndPhysics
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; m->call_function(L"SetSimulatePhysics", p); }
+    // THROWN: out to the gun mesh's side (its right vector) and up, about 1.2 m/s and 1.5 m/s in real units (UE cm through
+    // the player's world scale).
+    if (auto* gun = reload_weapon_default_comp()) {
+        Vec3 r{}, u{};
+        auto* cls = m->get_class();
+        auto* fn = cls != nullptr ? cls->find_function(L"SetPhysicsLinearVelocity") : nullptr;
+        if (fn != nullptr && call_ret_vec3(gun, L"GetRightVector", &r) && call_ret_vec3(gun, L"GetUpVector", &u)) {
+            const double cm = (double)uevr_cm_per_metre();
+            const double v[3] = {(r.x * 1.2 + u.x * 1.5) * cm, (r.y * 1.2 + u.y * 1.5) * cm, (r.z * 1.2 + u.z * 1.5 + 0.5) * cm};
+            alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+            bool ok = true;
+            sm_put(fn, q, sizeof(q), L"NewVel", v, sizeof(v), &ok);
+            if (ok && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) m->process_event(fn, q);
+        }
+    }
     s_rounddrop.set(m);
     s_rounddrop_at = now_ticks();
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD round ejected by the rack at (%.0f %.0f %.0f)", loc.x, loc.y, loc.z);
