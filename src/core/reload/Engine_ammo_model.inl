@@ -474,7 +474,11 @@ void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the 
 void round_eject_spawn();   // Engine_ammo_dump_magdrop.inl
 void am_on_rack() {
     if (!s_am_have) return;
-    if (g_cfg.rack_eject && !s_sl_lock_pending && s_am.rack_eject()) { round_eject_spawn(); am_log_state("racked: the chambered round ejected"); return; }
+    if (g_cfg.rack_eject && !s_sl_lock_pending && s_am.rack_eject(g_cfg.rack_eject_lose)) {
+        round_eject_spawn();
+        am_log_state(g_cfg.rack_eject_lose ? "racked: the chambered round ejected and lost" : "racked: the chambered round ejected, back to the reserve");
+        return;
+    }
     if (s_am.rack()) am_log_state("racked");
 }
 
