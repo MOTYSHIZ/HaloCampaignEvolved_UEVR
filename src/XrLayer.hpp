@@ -337,6 +337,14 @@ void xrlayer_set_quad_head_relative(int slot, bool on);
 // panel swung away in exactly those cameras. Takes precedence over head-relative; cleared on retire.
 void xrlayer_set_quad_view_relative(int slot, bool on);
 
+// GAME THREAD. This slot RIDES A TRACKED DEVICE: `local_m` is a point in that device's own frame (room metres, as
+// get_pose reports it, `use_aim` the same flag), rebuilt EVERY RENDERED FRAME from the device's and the head's poses
+// read then, and raised `up_cm` (UE cm) along the room's up. For a quad over something held in the hand -- the reload
+// prompt over the charging handle -- where any game-tick frame (the rig is posed from the hand only on the tick) would
+// step at the tick rate as the hand moves. Publish the world point with xrlayer_notice_quad as usual (head- and
+// view-relative OFF): it is the fallback for a frame the poses do not read. Retiring the slot clears it.
+void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm);
+
 // RENDER THREAD, each frame before xrlayer_note_eye: the view base's rotation for this frame.
 void xrlayer_note_view_base(float pitch, float yaw, float roll);
 

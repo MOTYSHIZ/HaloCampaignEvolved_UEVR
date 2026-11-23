@@ -170,7 +170,8 @@ void rk_tick();
 bool rk_posed();
 void grip_zone_tube_tick();   // Engine_calib.inl
 void belt_zone_tick();        // Engine_calib.inl: the belt magazine's grab zone, drawn
-void prompt_note_rack(bool due, bool held, const Vec3& world);   // Engine_prompt.inl: the rack's prompt state, each tick
+void prompt_note_rack(bool due, bool held, const Vec3& zone_room, const Vec3& aim_room, const Quat& aim_q, int aim_index,
+                      const Vec3& world);   // Engine_prompt.inl: the rack's prompt state, each tick
 void prompt_tick();                                               // Engine_prompt.inl: the prompt wanted now
 void receiver_zone_tick();    // Engine_calib.inl: the receiver's zone (port or well), drawn
 // Set by reload_release_all (the manual reload switched off) around its ma_reset: the gun's hand-back must not start a

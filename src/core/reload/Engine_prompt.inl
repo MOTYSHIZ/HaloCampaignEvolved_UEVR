@@ -14,7 +14,9 @@ namespace {   // with the declarations in ReloadEngine.cpp
 
 bool      s_pr_rack_due = false;    // a rack is due now (slide_update, prompt_note_rack)
 bool      s_pr_rack_held = false;   // the handle is in the hand
-Vec3      s_pr_rack_w{};            // the handle's grab spot, UE world cm
+Vec3      s_pr_rack_w{};            // the handle's grab spot, UE world cm (the fallback)
+Vec3      s_pr_rack_local{};        // ...in the aim controller's own frame, room metres (what the prompt rides)
+int       s_pr_rack_dev = -1;       // the aim controller
 uint32_t  s_pr_rack_tick = 0;       // the engine tick it was noted on (stale = the rack is not running)
 long long s_pr_rack_since = 0;      // since when it has been due and not in the hand
 bool      s_pr_rack_now = false;    // the trigger was pulled while it was due: shown without the delay
@@ -22,7 +24,8 @@ bool      s_pr_mag = false;         // latched by a trigger pull with the magazi
 bool      s_pr_shell = false;       // latched by a trigger pull on an empty shell-fed gun
 bool      s_pr_warm = false;        // the words drawn (reload_prompt_prewarm) for this session
 
-void prompt_note_rack(bool due, bool held, const Vec3& world) {
+void prompt_note_rack(bool due, bool held, const Vec3& zone_room, const Vec3& aim_room, const Quat& aim_q, int aim_index,
+                      const Vec3& world) {
     const long long now = now_ticks();
     if (!due) {
         s_pr_rack_due = false;
@@ -36,6 +39,9 @@ void prompt_note_rack(bool due, bool held, const Vec3& world) {
     }
     s_pr_rack_held = held;
     s_pr_rack_w = world;
+    // The zone and the hand come from the same snapshot, so their difference is the zone in the hand's frame exactly.
+    s_pr_rack_local = quat_rotate(quat_conj(aim_q), Vec3{zone_room.x - aim_room.x, zone_room.y - aim_room.y, zone_room.z - aim_room.z});
+    s_pr_rack_dev = aim_index;
     s_pr_rack_tick = s_engine_tick;
 }
 
@@ -69,11 +75,19 @@ void prompt_tick() {
     const bool belt_fresh = s_belt_seen && (s_engine_tick - s_belt_tick) <= 2u;
 
     ReloadPromptKind want = ReloadPromptKind::None;
-    Vec3 at{};
-    if (on && pull) { want = ReloadPromptKind::Pull; at = s_pr_rack_w; }
-    else if (on && (s_pr_mag || s_pr_shell) && belt_fresh) {
+    ReloadPromptSpot at;
+    if (on && pull && s_pr_rack_dev >= 0) {
+        want = ReloadPromptKind::Pull;
+        at.device = true;
+        at.device_index = s_pr_rack_dev;
+        at.use_aim = true;   // as slide_update reads the aim hand
+        at.local_m = s_pr_rack_local;
+        at.world = s_pr_rack_w;
+    } else if (on && (s_pr_mag || s_pr_shell) && belt_fresh) {
         want = s_pr_shell ? ReloadPromptKind::Shell : ReloadPromptKind::Mag;
-        at = reload_hand_world(s_belt_room, s_snap.head);
+        // The pouch belongs to the body: the room offset from the head, both from the room the poses report.
+        at.room_m = Vec3{s_belt_room.x - s_snap.head.x, s_belt_room.y - s_snap.head.y, s_belt_room.z - s_snap.head.z};
+        at.world = reload_hand_world(s_belt_room, s_snap.head);
     }
     reload_prompt_show(want, at);
 }

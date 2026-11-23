@@ -176,7 +176,7 @@ void reload_prompt_prewarm() {
     for (ReloadPromptKind k : {ReloadPromptKind::Pull, ReloadPromptKind::Mag, ReloadPromptKind::Shell}) art_for(k);
 }
 
-void reload_prompt_show(ReloadPromptKind kind, const Vec3& spot) {
+void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {
     const int fade = std::clamp(g_cfg.reload_prompt_fade_ms, 1, 2000);
     if (kind == ReloadPromptKind::None || !g_cfg.reload_prompts) {
         if (s_shown != ReloadPromptKind::None) { xrtext_unpin(fade); s_shown = ReloadPromptKind::None; }
@@ -189,8 +189,20 @@ void reload_prompt_show(ReloadPromptKind kind, const Vec3& spot) {
     const float width = std::clamp(g_cfg.reload_prompt_width_cm, 4.0f, 50.0f);
     const float height = width * (float)s_key.h / (float)s_key.w;
     const float up = (std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) + height * (0.5f - kPad)) * uevr_world_scale();
-    const Vec3 centre{spot.x, spot.y, spot.z + up};
-    if (xrtext_pin(*art, s_key.w, s_key.h, centre, width, fade)) s_shown = kind;
+    XrTextPinAt at;
+    at.world = Vec3{spot.world.x, spot.world.y, spot.world.z + up};
+    if (spot.device) {
+        at.device = true;
+        at.device_index = spot.device_index;
+        at.use_aim = spot.use_aim;
+        at.local_m = spot.local_m;
+        at.up_cm = up;
+    } else {
+        // The room's axes as room_to_world turns them: forward = -room z, right = room x, up = room y, UE cm.
+        const float cm = uevr_cm_per_metre();
+        at.room_cm = Vec3{-spot.room_m.z * cm, spot.room_m.x * cm, spot.room_m.y * cm + up};
+    }
+    if (xrtext_pin(*art, s_key.w, s_key.h, at, width, fade)) s_shown = kind;
 }
 
 } // namespace halo
