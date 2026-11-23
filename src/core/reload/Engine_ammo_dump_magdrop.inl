@@ -115,26 +115,73 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
 // THE EJECTED ROUND (rackeject): a copy of the gun's own cartridge part (its *_bullet* mesh, the rounds shown on the gun,
 // am_bullets_tick) is thrown out from the charging handle or slide -- by the ejection port -- out to the gun's side and up,
 // as a round flies from a racked gun; dropped from where the rounds sit, inside the gun, it fell straight down unseen.
-// A gun without a cartridge part ejects nothing to see; the count still drops.
-TrackedObject s_rounddrop;
-long long     s_rounddrop_at = 0;
+// A gun with no cartridge part throws the mesh its entry names (chargeHandle.ejectRound, the Sniper Rifle), loaded when
+// the weapon comes up (round_eject_prepare) so the rack never waits on a load. With neither, nothing is seen; the count
+// still drops.
+// SEVERAL IN THE AIR: a rack worked back and forth ejects a round on every stroke (user 2026-11-23), so each lives its
+// own mag_drop_ms; the oldest goes when a fifth is thrown.
+constexpr int kRoundDrops = 4;
+TrackedObject s_rounddrop[kRoundDrops];
+long long     s_rounddrop_at[kRoundDrops] = {};
+TrackedObject s_round_mesh;          // the entry's ejectRound mesh for the weapon in hand
+std::string   s_round_mesh_path;     // ...and the path it was loaded for ("" = none wanted)
+// Called when the weapon in hand changes: find (or load) its ejectRound mesh now, at the swap, never at the rack.
+// Once per weapon actor and path: a failed load is not retried until either changes (a blocking load every tick would
+// be a hitch every tick).
+void round_eject_prepare(API::UObject* actor) {
+    static API::UObject* s_for = nullptr;
+    const std::string& want = rw_held().rack.eject_round;
+    if (actor == s_for && want == s_round_mesh_path) return;
+    s_for = actor;
+    s_round_mesh_path = want;
+    s_round_mesh = TrackedObject{};
+    if (want.empty()) return;
+    const std::wstring wpath = L"StaticMesh " + std::wstring(want.begin(), want.end());
+    API::UObject* m = API::get()->find_uobject<API::UObject>(wpath.c_str());
+    if (m == nullptr) m = load_asset_by_path(want.c_str());
+    if (m != nullptr) s_round_mesh.set(m);
+    if (g_cfg.reload_vr_log || m == nullptr)
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD ejected-round mesh %s: %s", m != nullptr ? "ready" : "NOT FOUND (a rack ejects nothing to see)", want.c_str());
+}
 void round_eject_spawn() {
-    if (!g_cfg.mag_drop || s_am_bul.n <= 0) return;
-    auto* part = s_am_bul.parts[0].get();
-    if (part == nullptr) return;
-    auto** pm = part->get_property_data<API::UObject*>(L"StaticMesh");
-    if (pm == nullptr || IsBadReadPtr(pm, sizeof(void*)) || *pm == nullptr) return;
+    if (!g_cfg.mag_drop) return;
+    API::UObject* mesh = nullptr;
     Vec3 loc{}, rot{}, scl{1.0f, 1.0f, 1.0f};
-    if (!call_ret_vec3(part, L"K2_GetComponentLocation", &loc)) return;
-    call_ret_vec3(part, L"K2_GetComponentRotation", &rot);
-    call_ret_vec3(part, L"K2_GetComponentScale", &scl);
-    { Vec3 at{}; auto* rack = s_np_slide.get(); if (rack != nullptr && call_ret_vec3(rack, L"K2_GetComponentLocation", &at)) loc = at; }
+    bool have_loc = false;
+    if (s_am_bul.n > 0) {
+        if (auto* part = s_am_bul.parts[0].get()) {
+            auto** pm = part->get_property_data<API::UObject*>(L"StaticMesh");
+            if (pm != nullptr && !IsBadReadPtr(pm, sizeof(void*)) && *pm != nullptr && call_ret_vec3(part, L"K2_GetComponentLocation", &loc)) {
+                mesh = *pm; have_loc = true;
+                call_ret_vec3(part, L"K2_GetComponentRotation", &rot);
+                call_ret_vec3(part, L"K2_GetComponentScale", &scl);
+            }
+        }
+    }
+    auto* gun = reload_weapon_default_comp();
+    if (mesh == nullptr && (mesh = s_round_mesh.get()) != nullptr) {
+        const float k = rw_held().rack.eject_round_scale;
+        scl = Vec3{k, k, k};
+        if (gun != nullptr) { have_loc = call_ret_vec3(gun, L"K2_GetComponentLocation", &loc); call_ret_vec3(gun, L"K2_GetComponentRotation", &rot); }
+    }
+    { Vec3 at{}; auto* rack = s_np_slide.get(); if (rack != nullptr && call_ret_vec3(rack, L"K2_GetComponentLocation", &at)) { loc = at; have_loc = true; } }
+    if (mesh == nullptr || !have_loc) {
+        if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD rack ejected a round with nothing to show (%s)", mesh == nullptr ? "no round part and no ejectRound mesh" : "no place to throw it from");
+        return;
+    }
     auto* owner = API::get()->get_local_pawn(0);
     if (owner == nullptr) return;
-    if (auto* old = s_rounddrop.get()) ue_destroy_component(old);   // one at a time
-    s_rounddrop = TrackedObject{};
-    auto* m = holster_marker_spawn_mesh(owner, *pm, (double)(scl.x > 0.01f ? scl.x : 1.0f));
+    // The free slot, else the oldest.
+    int slot = 0;
+    for (int i = 0; i < kRoundDrops; ++i) {
+        if (s_rounddrop[i].get() == nullptr) { slot = i; break; }
+        if (s_rounddrop_at[i] < s_rounddrop_at[slot]) slot = i;
+    }
+    if (auto* old = s_rounddrop[slot].get()) ue_destroy_component(old);
+    s_rounddrop[slot] = TrackedObject{}; s_rounddrop_at[slot] = 0;
+    auto* m = holster_marker_spawn_mesh(owner, mesh, (double)(scl.x > 0.01f ? scl.x : 1.0f));
     if (m == nullptr) return;
+    // TWO-CLOCKS: world (placed once at the throw; physics owns it from here) -- nothing moves it from the tick afterwards
     holster_marker_place_rot(m, loc, rot.x, rot.y, rot.z);
     holster_marker_show(m, true);
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0;   // KeepWorld x3, no modify
@@ -151,7 +198,7 @@ void round_eject_spawn() {
     // THROWN: out to the gun's right and up, about 1.2 m/s and 1.5 m/s in real units (UE cm through the player's world
     // scale). The weapon's Default mesh has UE +Y as the gun's right and +Z its up (the slide zone reads the drawn
     // weapon's axes the same way, Engine_rack.inl zone_snap 2).
-    if (auto* gun = reload_weapon_default_comp()) {
+    if (gun != nullptr) {
         Vec3 r{}, u{};
         auto* cls = m->get_class();
         auto* fn = cls != nullptr ? cls->find_function(L"SetPhysicsLinearVelocity") : nullptr;
@@ -164,14 +211,17 @@ void round_eject_spawn() {
             if (ok && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) m->process_event(fn, q);
         }
     }
-    s_rounddrop.set(m);
-    s_rounddrop_at = now_ticks();
-    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD round ejected by the rack at (%.0f %.0f %.0f)", loc.x, loc.y, loc.z);
+    s_rounddrop[slot].set(m);
+    s_rounddrop_at[slot] = now_ticks();
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD round ejected by the rack at (%.0f %.0f %.0f)%s", loc.x, loc.y, loc.z,
+                                                  s_am_bul.n > 0 ? "" : " (the entry's ejectRound mesh)");
 }
 void mag_drop_tick() {
-    if (s_rounddrop_at != 0 && now_ticks() - s_rounddrop_at >= ms_to_ticks(g_cfg.mag_drop_ms)) {
-        if (auto* r = s_rounddrop.get()) ue_destroy_component(r);
-        s_rounddrop = TrackedObject{}; s_rounddrop_at = 0;
+    for (int i = 0; i < kRoundDrops; ++i) {
+        if (s_rounddrop_at[i] != 0 && now_ticks() - s_rounddrop_at[i] >= ms_to_ticks(g_cfg.mag_drop_ms)) {
+            if (auto* r = s_rounddrop[i].get()) ue_destroy_component(r);
+            s_rounddrop[i] = TrackedObject{}; s_rounddrop_at[i] = 0;
+        }
     }
     if (s_magdrop_at == 0) return;
     if (now_ticks() - s_magdrop_at < ms_to_ticks(g_cfg.mag_drop_ms)) return;

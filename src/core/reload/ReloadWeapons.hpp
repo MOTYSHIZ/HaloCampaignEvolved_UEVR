@@ -83,6 +83,11 @@ struct Rack {
     // Metres from the grip point the hand may be to grab the part. < 0 = the setting chargehandleradius. The file says
     // chargeHandle.grabRadius in cm (zoneRadius, metres, before 2026-11-13); zone_back/up/right are its grabOffset.
     float zone_radius = -1.0f;
+    // THE ROUND A RACK EJECTS, for a gun with no round part of its own to copy (the Sniper Rifle: its rounds are inside
+    // the magazine mesh). A StaticMesh object path, loaded when the weapon comes up; empty = copy the gun's own round
+    // part, or none. `eject_round_scale` multiplies the mesh's own size.
+    std::string eject_round;
+    float eject_round_scale = 1.0f;
     // THE GRIP, chosen from the game's own reload (the pose library, "<clip>:<frame>", e.g. "rifle-handle:792"): the
     // fingers and where the hand sits on the part while it works it. Empty = the built-in charging-handle grip.
     // Set by the menu's Calibrate slide grab.
