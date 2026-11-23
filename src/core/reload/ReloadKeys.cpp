@@ -30,6 +30,13 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "rackeject") == 0) { g_cfg.rack_eject = (v != 0.0); return true; }
     if (_stricmp(key, "rackejectlose") == 0) { g_cfg.rack_eject_lose = (v != 0.0); return true; }
     if (_stricmp(key, "coverbuttonhand") == 0) { g_cfg.cover_button_hand = (v != 0.0); return true; }
+    if (_stricmp(key, "reloadprompts") == 0) { g_cfg.reload_prompts = (v != 0.0); return true; }
+    if (_stricmp(key, "reloadpromptdelay") == 0) { g_cfg.reload_prompt_delay_ms = (int)clampf((float)v, 0.0f, 20000.0f); return true; }
+    if (_stricmp(key, "reloadpromptwidth") == 0) { g_cfg.reload_prompt_width_cm = clampf((float)v, 4.0f, 50.0f); return true; }
+    if (_stricmp(key, "reloadpromptlift") == 0) { g_cfg.reload_prompt_lift_cm = clampf((float)v, 0.0f, 30.0f); return true; }
+    if (_stricmp(key, "reloadpromptalpha") == 0) { g_cfg.reload_prompt_alpha = clampf((float)v, 0.1f, 1.0f); return true; }
+    if (_stricmp(key, "reloadpromptfade") == 0) { g_cfg.reload_prompt_fade_ms = (int)clampf((float)v, 1.0f, 2000.0f); return true; }
+    if (_stricmp(key, "reloadpromptfont") == 0) { g_cfg.reload_prompt_font = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "reloadvrlog")    == 0) { g_cfg.reload_vr_log = (v != 0.0); return true; }
     if (_stricmp(key, "reloadresetholds") == 0) { g_cfg.reload_reset_holds = (v != 0.0); return true; }
     if (_stricmp(key, "reloadshotgunlog")     == 0) { g_cfg.shotgun_log = (int)clampf((float)v, 0.0f, 2.0f); return true; }

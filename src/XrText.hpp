@@ -21,7 +21,9 @@
 
 #include "Math.hpp"   // Vec3
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace halo {
 
@@ -56,5 +58,18 @@ bool xrtext_show(const std::string& markup);   // the defaults for both
 
 // Every game tick: keeps the showing panel posed and retires it when its fade is done.
 void xrtext_tick();
+
+// ---- A PINNED PICTURE (the reload prompts) -------------------------------------------------------
+// The panel can carry a caller's own pixels instead of a notice: premultiplied, exactly the panel's cell size
+// (xrlayer_text_cell) and channel order (xrlayer_text_is_bgra), centred at a world point that the caller keeps
+// moving. It fades in when pinned, stays while it is kept fresh, and fades out when unpinned -- or by itself
+// when the caller stops refreshing it, so a feature that stops ticking never leaves one hanging in the air.
+// A NOTICE ALWAYS WINS: xrtext_show replaces a pin, and a pin is refused while a notice shows.
+//
+// `centre` is UE world cm; it is drawn relative to the eye, so it does not trail while the player moves.
+// `width_cm` is REAL cm (scaled by the world scale here). Re-pinning the same pixels only moves it.
+bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const Vec3& centre, float width_cm, int fade_in_ms);
+void xrtext_unpin(int fade_out_ms);
+bool xrtext_notice_showing();
 
 } // namespace halo

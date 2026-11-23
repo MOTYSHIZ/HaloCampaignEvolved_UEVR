@@ -1,0 +1,196 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "core/reload/ReloadPrompt.hpp"
+
+#include "Config.hpp"
+#include "GameFont.hpp"
+#include "XrLayer.hpp"
+#include "XrText.hpp"
+#include "core/WorldScale.hpp"   // uevr_world_scale(): the width and lift are real cm
+
+#include "uevr/API.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+using namespace uevr;
+
+namespace halo {
+
+namespace {
+
+// THE PICTURE, laid out in the text panel's cell: the word across the top 56%, the chevron under it, its tip kPad of
+// the height above the bottom (room for the glow). The tip is the point the prompt marks.
+constexpr float kBand = 0.56f;
+constexpr float kPad  = 0.07f;
+
+// The Halo navpoint blues: the word and chevron light, the glow around them deeper.
+constexpr float kInk[3]  = {0.47f, 0.82f, 1.00f};
+constexpr float kGlow[3] = {0.12f, 0.52f, 1.00f};
+
+struct Key {
+    int w = 0, h = 0, font = -1;
+    bool bgra = false;
+    float alpha = -1.0f;
+    bool operator==(const Key& o) const { return w == o.w && h == o.h && font == o.font && bgra == o.bgra && alpha == o.alpha; }
+};
+Key s_key;
+std::vector<uint8_t> s_art[4];
+bool s_tried[4] = {false, false, false, false};
+ReloadPromptKind s_shown = ReloadPromptKind::None;
+
+const wchar_t* word_of(ReloadPromptKind k) {
+    switch (k) {
+        case ReloadPromptKind::Pull:  return L"PULL";
+        case ReloadPromptKind::Mag:   return L"MAG";
+        case ReloadPromptKind::Shell: return L"SHELL";
+        default:                      return nullptr;
+    }
+}
+
+float seg_dist(float px, float py, float ax, float ay, float bx, float by) {
+    const float vx = bx - ax, vy = by - ay;
+    const float l2 = vx * vx + vy * vy;
+    float t = l2 > 0.0f ? ((px - ax) * vx + (py - ay) * vy) / l2 : 0.0f;
+    t = std::clamp(t, 0.0f, 1.0f);
+    const float dx = px - (ax + vx * t), dy = py - (ay + vy * t);
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+// A box blur, rows then columns, `r` pixels each way.
+void box_blur(std::vector<float>& v, int w, int h, int r) {
+    std::vector<float> tmp(v.size());
+    const float inv = 1.0f / (float)(2 * r + 1);
+    for (int y = 0; y < h; ++y) {
+        float acc = 0.0f;
+        for (int x = -r; x <= r; ++x) acc += v[(size_t)y * w + std::clamp(x, 0, w - 1)];
+        for (int x = 0; x < w; ++x) {
+            tmp[(size_t)y * w + x] = acc * inv;
+            acc += v[(size_t)y * w + std::min(x + r + 1, w - 1)] - v[(size_t)y * w + std::max(x - r, 0)];
+        }
+    }
+    for (int x = 0; x < w; ++x) {
+        float acc = 0.0f;
+        for (int y = -r; y <= r; ++y) acc += tmp[(size_t)std::clamp(y, 0, h - 1) * w + x];
+        for (int y = 0; y < h; ++y) {
+            v[(size_t)y * w + x] = acc * inv;
+            acc += tmp[(size_t)std::min(y + r + 1, h - 1) * w + x] - tmp[(size_t)std::max(y - r, 0) * w + x];
+        }
+    }
+}
+
+bool compose(ReloadPromptKind k, const Key& key, std::vector<uint8_t>& out) {
+    const wchar_t* word = word_of(k);
+    if (word == nullptr) return false;
+    const int w = key.w, h = key.h;
+    const int band = std::max(8, (int)((float)h * kBand));
+    std::vector<uint8_t> wc;
+    std::string used;
+    if (!gamefont::rasterise_line(word, w, band, (gamefont::Face)key.font, 0.78f, 0.14f, wc, &used)) return false;
+
+    std::vector<float> cov((size_t)w * h, 0.0f);
+    for (int y = 0; y < band; ++y)
+        for (int x = 0; x < w; ++x) cov[(size_t)y * w + x] = (float)wc[(size_t)y * w + x] / 255.0f;
+
+    // THE CHEVRON: an open V pointing down, its tip the spot.
+    const float cx = (float)w * 0.5f, tip = (float)h * (1.0f - kPad);
+    const float arm = (float)h * 0.24f, half = (float)h * 0.22f, th = std::max(2.0f, (float)h * 0.05f);
+    const int y0 = std::max(0, (int)(tip - arm - th)), y1 = std::min(h - 1, (int)(tip + th));
+    const int x0 = std::max(0, (int)(cx - half - th)), x1 = std::min(w - 1, (int)(cx + half + th));
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+            const float px = (float)x + 0.5f, py = (float)y + 0.5f;
+            const float d = std::min(seg_dist(px, py, cx - half, tip - arm, cx, tip), seg_dist(px, py, cx + half, tip - arm, cx, tip));
+            const float c = std::clamp(th * 0.5f - d + 0.5f, 0.0f, 1.0f);
+            float& v = cov[(size_t)y * w + x];
+            v = std::max(v, c);
+        }
+
+    // THE GLOW: the shapes blurred twice, a deeper blue under the ink.
+    std::vector<float> glow = cov;
+    const int r = std::max(1, (int)((float)h * 0.025f));
+    box_blur(glow, w, h, r);
+    box_blur(glow, w, h, r);
+
+    out.assign((size_t)w * h * 4, 0);
+    for (size_t i = 0; i < cov.size(); ++i) {
+        const float at = cov[i];
+        const float ag = std::min(1.0f, glow[i] * 1.6f) * 0.55f * (1.0f - at);
+        const float a = (at + ag) * key.alpha;
+        const float rr = (kInk[0] * at + kGlow[0] * ag) * key.alpha;   // premultiplied
+        const float gg = (kInk[1] * at + kGlow[1] * ag) * key.alpha;
+        const float bb = (kInk[2] * at + kGlow[2] * ag) * key.alpha;
+        uint8_t* p = &out[i * 4];
+        const uint8_t R = (uint8_t)std::lround(std::clamp(rr, 0.0f, 1.0f) * 255.0f);
+        const uint8_t G = (uint8_t)std::lround(std::clamp(gg, 0.0f, 1.0f) * 255.0f);
+        const uint8_t B = (uint8_t)std::lround(std::clamp(bb, 0.0f, 1.0f) * 255.0f);
+        p[0] = key.bgra ? B : R;
+        p[1] = G;
+        p[2] = key.bgra ? R : B;
+        p[3] = (uint8_t)std::lround(std::clamp(a, 0.0f, 1.0f) * 255.0f);
+    }
+    const std::wstring ws(word);
+    API::get()->log_info("[Halo-CampE-UEVR] RELOAD prompt %s drawn in %s (%d x %d)", std::string(ws.begin(), ws.end()).c_str(),
+                         used.c_str(), w, h);
+    return true;
+}
+
+// The current key, or false when the panel has no cell yet (the layer not up, xrtext off).
+bool current_key(Key* k) {
+    int w = 0, h = 0;
+    xrlayer_text_cell(&w, &h);
+    if (w <= 0 || h <= 0) return false;
+    k->w = w; k->h = h;
+    k->bgra = xrlayer_text_is_bgra();
+    k->font = std::clamp(g_cfg.reload_prompt_font, 0, 2);
+    k->alpha = std::clamp(g_cfg.reload_prompt_alpha, 0.1f, 1.0f);
+    return true;
+}
+
+const std::vector<uint8_t>* art_for(ReloadPromptKind k) {
+    Key key;
+    if (!current_key(&key)) return nullptr;
+    if (!(key == s_key)) {
+        // A new size, font or opacity: every word is drawn again (the showing one is let go first, its pixels change).
+        if (s_shown != ReloadPromptKind::None) { xrtext_unpin(1); s_shown = ReloadPromptKind::None; }
+        s_key = key;
+        for (int i = 0; i < 4; ++i) { s_art[i].clear(); s_tried[i] = false; }
+    }
+    const int i = (int)k;
+    if (i <= 0 || i > 3) return nullptr;
+    if (s_art[i].empty() && !s_tried[i]) {
+        s_tried[i] = true;   // once per key: a word that cannot be drawn is not retried every tick
+        compose(k, s_key, s_art[i]);
+    }
+    return s_art[i].empty() ? nullptr : &s_art[i];
+}
+
+} // namespace
+
+void reload_prompt_prewarm() {
+    if (!g_cfg.reload_prompts) return;
+    for (ReloadPromptKind k : {ReloadPromptKind::Pull, ReloadPromptKind::Mag, ReloadPromptKind::Shell}) art_for(k);
+}
+
+void reload_prompt_show(ReloadPromptKind kind, const Vec3& spot) {
+    const int fade = std::clamp(g_cfg.reload_prompt_fade_ms, 1, 2000);
+    if (kind == ReloadPromptKind::None || !g_cfg.reload_prompts) {
+        if (s_shown != ReloadPromptKind::None) { xrtext_unpin(fade); s_shown = ReloadPromptKind::None; }
+        return;
+    }
+    const std::vector<uint8_t>* art = art_for(kind);
+    if (art == nullptr) return;
+    // The chevron's tip `lift` over the spot: the picture's centre is half its height above its bottom, the tip kPad of
+    // the height above that bottom. Both in real cm, then UE cm through the player's world scale.
+    const float width = std::clamp(g_cfg.reload_prompt_width_cm, 4.0f, 50.0f);
+    const float height = width * (float)s_key.h / (float)s_key.w;
+    const float up = (std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) + height * (0.5f - kPad)) * uevr_world_scale();
+    const Vec3 centre{spot.x, spot.y, spot.z + up};
+    if (xrtext_pin(*art, s_key.w, s_key.h, centre, width, fade)) s_shown = kind;
+}
+
+} // namespace halo

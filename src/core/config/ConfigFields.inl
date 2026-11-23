@@ -2045,6 +2045,17 @@
     // cover and plays the game's own grip frames while it opens. Off by default, as a hand taken off the controller by a
     // button press is intrusive; the hand stays on the controller. Player key, live.
     bool  cover_button_hand = false;
+    // THE RELOAD PROMPTS (reloadprompts; Engine_prompt.inl): a waypoint over what a stalled manual reload waits on --
+    // PULL over the charging handle once a rack has waited reloadpromptdelay (or at once on a trigger pull), MAG or
+    // SHELL over the belt pouch when the trigger is pulled with the magazine out or a shell-fed gun empty. In the game's
+    // own font with a downward chevron; it fades out as the player takes hold of what it points at. Player keys, live.
+    bool  reload_prompts = true;
+    int   reload_prompt_delay_ms = 2000;   // reloadpromptdelay: how long a due rack waits before PULL shows
+    float reload_prompt_width_cm = 16.0f;  // reloadpromptwidth: the prompt's width, real cm
+    float reload_prompt_lift_cm = 6.0f;    // reloadpromptlift: the chevron's tip this far above the spot, real cm
+    float reload_prompt_alpha = 0.92f;     // reloadpromptalpha: its opacity
+    int   reload_prompt_fade_ms = 250;     // reloadpromptfade: the fade in and the fade out
+    int   reload_prompt_font = 0;          // reloadpromptfont: 0 the game's Oxanium, 1 the game's Normative Pro, 2 Windows' Bahnschrift
     bool  reload_vr_log = false;          // the manual reload's own evidence lines
     bool  holster_throw_log = false;      // the poll-rate throw's own evidence lines
     bool  grenade_swallow_log = false;    // the grenade strip's one-shot evidence line
