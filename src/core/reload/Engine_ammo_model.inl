@@ -394,10 +394,12 @@ void am_bullets_restore() {
     for (int i = 0; i < s_am_bul.n; ++i) if (auto* c = s_am_bul.parts[i].get()) mag_set_visible(c, true);
     s_am_bul = AmBullets{};
 }
+void round_eject_prepare(API::UObject* actor);   // Engine_ammo_dump_magdrop.inl
 void am_bullets_tick(bool want) {
     auto* actor = fp_weapon_actor();
     const long long nowt = now_ticks();
     if (actor != s_am_bul.actor) { am_bullets_restore(); s_am_bul.actor = actor; }
+    if (actor != nullptr) round_eject_prepare(actor);   // the ejectRound mesh, loaded at the swap (cheap once done)
     // LOOKED FOR AGAIN until found: the weapon comes up a few ticks before its parts are attached, and one look
     // at the swap found nothing and kept nothing for that gun's whole life (field log 2026-11-12 22:55: the
     // Magnum's rounds never hid).
@@ -474,14 +476,21 @@ void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the 
 void round_eject_spawn();   // Engine_ammo_dump_magdrop.inl
 bool s_am_eject_said = false;   // the next counter refresh says what it did (reloadvrlog): an eject has no game event
 long long s_am_eject_at = 0;    // ...if it comes within a second; a later change is something else
-void am_on_rack() {
+// THE EJECT IS AT FULL TRAVEL (user 2026-11-23: "supposed to happen when the charging handle is fully actuated back, not
+// when the player releases"): the rack calls this as the part reaches the back of its stroke, and the next round comes up
+// at once, so the hand can work it forward and back again for the next without letting go. True = a round left.
+bool am_on_rack_back() {
+    if (!s_am_have || !g_cfg.rack_eject || s_sl_lock_pending || !s_am.rack_eject(g_cfg.rack_eject_lose)) return false;
+    round_eject_spawn();
+    s_am_eject_said = true; s_am_eject_at = now_ticks();
+    am_log_state(g_cfg.rack_eject_lose ? "racked: the chambered round ejected and lost" : "racked: the chambered round ejected, back to the reserve");
+    return true;
+}
+// The stroke completed (let go, or worked forward): an empty chamber takes a round. `eject` false = this stroke already
+// had its eject at the back (am_on_rack_back); true for a rack with no stroke (the dev step).
+void am_on_rack(bool eject) {
     if (!s_am_have) return;
-    if (g_cfg.rack_eject && !s_sl_lock_pending && s_am.rack_eject(g_cfg.rack_eject_lose)) {
-        round_eject_spawn();
-        s_am_eject_said = true; s_am_eject_at = now_ticks();
-        am_log_state(g_cfg.rack_eject_lose ? "racked: the chambered round ejected and lost" : "racked: the chambered round ejected, back to the reserve");
-        return;
-    }
+    if (eject && am_on_rack_back()) return;
     if (s_am.rack()) am_log_state("racked");
 }
 

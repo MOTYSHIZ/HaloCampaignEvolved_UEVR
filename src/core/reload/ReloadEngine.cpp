@@ -69,6 +69,8 @@ void reload_pose_hold(int ms) {
     g_reload_pose_hold_until.store(nowt + span, std::memory_order_release);
 }
 
+API::UObject* load_asset_by_path(const char* path);   // Reticule.cpp (the ejected round's mesh, Engine_ammo_dump_magdrop.inl)
+
 namespace {
 
 // ---- THE AUTHOR'S RELOAD MACHINE, through the bridge (core/host/GestureState.hpp): every read and
