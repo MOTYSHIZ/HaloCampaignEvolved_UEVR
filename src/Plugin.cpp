@@ -4977,6 +4977,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                 // non-contiguous); pass B has already dropped the lowest-priority navpoints, and
                 // the layer sheds further within a priority by apparent size.
                 if (submitted < g_cfg.xr_layer_nav_max) {
+                    // TWO-CLOCKS: world + hold distance -- a navpoint marks a fixed place; hold_cm re-derives the eye ray every rendered frame
                     halo::xrlayer_notice_quad(lay_slot, wp, world_cm, draw_dist, prio);
                     ++submitted;
                 } else {
@@ -6398,6 +6399,7 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                 // the palette weapon (armdriver mode 3) owns the aim. Otherwise the author's tick publish.
                 if (features_reticule_render_publish_mode() == 0) {
                     xrlayer_note_publish_gate(0);   // reached the publish
+                    // TWO-CLOCKS: head (layer_anchor) -- the reticle at the aim's depth, the eye added back every frame (the aim is the tick's unless aimreticulestamp publishes at render)
                     xrlayer_notice_reticule(layer_anchor(halo::XRLAYER_SLOT_RETICULE, target),
                                             g_ret_scale_mul.load());
                 }
@@ -11167,6 +11169,7 @@ void update() {
                                         quat_rotate(q_gun, Vec3{0,0,1}));
                                 }
                                 // Width = the beam's length, height = its thickness.
+                                // TWO-CLOCKS: UNANCHORED (hand) -- head (layer_anchor) cancels walking, but the beam rides the gun and steps at tick rate while the hand moves
                                 halo::xrlayer_notice_quad(halo::XRLAYER_SLOT_GUIDE,
                                                           layer_anchor(halo::XRLAYER_SLOT_GUIDE, mid),
                                                           len, 0.0f,
@@ -11191,6 +11194,7 @@ void update() {
                                 halo::xrlayer_clear_quad_orientation(halo::XRLAYER_SLOT_GUIDE);
                                 // No height argument -- omitting it means SQUARE, which is what
                                 // the label's cell is.
+                                // TWO-CLOCKS: UNANCHORED (hand) -- head (layer_anchor) cancels walking, but the Grip label rides the off hand and steps at tick rate while it moves (xrlayer_set_quad_device_relative would fix it)
                                 halo::xrlayer_notice_quad(halo::XRLAYER_SLOT_GUIDE,
                                                           layer_anchor(halo::XRLAYER_SLOT_GUIDE, a),
                                                           g_cfg.grab_guide_label_cm, 0.0f,
@@ -11647,6 +11651,7 @@ void update() {
             // STANDS DOWN while the third-person eye stamps it every frame on the live controller
             // ray (vehaimray): the layer's snapshot takes one writer, and the stamp is the fresher.
             if (!veh_tp_reticle_stamp_owns())
+                // TWO-CLOCKS: head (layer_anchor) -- the seated reticle; the eye cancels the vehicle's travel, not its turn
                 xrlayer_notice_reticule(layer_anchor(halo::XRLAYER_SLOT_RETICULE, target),
                                                                 g_ret_scale_mul.load());   // seated; see the on-foot call
 

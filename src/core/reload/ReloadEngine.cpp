@@ -2152,6 +2152,7 @@ void reload_engine_render_held() {
     hold_to_world(wp, QD{wx.qx / qn, wx.qy / qn, wx.qz / qn, wx.qw / qn}, wx.sx > 1e-6 ? wx.sx : 1.0, h, &place, &q);
     float pd = 0.0f, yd = 0.0f, rd = 0.0f;
     quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
+    // TWO-CLOCKS: render rate -- this IS the render pass (reload_engine_render_held): the held magazine on this frame's drawn hand
     holster_marker_place_rot(m, place, pd, yd, rd);
 #if HALO_VR_DEV
     // The correction, once a second: how far the drawn wrist moved between the tick's read and the frame -- what the
@@ -2232,6 +2233,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
         if (ma_held_place(carried_p, carried_q, &mp, &mq)) {
             float p2 = 0.0f, y2 = 0.0f, r2 = 0.0f;
             quat_to_rotator(mq.x, mq.y, mq.z, mq.w, &p2, &y2, &r2);
+            // TWO-CLOCKS: room (marker_render_anchor_rot) + the drawn hand at render rate (held_render_note_gun -> reload_engine_render_held)
             holster_marker_place_rot(m, mp, p2, y2, r2);
             marker_render_anchor_rot(m, held_anchor_room(mp, hpos), p2, y2, r2);
             if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq, ma_on_gun());
@@ -2265,6 +2267,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
             quat_to_rotator(q.x, q.y, q.z, q.w, &pd, &yd, &rd);
         }
     }
+    // TWO-CLOCKS: room (marker_render_anchor_rot) + the drawn hand at render rate (held_render_note -> reload_engine_render_held)
     holster_marker_place_rot(m, place, pd, yd, rd);
     marker_render_anchor_rot(m, held_anchor_room(place, hpos), pd, yd, rd);
     if (in_drawn_hand && st < 0.0f && !s_slide_rel_ok) held_render_note(m, true);

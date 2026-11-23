@@ -51,6 +51,7 @@ void twohand_marker_update(bool show, const Vec3& room) {
         marker_tint(m, g_cfg.two_hand_marker_color);
         s_zone_marker.set(m);
     }
+    // TWO-CLOCKS: room (marker_render_anchor below) -- re-anchored at render from the same room point
     holster_marker_place(m, holster_room_to_world(room, hpos));
     holster_marker_show(m, true);
     // Re-anchored at render from the same room point, like every other hand marker (Markers.hpp):

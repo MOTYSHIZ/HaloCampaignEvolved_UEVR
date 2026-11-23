@@ -1021,6 +1021,7 @@ void wh_place_on_weapon(API::UObject* comp, const std::wstring& match, const WhW
     const Vec3 w{a.pos.x + lo.x, a.pos.y + lo.y, a.pos.z + lo.z};
     float p = 0.0f, y = 0.0f, r = 0.0f;
     quat_to_rotator(qs.x, qs.y, qs.z, qs.w, &p, &y, &r);
+    // TWO-CLOCKS: render rate -- the render pass (wristhud_render_frame -> wristhud_place), once a frame on fresh poses
     holster_marker_place_rot(comp, w, p, y, r);
     holster_marker_scale(comp, (double)g_cfg.hud_wpn_scale);
 
@@ -1197,6 +1198,7 @@ void wristhud_place() {
         const Vec3 up0{-sp * cy, -sp * sy, cp};
         const float rollr = std::atan2(U.x * right0.x + U.y * right0.y + U.z * right0.z,
                                        U.x * up0.x + U.y * up0.y + U.z * up0.z);
+        // TWO-CLOCKS: render rate -- the render pass (wristhud_render_frame -> wristhud_place), once a frame on fresh poses
         holster_marker_place_rot(comp, holster_room_to_world(at, hpos),
                                  pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
         holster_marker_scale(comp, (double)g_cfg.wrist_hud_scale);
@@ -1447,6 +1449,7 @@ void wristhud_place() {
                           tr_at.y + R.y * (ccr + v.srgt) + U2.y * (ccu + v.sfwd) + F2.y * 0.006f,
                           tr_at.z + R.z * (ccr + v.srgt) + U2.z * (ccu + v.sfwd) + F2.z * 0.006f};
             holster_marker_show(m, true);
+            // TWO-CLOCKS: render rate -- the render pass (wristhud_render_frame -> wristhud_place), once a frame on fresh poses
             holster_marker_place(m, holster_room_to_world(bp, hpos));
             holster_marker_scale(m, v.is_dot ? dscale : mscale);
         }

@@ -92,6 +92,7 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
     s_magdrop = TrackedObject{};
     auto* m = holster_marker_spawn_mesh(owner, *pm, (double)(scl.x > 0.01f ? scl.x : 1.0f));
     if (m == nullptr) return;
+    // TWO-CLOCKS: none -- the spawn point of a detached physics drop, placed once; physics moves it after
     holster_marker_place_rot(m, loc, rot.x, rot.y, rot.z);
     holster_marker_show(m, true);
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0;   // KeepWorld x3, no modify
@@ -135,6 +136,7 @@ void round_eject_spawn() {
     s_rounddrop = TrackedObject{};
     auto* m = holster_marker_spawn_mesh(owner, *pm, (double)(scl.x > 0.01f ? scl.x : 1.0f));
     if (m == nullptr) return;
+    // TWO-CLOCKS: none -- the spawn point of a detached physics round, placed once; physics moves it after
     holster_marker_place_rot(m, loc, rot.x, rot.y, rot.z);
     holster_marker_show(m, true);
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0;   // KeepWorld x3, no modify

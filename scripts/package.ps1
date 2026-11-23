@@ -25,6 +25,11 @@ $repo = Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'check-world-scale.ps1')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# THE TWO CLOCKS. Every call that places something the player sees names the frame the render path
+# rebuilds it in (a TWO-CLOCKS: marker), or the package fails -- see the script for why.
+& (Join-Path $PSScriptRoot 'check-two-clocks.ps1')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 & (Join-Path $PSScriptRoot 'build.ps1') -SdkPath $SdkPath
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

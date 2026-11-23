@@ -208,12 +208,14 @@ void xrtext_tick() {
         xrlayer_set_quad_head_relative(XRLAYER_SLOT_TEXT, false);
         if (s_pin_at.device) {
             xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, false);
+            // TWO-CLOCKS: device (xrlayer_set_quad_device_relative below) -- a pin in the hand, rebuilt from the controller's pose every frame
             xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pin_at.world, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
             xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, true, s_pin_at.device_index, s_pin_at.use_aim, s_pin_at.local_m,
                                              s_pin_at.up_cm);
         } else {
             xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, false, -1, false, Vec3{}, 0.0f);
             xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, true);
+            // TWO-CLOCKS: room (view-relative) -- a pin on the body, rebuilt against the view base every frame
             xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pin_at.room_cm, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
         }
         return;
@@ -225,6 +227,7 @@ void xrtext_tick() {
     const bool view = (s_anchor == XrTextAnchor::View);
     xrlayer_set_quad_head_relative(XRLAYER_SLOT_TEXT, false);
     xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, view);
+    // TWO-CLOCKS: room (view-relative) for a View notice, world for a World one -- placed once and faces you
     xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pos, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
 }
 
