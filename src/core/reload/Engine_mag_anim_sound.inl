@@ -251,6 +251,7 @@ void reload_well_marker_update(bool show, const Vec3& world) {
         marker_tint(m, g_cfg.well_marker_color);
         s_well_marker.set(m);
     }
+    // TWO-CLOCKS: room (re-anchored below from the seat snapshot) -- the render pass re-places it every frame
     holster_marker_place(m, world);
     holster_marker_show(m, true);
     {   // the one solve: room-anchored like everything else, re-placed per frame (Markers.hpp)

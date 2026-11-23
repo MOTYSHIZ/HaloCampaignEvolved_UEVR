@@ -906,6 +906,7 @@ void aimframe_tick(uint32_t tick) {
 
     xrlayer_set_pane_is_eye_image(true);
     xrlayer_set_frame_hud_width(g_cfg.scope_frame_hud_width);
+    // TWO-CLOCKS: rig + the hand's aim read at render (xrlayer_set_frame_render_dir) -- the frame rides the hand's aim
     xrlayer_notice_quad(XRLAYER_SLOT_PANE, centre, width, 0.0f, 0, width * kFrameHeightOverWidth);
     xrlayer_set_quad_rig_relative(XRLAYER_SLOT_PANE, have_rig, rig_pos, rig_f, rig_r, rig_u);
     if (have_rig) {

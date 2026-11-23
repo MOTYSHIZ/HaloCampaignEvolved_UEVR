@@ -1310,6 +1310,7 @@ bool cal_place_magazine(API::UObject* m, const Vec3& ctrl_p, const Quat& ctrl_q,
     s_cal_last_pos = p; s_cal_last_q = q; s_cal_last_ok = true;
     float pd = 0.0f, yd = 0.0f, rd = 0.0f;
     quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
+    // TWO-CLOCKS: room (marker_render_anchor_rot below) -- the render pass re-places it every frame
     holster_marker_place_rot(m, p, pd, yd, rd);
     marker_render_anchor_rot(m, holster_world_to_room(p, hpos), pd, yd, rd);
     return true;

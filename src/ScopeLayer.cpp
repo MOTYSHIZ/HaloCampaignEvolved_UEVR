@@ -391,6 +391,7 @@ LayerResult layer_present(int slot, void* render_target, int rt_dim, const Scope
     }
 
     bind_proof(BIND_QUAD);
+    // TWO-CLOCKS: rig (xrlayer_set_quad_rig_relative below), else head -- the scope pane rides the weapon rig
     xrlayer_notice_quad(slot, anchor, q.width_cm, 0.0f, kPanePriority);
     // AFTER notice_quad: it decomposes the target the layer has just been given, so the world
     // position must already be stored. Ordering them the other way silently decomposes the PREVIOUS
