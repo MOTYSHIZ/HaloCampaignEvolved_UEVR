@@ -729,7 +729,10 @@ Table default_table() {
     rocket.rack.zone_up = -0.06f;
     rocket.rack.zone_right = -0.05f;
     rocket.chamber = false;
-    const char* kRocketReload = "A_RocketLauncher_first_person_reload_empty";
+    // The game's own name for it ends in "2" (the pak inventory has A_RocketLauncher_first_person_reload_empty2 and _full, no
+    // plain _empty): the decode took the "2" and this name did not, so the cover never posed (user 2026-11-22: "the receiver
+    // just didn't seem to be taking the new rockets").
+    const char* kRocketReload = "A_RocketLauncher_first_person_reload_empty2";
     rocket.rack.cover_close = AnimRange{kRocketReload, 2.033f, 2.267f, 1.0f};
     rocket.mag.eject_button = EjectButton::Unlock;
     rocket.mag.unlock = AnimRange{kRocketReload, 0.333f, 0.667f, 1.0f};
@@ -837,6 +840,20 @@ std::string table_to_json(const Table& t, bool stamp) {
     return o.substr(0, nl + 1) + "  " + kStampKey + b + "\",\n" + o.substr(nl + 1);
 }
 
+// AN ANIMATION NAME THAT NEVER EXISTED, written into players' files by a build: the rocket launcher's reload was named
+// without the "2" its sequence has in the game (2026-11-16 to 2026-11-22). A file read with it gets the real name, so a
+// calibrated file is mended without being rewritten. Exact names only: a name a player chose is never touched.
+static void fix_stale_anim_names(Weapon& w) {
+    static const char* const kStale[][2] = {
+        {"A_RocketLauncher_first_person_reload_empty", "A_RocketLauncher_first_person_reload_empty2"},
+    };
+    AnimRange* ranges[] = {&w.rack.anim, &w.rack.cover_close, &w.mag.eject, &w.mag.unlock, &w.mag.insert, &w.mag.pull_out,
+                           &w.mag.push_in, &w.mag.insert_full, &w.mag.push_in_full};
+    for (AnimRange* r : ranges)
+        for (const auto& s : kStale)
+            if (r->anim == s[0]) r->anim = s[1];
+}
+
 ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     ParseResult res;
     // Line endings do not count as an edit: the stamp is checked on the text with every CR LF made LF,
@@ -879,6 +896,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     t.fallback = builtin.fallback;
     if (const Value* d = ws->get("default")) {
         if (!read_weapon(c, *d, "default", t.fallback)) { res.error = c.err; return res; }
+        fix_stale_anim_names(t.fallback);
         t.fallback.name = "default";
         t.fallback.match.clear();
     }
@@ -908,6 +926,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         if (b != nullptr) w.load_grip_holds = b->load_grip_holds;   // came after version 8 without a bump, as "chamber" did
         if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
+        fix_stale_anim_names(w);
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         // WHAT VERSION 8 ADDED (the cover, 2026-11-16): an entry whose built-in part is a cover gets the cover's flow -- its
         // close range and travel, the magazine's ranges, the unlock button, no chamber -- over what an older file wrote for
