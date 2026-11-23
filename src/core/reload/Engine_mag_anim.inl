@@ -835,6 +835,53 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why) {
 Vec3  s_cov_grab{};
 bool  s_cov_closing = false;
 float s_cov_frac = 0.0f;
+// THE HAND ON THE COVER (user 2026-11-22: "the hand doesn't go to the cover's proper grip when I am lifting or closing
+// it"): while the hand lifts or shuts it, the drawn hand rides the cover's grip point as the gun is posed from the range,
+// as a charge handle posed from its animation does (reload_hand_publish, place 2). The cover HINGES (~87 deg), so the grab
+// point's offset from the part (chargeHandle.grabOffset, set with the cover shut) turns with it: the cover's rotation from
+// shut to now is taken from its socket, against the socket as it was when it was last lifted from shut.
+QD          s_cov_rest_q{0.0, 0.0, 0.0, 1.0};
+bool        s_cov_rest_ok = false;
+std::string s_cov_rest_w;
+void cover_rest_note() {
+    s_cov_rest_ok = false;
+    if (!s_np_have || s_np_count <= 0) return;
+    auto* src = s_np_src.get();
+    XformD x{};
+    if (src == nullptr || !sp_socket_component(src, s_np_parts[0].bone, &x)) return;
+    const double n = std::sqrt(x.qx * x.qx + x.qy * x.qy + x.qz * x.qz + x.qw * x.qw);
+    if (!(n > 0.5)) return;
+    s_cov_rest_q = QD{x.qx / n, x.qy / n, x.qz / n, x.qw / n};
+    s_cov_rest_ok = true;
+    s_cov_rest_w = weapon_key();
+}
+bool ma_cover_hand() { return s_ma == Ma::Cover; }
+// rack_grip_anchor with the grab offset turned with the cover (without a shut rotation for this weapon: unturned).
+bool cover_grip_anchor(const rw::Weapon& w, float out[3], bool with_zone) {
+    if (!s_cov_rest_ok || s_cov_rest_w != weapon_key()) return rack_grip_anchor(w, out, with_zone);
+    if (!s_np_have || s_np_count <= 0) return false;
+    auto* src = s_np_src.get();
+    if (src == nullptr) return false;
+    XformD x{};
+    if (!sp_socket_component(src, s_np_parts[0].bone, &x)) return false;
+    const QD q{x.qx, x.qy, x.qz, x.qw};
+    double o[3];
+    qd_rot(q, s_np_parts[0].orig, o);
+    double p[3] = {x.tx + o[0], x.ty + o[1], x.tz + o[2]};
+    ma_body_apply_point(p);
+    if (with_zone) {
+        const double z[3] = {-(double)w.rack.zone_back * 100.0, (double)w.rack.zone_right * 100.0, (double)w.rack.zone_up * 100.0};
+        const QD inv{-s_cov_rest_q.x, -s_cov_rest_q.y, -s_cov_rest_q.z, s_cov_rest_q.w};
+        double zl[3], zr[3];
+        qd_rot(inv, z, zl);   // into the part's frame as it was, shut
+        qd_rot(q, zl, zr);    // and out with the part as it is now
+        for (int i = 0; i < 3; ++i) p[i] += zr[i];
+    }
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return false;
+    out[0] = (float)(p[1] / 304.8); out[1] = (float)(p[0] / 304.8); out[2] = (float)(p[2] / 304.8);
+    return true;
+}
+
 bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up, bool grip, bool pressed) {
     const auto& cl = rw_held().rack.cover_close;
     const auto& m = ma_w();
@@ -881,6 +928,7 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
     }
     s_cov_closing = s_ma == Ma::Unlocked;
     if (!s_cov_closing) {
+        cover_rest_note();   // the cover shut, before the gun is posed: its grip offset turns from here
         if (!ma_capture_rest()) return true;
         if (!ma_pose(m.unlock, m.unlock.from)) return true;
         if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
@@ -924,6 +972,7 @@ bool ma_press() {
         if (ma_off_hand_world(&h) && ma_pull_begin(h, m.pull_out.from, "eject pressed with the support hand on the magazine")) return true;
     }
     if (m.eject_button == rw::EjectButton::Unlock && (m.unlock.set() || m.pull_out.set())) {
+        if (rw_held().rack.cover_close.set()) cover_rest_note();   // opened by the button: the cover is shut until now
         if (!ma_capture_rest()) return false;
         if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
         if (m.unlock.set()) { if (!ma_play(m.unlock, m.unlock.from, m.unlock.to, MaWhy::Unlock)) return false; }
@@ -1288,6 +1337,10 @@ void ma_tick_body() {
     reload_engine_press_accepted();
     s_grab_pos = s_snap.off; s_grab_live = true;
     ma_release("taken off");
+    // IT MUST LEAVE THE MOUTH BEFORE IT GOES BACK ON (user 2026-11-22: clearing the rocket launcher's pull "didn't solve
+    // it"): taken off right at the mouth, the push saw it there on the same tick and seated it again -- every grab was a
+    // take-off and a re-seat in one frame (17 of them in one session). The pull's end re-arms this; the grab must too.
+    s_ma_mouth_armed = false;
     ma_set(Ma::Open, "taken straight off");
     s_ma_spent = true;
     set_state(ReloadState::MagHeld, "magazine taken off the gun");
@@ -1305,7 +1358,8 @@ void ma_markers_tick() {
     const bool on = (g_cfg.slide_marker && s_snap.poses_ok && (m.pull_out.set() || m.push_in.set() || m.push_in_full.set())) || (cal_mag && s_snap.poses_ok);
     // The grab zone: the magazine is in the gun and the hand may take it (always, while it is being calibrated).
     bool grab_shown = false;
-    if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && (m.pull_out.set() || cal_mag)) {
+    // Unlocked, the magazine is taken by a grab whether or not it has a pull (taken straight off without one).
+    if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && (m.pull_out.set() || cal_mag || s_ma == Ma::Unlocked)) {
         Vec3 gp{}, hw{}; float r = 0.0f;
         if (ma_grab_point(&gp, &r)) {
             bool hot = false;
@@ -1366,6 +1420,7 @@ bool ma_take_spent() { const bool s = s_ma_spent; s_ma_spent = false; return s; 
 void rk_forget_failed();   // below, with the charge handle by animation
 void ma_weapon_arrived() {
     rk_forget_failed();   // a sequence that was not loaded yet may be now
+    gd_weapon_arrived();  // the class of the game's own drop to hide, looked up now rather than mid-reload
     const auto& m = ma_w();
     for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in, &m.insert_full, &m.push_in_full, &rw_held().rack.anim})
         if (r->set()) ma_seq(r->anim, nullptr);

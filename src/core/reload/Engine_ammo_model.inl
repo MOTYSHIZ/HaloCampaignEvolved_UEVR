@@ -165,6 +165,110 @@ ammo::Traits am_traits() {
 
 void am_log_state(const char* what);
 
+// ---- THE GAME'S OWN DROP, HIDDEN (halo_vr_reloads.json "hideGameDrop"; user 2026-11-22: the hidden reload "causes an extra
+// spent rocket tube to be discarded once the rocket launcher has been emptied"). The game drops its spent tube as its own
+// reload runs -- hidden or pressed by us -- and the hands already dropped theirs, so the game's is hidden: while the game
+// reloads this weapon and 3 s after, every 100 ms, the actors of that class within 5 m of the player are hidden (and kept
+// hidden: the game may show them again). Found by class through the engine's own per-class actor list, never a walk; the
+// class itself is looked up once, when the weapon comes into the hand (a ~2-9 ms walk, as the weapon's animations are),
+// and again at most every 20 s until the game has loaded it -- it may load with the first tube.
+API::UClass* s_gd_cls = nullptr;
+std::string  s_gd_cls_name;              // the name s_gd_cls (or its absence) belongs to
+long long    s_gd_looked_at = 0;
+long long    s_gd_until = 0;             // the window: open while the game reloads, then until this
+long long    s_gd_poll_at = 0;
+TrackedObject s_gd_hidden[8];
+int          s_gd_n = 0;
+WalkClass    s_wc_bp_class{ L"Class /Script/Engine.BlueprintGeneratedClass", L"BlueprintGeneratedClass", nullptr, false };
+void gd_find_class(const std::string& name) {
+    if (name != s_gd_cls_name) { s_gd_cls = nullptr; s_gd_cls_name = name; s_gd_looked_at = 0; }
+    if (s_gd_cls != nullptr && uobject_slot_valid(s_gd_cls)) return;
+    s_gd_cls = nullptr;
+    if (name.empty()) return;
+    const long long nowt = now_ticks();
+    if (s_gd_looked_at != 0 && nowt - s_gd_looked_at < ms_to_ticks(20000)) return;
+    s_gd_looked_at = nowt;
+    auto* arr = API::get()->get_uobject_array();
+    if (arr == nullptr) return;
+    const std::wstring want(name.begin(), name.end());
+    const auto t0 = std::chrono::steady_clock::now();
+    const int32_t nn = arr->get_object_count();
+    for (int32_t i = 0; i < nn; ++i) {
+        auto* o = static_cast<API::UObject*>(arr->get_object(i));
+        if (o == nullptr || IsBadReadPtr(o, sizeof(void*)) || !walk_is(o, s_wc_bp_class)) continue;
+        const auto* fn = o->get_fname();
+        if (fn == nullptr || _wcsicmp(fn->to_string().c_str(), want.c_str()) != 0) continue;
+        s_gd_cls = static_cast<API::UClass*>(o);
+        break;
+    }
+    if (g_cfg.reload_vr_log)
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game's drop '%s': %s (%.1f ms)", name.c_str(),
+                             s_gd_cls != nullptr ? "class found, hidden near you during the game's reloads" : "class not loaded yet",
+                             walk_ms_since(t0));
+}
+void gd_weapon_arrived() { if (!rw_held().hide_game_drop.empty()) gd_find_class(rw_held().hide_game_drop); }
+void gd_hide(API::UObject* a, bool hidden) {
+    alignas(16) uint8_t p[16] = {0};
+    p[0] = hidden ? 1 : 0;   // SetActorHiddenInGame(bool bNewHidden)
+    a->call_function(L"SetActorHiddenInGame", p);
+}
+void gd_tick(bool game_reloading) {
+    const std::string& want = rw_held().hide_game_drop;
+    const long long nowt = now_ticks();
+    if (want.empty() || !s_am_have) { s_gd_until = 0; return; }
+    if (game_reloading) {
+        if (s_gd_until == 0) gd_find_class(want);   // a reload begins: the class may have loaded since the weapon came up
+        s_gd_until = nowt + ms_to_ticks(3000);
+    }
+    if (s_gd_until == 0 || nowt > s_gd_until) return;
+    if (nowt - s_gd_poll_at < ms_to_ticks(100)) return;
+    s_gd_poll_at = nowt;
+    // Kept hidden: the ones already hidden, again.
+    for (int i = 0; i < s_gd_n; ++i) if (auto* a = s_gd_hidden[i].get()) gd_hide(a, true);
+    if (s_gd_cls == nullptr || !uobject_slot_valid(s_gd_cls)) return;
+    static API::UFunction* s_fn = nullptr;
+    static API::UObject* s_cdo = nullptr;
+    if (s_fn == nullptr) {
+        auto* gs = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.GameplayStatics");
+        s_cdo = gs != nullptr ? gs->get_class_default_object() : nullptr;
+        s_fn = gs != nullptr ? gs->find_function(L"GetAllActorsOfClass") : nullptr;
+        if (s_fn == nullptr) return;
+    }
+    auto* pc = API::get()->get_player_controller(0);
+    auto* pawn = API::get()->get_local_pawn(0);
+    Vec3 me{};
+    if (s_cdo == nullptr || pc == nullptr || pawn == nullptr || !call_ret_vec3(pawn, L"K2_GetActorLocation", &me)) return;
+    auto* p_ctx = s_fn->find_property(L"WorldContextObject");
+    auto* p_cls = s_fn->find_property(L"ActorClass");
+    auto* p_out = s_fn->find_property(L"OutActors");
+    if (p_ctx == nullptr || p_cls == nullptr || p_out == nullptr || s_fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) return;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    *reinterpret_cast<API::UObject**>(p + p_ctx->get_offset()) = pc;
+    *reinterpret_cast<API::UClass**>(p + p_cls->get_offset()) = s_gd_cls;
+    s_cdo->process_event(s_fn, p);
+    struct TArr { API::UObject** data; int32_t num; int32_t max; };
+    auto* a = reinterpret_cast<TArr*>(p + p_out->get_offset());
+    if (a->data != nullptr && a->num > 0 && a->num < 4096 && !IsBadReadPtr(a->data, (size_t)a->num * sizeof(void*))) {
+        for (int32_t i = 0; i < a->num; ++i) {
+            auto* act = a->data[i];
+            if (act == nullptr || !uobject_slot_valid(act)) continue;
+            bool known = false;
+            for (int j = 0; j < s_gd_n; ++j) if (s_gd_hidden[j].get() == act) { known = true; break; }
+            if (known) continue;
+            Vec3 at{};
+            if (!call_ret_vec3(act, L"K2_GetActorLocation", &at)) continue;
+            const float dx = at.x - me.x, dy = at.y - me.y, dz = at.z - me.z;
+            if (dx * dx + dy * dy + dz * dz > 500.0f * 500.0f) continue;   // 5 m (world cm): ours, not a marine's
+            gd_hide(act, true);
+            s_gd_hidden[s_gd_n < 8 ? s_gd_n++ : 7].set(act);
+            if (g_cfg.reload_vr_log)
+                API::get()->log_info("[Halo-CampE-UEVR] RELOAD hid the game's own %s %.0f cm from you (its reload dropped it; your hands dropped theirs)",
+                                     want.c_str(), std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+    }
+    if (a->data != nullptr) { if (auto* fm = API::FMalloc::get()) fm->free(a->data); }
+}
+
 // The held weapon has a rack the player can work (slidevr on and a rack part found).
 bool am_rack_workable() { return reload_rack_available() && slide_weapon_ok() && slide_rack_available(); }
 
@@ -458,6 +562,7 @@ void am_tick() {
     // the gun holding rounds of ours), or a fresh magazine in hand: the grab sends the game's reload, and the
     // ring from that moment says why the chambered round will not fire yet (user 2026-11-12).
     rg_tick(m, (s_reload == ReloadState::Idle && s_am.loaded() > 0) || s_reload == ReloadState::MagHeld);
+    gd_tick(m.reloading);   // the game's own drop (the rocket launcher's spent tube), hidden while its reload runs
     s_am_prev_reloading = m.reloading;
 
     g_am_block.store(!s_am.trigger_ok(), std::memory_order_relaxed);

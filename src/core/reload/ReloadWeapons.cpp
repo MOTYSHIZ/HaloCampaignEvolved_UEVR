@@ -141,6 +141,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"seatRadius\": " + (w.seat_radius < 0.0f ? std::string("null") : num(w.seat_radius)) + ",\n";
     o += "      \"insertSound\": " + (w.insert_sound.empty() ? std::string("null") : "\"" + esc(w.insert_sound) + "\"") + ",\n";
     o += "      \"bodyBone\": " + (w.body_bone.empty() ? std::string("null") : "\"" + esc(w.body_bone) + "\"") + ",\n";
+    o += "      \"hideGameDrop\": " + (w.hide_game_drop.empty() ? std::string("null") : "\"" + esc(w.hide_game_drop) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
     o += "      \"shotAnimReturnMs\": " + (w.shot_anim_return_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_return_ms)) + ",\n";
     o += "      \"loadPort\": ";
@@ -480,6 +481,11 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             if (!e.is_str()) return c.fail(e, where + " must be null or a bone's name");
             w.body_bone = e.s;
         }
+        else if (k == "hideGameDrop") {
+            if (e.is_null()) { w.hide_game_drop.clear(); continue; }
+            if (!e.is_str() || e.s.empty() || e.s.size() > 95) return c.fail(e, where + " must be null or an actor class's name (1-95 characters)");
+            w.hide_game_drop = e.s;
+        }
         else if (k == "insertSound") {
             if (e.is_null()) { w.insert_sound.clear(); continue; }
             if (!e.is_str()) return c.fail(e, where + " must be null or a sound's name");
@@ -736,13 +742,15 @@ Table default_table() {
     rocket.rack.cover_close = AnimRange{kRocketReload, 2.033f, 2.267f, 1.0f};
     rocket.mag.eject_button = EjectButton::Unlock;
     rocket.mag.unlock = AnimRange{kRocketReload, 0.333f, 0.667f, 1.0f};
-    rocket.mag.pull_out = AnimRange{kRocketReload, 0.667f, 0.900f, 1.0f};
+    // The old pack is taken off the gun by a plain grab (user 2026-11-22: "I don't want an animation range for that"): no
+    // pullOutAnim. The pull is kept: it is the line the fresh pack drops in along.
     rocket.mag.have_pull = true;
     { const float p[3] = {-6.2f, 21.8f, 10.9f}; for (int i = 0; i < 3; ++i) rocket.mag.pull[i] = p[i]; }
     rocket.mag.push_in = AnimRange{kRocketReload, 1.633f, 1.733f, 1.0f};
     rocket.mag.insert = AnimRange{kRocketReload, 1.733f, 2.033f, 1.0f};
     rocket.mag.grab_radius = 16.0f;   // a pack of two big tubes
     rocket.mag.unlock_sound = "spnker_rocket_launcher_hatchopen";   // the step table's "open" for it: as the cover lifts
+    rocket.hide_game_drop = "BP_RocketLauncherTube_C";   // the game's spent tube, dropped by its own (hidden) reload
     t.weapons.push_back(rocket);
     return t;
 }
@@ -794,6 +802,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "the automatic one. bodyBone: while the gun is posed "
          "from one of its own animations, the bone kept where the game's animation had it, so the gun does not shift in your "
          "hand (the Magnum's Body_M); null = the gun is not moved; a file without the key takes the built-in entry's. "
+         "hideGameDrop: the class of an actor the game drops as it reloads this weapon (the rocket launcher's spent tube, "
+         "BP_RocketLauncherTube_C), hidden near you while the manual reload runs, since your hands drop their own; null = "
+         "none; a file without the key takes the built-in entry's. "
          "The menu's Calibrate magazine hold writes handOffset, controllerHold, handShape and handPose for the weapon in your "
          "hand, its stick scrubbing through the reload; Calibrate slide grab writes chargeHandle.handPose. "
          "chargeHandle.anim: null, or { anim, from, to, rate } -- while your hand works the part the whole gun is posed from that "
@@ -924,7 +935,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         if (before_v7 && b != nullptr) { w.mag = b->mag; w.use_charge_handle = b->use_charge_handle; w.two_hand_needs_mag = b->two_hand_needs_mag; }
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
         if (b != nullptr) w.load_grip_holds = b->load_grip_holds;   // came after version 8 without a bump, as "chamber" did
-        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; }
+        if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; w.hide_game_drop = b->hide_game_drop; }
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         fix_stale_anim_names(w);
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;

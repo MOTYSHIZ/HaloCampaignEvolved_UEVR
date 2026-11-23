@@ -242,6 +242,10 @@ struct Weapon {
     // mesh rides 6.49 cm up from the weapon marker in the game, and its reload moves the body 2.5 cm more. The parts still
     // move relative to the body as the animation has them. Empty = the mesh is not moved (the weapons that sit right).
     std::string body_bone;
+    // THE GAME'S OWN DROP, HIDDEN (user 2026-11-22: the hidden reload "causes an extra spent rocket tube to be discarded"):
+    // the class of an actor the game spawns as it reloads this weapon -- the rocket launcher's spent tube -- hidden near the
+    // player while the manual reload runs, because the hands already dropped their own. Empty = nothing hidden.
+    std::string hide_game_drop;
     // WHERE THE HAND SITS ON THE CONTROLLER while it holds this weapon's magazine or shell, under Player IK: cm along
     // the controller's own forward, left and up, then a rotation (quaternion). Set by the hold calibration. Unset =
     // the hand where the controller puts it, as for an empty hand.
