@@ -11168,7 +11168,10 @@ void update() {
                                         halo::XRLAYER_SLOT_GUIDE, d,
                                         quat_rotate(q_gun, Vec3{0,0,1}));
                                 }
-                                // Width = the beam's length, height = its thickness.
+                                // Width = the beam's length, height = its thickness. The label below
+                                // rides the off-hand controller; the beam spans the gun, so it must not.
+                                halo::xrlayer_set_quad_device_relative(halo::XRLAYER_SLOT_GUIDE, false, -1, false,
+                                                                       Vec3{}, 0.0f);
                                 // TWO-CLOCKS: UNANCHORED (hand) -- head (layer_anchor) cancels walking, but the beam rides the gun and steps at tick rate while the hand moves
                                 halo::xrlayer_notice_quad(halo::XRLAYER_SLOT_GUIDE,
                                                           layer_anchor(halo::XRLAYER_SLOT_GUIDE, mid),
@@ -11194,11 +11197,24 @@ void update() {
                                 halo::xrlayer_clear_quad_orientation(halo::XRLAYER_SLOT_GUIDE);
                                 // No height argument -- omitting it means SQUARE, which is what
                                 // the label's cell is.
-                                // TWO-CLOCKS: UNANCHORED (hand) -- head (layer_anchor) cancels walking, but the Grip label rides the off hand and steps at tick rate while it moves (xrlayer_set_quad_device_relative would fix it)
+                                //
+                                // `a` is the off controller's raw pose carried through the rig (see
+                                // meas.hand_gun: the support grip minus the aim grip, both use_aim=false),
+                                // so the controller's own origin IS the label's spot: local offset zero.
+                                // The rig is posed from the hand only on the game tick, so `a` alone
+                                // steps at that rate while the hand moves; the device anchor rebuilds it
+                                // from the controller's pose read at render. `a` (head-relative) stays as
+                                // the fallback for a frame whose poses do not read.
+                                const int32_t guide_sidx = g_cfg.aim_left_hand
+                                    ? API::VR::get_right_controller_index()
+                                    : API::VR::get_left_controller_index();
+                                // TWO-CLOCKS: device (xrlayer_set_quad_device_relative below) -- the Grip label rides the off-hand controller, rebuilt from its pose every frame
                                 halo::xrlayer_notice_quad(halo::XRLAYER_SLOT_GUIDE,
                                                           layer_anchor(halo::XRLAYER_SLOT_GUIDE, a),
                                                           g_cfg.grab_guide_label_cm, 0.0f,
                                                           /*priority=*/4);
+                                halo::xrlayer_set_quad_device_relative(halo::XRLAYER_SLOT_GUIDE, guide_sidx >= 0,
+                                                                       guide_sidx, /*use_aim=*/false, Vec3{}, 0.0f);
                                 on_layer = true;
                             }
                             // The "too short to draw" reporter that lived here is GONE WITH THE GATE
