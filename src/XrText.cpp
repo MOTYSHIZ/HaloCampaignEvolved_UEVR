@@ -40,6 +40,7 @@ const uint8_t*  s_pin_key = nullptr;    // the caller's pixels last handed in: t
 std::vector<uint8_t> s_pin_px;          // a copy, for the fade-out (which re-hands the layer its pixels)
 int             s_pin_w = 0, s_pin_h = 0;
 uint64_t        s_pin_fresh_ms = 0;     // last refreshed: an owner that stops ticking lets it fade by itself
+XrTextPinAt     s_pin_at{};             // where it sits, rebuilt every frame by the layer
 constexpr uint64_t kPinStaleMs = 250;
 
 } // namespace
@@ -148,7 +149,7 @@ bool xrtext_show(const std::string& markup, const XrTextPlacement& where, const 
 
 bool xrtext_notice_showing() { return s_showing && !s_pinned; }
 
-bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const Vec3& centre, float width_cm, int fade_in_ms) {
+bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const XrTextPinAt& at, float width_cm, int fade_in_ms) {
     if (!g_cfg.xr_text || !g_cfg.xr_layer) return false;
     if (s_showing && !s_pinned) return false;   // a notice is up: it keeps the panel
     int cw = 0, ch = 0;
@@ -169,7 +170,8 @@ bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const Vec3& centre
     s_showing = true;
     s_end_ms = UINT64_MAX;
     s_anchor = XrTextAnchor::World;
-    s_pos = centre;
+    s_pin_at = at;
+    s_pos = at.world;
     s_w_cm = std::max(1.0f, width_cm) * (float)ws;
     s_h_cm = s_w_cm * (float)h / (float)w;
     s_pin_fresh_ms = now;
@@ -201,17 +203,22 @@ void xrtext_tick() {
         s_pin_key = nullptr;
         return;
     }
-    // A PINNED PICTURE sits at its world point, published relative to the eye so the layer adds a fresh eye back
-    // every rendered frame: walking does not leave it behind (the tick is slower than the display).
+    // A PINNED PICTURE is rebuilt every rendered frame in its own frame (XrTextPinAt): the room's, or a device's.
     if (s_pinned) {
-        Vec3 eye{};
-        const bool rel = xrlayer_mono_view_pos(&eye);
-        xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, false);
-        xrlayer_set_quad_head_relative(XRLAYER_SLOT_TEXT, rel);
-        const Vec3 at = rel ? Vec3{s_pos.x - eye.x, s_pos.y - eye.y, s_pos.z - eye.z} : s_pos;
-        xrlayer_notice_quad(XRLAYER_SLOT_TEXT, at, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
+        xrlayer_set_quad_head_relative(XRLAYER_SLOT_TEXT, false);
+        if (s_pin_at.device) {
+            xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, false);
+            xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pin_at.world, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
+            xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, true, s_pin_at.device_index, s_pin_at.use_aim, s_pin_at.local_m,
+                                             s_pin_at.up_cm);
+        } else {
+            xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, false, -1, false, Vec3{}, 0.0f);
+            xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, true);
+            xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pin_at.room_cm, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
+        }
         return;
     }
+    xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, false, -1, false, Vec3{}, 0.0f);
     // Re-published every tick: the layer drops a quad whose pose has gone stale, which is how it tells
     // a live notice from a forgotten one. A View panel is ROOM-relative (its offset is in the view
     // base's axes); a World panel is neither.

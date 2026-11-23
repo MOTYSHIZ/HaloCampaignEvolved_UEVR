@@ -76,6 +76,12 @@
 #include <thread>
 #endif
 
+namespace halo {
+// MotionAimControl.cpp: the mod's one pose read (callable off the game thread; the render pass uses it). Declared
+// here rather than included: that header's globals collide with this file's own.
+bool get_pose(UEVR_TrackedDeviceIndex idx, Vec3* pos, Quat* rot, bool use_aim);
+} // namespace halo
+
 using uevr::API;
 
 namespace halo {
@@ -465,6 +471,13 @@ std::atomic<bool>     g_tgt_headrel[XRLAYER_SLOTS]{};
 // rate as mono camera + R(view base) . offset, against the base rotation noted for that frame.
 std::atomic<bool>     g_tgt_viewrel[XRLAYER_SLOTS]{};
 std::atomic<float>    g_vb_pitch{0.0f}, g_vb_yaw{0.0f}, g_vb_roll{0.0f};
+// TARGET RIDES A TRACKED DEVICE (see xrlayer_set_quad_device_relative): a point in that device's own frame, room
+// metres, rebuilt at render rate from the device's and the head's poses read THERE, then placed against the mono camera
+// and this frame's view base. The published world target stays as the fallback for a frame the poses do not read.
+std::atomic<bool>     g_tgt_devrel[XRLAYER_SLOTS]{};
+std::atomic<int>      g_dev_idx[XRLAYER_SLOTS]{};
+std::atomic<bool>     g_dev_aim[XRLAYER_SLOTS]{};
+std::atomic<float>    g_dev_lx[XRLAYER_SLOTS]{}, g_dev_ly[XRLAYER_SLOTS]{}, g_dev_lz[XRLAYER_SLOTS]{}, g_dev_up[XRLAYER_SLOTS]{};
 // The MONO camera the head-relative offsets were measured against, published for readers on the
 // SUBMIT thread that need to turn an offset back into a world point. note_eye writes it every
 // frame. Anything reading g_tgt_* for WORLD-SPACE maths must add this back when the slot's
@@ -4170,6 +4183,7 @@ void xrlayer_retire_quad(int slot) {
     g_slot_orient_on[slot].store(false, std::memory_order_release);
     // Same reasoning for room-relative: the next user of the slot must opt in, not inherit it.
     g_tgt_viewrel[slot].store(false, std::memory_order_relaxed);
+    g_tgt_devrel[slot].store(false, std::memory_order_relaxed);
 }
 
 void xrlayer_invalidate_capture(int slot) {
@@ -4206,6 +4220,20 @@ void xrlayer_set_quad_head_relative(int slot, bool on) {
 void xrlayer_set_quad_view_relative(int slot, bool on) {
     if (slot < 0 || slot >= XRLAYER_SLOTS) return;
     g_tgt_viewrel[slot].store(on, std::memory_order_relaxed);
+}
+
+void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm) {
+    if (slot < 0 || slot >= XRLAYER_SLOTS) return;
+    if (on) {
+        g_dev_idx[slot].store(device_index, std::memory_order_relaxed);
+        g_dev_aim[slot].store(use_aim, std::memory_order_relaxed);
+        g_dev_lx[slot].store(local_m.x, std::memory_order_relaxed);
+        g_dev_ly[slot].store(local_m.y, std::memory_order_relaxed);
+        g_dev_lz[slot].store(local_m.z, std::memory_order_relaxed);
+        g_dev_up[slot].store(std::isfinite(up_cm) ? up_cm : 0.0f, std::memory_order_relaxed);
+    }
+    // RELEASE LAST: the render side reads the flag first, then the frame it describes.
+    g_tgt_devrel[slot].store(on && device_index >= 0, std::memory_order_release);
 }
 
 void xrlayer_note_view_base(float pitch, float yaw, float roll) {
@@ -4828,6 +4856,40 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
             tgt.z = mono_view_pos.z + (float)(lx * X[2] + ly * Y[2] + lz * Z[2]);
         } else if (g_tgt_headrel[s].load(std::memory_order_relaxed)) {
             tgt.x += mono_view_pos.x; tgt.y += mono_view_pos.y; tgt.z += mono_view_pos.z;
+        }
+
+        // DEVICE-RELATIVE: the point rides a tracked device (a controller), rebuilt from that device's pose READ NOW.
+        // A frame anchored to anything the game tick moves (the rig: posed from the hand only on the tick) steps at the
+        // tick rate while the hand moves; the controller's own pose is as fresh as this frame. The point goes from the
+        // device's frame into the room, then from the head into the world exactly as room_to_world does it (forward =
+        // -room z, right = room x, up = room y, turned by the view base), so walking and turning cancel as well.
+        if (g_tgt_devrel[s].load(std::memory_order_acquire)) {
+            Vec3 dp{}, hp{};
+            Quat dq{}, hq{};
+            const int idx = g_dev_idx[s].load(std::memory_order_relaxed);
+            if (idx >= 0 && get_pose((UEVR_TrackedDeviceIndex)idx, &dp, &dq, g_dev_aim[s].load(std::memory_order_relaxed)) &&
+                get_pose(API::VR::get_hmd_index(), &hp, &hq, /*use_aim=*/false)) {
+                const Vec3 rl = quat_rotate(dq, Vec3{g_dev_lx[s].load(std::memory_order_relaxed),
+                                                      g_dev_ly[s].load(std::memory_order_relaxed),
+                                                      g_dev_lz[s].load(std::memory_order_relaxed)});
+                const double cm = (double)uevr_cm_per_metre_cached();
+                const double lx = -((double)dp.z + rl.z - hp.z) * cm;
+                const double ly = ((double)dp.x + rl.x - hp.x) * cm;
+                const double lz = ((double)dp.y + rl.y - hp.y) * cm + (double)g_dev_up[s].load(std::memory_order_relaxed);
+                const double D2R = 0.01745329252;
+                const double p = (double)g_vb_pitch.load(std::memory_order_relaxed) * D2R;
+                const double y = (double)g_vb_yaw.load(std::memory_order_relaxed) * D2R;
+                const double r = (double)g_vb_roll.load(std::memory_order_relaxed) * D2R;
+                const double cp = std::cos(p), sp = std::sin(p), cy = std::cos(y), sy = std::sin(y);
+                const double cr = std::cos(r), sr = std::sin(r);
+                const double X[3] = { cp * cy, cp * sy, sp };
+                const double Y[3] = { sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp };
+                const double Z[3] = { -(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp };
+                const Vec3 t{mono_view_pos.x + (float)(lx * X[0] + ly * Y[0] + lz * Z[0]),
+                             mono_view_pos.y + (float)(lx * X[1] + ly * Y[1] + lz * Z[1]),
+                             mono_view_pos.z + (float)(lx * X[2] + ly * Y[2] + lz * Z[2])};
+                if (std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z)) tgt = t;
+            }
         }
 
         // RIG-RELATIVE: rebuild the world point from the rig AS IT IS THIS FRAME.
