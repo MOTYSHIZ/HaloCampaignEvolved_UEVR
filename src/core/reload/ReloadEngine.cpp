@@ -154,6 +154,8 @@ bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Qu
 bool ma_hand_follows();
 bool ma_hand_busy();
 bool ma_on_gun();
+bool ma_cover_hand();   // the hand is lifting or shutting a cover (Engine_mag_anim.inl)
+bool cover_grip_anchor(const reloadweapons::Weapon& w, float out[3], bool with_zone);
 void ma_tick();
 bool ma_fire_blocked();
 bool ma_two_hand_blocked();
@@ -1421,6 +1423,10 @@ void reload_hand_publish() {
     else if (w.have_port && s_port_home_at != 0 && since_home >= 0 && since_home < ms_to_ticks(hold_ms)) { place = 3; path = 1.0f; }
     else if (s_reload == ReloadState::MagHeld && s_follow_ok.load(std::memory_order_relaxed) &&
              s_engine_tick - s_follow_tick.load(std::memory_order_relaxed) <= 2u) place = 4;
+    // THE HAND ON A COVER it lifts or shuts rides the cover's grip, whatever chargeHandle.hand says (a cover is never racked
+    // from a free hand): the gun is posed from the range and the grip anchor below is read off the cover as it moves.
+    const bool cover_hand = s_cal_mode == 0 && !s_port_active && ma_cover_hand();
+    if (cover_hand) { place = 2; on_rack = true; pull = 0.0f; }
     // THE HOLD OFFSET: while a magazine or a shell is in the hand, not on its way in, the hand sits on the controller
     // where the weapon's calibration put it (or, calibrating, where the calibration has it now).
     {
@@ -1437,7 +1443,8 @@ void reload_hand_publish() {
     // the Magnum's slide (locked back or not) rather than where the rifle's handle would be.
     bool aok = false; float anc[3] = {0.0f, 0.0f, 0.0f};
     if (place == 2 && on_rack) {
-        aok = rack_grip_anchor(w, anc, palettearm::pose_at(grip_pose_now(w)) == nullptr);   // a recorded grip: from the part
+        const bool zone = palettearm::pose_at(grip_pose_now(w)) == nullptr;   // a recorded grip: from the part
+        aok = cover_hand ? cover_grip_anchor(w, anc, zone) : rack_grip_anchor(w, anc, zone);
         if (!aok) place = 0;   // the part cannot be found: the hand stays on the controller, closed on it
         static std::string s_anc_said;
         if (aok && g_cfg.reload_vr_log && s_anc_said != w.name) {
