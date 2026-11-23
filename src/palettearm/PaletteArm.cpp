@@ -633,6 +633,19 @@ pa::HeldShape s_rh_shape = pa::HeldShape::None;
 float s_rh_shape_w = 0.0f;                      // the held shape's weight over the fingers
 int   s_rh_finger_pose = -1;                    // the chosen frame of the game's reload for those fingers (-1 = the shape's own)
 int   s_rh_grip_pose = -1;                      // place 2: the chosen frame for the hand on the rack part (-1 = the built-in grip)
+int   s_rh_grip_pose2 = -1;                     //   ...the next frame of its clip, and how far toward it (a grip played by time)
+float s_rh_grip_blend = 0.0f;
+int   s_rh_finger_pose2 = -1;                   // the same for the fingers
+float s_rh_finger_blend = 0.0f;
+// The second frame only when it is the very next frame of the first one's clip: the two halves of the ask are read
+// apart, and a blend toward any other frame would be a jump.
+const pa::PoseFrame* rh_next_frame(int first, int second, float blend) {
+    if (second < 0 || !(blend > 0.0f) || blend >= 1.0f) return nullptr;
+    const pa::PoseFrame* a = pa::pose_at(first);
+    const pa::PoseFrame* b = pa::pose_at(second);
+    if (a == nullptr || b == nullptr || a->kind != b->kind || std::strcmp(a->clip, b->clip) != 0 || b->src != a->src + 1) return nullptr;
+    return b;
+}
 char  s_rh_override[48] = {0};                  // the pose override's name (handPoseOverride / rack.handPoseOverride), kept as the shape fades
 bool     s_rh_hgrip_ok = false;                 // place 2 with no frame: the grip from the player's own hand (rack.handGrip)
 pa::Vec3 s_rh_grip_off{};                       // the nudge on a grip from an animation (marker frame, palette units)
@@ -1808,6 +1821,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
             if (s_rh_shape_w <= 0.0f) s_rh_shape = pa::HeldShape::None;
             if (ask.shape != pa::HeldShape::None) {
                 s_rh_finger_pose = ask.finger_pose;   // kept while the shape fades out
+                s_rh_finger_pose2 = (ask.finger_pose == ask.grip_pose) ? ask.grip_pose2 : -1;
+                s_rh_finger_blend = std::isfinite(ask.grip_blend) ? ask.grip_blend : 0.0f;
                 std::snprintf(s_rh_override, sizeof(s_rh_override), "%s", ask.pose_override);
             }
             // A NEW PLACE CROSSFADES with the old one: the old keeps its relation and fades out while the new eases
@@ -1835,6 +1850,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
             if (ask.place == 2) {
                 s_rh_anchor_ok = ask.anchor_ok && pa::finite(ask.anchor); if (s_rh_anchor_ok) s_rh_anchor = ask.anchor;
                 s_rh_grip_pose = ask.grip_pose;
+                s_rh_grip_pose2 = ask.grip_pose2;
+                s_rh_grip_blend = std::isfinite(ask.grip_blend) ? ask.grip_blend : 0.0f;
                 s_rh_hgrip_ok = ask.hand_grip_ok && pa::finite(ask.hand_grip_pos) && pa::valid_basis(ask.hand_grip_basis);
                 if (s_rh_hgrip_ok) { s_rh_hgrip_pos = ask.hand_grip_pos; s_rh_hgrip_basis = ask.hand_grip_basis; }
             }
@@ -3079,10 +3096,21 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // the player chose from the game's own pull (rack.handPose) gives the wrist on the part and its axes.
                 const pa::PoseFrame* gf = pa::pose_at(s_rh_grip_pose);
                 if (gf != nullptr && gf->kind == pa::PoseKind::Grip) {
-                    const pa::Vec3 off{gf->a[0], gf->a[1], gf->a[2]};
+                    pa::Vec3 off{gf->a[0], gf->a[1], gf->a[2]};
                     rel_basis.forward = pa::Vec3{gf->basis[0], gf->basis[1], gf->basis[2]};
                     rel_basis.left    = pa::Vec3{gf->basis[3], gf->basis[4], gf->basis[5]};
                     rel_basis.up      = pa::Vec3{gf->basis[6], gf->basis[7], gf->basis[8]};
+                    // BETWEEN TWO FRAMES (a grip played by time): the wrist goes on from this frame toward the next by the
+                    // blend, so a 30-frames-a-second animation does not step under a hand moving through it.
+                    if (const pa::PoseFrame* g2 = rh_next_frame(s_rh_grip_pose, s_rh_grip_pose2, s_rh_grip_blend)) {
+                        const float w = s_rh_grip_blend;
+                        off = off + (pa::Vec3{g2->a[0], g2->a[1], g2->a[2]} - off) * w;
+                        pa::Mat3 b2{};
+                        b2.forward = pa::Vec3{g2->basis[0], g2->basis[1], g2->basis[2]};
+                        b2.left    = pa::Vec3{g2->basis[3], g2->basis[4], g2->basis[5]};
+                        b2.up      = pa::Vec3{g2->basis[6], g2->basis[7], g2->basis[8]};
+                        rel_basis = pa::slerp_basis(rel_basis, b2, w);
+                    }
                     rel_pos = (s_rh_anchor_ok ? s_rh_anchor : pa::rack_handle_rest()) + off;
                 }
                 else if (s_rh_hgrip_ok) {   // the player's own grip (rack.handGrip), from the part's grip point
@@ -3498,7 +3526,26 @@ bool drive_palette(const pa::PaletteAccess& access) {
             if (front < 0) pa::default_hand_poses(def);
             pa::apply_hand_pose(access.palette, support_arm, front < 0 ? def[tuned] : s_pose_tables[front].p[tuned], 1.0f - s_rh_shape_w);
         }
-        else if (const pa::PoseFrame* pf = pa::pose_at(s_rh_finger_pose)) pa::apply_finger_rotations(access.palette, support_arm, pf->fingers, s_rh_shape_w);
+        else if (const pa::PoseFrame* pf = pa::pose_at(s_rh_finger_pose)) {
+            // Between two frames: each joint normalised-lerped toward the next frame's (the same joint, a frame apart).
+            if (const pa::PoseFrame* p2 = rh_next_frame(s_rh_finger_pose, s_rh_finger_pose2, s_rh_finger_blend)) {
+                float joints[5][4][4];
+                const float w = s_rh_finger_blend;
+                for (int f = 0; f < 5; ++f)
+                    for (int j = 0; j < 4; ++j) {
+                        const float* q1 = pf->fingers[f][j];
+                        const float* q2 = p2->fingers[f][j];
+                        const float sgn = (q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3]) < 0.0f ? -1.0f : 1.0f;
+                        float n = 0.0f;
+                        for (int k = 0; k < 4; ++k) { joints[f][j][k] = q1[k] + (sgn * q2[k] - q1[k]) * w; n += joints[f][j][k] * joints[f][j][k]; }
+                        n = n > 1e-12f ? 1.0f / std::sqrt(n) : 1.0f;
+                        for (int k = 0; k < 4; ++k) joints[f][j][k] *= n;
+                    }
+                pa::apply_finger_rotations(access.palette, support_arm, joints, s_rh_shape_w);
+            } else {
+                pa::apply_finger_rotations(access.palette, support_arm, pf->fingers, s_rh_shape_w);
+            }
+        }
         else pa::apply_held_shape(access.palette, support_arm, s_rh_shape, s_rh_shape_w);
         if (s_rh_shape == pa::HeldShape::ShellPinch && s_rh_push > 0.001f)
             pa::apply_held_shape(access.palette, support_arm, pa::HeldShape::Shell, s_rh_shape_w * s_rh_push);

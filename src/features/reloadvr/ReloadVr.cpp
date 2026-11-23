@@ -82,6 +82,8 @@ void reload_vr_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk&
     if (n.held != 0) a.finger_pose = n.finger_pose;
     else if (n.on_rack && n.place == 2) a.finger_pose = n.grip_pose;
     a.grip_pose = n.grip_pose;
+    a.grip_pose2 = n.grip_pose2;
+    a.grip_blend = n.grip_blend;
     a.replay_pose = n.replay_pose;
     a.grip_note = n.grip_note;
     a.grip_off = palettearm::Vec3{n.grip_off[0], n.grip_off[1], n.grip_off[2]};

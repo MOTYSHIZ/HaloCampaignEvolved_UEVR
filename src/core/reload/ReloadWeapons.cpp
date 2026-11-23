@@ -739,9 +739,12 @@ Table default_table() {
     // plain _empty): the decode took the "2" and this name did not, so the cover never posed (user 2026-11-22: "the receiver
     // just didn't seem to be taking the new rockets").
     const char* kRocketReload = "A_RocketLauncher_first_person_reload_empty2";
-    rocket.rack.cover_close = AnimRange{kRocketReload, 2.033f, 2.267f, 1.0f};
+    // The close: the hand pushes the cover from ~68 deg shut (frames 64-68, decoded). The UNLOCK is that range BACKWARDS
+    // (to < from), the hand lifting the cover as it shuts it (user 2026-11-22: the reload's own opening, 0.333-0.667, is a
+    // flick that pops it, which a lift by the hand did not match). The eject button plays it the same way.
+    rocket.rack.cover_close = AnimRange{kRocketReload, 2.133f, 2.267f, 1.0f};
     rocket.mag.eject_button = EjectButton::Unlock;
-    rocket.mag.unlock = AnimRange{kRocketReload, 0.333f, 0.667f, 1.0f};
+    rocket.mag.unlock = AnimRange{kRocketReload, 2.267f, 2.133f, 1.0f};
     // The old pack is taken off the gun by a plain grab (user 2026-11-22: "I don't want an animation range for that"): no
     // pullOutAnim. The pull is kept: it is the line the fresh pack drops in along.
     rocket.mag.have_pull = true;
