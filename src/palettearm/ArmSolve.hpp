@@ -313,6 +313,10 @@ struct SupportHandAsk {
     // fingers for a held item (`shape` not None) or a rack grip, and for place 2 the wrist on the part as well.
     int   finger_pose{-1};
     int   grip_pose{-1};
+    // THE NEXT FRAME AND HOW FAR TOWARD IT (a grip played by time, the rocket launcher's cover): the wrist and the fingers
+    // blend from grip_pose toward grip_pose2, the next frame of the same clip, by grip_blend (0..1). -1 = no blend.
+    int   grip_pose2{-1};
+    float grip_blend{0.0f};
     // THE SLIDE-GRAB CALIBRATION'S PLAYBACK: a grip frame whose whole recording is PLAYED on the arms (pose_palette),
     // both arms and the gun, as the game's own animation plays them with the manual reload off. -1 = none.
     int   replay_pose{-1};
