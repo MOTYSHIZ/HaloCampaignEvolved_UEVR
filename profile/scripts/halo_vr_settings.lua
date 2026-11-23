@@ -252,6 +252,7 @@ local HINTS = {
     aimbore       = { t = "enum", items = { "By your hand", "Along the drawn barrel" }, values = { 0, 1 } },
     reloadseat     = { t = "drag", min = 0.05, max = 1 },
     reloadholdfire = { t = "bool" },
+    rackeject      = { t = "bool" },
     reloadwithhold = { t = "bool" },
     reloadvrlog    = { t = "bool" },
     reloadresetholds = { t = "bool" },
@@ -386,7 +387,7 @@ local LABELS = {
     holstergren = "Grab grenades from your chest pouches",
     stabilitygrenminthrow = "Slowest swing that still throws",
     forcetubelog = "Record the gunstock kicks",
-    reloadholdfire = "No firing while the magazine is out", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
+    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
     holsterpollthrowlog = "Record grenade throws",
     grenadeswallowlog = "Record the grenade button strip",
     palettetwohandmin = "Two-handed hold: closest grip", palettetwohandmax = "Two-handed hold: furthest grip",
@@ -1757,7 +1758,7 @@ end
 -- ADVANCED grouped by what each setting is about. Every key listed here, and every other setting the plugin lists
 -- under either feature, is drawn there and nowhere else; a setting of theirs not listed lands in Advanced > Other,
 -- so a key added later is never lost from the menu.
-local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "reloadhidearms" }
+local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "rackeject", "reloadhidearms" }
 local RELOAD_MARKERS = { "slidemarker", "gripzonemarker", "slidemarkeralpha" }
 local RELOAD_ADVANCED = {
     { "Magazine", { "reloadseat", "reloadalign", "reloadlift", "reloadslidems", "reloadslidekeep", "reloadmagpick",

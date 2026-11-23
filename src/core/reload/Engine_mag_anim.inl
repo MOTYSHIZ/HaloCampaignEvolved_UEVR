@@ -856,6 +856,25 @@ void cover_rest_note() {
     s_cov_rest_w = weapon_key();
 }
 bool ma_cover_hand() { return s_ma == Ma::Cover; }
+// THE GAME'S OWN HAND ON THE COVER, frame by frame (user 2026-11-22: "it looks like it's using the AR's hand animation"):
+// the cover is posed from a stretch of the weapon's reload, and the pose library holds that reload's grip frames
+// (rocket-cover-open / -shut, decoded at 30 frames/s, `src` the frame). The frame for the time the gun is posed at now --
+// the nearest within 2 frames, of this weapon's own grip clips -- gives the wrist on the cover and the fingers, so the
+// hand moves with the cover exactly as the game's animation has it. -1 = none (the weapon's chosen grip, as before).
+int cover_grip_pose(const rw::Weapon& w) {
+    const int want = (int)std::lround(s_ma_t * 30.0f);
+    int best = -1, bd = 3;
+    for (int c = 0; c < palettearm::pose_clip_count(); ++c) {
+        if (palettearm::pose_clip_kind(c) != palettearm::PoseKind::Grip || _stricmp(palettearm::pose_clip_weapon(c), w.name.c_str()) != 0) continue;
+        for (int i = palettearm::pose_clip_first(c); i >= 0 && palettearm::pose_clip_of(i) == c; ++i) {
+            const auto* f = palettearm::pose_at(i);
+            if (f == nullptr) break;
+            const int d = std::abs(f->src - want);
+            if (d < bd) { bd = d; best = i; }
+        }
+    }
+    return best;
+}
 // rack_grip_anchor with the grab offset turned with the cover (without a shut rotation for this weapon: unturned).
 bool cover_grip_anchor(const rw::Weapon& w, float out[3], bool with_zone) {
     if (!s_cov_rest_ok || s_cov_rest_w != weapon_key()) return rack_grip_anchor(w, out, with_zone);
