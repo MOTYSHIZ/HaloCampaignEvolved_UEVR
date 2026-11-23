@@ -990,10 +990,11 @@ bool cal_arm(int mode) {
             return false;
         }
         s_cal_grip_pose = (w.rack.hand_pose.empty() && w.rack.have_hand_grip) ? -2 : pose_named(w.rack.hand_pose, palettearm::PoseKind::Grip);
-        // NOTHING CHOSEN YET: start on the weapon's own grip clip where the library has one, so the arm goes to its part at
-        // once (user 2026-11-22, the rocket launcher's cover: "it doesn't move the left arm to the right place like it does
-        // for everything else") rather than on the built-in grip, which is the rifle's handle.
-        if (s_cal_grip_pose == -1) {
+        // A COVER WITH NOTHING CHOSEN YET: start on the weapon's own grip clip, so the arm goes to the cover at once (user
+        // 2026-11-22, the rocket launcher: "it doesn't move the left arm to the right place like it does for everything
+        // else") rather than on the built-in grip, the rifle's handle. Only a cover: every other weapon that keeps the
+        // built-in grip would have the first frame of its clip saved by a calibration confirmed without a step.
+        if (s_cal_grip_pose == -1 && w.rack.cover_close.set()) {
             for (int c = 0; c < palettearm::pose_clip_count(); ++c)
                 if (palettearm::pose_clip_kind(c) == palettearm::PoseKind::Grip && _stricmp(palettearm::pose_clip_weapon(c), w.name.c_str()) == 0 &&
                     palettearm::pose_clip_first(c) >= 0) { s_cal_grip_pose = palettearm::pose_clip_first(c); break; }

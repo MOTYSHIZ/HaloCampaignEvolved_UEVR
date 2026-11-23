@@ -226,16 +226,16 @@ void gd_hide(API::UObject* a, bool hidden) {
 void gd_tick(bool game_reloading) {
     const std::string& want = rw_held().hide_game_drop;
     const long long nowt = now_ticks();
+    // KEPT HIDDEN: the ones already hidden, again, every half second whatever is in hand (they lie on the floor long after
+    // the window, a swap does not take them away, and the game may show a reused one again).
+    if (s_gd_n > 0 && nowt - s_gd_keep_at > ms_to_ticks(500)) {
+        s_gd_keep_at = nowt;
+        for (int i = 0; i < s_gd_n; ++i) if (auto* a = s_gd_hidden[i].get()) gd_hide(a, true);
+    }
     if (want.empty() || !s_am_have) { s_gd_until = 0; return; }
     if (game_reloading) {
         if (s_gd_until == 0) { gd_find_class(want); s_gd_seen = s_gd_near = s_gd_hid = 0; s_gd_nearest = -1.0f; }
         s_gd_until = nowt + ms_to_ticks(3000);
-    }
-    // KEPT HIDDEN: the ones already hidden, again, every half second while the weapon is in hand (they lie on the floor
-    // long after the window, and the game may show a reused one again).
-    if (nowt - s_gd_keep_at > ms_to_ticks(500)) {
-        s_gd_keep_at = nowt;
-        for (int i = 0; i < s_gd_n; ++i) if (auto* a = s_gd_hidden[i].get()) gd_hide(a, true);
     }
     if (s_gd_until == 0) return;
     if (nowt > s_gd_until) {
@@ -446,10 +446,12 @@ void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the 
 // A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject, user 2026-11-22: "pulling the slide ejects a bullet and
 // decrements our internal counter ... required awareness"): the round is gone, the next comes up from the magazine, and
 // a copy of the gun's own cartridge part falls where it is. Off: a full chamber's rack does nothing, as before.
+// ONLY A RACK THE PLAYER CHOSE: a rack the reload demands (the lock after a seat -- every seat on a slidealways weapon,
+// the shotgun's every shell, even with one chambered) keeps its old meaning, or each of those reloads would cost a round.
 void round_eject_spawn();   // Engine_ammo_dump_magdrop.inl
 void am_on_rack() {
     if (!s_am_have) return;
-    if (g_cfg.rack_eject && s_am.rack_eject()) { round_eject_spawn(); am_log_state("racked: the chambered round ejected"); return; }
+    if (g_cfg.rack_eject && !s_sl_lock_pending && s_am.rack_eject()) { round_eject_spawn(); am_log_state("racked: the chambered round ejected"); return; }
     if (s_am.rack()) am_log_state("racked");
 }
 
@@ -479,6 +481,7 @@ void am_tick() {
     const bool ok = datum != -1 && magazine_held(&m) && m.magazine && !weapon_in_list(g_cfg.reload_skip_weapons) && !rw_manual_off();
     if (!ok) {
         if (s_am_have) { s_am.release_held(); s_am_have = false; }
+        gd_tick(false);   // the game's drops already hidden stay hidden (the weapon check inside stands down the rest)
         if (s_am_bul.n > 0) am_bullets_restore();
         g_am_block.store(false, std::memory_order_relaxed);
         g_rw_shell_now.store(false, std::memory_order_relaxed);
