@@ -66,9 +66,23 @@ void xrtext_tick();
 // when the caller stops refreshing it, so a feature that stops ticking never leaves one hanging in the air.
 // A NOTICE ALWAYS WINS: xrtext_show replaces a pin, and a pin is refused while a notice shows.
 //
-// `centre` is UE world cm; it is drawn relative to the eye, so it does not trail while the player moves.
+// WHERE IT SITS is rebuilt every rendered frame, never published as a world point from the game tick (the tick is
+// ~32 Hz, the display 90+; a world point trails by however far it moved since -- the two clocks):
+//   Room:   `room_cm`, an offset from the eye in the room's own axes (UE cm: forward, right, up), for a thing that
+//           belongs to the body (the belt pouch). Walking and turning cancel.
+//   Device: `local_m`, a point in a tracked device's frame (room metres), raised `up_cm`, for a thing in the hand
+//           (the charging handle): rebuilt from the controller's pose at render time. `world` is its fallback.
 // `width_cm` is REAL cm (scaled by the world scale here). Re-pinning the same pixels only moves it.
-bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const Vec3& centre, float width_cm, int fade_in_ms);
+struct XrTextPinAt {
+    bool  device = false;
+    Vec3  room_cm{};
+    int   device_index = -1;
+    bool  use_aim = true;
+    Vec3  local_m{};
+    float up_cm = 0.0f;
+    Vec3  world{};
+};
+bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const XrTextPinAt& at, float width_cm, int fade_in_ms);
 void xrtext_unpin(int fade_out_ms);
 bool xrtext_notice_showing();
 

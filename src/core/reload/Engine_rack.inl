@@ -710,10 +710,14 @@ void slide_update(const Vec3& head) {
                            (am_counting() && rw_held().chamber && am_chamber() == 0);
     g_slide_rack_work.store(rack_work, std::memory_order_relaxed);
     // THE PULL PROMPT (Engine_prompt.inl): a round waiting to be chambered -- the rack a seat left due, or an empty
-    // chamber with rounds behind it -- with the magazine home and nothing in the hand (Idle). Its spot is this zone's.
+    // chamber with rounds behind it -- with the magazine home and nothing in the hand (Idle). Its spot is this zone's,
+    // handed over in the aim controller's frame (the zone is built from that hand), so the prompt rides the hand at
+    // render rate instead of stepping at the tick's.
     prompt_note_rack(rack_live && s_reload == ReloadState::Idle &&
                          (s_sl_lock_pending || (am_counting() && rw_held().chamber && am_chamber() == 0 && am_loaded() > 0)),
-                     s_sl_held, reload_hand_world(zone, hd));
+                     s_sl_held, zone, ap, aq,
+                     (int)(g_cfg.aim_left_hand ? API::VR::get_left_controller_index() : API::VR::get_right_controller_index()),
+                     reload_hand_world(zone, hd));
     // WHY A GRIP TOOK NOTHING (user 2026-11-15, the Sniper: "sometimes I have trouble interacting with either the handle or
     // the support grip ... grip zone for each of those cases just isn't detected"). The handle and the two-handed grip each
     // stand aside for the other near the handle, a magazine or a holster can own the hand, and lost tracking reads as a hand
