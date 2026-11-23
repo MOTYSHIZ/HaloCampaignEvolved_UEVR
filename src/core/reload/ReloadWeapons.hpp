@@ -88,6 +88,12 @@ struct Rack {
     // part, or none. `eject_round_scale` multiplies the mesh's own size.
     std::string eject_round;
     float eject_round_scale = 1.0f;
+    // A COVER'S SOUNDS (coverCloseAnim set, the rocket launcher; user 2026-11-23): Wwise event names, chosen in the menu's
+    // Sounds step. Grab = the hand takes the cover (to lift or to shut it); open / close = it reaches open / shut. An empty
+    // open sound falls back to magazine.unlockSound, which the eject button's opening always plays. Empty = none.
+    std::string cover_grab_sound;
+    std::string cover_open_sound;
+    std::string cover_close_sound;
     // THE GRIP, chosen from the game's own reload (the pose library, "<clip>:<frame>", e.g. "rifle-handle:792"): the
     // fingers and where the hand sits on the part while it works it. Empty = the built-in charging-handle grip.
     // Set by the menu's Calibrate slide grab.

@@ -345,6 +345,16 @@ struct CalSound { std::string name; TrackedObject obj; };
 std::vector<CalSound> s_cal_snd_all;  // mode 9: every loaded sound that plays something
 std::vector<int> s_cal_snd;           // ...those from the source chosen
 int   s_cal_snd_src = 0, s_cal_snd_i = 0;
+// mode 9 targets 3-5: the cover's grab, open and close sounds (chargeHandle.cover*Sound).
+static const char* const kCalSndName[6] = {"magazine unlock sound", "magazine grab sound", "magazine insert sound",
+                                           "cover grab sound", "cover open sound", "cover close sound"};
+static const char* const kCalSndKey[6] = {"unlockSound", "grabSound", "insertSound", "coverGrabSound", "coverOpenSound", "coverCloseSound"};
+static const char* const kCalSndTitle[6] = {"Magazine unlock sound", "Magazine grab sound", "Magazine insert sound",
+                                            "Cover grab sound", "Cover open sound", "Cover close sound"};
+std::string& cal_snd_field(rw::Weapon& w, int tgt) {
+    switch (tgt) { case 1: return w.grab_sound; case 2: return w.insert_sound; case 3: return w.rack.cover_grab_sound;
+                   case 4: return w.rack.cover_open_sound; case 5: return w.rack.cover_close_sound; default: return w.mag.unlock_sound; }
+}
 int   s_cal_snd_tgt = 0;              // mode 9: 0 = the magazine's unlock sound, 1 = one taken from the belt, 2 = one going home
 const char* const kCalSndSrc[4] = {"this weapon", "every weapon", "the player", "everything"};
 bool  s_cal_bx_prev = false, s_cal_by_prev = false;   // the off hand's X (lower face button) and Y (upper)
@@ -366,7 +376,7 @@ int s_cz_tgt_name = 0;
 const char* cal_ma_name(int mode) {
     if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone" : "magazine grab zone";
     return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 9)] : mode == 8 ? "magazine pull-out end"
-         : s_cal_snd_tgt == 1 ? "magazine grab sound" : s_cal_snd_tgt == 2 ? "magazine insert sound" : "magazine unlock sound";
+         : kCalSndName[std::clamp(s_cal_snd_tgt, 0, 5)];
 }
 rw::AnimRange* cal_range_of(rw::Weapon& w, int which) {
     rw::MagAnim& m = w.mag;
@@ -522,8 +532,8 @@ bool cal_arm_ma(int mode, int which) {
         if (s_cal_snd_all.empty()) { cal_panel("# No sounds loaded\n", true); return false; }
         int src = 0;
         for (; src < 4; ++src) { cal_sound_source(src); if (!s_cal_snd.empty()) break; }
-        s_cal_snd_tgt = (which == 1 || which == 2) ? which : 0;
-        const std::string& cur = s_cal_snd_tgt == 1 ? w.grab_sound : s_cal_snd_tgt == 2 ? w.insert_sound : w.mag.unlock_sound;
+        s_cal_snd_tgt = (which >= 1 && which <= 5) ? which : 0;
+        const std::string& cur = cal_snd_field(const_cast<rw::Weapon&>(w), s_cal_snd_tgt);
         if (!cur.empty()) {
             for (int i = 0; i < (int)s_cal_snd.size(); ++i)
                 if (_stricmp(s_cal_snd_all[(size_t)s_cal_snd[(size_t)i]].name.c_str(), cur.c_str()) == 0) { s_cal_snd_i = i; break; }
@@ -596,7 +606,7 @@ void cal_panel_ma() {
         md += "- **" + Side + " trigger**: save\n- **" + fy + "**: cancel, nothing saved\n";
         cal_panel(md, false);
     } else if (s_cal_mode == 9) {
-        std::string md = std::string(s_cal_snd_tgt == 1 ? "# Magazine grab sound: " : s_cal_snd_tgt == 2 ? "# Magazine insert sound: " : "# Magazine unlock sound: ")
+        std::string md = std::string("# ") + kCalSndTitle[std::clamp(s_cal_snd_tgt, 0, 5)] + ": "
                        + cal_weapon_name(s_cal_weapon) + "\n";
         if (s_cal_snd.empty()) { sprintf_s(b, sizeof(b), "## No sounds from %s\n", kCalSndSrc[s_cal_snd_src]); md += b; }
         else {
@@ -686,9 +696,8 @@ void cal_tick_ma(bool tpress) {
         if (xpress) cal_sound_play();
         if (tpress && !s_cal_snd.empty()) {
             const std::string name = s_cal_snd_all[(size_t)s_cal_snd[(size_t)s_cal_snd_i]].name;
-            if (s_cal_snd_tgt == 1) cal_save_ma([&](rw::Weapon& e) { e.grab_sound = name; }, "grabSound", "# Magazine grab sound saved\n## " + name + "\n");
-            else if (s_cal_snd_tgt == 2) cal_save_ma([&](rw::Weapon& e) { e.insert_sound = name; }, "insertSound", "# Magazine insert sound saved\n## " + name + "\n");
-            else cal_save_ma([&](rw::Weapon& e) { e.mag.unlock_sound = name; }, "unlockSound", "# Magazine unlock sound saved\n## " + name + "\n");
+            const int tg = std::clamp(s_cal_snd_tgt, 0, 5);
+            cal_save_ma([&](rw::Weapon& e) { cal_snd_field(e, tg) = name; }, kCalSndKey[tg], std::string("# ") + kCalSndTitle[tg] + " saved\n## " + name + "\n");
         }
     }
 }
@@ -1596,6 +1605,9 @@ void rw_menu_clear(const std::string& field) {
     else if (field == "sound") { m.unlock_sound.clear(); label = "Magazine unlock sound"; }
     else if (field == "grabsound") { e.grab_sound.clear(); label = "Magazine grab sound"; }
     else if (field == "insertsound") { e.insert_sound.clear(); label = "Magazine insert sound"; }
+    else if (field == "covergrabsound") { e.rack.cover_grab_sound.clear(); label = "Cover grab sound"; }
+    else if (field == "coveropensound") { e.rack.cover_open_sound.clear(); label = "Cover open sound"; }
+    else if (field == "coverclosesound") { e.rack.cover_close_sound.clear(); label = "Cover close sound"; }
     if (label == nullptr) return;
     if (!rw_write(t, "cleared")) return;
     if (s_ma != Ma::None) ma_reset("its magazine was changed from the menu");
@@ -1668,8 +1680,8 @@ bool reload_engine_menu_command(const std::string& line) {
     // The magazine-by-animation fields (after the zone resets above, which this used to swallow: a "reloadcal:clear:handlezone"
     // reached rw_menu_clear, which has no such field, and the menu's X beside the zone calibrations did nothing).
     if (line.rfind("reloadcal:clear:", 0) == 0) { rw_menu_clear(line.substr(16)); return true; }
-    if (line == "reloadcal:sound" || line == "reloadcal:sound:1" || line == "reloadcal:sound:2") {
-        const int t = line == "reloadcal:sound:1" ? 1 : line == "reloadcal:sound:2" ? 2 : 0;
+    if (line == "reloadcal:sound" || (line.size() == 17 && line.rfind("reloadcal:sound:", 0) == 0 && line[16] >= '1' && line[16] <= '5')) {
+        const int t = line.size() == 17 ? line[16] - '0' : 0;
         if (!(s_cal_mode == 9 && s_cal_snd_tgt == t)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_ma(9, t); }
         return true;
     }

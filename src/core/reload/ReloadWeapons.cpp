@@ -166,6 +166,9 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"grabRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius * 100.0f)) + ",\n";
     o += "        \"ejectRound\": " + (r.eject_round.empty() ? std::string("null") : "\"" + esc(r.eject_round) + "\"") + ",\n";
     o += "        \"ejectRoundScale\": " + num(r.eject_round_scale) + ",\n";
+    o += "        \"coverGrabSound\": " + (r.cover_grab_sound.empty() ? std::string("null") : "\"" + esc(r.cover_grab_sound) + "\"") + ",\n";
+    o += "        \"coverOpenSound\": " + (r.cover_open_sound.empty() ? std::string("null") : "\"" + esc(r.cover_open_sound) + "\"") + ",\n";
+    o += "        \"coverCloseSound\": " + (r.cover_close_sound.empty() ? std::string("null") : "\"" + esc(r.cover_close_sound) + "\"") + ",\n";
     o += "        \"handGrip\": ";
     if (!r.have_hand_grip) o += "null,\n";
     else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
@@ -302,6 +305,12 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
             if (!e.is_str() || e.s.size() < 2 || e.s[0] != '/' || e.s.size() > 255)
                 return c.fail(e, w + " must be null or a StaticMesh object path starting with / (e.g. /Game/.../SM_X.SM_X)");
             r.eject_round = e.s;
+        }
+        else if (k == "coverGrabSound" || k == "coverOpenSound" || k == "coverCloseSound") {
+            std::string& dst = k == "coverGrabSound" ? r.cover_grab_sound : k == "coverOpenSound" ? r.cover_open_sound : r.cover_close_sound;
+            if (e.is_null()) { dst.clear(); continue; }
+            if (!e.is_str() || e.s.empty() || e.s.size() > 255) return c.fail(e, w + " must be null or a sound (a Wwise event's name)");
+            dst = e.s;
         }
         else if (k == "ejectRoundScale") {
             if (!read_num(c, e, w, r.eject_round_scale, true, 1.0f)) return false;
@@ -768,7 +777,9 @@ Table default_table() {
     rocket.mag.push_in = AnimRange{kRocketReload, 1.633f, 1.733f, 1.0f};
     rocket.mag.insert = AnimRange{kRocketReload, 1.733f, 2.033f, 1.0f};
     rocket.mag.grab_radius = 16.0f;   // a pack of two big tubes
-    rocket.mag.unlock_sound = "spnker_rocket_launcher_hatchopen";   // the step table's "open" for it: as the cover lifts
+    rocket.mag.unlock_sound = "spnker_rocket_launcher_hatchopen";   // the step table's "open" for it: the eject button's opening
+    rocket.rack.cover_open_sound = "spnker_rocket_launcher_hatchopen";    // ...and the hand's, as the cover reaches open
+    rocket.rack.cover_close_sound = "spnker_rocket_launcher_hatchclose";  // the step table's "rack" for it, as it reaches shut
     rocket.hide_game_drop = "BP_RocketLauncherTube_C";   // the game's spent tube, dropped by its own (hidden) reload
     t.weapons.push_back(rocket);
     return t;
@@ -835,7 +846,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "chargeHandle.coverCloseAnim: null, or { anim, from, to, rate } -- the part is a COVER (the rocket launcher): not racked; "
          "lift it in its grab zone (or press the eject button) and it opens through magazine.unlockAnim, the magazine comes out "
          "(by hand, or the button again) and a fresh one goes in with the cover held open, then push the cover down and it shuts "
-         "through this range. chargeHandle.coverTravel: cm your hand moves, up or down, for the whole open or shut (null = 12). "
+         "through this range. chargeHandle.coverGrabSound / coverOpenSound / coverCloseSound: sounds (Wwise event names) as "
+         "the hand takes the cover, as it reaches open and as it reaches shut, chosen in the menu's Sounds step; null = none "
+         "(an empty open sound plays magazine.unlockSound). chargeHandle.coverTravel: cm your hand moves, up or down, for the whole open or shut (null = 12). "
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
          "handHoldOffset: cm the magazine or shell sits from where its hold puts it, in the wrist's frame, on top of any hold or "
          "pose override; set by Calibrate magazine hand offset (its X clears it); null = none. "
@@ -957,7 +970,9 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
         if (b != nullptr) w.load_grip_holds = b->load_grip_holds;   // came after version 8 without a bump, as "chamber" did
         if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; w.hide_game_drop = b->hide_game_drop; }
-        if (b != nullptr) { w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale; }   // came after version 8, as above
+        if (b != nullptr) { w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale;
+                            w.rack.cover_grab_sound = b->rack.cover_grab_sound; w.rack.cover_open_sound = b->rack.cover_open_sound;
+                            w.rack.cover_close_sound = b->rack.cover_close_sound; }   // came after version 8, as above
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         fix_stale_anim_names(w);
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
