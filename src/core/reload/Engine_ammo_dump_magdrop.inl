@@ -112,7 +112,44 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
     s_magdrop_at = now_ticks();
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD mag dropped at (%.0f %.0f %.0f), scale %.2f", loc.x, loc.y, loc.z, scl.x);
 }
+// THE EJECTED ROUND (rackeject): a copy of the gun's own cartridge part (its *_bullet* mesh, the rounds shown on the gun,
+// am_bullets_tick) falls from where that part is. A gun without one ejects nothing to see; the count still drops.
+TrackedObject s_rounddrop;
+long long     s_rounddrop_at = 0;
+void round_eject_spawn() {
+    if (!g_cfg.mag_drop || s_am_bul.n <= 0) return;
+    auto* part = s_am_bul.parts[0].get();
+    if (part == nullptr) return;
+    auto** pm = part->get_property_data<API::UObject*>(L"StaticMesh");
+    if (pm == nullptr || IsBadReadPtr(pm, sizeof(void*)) || *pm == nullptr) return;
+    Vec3 loc{}, rot{}, scl{1.0f, 1.0f, 1.0f};
+    if (!call_ret_vec3(part, L"K2_GetComponentLocation", &loc)) return;
+    call_ret_vec3(part, L"K2_GetComponentRotation", &rot);
+    call_ret_vec3(part, L"K2_GetComponentScale", &scl);
+    auto* owner = API::get()->get_local_pawn(0);
+    if (owner == nullptr) return;
+    if (auto* old = s_rounddrop.get()) ue_destroy_component(old);   // one at a time
+    s_rounddrop = TrackedObject{};
+    auto* m = holster_marker_spawn_mesh(owner, *pm, (double)(scl.x > 0.01f ? scl.x : 1.0f));
+    if (m == nullptr) return;
+    holster_marker_place_rot(m, loc, rot.x, rot.y, rot.z);
+    holster_marker_show(m, true);
+    { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0;   // KeepWorld x3, no modify
+      m->call_function(L"K2_DetachFromComponent", p); }
+    { alignas(16) uint8_t p[64] = {0}; API::FName nm = make_fname(L"PhysicsActor");
+      memcpy(p, &nm, sizeof(int32_t) * 2); p[8] = 1;
+      m->call_function(L"SetCollisionProfileName", p); }
+    { alignas(16) uint8_t p[64] = {0}; p[0] = 3; m->call_function(L"SetCollisionEnabled", p); }   // QueryAndPhysics
+    { alignas(16) uint8_t p[64] = {0}; p[0] = 1; m->call_function(L"SetSimulatePhysics", p); }
+    s_rounddrop.set(m);
+    s_rounddrop_at = now_ticks();
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD round ejected by the rack at (%.0f %.0f %.0f)", loc.x, loc.y, loc.z);
+}
 void mag_drop_tick() {
+    if (s_rounddrop_at != 0 && now_ticks() - s_rounddrop_at >= ms_to_ticks(g_cfg.mag_drop_ms)) {
+        if (auto* r = s_rounddrop.get()) ue_destroy_component(r);
+        s_rounddrop = TrackedObject{}; s_rounddrop_at = 0;
+    }
     if (s_magdrop_at == 0) return;
     if (now_ticks() - s_magdrop_at < ms_to_ticks(g_cfg.mag_drop_ms)) return;
     if (auto* m = s_magdrop.get()) ue_destroy_component(m);

@@ -156,6 +156,7 @@ bool ma_hand_busy();
 bool ma_on_gun();
 bool ma_cover_hand();   // the hand is lifting or shutting a cover (Engine_mag_anim.inl)
 bool cover_grip_anchor(const reloadweapons::Weapon& w, float out[3], bool with_zone);
+int  cover_grip_pose(const reloadweapons::Weapon& w);   // the game's grip frame for the cover's posed time (-1 none)
 void ma_tick();
 bool ma_fire_blocked();
 bool ma_two_hand_blocked();
@@ -1427,6 +1428,10 @@ void reload_hand_publish() {
     // from a free hand): the gun is posed from the range and the grip anchor below is read off the cover as it moves.
     const bool cover_hand = s_cal_mode == 0 && !s_port_active && ma_cover_hand();
     if (cover_hand) { place = 2; on_rack = true; pull = 0.0f; }
+    // ...in the game's own grip for this moment of the range, where the library has it (fingers and wrist both).
+    const int cover_pose = cover_hand ? cover_grip_pose(w) : -1;
+    if (cover_pose >= 0) s_hn_gpose.store(cover_pose, std::memory_order_relaxed);
+    const int grip_pose = cover_pose >= 0 ? cover_pose : grip_pose_now(w);
     // THE HOLD OFFSET: while a magazine or a shell is in the hand, not on its way in, the hand sits on the controller
     // where the weapon's calibration put it (or, calibrating, where the calibration has it now).
     {
@@ -1443,7 +1448,7 @@ void reload_hand_publish() {
     // the Magnum's slide (locked back or not) rather than where the rifle's handle would be.
     bool aok = false; float anc[3] = {0.0f, 0.0f, 0.0f};
     if (place == 2 && on_rack) {
-        const bool zone = palettearm::pose_at(grip_pose_now(w)) == nullptr;   // a recorded grip: from the part
+        const bool zone = palettearm::pose_at(grip_pose) == nullptr;   // a recorded grip: from the part
         aok = cover_hand ? cover_grip_anchor(w, anc, zone) : rack_grip_anchor(w, anc, zone);
         if (!aok) place = 0;   // the part cannot be found: the hand stays on the controller, closed on it
         static std::string s_anc_said;
@@ -1465,7 +1470,7 @@ void reload_hand_publish() {
     s_hn_replay.store(replay, std::memory_order_relaxed);
     s_hn_gnote.store(gnote, std::memory_order_relaxed);
     // THE GRIP FROM THE PLAYER'S OWN HAND (rack.handGrip), where no frame is chosen; not while the calibration shows its own.
-    const bool hg = s_cal_mode != 3 && w.rack.have_hand_grip && grip_pose_now(w) < 0;
+    const bool hg = s_cal_mode != 3 && w.rack.have_hand_grip && grip_pose < 0;
     if (hg) {
         float b[9];
         quat_to_basis(w.rack.hand_grip + 3, b);

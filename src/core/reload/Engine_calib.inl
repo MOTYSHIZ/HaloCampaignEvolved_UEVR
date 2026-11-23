@@ -990,6 +990,15 @@ bool cal_arm(int mode) {
             return false;
         }
         s_cal_grip_pose = (w.rack.hand_pose.empty() && w.rack.have_hand_grip) ? -2 : pose_named(w.rack.hand_pose, palettearm::PoseKind::Grip);
+        // A COVER WITH NOTHING CHOSEN YET: start on the weapon's own grip clip, so the arm goes to the cover at once (user
+        // 2026-11-22, the rocket launcher: "it doesn't move the left arm to the right place like it does for everything
+        // else") rather than on the built-in grip, the rifle's handle. Only a cover: every other weapon that keeps the
+        // built-in grip would have the first frame of its clip saved by a calibration confirmed without a step.
+        if (s_cal_grip_pose == -1 && w.rack.cover_close.set()) {
+            for (int c = 0; c < palettearm::pose_clip_count(); ++c)
+                if (palettearm::pose_clip_kind(c) == palettearm::PoseKind::Grip && _stricmp(palettearm::pose_clip_weapon(c), w.name.c_str()) == 0 &&
+                    palettearm::pose_clip_first(c) >= 0) { s_cal_grip_pose = palettearm::pose_clip_first(c); break; }
+        }
         s_cal_gnote_armed = s_cal_gnote_seq.load(std::memory_order_acquire);
         for (int i = 0; i < 3; ++i) s_cal_goff[i] = (s_cal_grip_pose != -2 && w.rack.have_hand_pose_off) ? w.rack.hand_pose_off[i] / 304.8f : 0.0f;
         s_cal_g3_prev = cal_off_grip(); s_cal_g3_moving = false;

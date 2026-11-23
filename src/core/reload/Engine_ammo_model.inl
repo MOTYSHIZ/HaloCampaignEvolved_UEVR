@@ -168,8 +168,11 @@ void am_log_state(const char* what);
 // ---- THE GAME'S OWN DROP, HIDDEN (halo_vr_reloads.json "hideGameDrop"; user 2026-11-22: the hidden reload "causes an extra
 // spent rocket tube to be discarded once the rocket launcher has been emptied"). The game drops its spent tube as its own
 // reload runs -- hidden or pressed by us -- and the hands already dropped theirs, so the game's is hidden: while the game
-// reloads this weapon and 3 s after, every 100 ms, the actors of that class within 5 m of the player are hidden (and kept
-// hidden: the game may show them again). Found by class through the engine's own per-class actor list, never a walk; the
+// reloads this weapon and 3 s after, every 100 ms, the actors of that class within 6 m of the GUN are hidden -- the actor
+// and its mesh -- and every one hidden is hidden again every half second for as long as the weapon is in hand. The first
+// version measured from the camera pawn and skipped an actor it had hidden before: the game REUSES the tube actor, and
+// the second tube of a session stayed on the floor (user 2026-11-22, video 17:57). Found by class through the engine's
+// own per-class actor list, never a walk; the
 // class itself is looked up once, when the weapon comes into the hand (a ~2-9 ms walk, as the weapon's animations are),
 // and again at most every 20 s until the game has loaded it -- it may load with the first tube.
 API::UClass* s_gd_cls = nullptr;
@@ -177,6 +180,9 @@ std::string  s_gd_cls_name;              // the name s_gd_cls (or its absence) b
 long long    s_gd_looked_at = 0;
 long long    s_gd_until = 0;             // the window: open while the game reloads, then until this
 long long    s_gd_poll_at = 0;
+long long    s_gd_keep_at = 0;           // the last re-hide of the ones already hidden
+int          s_gd_seen = 0, s_gd_near = 0, s_gd_hid = 0;   // this window, for its summary line
+float        s_gd_nearest = -1.0f;
 TrackedObject s_gd_hidden[8];
 int          s_gd_n = 0;
 WalkClass    s_wc_bp_class{ L"Class /Script/Engine.BlueprintGeneratedClass", L"BlueprintGeneratedClass", nullptr, false };
@@ -211,20 +217,36 @@ void gd_hide(API::UObject* a, bool hidden) {
     alignas(16) uint8_t p[16] = {0};
     p[0] = hidden ? 1 : 0;   // SetActorHiddenInGame(bool bNewHidden)
     a->call_function(L"SetActorHiddenInGame", p);
+    // The mesh too, by its own flag: whatever the game uses to show the tube again, both have to be undone.
+    alignas(16) uint8_t r[16] = {0};
+    a->call_function(L"K2_GetRootComponent", r);
+    auto* root = *reinterpret_cast<API::UObject**>(r);
+    if (root != nullptr && uobject_slot_valid(root)) mag_set_visible(root, !hidden);
 }
 void gd_tick(bool game_reloading) {
     const std::string& want = rw_held().hide_game_drop;
     const long long nowt = now_ticks();
+    // KEPT HIDDEN: the ones already hidden, again, every half second whatever is in hand (they lie on the floor long after
+    // the window, a swap does not take them away, and the game may show a reused one again).
+    if (s_gd_n > 0 && nowt - s_gd_keep_at > ms_to_ticks(500)) {
+        s_gd_keep_at = nowt;
+        for (int i = 0; i < s_gd_n; ++i) if (auto* a = s_gd_hidden[i].get()) gd_hide(a, true);
+    }
     if (want.empty() || !s_am_have) { s_gd_until = 0; return; }
     if (game_reloading) {
-        if (s_gd_until == 0) gd_find_class(want);   // a reload begins: the class may have loaded since the weapon came up
+        if (s_gd_until == 0) { gd_find_class(want); s_gd_seen = s_gd_near = s_gd_hid = 0; s_gd_nearest = -1.0f; }
         s_gd_until = nowt + ms_to_ticks(3000);
     }
-    if (s_gd_until == 0 || nowt > s_gd_until) return;
+    if (s_gd_until == 0) return;
+    if (nowt > s_gd_until) {
+        if (g_cfg.reload_vr_log)
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game's drop during that reload: %d %s actor(s) seen, %d within 6 m of the gun (nearest %.0f cm), %d newly hidden",
+                                 s_gd_seen, want.c_str(), s_gd_near, s_gd_nearest, s_gd_hid);
+        s_gd_until = 0;
+        return;
+    }
     if (nowt - s_gd_poll_at < ms_to_ticks(100)) return;
     s_gd_poll_at = nowt;
-    // Kept hidden: the ones already hidden, again.
-    for (int i = 0; i < s_gd_n; ++i) if (auto* a = s_gd_hidden[i].get()) gd_hide(a, true);
     if (s_gd_cls == nullptr || !uobject_slot_valid(s_gd_cls)) return;
     static API::UFunction* s_fn = nullptr;
     static API::UObject* s_cdo = nullptr;
@@ -235,9 +257,11 @@ void gd_tick(bool game_reloading) {
         if (s_fn == nullptr) return;
     }
     auto* pc = API::get()->get_player_controller(0);
-    auto* pawn = API::get()->get_local_pawn(0);
+    // FROM THE GUN, which the tube comes out of: the camera pawn is not where Chief is.
+    auto* from = fp_weapon_actor();
+    if (from == nullptr) from = API::get()->get_local_pawn(0);
     Vec3 me{};
-    if (s_cdo == nullptr || pc == nullptr || pawn == nullptr || !call_ret_vec3(pawn, L"K2_GetActorLocation", &me)) return;
+    if (s_cdo == nullptr || pc == nullptr || from == nullptr || !call_ret_vec3(from, L"K2_GetActorLocation", &me)) return;
     auto* p_ctx = s_fn->find_property(L"WorldContextObject");
     auto* p_cls = s_fn->find_property(L"ActorClass");
     auto* p_out = s_fn->find_property(L"OutActors");
@@ -249,21 +273,26 @@ void gd_tick(bool game_reloading) {
     struct TArr { API::UObject** data; int32_t num; int32_t max; };
     auto* a = reinterpret_cast<TArr*>(p + p_out->get_offset());
     if (a->data != nullptr && a->num > 0 && a->num < 4096 && !IsBadReadPtr(a->data, (size_t)a->num * sizeof(void*))) {
+        if (a->num > s_gd_seen) s_gd_seen = a->num;
         for (int32_t i = 0; i < a->num; ++i) {
             auto* act = a->data[i];
             if (act == nullptr || !uobject_slot_valid(act)) continue;
-            bool known = false;
-            for (int j = 0; j < s_gd_n; ++j) if (s_gd_hidden[j].get() == act) { known = true; break; }
-            if (known) continue;
             Vec3 at{};
             if (!call_ret_vec3(act, L"K2_GetActorLocation", &at)) continue;
             const float dx = at.x - me.x, dy = at.y - me.y, dz = at.z - me.z;
-            if (dx * dx + dy * dy + dz * dz > 500.0f * 500.0f) continue;   // 5 m (world cm): ours, not a marine's
-            gd_hide(act, true);
+            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (s_gd_nearest < 0.0f || dist < s_gd_nearest) s_gd_nearest = dist;
+            if (dist > 600.0f) continue;   // 6 m (world cm) of the gun: ours, not a marine's
+            ++s_gd_near;
+            gd_hide(act, true);            // every poll, known or not: a reused actor is shown again by the game
+            bool known = false;
+            for (int j = 0; j < s_gd_n; ++j) if (s_gd_hidden[j].get() == act) { known = true; break; }
+            if (known) continue;
             s_gd_hidden[s_gd_n < 8 ? s_gd_n++ : 7].set(act);
+            ++s_gd_hid;
             if (g_cfg.reload_vr_log)
                 API::get()->log_info("[Halo-CampE-UEVR] RELOAD hid the game's own %s %.0f cm from you (its reload dropped it; your hands dropped theirs)",
-                                     want.c_str(), std::sqrt(dx * dx + dy * dy + dz * dz));
+                                     want.c_str(), dist);
         }
     }
     if (a->data != nullptr) { if (auto* fm = API::FMalloc::get()) fm->free(a->data); }
@@ -414,7 +443,17 @@ void am_on_seat() {
     s_am_game_fresh = false;
 }
 void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the same magazine went back in"); }
-void am_on_rack() { if (s_am_have && s_am.rack()) am_log_state("racked"); }
+// A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject, user 2026-11-22: "pulling the slide ejects a bullet and
+// decrements our internal counter ... required awareness"): the round is gone, the next comes up from the magazine, and
+// a copy of the gun's own cartridge part falls where it is. Off: a full chamber's rack does nothing, as before.
+// ONLY A RACK THE PLAYER CHOSE: a rack the reload demands (the lock after a seat -- every seat on a slidealways weapon,
+// the shotgun's every shell, even with one chambered) keeps its old meaning, or each of those reloads would cost a round.
+void round_eject_spawn();   // Engine_ammo_dump_magdrop.inl
+void am_on_rack() {
+    if (!s_am_have) return;
+    if (g_cfg.rack_eject && !s_sl_lock_pending && s_am.rack_eject()) { round_eject_spawn(); am_log_state("racked: the chambered round ejected"); return; }
+    if (s_am.rack()) am_log_state("racked");
+}
 
 // Called by reload_press_now before it presses: false = the game has nothing to load (it is already
 // full, or has no reserve), so a press would do nothing but risk an Interact.
@@ -442,6 +481,7 @@ void am_tick() {
     const bool ok = datum != -1 && magazine_held(&m) && m.magazine && !weapon_in_list(g_cfg.reload_skip_weapons) && !rw_manual_off();
     if (!ok) {
         if (s_am_have) { s_am.release_held(); s_am_have = false; }
+        gd_tick(false);   // the game's drops already hidden stay hidden (the weapon check inside stands down the rest)
         if (s_am_bul.n > 0) am_bullets_restore();
         g_am_block.store(false, std::memory_order_relaxed);
         g_rw_shell_now.store(false, std::memory_order_relaxed);
