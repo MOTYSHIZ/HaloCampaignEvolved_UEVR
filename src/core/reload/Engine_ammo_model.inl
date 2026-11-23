@@ -223,6 +223,29 @@ void gd_hide(API::UObject* a, bool hidden) {
     auto* root = *reinterpret_cast<API::UObject**>(r);
     if (root != nullptr && uobject_slot_valid(root)) mag_set_visible(root, !hidden);
 }
+// A bool UPROPERTY on the object or any class above it (bHidden is AActor's, bVisible USceneComponent's): its value, or
+// `dflt` without one. Bitfields read through the property, never as a byte.
+bool gd_bool(API::UObject* o, const wchar_t* name, bool dflt) {
+    for (API::UStruct* c = o->get_class(); c != nullptr; c = c->get_super_struct()) {
+        auto* pr = c->find_property(name);
+        if (pr == nullptr) continue;
+        auto* pc = pr->get_class();
+        if (pc == nullptr || pc->get_name() != L"BoolProperty") return dflt;
+        return static_cast<API::FBoolProperty*>(pr)->get_value_from_object(o);
+    }
+    return dflt;
+}
+// Hidden again only where the game has shown it (on change, not every pass).
+void gd_keep_hidden(API::UObject* a) {
+    bool shown = !gd_bool(a, L"bHidden", false);
+    if (!shown) {
+        alignas(16) uint8_t r[16] = {0};
+        a->call_function(L"K2_GetRootComponent", r);
+        auto* root = *reinterpret_cast<API::UObject**>(r);
+        shown = root != nullptr && uobject_slot_valid(root) && gd_bool(root, L"bVisible", false);
+    }
+    if (shown) gd_hide(a, true);
+}
 void gd_tick(bool game_reloading) {
     const std::string& want = rw_held().hide_game_drop;
     const long long nowt = now_ticks();
@@ -230,7 +253,7 @@ void gd_tick(bool game_reloading) {
     // the window, a swap does not take them away, and the game may show a reused one again).
     if (s_gd_n > 0 && nowt - s_gd_keep_at > ms_to_ticks(500)) {
         s_gd_keep_at = nowt;
-        for (int i = 0; i < s_gd_n; ++i) if (auto* a = s_gd_hidden[i].get()) gd_hide(a, true);
+        for (int i = 0; i < s_gd_n; ++i) if (auto* a = s_gd_hidden[i].get()) gd_keep_hidden(a);
     }
     if (want.empty() || !s_am_have) { s_gd_until = 0; return; }
     if (game_reloading) {
