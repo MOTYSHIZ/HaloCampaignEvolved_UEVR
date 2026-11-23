@@ -99,7 +99,8 @@ void slide_chamber_spent(const char* why, int press_delay_ms) {
 // The player's own count (Engine_ammo_model.inl, included after this file).
 bool am_press_wanted(const char* why);
 void am_note_press();
-void am_on_rack();
+void am_on_rack(bool eject = true);   // the stroke completed; eject = false: it already ejected at the back
+bool am_on_rack_back();              // the part reached the back of its stroke: eject a chambered round (rackeject)
 int  am_chamber();                          // the player's chambered round (0/1), -1 = no count this tick
 int  am_loaded();                           // the player's loaded rounds (magazine + chamber), -1 = no count this tick
 bool am_mag_this_tick(MagazineRead* out);   // this tick's game magazine read, if the count took one
@@ -473,7 +474,8 @@ void slide_update(const Vec3& head) {
             s_sl_release_pull = g_slide_pull.load(std::memory_order_relaxed);
             s_sl_release_at = now_ticks();
             if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE released (%s) at pull %.4f", why, s_sl_release_pull);
-            if (s_sl_racked) { pump_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); am_on_rack(); }
+            // Its eject, if any, came at the back of the stroke (am_on_rack_back): the release only completes it.
+            if (s_sl_racked) { pump_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); am_on_rack(false); }
         }
         s_sl_held = false; s_sl_racked = false; s_sl_th = false;
     };
@@ -820,6 +822,7 @@ void slide_update(const Vec3& head) {
         pump_haptic(0.08f, 1.0f);
         ak_step_sound("rackback");
         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE racked (%.1fcm)", pull_cm);
+        am_on_rack_back();   // a chambered round leaves now, at full travel, not on the release
     } else if (!at_end && s_sl_racked && pull_cm < travel_cm * (s_sl_th ? 0.15f : 0.5f)) {
         if (s_sl_th) {   // back all the way, then FORWARD all the way: the cycle
             // The hand is still closed on the pump: it stays there as the two-handed hold, as it does when the pump was
@@ -830,6 +833,10 @@ void slide_update(const Vec3& head) {
             release("pump returned");
             return;
         }
+        // WORKED FORWARD WITHOUT LETTING GO (user 2026-11-23: back, forward and back again ejects another): the stroke
+        // completes as a release would -- an empty chamber takes a round -- and the hand keeps the part for the next.
+        pump_haptic(0.06f, 0.9f); s_sl_rack_done = true; ak_step_sound("rack"); am_on_rack(false);
+        if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE worked forward (%.1fcm): stroke complete, still held", pull_cm);
         s_sl_racked = false;
     }
 }

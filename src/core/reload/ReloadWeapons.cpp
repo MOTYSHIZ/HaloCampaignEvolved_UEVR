@@ -164,6 +164,8 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"grabOffset\": [" + num(-r.zone_back * 100.0f) + ", " + num(r.zone_right * 100.0f) + ", " + num(r.zone_up * 100.0f) + "],\n";
     o += "        \"lockedPull\": " + (r.locked_pull < 0.0f ? std::string("null") : num(r.locked_pull)) + ",\n";
     o += "        \"grabRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius * 100.0f)) + ",\n";
+    o += "        \"ejectRound\": " + (r.eject_round.empty() ? std::string("null") : "\"" + esc(r.eject_round) + "\"") + ",\n";
+    o += "        \"ejectRoundScale\": " + num(r.eject_round_scale) + ",\n";
     o += "        \"handGrip\": ";
     if (!r.have_hand_grip) o += "null,\n";
     else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
@@ -295,6 +297,16 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
             r.zone_back = -g[0] / 100.0f; r.zone_right = g[1] / 100.0f; r.zone_up = g[2] / 100.0f;
         }
         else if (k == "handPose") { if (!read_pose(c, e, w, r.hand_pose)) return false; }
+        else if (k == "ejectRound") {
+            if (e.is_null()) { r.eject_round.clear(); continue; }
+            if (!e.is_str() || e.s.size() < 2 || e.s[0] != '/' || e.s.size() > 255)
+                return c.fail(e, w + " must be null or a StaticMesh object path starting with / (e.g. /Game/.../SM_X.SM_X)");
+            r.eject_round = e.s;
+        }
+        else if (k == "ejectRoundScale") {
+            if (!read_num(c, e, w, r.eject_round_scale, true, 1.0f)) return false;
+            if (!(r.eject_round_scale > 0.05f && r.eject_round_scale < 20.0f)) r.eject_round_scale = 1.0f;
+        }
         else if (k == "anim") { if (!read_range(c, e, w, r.anim)) return false; }
         else if (k == "coverCloseAnim") { if (!read_range(c, e, w, r.cover_close)) return false; }
         else if (k == "coverTravel") { if (!read_num(c, e, w, r.cover_travel, true, 12.0f)) return false; if (!(r.cover_travel > 1.0f)) r.cover_travel = 12.0f; }
@@ -660,6 +672,10 @@ Table default_table() {
     Weapon sniper = weapon("SniperRifle", "Ejector_L");
     sniper.rack.hand = Hand::Handle;
     sniper.rack.hand_pose = "sniper-handle:13897";
+    // No round part on the gun (its rounds are in the magazine mesh) and no sniper round in the game's files: the Battle
+    // Rifle's live round, scaled toward a 14.5 mm cartridge. The scale is a guess, not checked in the headset.
+    sniper.rack.eject_round = "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default";
+    sniper.rack.eject_round_scale = 1.8f;
     t.weapons.push_back(sniper);
     Weapon smg = weapon("SMG", "EjectorJnt_R");
     smg.rack.zone_radius = 0.08f;    // as the Magnum: the default reach took the two-handed grip
@@ -787,7 +803,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
          "does now (the shotgun's pump); null = the whole animation. shotAnimReturnMs: milliseconds the gun takes to ease back to rest "
          "once the trimmed shot stops (null = 60). chargeHandle.grabRadius: cm your hand may be from "
-         "the grip point to grab the part (null = the setting chargehandleradius); slidemarker=1 shows it. An older file is read with the fields it lacks "
+         "the grip point to grab the part (null = the setting chargehandleradius); slidemarker=1 shows it. chargeHandle.ejectRound: the StaticMesh "
+         "(object path) a rack throws out for a gun with no round part of its own, e.g. the Sniper Rifle; null = the gun's own "
+         "round part, or nothing; chargeHandle.ejectRoundScale multiplies its size. An older file is read with the fields it lacks "
          "from the built-in entry of the same name. handPose: a moment of the game's own reload your drawn hand holds "
          "the magazine or shell as ('<clip>:<frame>', e.g. 'rifle-empty:732'), in place of handHold and handShape; null = those. "
          "chargeHandle.handPose: the same for your hand on the charge handle (e.g. 'rifle-handle:792'); null = the built-in grip. "
@@ -939,6 +957,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // "chamber" came after version 7 without a bump: an entry that does not say takes the built-in entry's.
         if (b != nullptr) w.load_grip_holds = b->load_grip_holds;   // came after version 8 without a bump, as "chamber" did
         if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; w.hide_game_drop = b->hide_game_drop; }
+        if (b != nullptr) { w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale; }   // came after version 8, as above
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         fix_stale_anim_names(w);
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
