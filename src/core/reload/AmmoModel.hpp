@@ -12,12 +12,14 @@
 //   * Ours = magazine + chamber (tube + chamber). The game counts no chamber, so ours <= the weapon's
 //     capacity (the game's RoundsLoadedMaximum) always.
 //   * Total ammunition is the game's (loaded + reserve), less the rounds the player has thrown out of
-//     this gun by racking it with one chambered (rack_eject, below). What the player is shown: loaded =
-//     ours, reserve = total - ours. Ammo is never created, and lost only by that eject; rounds the game
-//     has loaded and the player has not are shown as still in reserve.
-//   * A rack with a round chambered EJECTS it (rack_eject; the setting rackeject): the round is gone for
-//     good -- the game still counts it, so the record keeps it as `lost` and takes it off the total -- and
+//     this gun by racking it with one chambered when that costs ammunition (rack_eject(true), below).
+//     What the player is shown: loaded = ours, reserve = total - ours. Ammo is never created, and lost
+//     only by that eject; rounds the game has loaded and the player has not are shown as still in reserve.
+//   * A rack with a round chambered EJECTS it (rack_eject; the setting rackeject): it leaves the gun and
 //     the next round comes up from the magazine if it is in. One round per rack, a burst chamber too.
+//     By default it goes back to the reserve (shown there, as any round the gun does not hold); with
+//     `lose` (rackejectlose) it is gone for good -- the game still counts it, so the record keeps it as
+//     `lost` and takes it off the total.
 //   * A shot is the game's loaded count falling. Each round fired takes the chambered round, and on a
 //     self-loading weapon the next one comes up from the magazine. A round the game fires that ours
 //     does not have (a Battle Rifle burst from one chambered round) floors at 0.
@@ -82,7 +84,7 @@ struct Record {
     bool     mag_in = true;
     int      mag = 0;        // rounds in the magazine (tube shells on a per-round weapon)
     int      dropped = 0;    // rounds in the magazine that last came out (reseat_dropped puts them back)
-    int      lost = 0;       // rounds ejected by racking (rack_eject): still in the game's count, gone from the player's
+    int      lost = 0;       // rounds ejected by racking with `lose` (rack_eject): still in the game's count, gone from the player's
     int      chamber = 0;    // 0 or 1
     int      capacity = 0;   // the game's RoundsLoadedMaximum, last seen
     Traits   traits{};
@@ -109,9 +111,10 @@ public:
     bool seat_mag(bool from_game = false);
     bool reseat_dropped();    // the magazine that came out goes back in as it was (a cancelled reload)
     bool rack();              // an empty chamber with a round behind it: chamber it
-    // A rack with a round chambered (a weapon with a chamber): that round is ejected and lost, and the next comes up
-    // from the magazine if it is in. False = nothing chambered (rack() is the rack for that).
-    bool rack_eject();
+    // A rack with a round chambered (a weapon with a chamber): that round is ejected, and the next comes up from the
+    // magazine if it is in. `lose`: the round is lost for good; otherwise it is back in the reserve. False = nothing
+    // chambered (rack() is the rack for that).
+    bool rack_eject(bool lose = false);
     Insert insert_round();    // a per-round weapon: one round into the tube
 
     // The game is behind and will not catch up (a co-op host correction, a reload that never ran):
