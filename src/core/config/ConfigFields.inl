@@ -2021,15 +2021,16 @@
     // Swallow the trigger while the magazine is out. THIS is what gives the gesture stakes: you are
     // genuinely defenceless until you finish. Off means the reload is cosmetic.
     bool  reload_hold_fire = true;
-    // A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject): the round is lost and the next comes up from the magazine, so
-    // working the charging handle for nothing costs a round. Player key; 0 = a full chamber's rack does nothing.
+    // A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject): the round leaves the gun and the next comes up from the
+    // magazine, so working the charging handle for nothing costs a round in the gun. By default that round goes back to
+    // the reserve (rackejectlose below). Player key; 0 = a full chamber's rack does nothing.
     bool  rack_eject = true;
-    // ...and that round comes off the reserve for good (rackejectlose). Off by default (user 2026-11-22: "I don't think
-    // reserve removal adds too much to the player experience"): the round leaves the gun and is back in the reserve.
+    // ...and that round comes off the reserve for good (rackejectlose). Off by default: losing reserve ammunition adds
+    // little to play, so the round leaves the gun and is back in the reserve.
     bool  rack_eject_lose = false;
     // THE LEFT HAND PLAYS THE COVER'S OPENING when the eject button opens it (coverbuttonhand): the drawn hand goes to the
-    // cover and plays the game's own grip frames while it opens. Off by default (user 2026-11-22: "more intrusive than I
-    // was expecting"); the hand stays on the controller. Player key, live.
+    // cover and plays the game's own grip frames while it opens. Off by default, as a hand taken off the controller by a
+    // button press is intrusive; the hand stays on the controller. Player key, live.
     bool  cover_button_hand = false;
     bool  reload_vr_log = false;          // the manual reload's own evidence lines
     bool  holster_throw_log = false;      // the poll-rate throw's own evidence lines
