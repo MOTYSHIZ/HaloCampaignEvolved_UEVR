@@ -443,7 +443,15 @@ void am_on_seat() {
     s_am_game_fresh = false;
 }
 void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the same magazine went back in"); }
-void am_on_rack() { if (s_am_have && s_am.rack()) am_log_state("racked"); }
+// A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject, user 2026-11-22: "pulling the slide ejects a bullet and
+// decrements our internal counter ... required awareness"): the round is gone, the next comes up from the magazine, and
+// a copy of the gun's own cartridge part falls where it is. Off: a full chamber's rack does nothing, as before.
+void round_eject_spawn();   // Engine_ammo_dump_magdrop.inl
+void am_on_rack() {
+    if (!s_am_have) return;
+    if (g_cfg.rack_eject && s_am.rack_eject()) { round_eject_spawn(); am_log_state("racked: the chambered round ejected"); return; }
+    if (s_am.rack()) am_log_state("racked");
+}
 
 // Called by reload_press_now before it presses: false = the game has nothing to load (it is already
 // full, or has no reserve), so a press would do nothing but risk an Interact.
