@@ -120,12 +120,12 @@ bool Model::seat_mag(bool from_game) {
     return true;
 }
 
-bool Model::rack_eject() {
+bool Model::rack_eject(bool lose) {
     if (held_ == nullptr) return false;
     Record& r = *held_;
     if (!r.traits.chamber || r.chamber <= 0) return false;
     --r.chamber;
-    ++r.lost;
+    if (lose) ++r.lost;   // otherwise the total is unchanged: the round is shown back in the reserve
     top_up(r);   // the next round from the magazine, if it is in
     return true;
 }

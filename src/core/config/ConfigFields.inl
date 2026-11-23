@@ -2037,6 +2037,9 @@
     // A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject): the round is lost and the next comes up from the magazine, so
     // working the charging handle for nothing costs a round. Player key; 0 = a full chamber's rack does nothing.
     bool  rack_eject = true;
+    // ...and that round comes off the reserve for good (rackejectlose). Off by default (user 2026-11-22: "I don't think
+    // reserve removal adds too much to the player experience"): the round leaves the gun and is back in the reserve.
+    bool  rack_eject_lose = false;
     bool  reload_vr_log = false;          // the manual reload's own evidence lines
     bool  holster_throw_log = false;      // the poll-rate throw's own evidence lines
     bool  grenade_swallow_log = false;    // the grenade strip's one-shot evidence line
