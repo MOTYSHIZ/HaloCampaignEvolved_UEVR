@@ -1,0 +1,23 @@
+#pragma once
+
+// THE RELOAD PROMPTS (reloadprompts): a small waypoint over the thing a stalled manual reload is waiting on -- PULL over
+// the charging handle, MAG or SHELL over the belt pouch -- in the game's own font, with a downward chevron whose tip is
+// the spot. It fades in, and fades out as soon as the player takes hold of what it points at. Only the player sees it:
+// it is a compositor quad (the text panel, XrText), never part of the scene.
+//
+// The engine decides WHEN (Engine_prompt.inl); this draws and places it. GAME THREAD.
+
+#include "Math.hpp"   // Vec3
+
+namespace halo {
+
+enum class ReloadPromptKind : int { None = 0, Pull = 1, Mag = 2, Shell = 3 };
+
+// Every engine tick: the prompt wanted now and the spot it marks (UE world cm). None fades the showing one out.
+void reload_prompt_show(ReloadPromptKind kind, const Vec3& spot);
+
+// Draw the words now, at a quiet moment (a weapon arriving), rather than when the first prompt is due: the game's font
+// is drawn by the engine and read back once, which waits for the GPU. Cheap once done.
+void reload_prompt_prewarm();
+
+} // namespace halo

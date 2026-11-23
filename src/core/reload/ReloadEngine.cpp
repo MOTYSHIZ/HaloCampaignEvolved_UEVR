@@ -7,6 +7,7 @@
 #include "DevTools.hpp"                 // HALO_VR_DEV: the probes and dumps below compile out of player builds
 #include "XrLayer.hpp"                  // xrlayer_reload_ring: the reload ring around the reticule (D2)
 #include "XrText.hpp"                   // the calibrations tell their steps on the text panel
+#include "core/reload/ReloadPrompt.hpp"  // the reload prompts: PULL / MAG / SHELL over what a stalled reload waits on
 #include "core/config/CfgRead.hpp"
 #include "core/PalettePose.hpp"   // placement_aim_fix
 
@@ -169,6 +170,8 @@ void rk_tick();
 bool rk_posed();
 void grip_zone_tube_tick();   // Engine_calib.inl
 void belt_zone_tick();        // Engine_calib.inl: the belt magazine's grab zone, drawn
+void prompt_note_rack(bool due, bool held, const Vec3& world);   // Engine_prompt.inl: the rack's prompt state, each tick
+void prompt_tick();                                               // Engine_prompt.inl: the prompt wanted now
 void receiver_zone_tick();    // Engine_calib.inl: the receiver's zone (port or well), drawn
 // Set by reload_release_all (the manual reload switched off) around its ma_reset: the gun's hand-back must not start a
 // hold of the game's reload animation then, because nothing would end it with the reload off.
@@ -1597,6 +1600,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     grip_zone_tube_tick();   // the support grip's two-handed zone, drawn (Show grab zones, and its calibration)
     belt_zone_tick();        // the belt magazine's grab zone, drawn (Show grab zones, and the belt calibration)
     receiver_zone_tick();    // the receiver's zone, drawn (Show grab zones with one in hand, and its calibration)
+    prompt_tick();           // the reload prompts (reloadprompts): PULL / MAG / SHELL over what the reload waits on
     reload_hand_publish();
 }
 
@@ -2031,6 +2035,7 @@ static void quat_to_basis(const float q[4], float b[9]) {
 int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { return ma_held(grip, have_left, hand_l); }
 
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
+#include "core/reload/Engine_prompt.inl"  // the reload prompts: when PULL / MAG / SHELL shows
 
 // ---- THE HELD MAGAZINE, RE-PLACED ON THE DRAWN HAND EVERY FRAME (reloadheldrender, default on). The tick places the
 // magazine from the drawn wrist as the TICK read it, and the render registry re-anchors that against the camera, so

@@ -219,6 +219,13 @@ local HINTS = {
     rackeject      = { t = "bool" },
     rackejectlose  = { t = "bool" },
     coverbuttonhand = { t = "bool" },
+    reloadprompts  = { t = "bool" },
+    reloadpromptdelay = { t = "drag", min = 0, max = 10000 },
+    reloadpromptwidth = { t = "drag", min = 4, max = 50 },
+    reloadpromptlift  = { t = "drag", min = 0, max = 30 },
+    reloadpromptalpha = { t = "drag", min = 0.1, max = 1 },
+    reloadpromptfade  = { t = "drag", min = 1, max = 2000 },
+    reloadpromptfont  = { t = "enum", items = { "the game's HUD font (Oxanium)", "the game's subtitle font (Normative Pro)", "a Windows font (Bahnschrift)" }, values = { 0, 1, 2 } },
     reloadwithhold = { t = "bool" },
     reloadvrlog    = { t = "bool" },
     reloadresetholds = { t = "bool" },
@@ -350,7 +357,7 @@ local LABELS = {
     holstergren = "Grab grenades from your chest pouches",
     stabilitygrenminthrow = "Slowest swing that still throws",
     forcetubelog = "Record the gunstock kicks",
-    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", coverbuttonhand = "Reload button opens a cover with your left hand", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
+    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", coverbuttonhand = "Reload button opens a cover with your left hand", reloadprompts = "Show reload prompts", reloadpromptdelay = "Prompt delay for the charging handle (ms)", reloadpromptwidth = "Prompt size (cm wide)", reloadpromptlift = "Prompt height over the spot (cm)", reloadpromptalpha = "Prompt opacity", reloadpromptfade = "Prompt fade (ms)", reloadpromptfont = "Prompt font", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
     holsterpollthrowlog = "Record grenade throws",
     grenadeswallowlog = "Record the grenade button strip",
     palettetwohandmin = "Two-handed hold: closest grip", palettetwohandmax = "Two-handed hold: furthest grip",
@@ -949,7 +956,7 @@ end
 -- ADVANCED grouped by what each setting is about. Every key listed here, and every other setting the plugin lists
 -- under either feature, is drawn there and nowhere else; a setting of theirs not listed lands in Advanced > Other,
 -- so a key added later is never lost from the menu.
-local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "rackeject", "rackejectlose", "reloadhidearms" }
+local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "rackeject", "rackejectlose", "reloadprompts", "reloadhidearms" }
 local RELOAD_MARKERS = { "slidemarker", "gripzonemarker", "slidemarkeralpha" }
 local RELOAD_ADVANCED = {
     { "Magazine", { "reloadseat", "reloadalign", "reloadlift", "reloadslidems", "reloadslidekeep", "reloadmagpick",
@@ -957,6 +964,8 @@ local RELOAD_ADVANCED = {
     { "Belt", { "reloadmagbelt", "reloadmagbeltrot", "reloadmagoffw", "reloadmagrad", "reloadroomanchor" } },
     { "Charge handle (slide, pump, cover)", { "chargehandleradius", "slidetravel", "shotpumpwait", "coverbuttonhand", "slideoff",
                     "slidezoneback", "slidepartrotaxis", "slidefire", "slidefireback", "slidefireentry" } },
+    { "Prompts", { "reloadpromptdelay", "reloadpromptwidth", "reloadpromptlift", "reloadpromptalpha", "reloadpromptfade",
+                   "reloadpromptfont" } },
     { "Feel and sound", { "shotkick", "reloadhapticms", "reloadpumphapticms", "reloadrumblemute", "reloadringscale",
                     "reloadringthick", "reloadringalpha", "reloadakmute", "reloadakmimic" } },
     { "The game's reload underneath", { "reloadpresspartial", "reloadposefreeze", "reloadgunhold", "reloadgunholdms",
