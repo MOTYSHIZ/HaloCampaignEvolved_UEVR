@@ -477,6 +477,24 @@
 # A cover (the rocket launcher's) opened by the reload button: 1 sends your left hand to the cover to
 # play its opening; 0 leaves the hand where your controller is.
 #coverbuttonhand=0
+# Reload prompts: a small waypoint over what a stalled reload is waiting on. PULL over the charging
+# handle when a round has waited to be chambered (or at once if you pull the trigger), MAG or SHELL
+# over your belt pouch when you pull the trigger with the magazine out or the shotgun empty. Each
+# fades away as soon as you take hold of what it points at. Only you see them.
+#reloadprompts=1
+# How long a round waits to be chambered before the PULL prompt shows, in milliseconds.
+#reloadpromptdelay=2000
+# The prompt's width, in cm.
+#reloadpromptwidth=16
+# How far above the spot the prompt's arrow tip sits, in cm.
+#reloadpromptlift=6
+# The prompt's opacity, 0.1 to 1.
+#reloadpromptalpha=0.92
+# How long the prompt takes to fade in and out, in milliseconds.
+#reloadpromptfade=250
+# The prompt's font: 0 the game's HUD font (Oxanium), 1 the game's subtitle font (Normative Pro),
+# 2 a Windows font (Bahnschrift).
+#reloadpromptfont=0
 # Hold the weapon still while you reload. Your weapon hand is busy performing the reload, and every
 # bit of that motion normally goes into where the weapon is drawn, so the gun is pulled about by the
 # very gesture you are making on it. 1 leaves the weapon exactly where you last had it from the
