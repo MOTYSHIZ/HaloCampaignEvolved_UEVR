@@ -1343,6 +1343,16 @@ local function draw_reload_calibration()
         ma("reloadcal:sound:2", 9, 2, "Choose insert sound", "Cancel insert sound choice", "insertsound",
            "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound.\n" .. pick,
            "Clear the insert sound of the weapon in your hand (the automatic seat sound comes back).")
+        imgui.text("A weapon with a cover (the rocket launcher):")
+        ma("reloadcal:sound:3", 9, 3, "Choose cover grab sound", "Cancel cover grab sound choice", "covergrabsound",
+           "The sound as your hand takes the cover, to lift it open or to push it shut.\n" .. pick,
+           "Clear the cover grab sound of the weapon in your hand.")
+        ma("reloadcal:sound:4", 9, 4, "Choose cover open sound", "Cancel cover open sound choice", "coveropensound",
+           "The sound as the cover reaches open, by hand or by the button.\n" .. pick,
+           "Clear the cover open sound of the weapon in your hand (the unlock sound plays instead).")
+        ma("reloadcal:sound:5", 9, 5, "Choose cover close sound", "Cancel cover close sound choice", "coverclosesound",
+           "The sound as the cover reaches shut.\n" .. pick,
+           "Clear the cover close sound of the weapon in your hand.")
     end)
     step("Hand poses (for editing halo_vr_reloads.json)", function()
         one(5, "Capture a hand pose", "Cancel hand pose capture",
