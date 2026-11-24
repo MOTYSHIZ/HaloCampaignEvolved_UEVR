@@ -366,7 +366,9 @@ uint64_t hooked_capture(uint32_t datum) {
 bool blam_capture_hook_active() { return g_capture_hook_id >= 0; }
 
 void blam_capture_hook_tick() {
-    const bool want = service_active(SVC_RACK_AVAILABLE) && g_cfg.slide_hook;
+    // Only for the palette-node slide: the native rack (slideparthide 7) never reads the node this writes, so the hook
+    // would sit on the sim's hot path doing nothing, at an RVA measured on one build.
+    const bool want = service_active(SVC_RACK_AVAILABLE) && g_cfg.slide_hook && g_cfg.slide_part_hide != 7;
     if (!want) {
         if (g_capture_hook_id >= 0) {
             API::get()->param()->functions->unregister_inline_hook(g_capture_hook_id);
