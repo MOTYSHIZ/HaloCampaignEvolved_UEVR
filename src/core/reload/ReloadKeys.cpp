@@ -40,6 +40,7 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadhintstyle") == 0) { g_cfg.reload_hint_style = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "reloadhintlook") == 0)  { g_cfg.reload_hint_look = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "reloadhintthick") == 0) { g_cfg.reload_hint_thick_cm = clampf((float)v, 0.02f, 3.0f); return true; }
+    if (_stricmp(key, "reloadhintglow") == 0)  { g_cfg.reload_hint_glow = clampf((float)v, 0.0f, 4.0f); return true; }
     if (_stricmp(key, "reloadhintcolor") == 0) { strncpy_s(g_cfg.reload_hint_color, val, _TRUNCATE); return true; }
     if (_stricmp(key, "reloadhintalpha") == 0) { g_cfg.reload_hint_alpha = clampf((float)v, 0.0f, 4.0f); return true; }
     if (_stricmp(key, "reloadpromptfont") == 0) { g_cfg.reload_prompt_font = (int)clampf((float)v, 0.0f, 2.0f); return true; }

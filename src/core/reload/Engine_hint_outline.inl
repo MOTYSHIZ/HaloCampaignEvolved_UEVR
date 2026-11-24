@@ -27,14 +27,14 @@ enum HintTarget { kHtPull = 0, kHtMag = 1, kHtShell = 2, kHtInsert = 3, kHtCount
 // Each look's opacity parameter (the fade) and the colour parameters reloadhintcolor goes into. The holotable colours by
 // world height between its Color Low and Color High (green to orange on a magazine as shipped, FA 2026-11-24), so all of
 // its colours take the one colour.
-struct HintLook { const char* path; const wchar_t* opacity; const wchar_t* colors[3]; };
+struct HintLook { const char* path; const wchar_t* opacity; const wchar_t* colors[3]; const wchar_t* glow; };
 constexpr HintLook kHintLooks[] = {
     { "/Game/FX/Materials/Library/Hologram/UNSC/MI_Hologram_UNSC_Topographical.MI_Hologram_UNSC_Topographical", L"Opacity",
-      { L"Holo_Color", L"Color High", L"Color Low" } },
+      { L"Holo_Color", L"Color High", L"Color Low" }, L"Emissive_Mult" },
     { "/Game/FX/Library/Sandbox/Characters/UNSC/Spartans/Shields/ShieldRecharge/MI_Spartan_Shield_Screen_Recharge_Mesh.MI_Spartan_Shield_Screen_Recharge_Mesh", L"OpacityFinalMultiply",
-      { L"Color", L"WireColor", nullptr } },
+      { L"Color", L"WireColor", nullptr }, L"WireIntensity" },
     { "/Game/FX/Library/Sandbox/Equipment/OverShield/Pickup/MI_Overshield_Pickup_GlowNoise.MI_Overshield_Pickup_GlowNoise", L"Opacity",
-      { L"Emissive Color", L"Emissive Particle Color", L"Diffuse Color" } },
+      { L"Emissive Color", L"Emissive Particle Color", L"Diffuse Color" }, L"Emissive Final Intensity" },
 };
 constexpr int kHintLookCount = (int)(sizeof(kHintLooks) / sizeof(kHintLooks[0]));
 
@@ -50,6 +50,7 @@ struct HintHull {
     int   look = -1;
     float thick = -1.0f;
     char  color[48] = {0};            // the reloadhintcolor it was given
+    float glow = -1.0f;               // the reloadhintglow it was given
 };
 HintHull       s_hh[kHtCount];
 API::UObject*  s_hh_actor = nullptr;   // the weapon the hulls were made for
@@ -163,6 +164,29 @@ bool hh_style(HintHull& h, API::UObject* c, int look) {
             }
         }
     }
+    // THE GLOW: the look's own emissive strength times reloadhintglow (the holotable at its own strength is a white-hot
+    // blob on a magazine; FA 2026-11-24).
+    if (mid != nullptr && kHintLooks[look].glow != nullptr) {
+        float own = 1.0f;
+        if (auto* fn = sc_fn(mid, L"K2_GetScalarParameterValue")) {
+            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true;
+            API::FName nm = make_fname(kHintLooks[look].glow);
+            sm_put(fn, p, sizeof(p), L"ParameterName", &nm, sizeof(int32_t) * 2, &ok);
+            if (auto* rv = fn->find_property(L"ReturnValue"); ok && rv != nullptr) {
+                fn->call(mid, p);
+                const float v = *reinterpret_cast<float*>(p + rv->get_offset());
+                if (std::isfinite(v) && v > 0.0f) own = v;
+            }
+        }
+        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+        API::FName nm = make_fname(kHintLooks[look].glow);
+        memcpy(q, &nm, sizeof(int32_t) * 2);
+        *reinterpret_cast<float*>(q + 8) = own * std::clamp(g_cfg.reload_hint_glow, 0.0f, 4.0f);
+        mid->call_function(L"SetScalarParameterValue", q);
+        if (g_cfg.reload_vr_log)
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD hint outline look %d: glow %.3f x %.2f, opacity %.2f", look, own, g_cfg.reload_hint_glow, h.base_op);
+    }
+    h.glow = g_cfg.reload_hint_glow;
     h.a_set = -1.0f;   // the fade is given to the new instance on the next step
     return mid != nullptr;
 }
@@ -255,7 +279,7 @@ void hint_outline_tick(int due) {
         // the magazine is seated, where its place can be taken again).
         if (auto* hc = h.comp.get()) {
             const int lk = std::clamp(g_cfg.reload_hint_look, 0, kHintLookCount - 1);
-            if (h.look != lk || strcmp(h.color, g_cfg.reload_hint_color) != 0) hh_style(h, hc, lk);
+            if (h.look != lk || strcmp(h.color, g_cfg.reload_hint_color) != 0 || h.glow != g_cfg.reload_hint_glow) hh_style(h, hc, lk);
             if (h.thick != g_cfg.reload_hint_thick_cm && (k != kHtInsert || s_reload == ReloadState::Idle)) hh_destroy(h);
         }
         if (want && h.comp.get() == nullptr && k != kHtInsert && target != nullptr && nowt - s_hh_try_at[k] > ms_to_ticks(500)) {
