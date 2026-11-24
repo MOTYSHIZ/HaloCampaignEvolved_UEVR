@@ -32,7 +32,11 @@ bool hc_frame(Vec3* spot0, Quat* frame_q) {
         if (s_pr_rack_dev < 0 || s_engine_tick - s_pr_rack_tick > 2u) return false;
         const Vec3 l = quat_rotate(s_pr_aim_q, s_pr_rack_local);
         *spot0 = Vec3{s_pr_aim_room.x + l.x, s_pr_aim_room.y + l.y, s_pr_aim_room.z + l.z};
-        *frame_q = s_pr_aim_q;
+        // PULL's offset is right / up / back as the player faces (the head's yaw), as the render path applies it.
+        const Vec3 f = quat_rotate(s_snap.head_q, Vec3{0.0f, 0.0f, -1.0f});
+        const float n = std::sqrt(f.x * f.x + f.z * f.z);
+        const float yaw = n > 1e-3f ? std::atan2(-f.x / n, -f.z / n) : 0.0f;   // about room up: (0,0,-1) turned onto the facing
+        *frame_q = Quat{0.0f, std::sin(0.5f * yaw), 0.0f, std::cos(0.5f * yaw)};
         return true;
     }
     if (!s_belt_seen || s_engine_tick - s_belt_tick > 2u) return false;

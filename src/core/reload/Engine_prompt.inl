@@ -156,8 +156,12 @@ void prompt_tick() {
         at.device = true;
         at.device_index = s_pr_rack_dev;
         at.use_aim = true;   // as slide_update reads the aim hand
-        // The offset is in the controller's own frame, as the spot is: both ride the hand at render rate.
-        at.local_m = Vec3{s_pr_rack_local.x + adj[0], s_pr_rack_local.y + adj[1], s_pr_rack_local.z + adj[2]};
+        // THE SPOT rides the controller (the handle turns with the gun); THE OFFSET from it is right / up / back as the
+        // player faces, so the words stay above the handle however the gun is rolled or pitched (user 2026-11-24: "it
+        // doesn't stay locationally over the charging handle ... if I pitch it it ends up far off it"). An offset in the
+        // controller's frame swung around the handle with every turn of the wrist.
+        at.local_m = s_pr_rack_local;
+        at.view_off_m = Vec3{adj[0], adj[1], adj[2]};
         at.world = s_pr_rack_w;
         at.scale = scale;
     } else if (((on && (s_pr_mag || s_pr_shell)) || cal_kind == 1 || cal_kind == 2) && belt_fresh) {

@@ -478,6 +478,7 @@ std::atomic<bool>     g_tgt_devrel[XRLAYER_SLOTS]{};
 std::atomic<int>      g_dev_idx[XRLAYER_SLOTS]{};
 std::atomic<bool>     g_dev_aim[XRLAYER_SLOTS]{};
 std::atomic<float>    g_dev_lx[XRLAYER_SLOTS]{}, g_dev_ly[XRLAYER_SLOTS]{}, g_dev_lz[XRLAYER_SLOTS]{}, g_dev_up[XRLAYER_SLOTS]{};
+std::atomic<float>    g_dev_vx[XRLAYER_SLOTS]{}, g_dev_vy[XRLAYER_SLOTS]{}, g_dev_vz[XRLAYER_SLOTS]{};   // the head-yaw offset
 // The MONO camera the head-relative offsets were measured against, published for readers on the
 // SUBMIT thread that need to turn an offset back into a world point. note_eye writes it every
 // frame. Anything reading g_tgt_* for WORLD-SPACE maths must add this back when the slot's
@@ -4330,9 +4331,13 @@ void xrlayer_set_quad_view_relative(int slot, bool on) {
     g_tgt_viewrel[slot].store(on, std::memory_order_relaxed);
 }
 
-void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm) {
+void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm,
+                                      const Vec3& view_off_m) {
     if (slot < 0 || slot >= XRLAYER_SLOTS) return;
     if (on) {
+        g_dev_vx[slot].store(std::isfinite(view_off_m.x) ? view_off_m.x : 0.0f, std::memory_order_relaxed);
+        g_dev_vy[slot].store(std::isfinite(view_off_m.y) ? view_off_m.y : 0.0f, std::memory_order_relaxed);
+        g_dev_vz[slot].store(std::isfinite(view_off_m.z) ? view_off_m.z : 0.0f, std::memory_order_relaxed);
         g_dev_idx[slot].store(device_index, std::memory_order_relaxed);
         g_dev_aim[slot].store(use_aim, std::memory_order_relaxed);
         g_dev_lx[slot].store(local_m.x, std::memory_order_relaxed);
@@ -4984,9 +4989,24 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
             const int idx = g_dev_idx[s].load(std::memory_order_relaxed);
             if (idx >= 0 && get_pose((UEVR_TrackedDeviceIndex)idx, &dp, &dq, g_dev_aim[s].load(std::memory_order_relaxed)) &&
                 get_pose(API::VR::get_hmd_index(), &hp, &hq, /*use_aim=*/false)) {
-                const Vec3 rl = quat_rotate(dq, Vec3{g_dev_lx[s].load(std::memory_order_relaxed),
-                                                      g_dev_ly[s].load(std::memory_order_relaxed),
-                                                      g_dev_lz[s].load(std::memory_order_relaxed)});
+                Vec3 rl = quat_rotate(dq, Vec3{g_dev_lx[s].load(std::memory_order_relaxed),
+                                                g_dev_ly[s].load(std::memory_order_relaxed),
+                                                g_dev_lz[s].load(std::memory_order_relaxed)});
+                // The offset that stays out of the device's rotation, turned by the head's yaw read with it.
+                {
+                    const float vx = g_dev_vx[s].load(std::memory_order_relaxed), vy = g_dev_vy[s].load(std::memory_order_relaxed),
+                                vz = g_dev_vz[s].load(std::memory_order_relaxed);
+                    if (vx != 0.0f || vy != 0.0f || vz != 0.0f) {
+                        const Vec3 f = quat_rotate(hq, Vec3{0.0f, 0.0f, -1.0f});
+                        const float n = std::sqrt(f.x * f.x + f.z * f.z);
+                        if (n > 1e-3f) {
+                            const float fx = f.x / n, fz = f.z / n;   // forward on the floor; right = (-fz, 0, fx), back = -forward
+                            rl.x += vx * -fz + vz * -fx;
+                            rl.y += vy;
+                            rl.z += vx * fx + vz * -fz;
+                        }
+                    }
+                }
                 const double cm = (double)uevr_cm_per_metre_cached();
                 const double lx = -((double)dp.z + rl.z - hp.z) * cm;
                 const double ly = ((double)dp.x + rl.x - hp.x) * cm;

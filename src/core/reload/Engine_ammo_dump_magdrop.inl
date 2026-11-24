@@ -369,6 +369,30 @@ void mag_drop_tick() {
         }
     }
     if (s_magdrop_at == 0) return;
+#if HALO_VR_DEV
+    // WHERE THE DROP GOES (reloadvrlog): its place, whether it simulates and whether it shows, at 0.1, 0.5 and 1.5 s --
+    // tells a magazine that fell through the floor from one flung away or one that never showed.
+    if (g_cfg.reload_vr_log) {
+        static long long s_for = 0; static int s_step = 0;
+        if (s_for != s_magdrop_at) { s_for = s_magdrop_at; s_step = 0; }
+        const int marks[3] = {100, 500, 1500};
+        if (s_step < 3 && now_ticks() - s_magdrop_at >= ms_to_ticks(marks[s_step])) {
+            auto* m = s_magdrop.get(); auto* b = s_magdrop_proxy.get();
+            Vec3 mp{}, bp{}; const bool mok = m && call_ret_vec3(m, L"K2_GetComponentLocation", &mp);
+            const bool bok = b && call_ret_vec3(b, L"K2_GetComponentLocation", &bp);
+            auto flag = [](API::UObject* o, const wchar_t* fn) -> int {
+                if (o == nullptr) return -1;
+                auto* f = o->get_class() ? o->get_class()->find_function(fn) : nullptr;
+                auto* rv = f ? f->find_property(L"ReturnValue") : nullptr;
+                if (rv == nullptr) return -1;
+                alignas(16) uint8_t q[64] = {0}; o->process_event(f, q); return q[rv->get_offset()] != 0 ? 1 : 0; };
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop +%d ms: mesh %s(%.0f %.0f %.0f) visible %d sim %d | body %s(%.0f %.0f %.0f) sim %d",
+                                 marks[s_step], mok ? "" : "gone ", mp.x, mp.y, mp.z, flag(m, L"IsVisible"), flag(m, L"IsSimulatingPhysics"),
+                                 bok ? "" : "none ", bp.x, bp.y, bp.z, flag(b, L"IsSimulatingPhysics"));
+            ++s_step;
+        }
+    }
+#endif
     if (now_ticks() - s_magdrop_at < ms_to_ticks(g_cfg.mag_drop_ms)) return;
     if (auto* m = s_magdrop.get()) ue_destroy_component(m);
     if (auto* b = s_magdrop_proxy.get()) ue_destroy_component(b);
