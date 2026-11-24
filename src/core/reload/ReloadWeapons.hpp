@@ -108,6 +108,10 @@ struct Rack {
     // `eject_speed` real metres a second. have_eject false = the default throw: from the charging handle, out to the right
     // and up.
     bool  have_eject = false;
+    // WHETHER A RACK THROWS OUT A CHAMBERED, UNFIRED ROUND at all ("ejectsLiveRound"). False for a gun with no ejection
+    // port: the SMG (user 2026-11-23: caseless, "it doesn't even eject shells when firing"). Racking it then leaves the
+    // chambered round where it is, as rackeject=0 does for every gun.
+    bool  ejects_live = true;
     float eject_from[3] = {0.0f, 0.0f, 0.0f};
     float eject_dir[3] = {0.0f, 0.62f, 0.78f};
     float eject_speed = 2.0f;

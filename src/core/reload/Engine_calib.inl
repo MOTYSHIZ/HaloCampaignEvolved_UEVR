@@ -1350,7 +1350,8 @@ void cal_note_hand_body(const Vec3& hand_body, float dist_m) {
 void cal_tick() {
     if (s_cal_mode == 0) return;
     if (!reload_manual_available()) { cal_end(false, "manual reload switched off"); return; }
-    if (s_reload != ReloadState::Idle) { cal_end(false, "a reload started"); return; }
+    // The MAG / SHELL hint is placed WITH a reload waiting (its belt item shows only then): not ended by one.
+    if (s_reload != ReloadState::Idle && s_cal_mode != 12) { cal_end(false, "a reload started"); return; }
     const bool grip = cal_off_grip();
     const bool gpress = grip && !s_cal_grip_prev, grel = !grip && s_cal_grip_prev;
     s_cal_grip_prev = grip;

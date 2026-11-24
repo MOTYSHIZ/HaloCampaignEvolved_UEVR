@@ -20,6 +20,7 @@ Vec3  s_hc_grab_d{};              // the hint's spot minus the hand at the grab 
 bool  s_hc_aim_prev = false;
 long long s_hc_stick_at = 0;
 int   s_hc_reset = 0;             // Y presses in a row: 1 = on the base, 2 = on the built-in place
+std::string s_hc_panel_last;     // the instructions shown last (cal_panel_hint)
 
 int s_hc_kind_shown() { return s_hc_kind; }
 const char* hc_name(int k) { return k == 0 ? "PULL" : k == 1 ? "MAG" : "SHELL"; }
@@ -43,16 +44,17 @@ bool hc_frame(Vec3* spot0, Quat* frame_q) {
 
 bool cal_arm_hint(int kind) {
     if (!reload_manual_available()) { cal_panel("# Calibration needs manual reload\n*Switch on Manual reload first.*\n", true); return false; }
-    if (s_reload != ReloadState::Idle) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
+    // PULL wants the gun at rest; MAG and SHELL are placed with a reload waiting, since only then is the belt item drawn.
+    if (kind == 0 && s_reload != ReloadState::Idle) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
     const std::string key = weapon_key();
     if (key.empty()) { cal_panel("# Hold a weapon first\n*The hint is placed for the weapon in your hand.*\n", true); return false; }
     s_hc_kind = std::clamp(kind, 0, 2);
     Vec3 s0{}; Quat fq{};
-    if (!hc_frame(&s0, &fq)) {
-        cal_panel(s_hc_kind == 0 ? "# No charging handle here\n*This weapon has no charging handle zone (or the rack is off).*\n"
-                                 : "# No belt item in sight\n*Look down at your belt so its magazine or shell is drawn, then arm it again.*\n", true);
+    if (s_hc_kind == 0 && !hc_frame(&s0, &fq)) {
+        cal_panel("# No charging handle here\n*This weapon has no charging handle zone (or the rack is off).*\n", true);
         return false;
     }
+    // MAG / SHELL with no belt item drawn yet is armed anyway and waits for one (the panel says how to get it).
     const rw::PromptAdj& b = s_rw_table.prompt_base[s_hc_kind];
     const rw::PromptAdj& w = rw_held_entry().prompt[s_hc_kind];
     for (int i = 0; i < 3; ++i) s_pr_cal.off[i] = b.off[i] + w.off[i];
@@ -64,6 +66,7 @@ bool cal_arm_hint(int kind) {
     s_cal_grip_prev = cal_off_grip();
     s_hc_aim_prev = s_cal_trig_aim.load(std::memory_order_relaxed);
     s_hc_held = false; s_hc_stick_at = 0; s_hc_reset = 0;
+    s_hc_panel_last.clear();   // the instructions show again for this arm
     s_cal_moved = false;
     s_cal_mode = 12;
     s_cal_mode_pub.store(12, std::memory_order_relaxed);
@@ -85,6 +88,7 @@ void cal_tick_hint() {
     s_cal_grip_prev = grip;
     Vec3 s0{}; Quat fq{};
     const bool have = hc_frame(&s0, &fq) && s_snap.poses_ok;
+    { static bool s_had = false; if (have != s_had) { s_had = have; cal_panel_now(); } }   // the wait ended or began
     if (have) {
         const Vec3 off_r = quat_rotate(fq, Vec3{s_pr_cal.off[0] * 0.01f, s_pr_cal.off[1] * 0.01f, s_pr_cal.off[2] * 0.01f});
         const Vec3 spot{s0.x + off_r.x, s0.y + off_r.y, s0.z + off_r.z};
@@ -161,12 +165,20 @@ void cal_tick_hint() {
                 std::string("# ") + hc_name(k) + " hint saved for this weapon\n" + b);
 }
 
+// THE INSTRUCTIONS SHARE THE HINT'S PANEL (the text panel is one picture: a notice up keeps a pinned hint off it), so
+// here they show only when the calibration is armed and when what it waits for changes, and then fade, leaving the panel
+// to the hint being placed. Moving it or sizing it never brings them back over it.
+
 void cal_panel_hint() {
     const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
     const std::string Aim = g_cfg.aim_left_hand ? "Left" : "Right";
     const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
     std::string md = std::string("# ") + hc_name(s_hc_kind) + " hint: " + cal_weapon_name(s_cal_weapon) + "\n";
-    md += s_hc_held ? "## Carrying it: let go to see it ride\n"
+    Vec3 ws0{}; Quat wfq{};
+    const bool waiting = !hc_frame(&ws0, &wfq);
+    md += waiting ? (s_hc_kind == 0 ? "## Waiting for the charging handle\n"
+                                    : "## Waiting for the belt item: drop the magazine (or fire the gun empty of shells) so it is drawn\n")
+        : s_hc_held ? "## Carrying it: let go to see it ride\n"
         : s_hc_reset == 1 ? "## Back on the base\n" : s_hc_reset == 2 ? "## Back on the built-in place\n"
         : s_cal_moved ? "## Moved. Again, or save\n" : "## Grab the hint and move it\n";
     char b[200];
@@ -178,7 +190,11 @@ void cal_panel_hint() {
     md += "- **" + fx + "**: save as the base for every weapon\n";
     md += "- **" + fy + "**: back to the base; again: back to the built-in place\n";
     md += "\n*Cancel from the settings menu. Saved in halo_vr_reloads.json.*\n";
-    cal_panel(md, false);
+    // Once per state (armed, waiting, ready), faded out after the usual notice time.
+    const std::string state = std::to_string(s_hc_kind) + (waiting ? "w" : "r") + s_cal_weapon;
+    if (state == s_hc_panel_last) return;
+    s_hc_panel_last = state;
+    cal_panel(md, true);
 }
 
 }  // namespace
