@@ -187,6 +187,7 @@ void prompt_tick() {
     // WHY NO HINT (reloadvrlog; user 2026-11-23: no hint shows in play, any weapon, while the calibration shows them):
     // every gate the decision above passes through, and slot 14's submit counts, logged when any of them changes (at
     // most twice a second), so one test names the gate.
+#if HALO_VR_DEV
     if (g_cfg.reload_vr_log) {
         static std::string s_last;
         static long long s_last_at = 0;
@@ -204,6 +205,7 @@ void prompt_tick() {
             API::get()->log_info("[Halo-CampE-UEVR] PROMPT %s | slot14 cand=%u dropped=%u last=%d", b, cand, dropped, why);
         }
     }
+#endif
 }
 
 }  // namespace

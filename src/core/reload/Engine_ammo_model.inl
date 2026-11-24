@@ -423,6 +423,7 @@ void am_bullets_tick(bool want) {
     // SHOWN AGAIN BEHIND OUR BACK? (user 2026-11-23: rounds still seen with the slide locked back on an empty magazine.)
     // The weapon's Blueprint answers the game's round count, which stays full under the player's own count. Read back on
     // the half-second re-hide; logged a few times a session with reloadvrlog.
+#if HALO_VR_DEV
     if (w == 0 && w == s_am_bul.shown && g_cfg.reload_vr_log) {
         static int s_said = 0;
         if (s_said < 5) {
@@ -433,6 +434,7 @@ void am_bullets_tick(bool want) {
             }
         }
     }
+#endif
     if (w != s_am_bul.shown && g_cfg.reload_vr_log)
         API::get()->log_info("[Halo-CampE-UEVR] AMMO the rounds in the gun are %s (%d part(s))", want ? "shown" : "hidden: the magazine in it is empty or out", s_am_bul.n);
     s_am_bul.shown = w; s_am_bul.at = nowt;

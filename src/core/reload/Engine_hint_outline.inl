@@ -52,10 +52,30 @@ struct HintHull {
     char  color[48] = {0};            // the reloadhintcolor it was given
     float glow = -1.0f;               // the reloadhintglow it was given
 };
+// THE LOOKS' MATERIALS, loaded once each by path (LoadAsset_Blocking: the resident object at once, else one load) and
+// kept. Not find_or_load_material: its find_uobject probes are a full object-array walk each on a miss (~170 ms
+// mid-mission), and this runs mid-mission (Fable review 2026-11-24). A failed load is not retried this session.
+TrackedObject  s_hh_mat[kHintLookCount];
+bool           s_hh_mat_failed[kHintLookCount] = {};
+API::UObject* hh_look_material(int look) {
+    if (auto* m = s_hh_mat[look].get()) return m;
+    if (s_hh_mat_failed[look]) return nullptr;
+    auto* m = load_asset_by_path(kHintLooks[look].path);
+    if (m == nullptr) {
+        s_hh_mat_failed[look] = true;
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD hint outline: material NOT FOUND: %s", kHintLooks[look].path);
+        return nullptr;
+    }
+    s_hh_mat[look].set(m);
+    return m;
+}
 HintHull       s_hh[kHtCount];
+bool           s_hh_failed[kHtCount] = {};   // a hull that could not be made for this weapon: the words stand in
+int            s_hh_ins_miss = 0;            // INSERT looks that found no magazine part on this weapon
 API::UObject*  s_hh_actor = nullptr;   // the weapon the hulls were made for
 long long      s_hh_try_at[kHtCount] = {};
-bool           s_hh_said_cull = false, s_hh_said_mat = false;
+bool           s_hh_said_cull = false;
+long long      s_hh_actor_at = 0;          // when the weapon in hand came up
 
 void hh_destroy(HintHull& h) {
     if (auto* c = h.comp.get()) ue_destroy_component(c);
@@ -117,12 +137,12 @@ void hh_fit(API::UObject* c, API::UObject* mesh, float t) {
 // fade's full value. Used when a hull is made and when the look or colour changes (the hull itself is kept: the INSERT
 // ghost's place can only be taken while the magazine is seated).
 bool hh_style(HintHull& h, API::UObject* c, int look) {
-    auto* base = find_or_load_material(kHintLooks[look].path);
-    if (base == nullptr || c == nullptr) {
-        if (base != nullptr) return false;
-        if (!s_hh_said_mat) { s_hh_said_mat = true; API::get()->log_info("[Halo-CampE-UEVR] RELOAD hint outline: material NOT FOUND: %s", kHintLooks[look].path); }
-        return false;
-    }
+    // What was asked is recorded first, so a look that cannot be had is not asked for again every tick.
+    h.look = look;
+    strncpy_s(h.color, g_cfg.reload_hint_color, _TRUNCATE);
+    h.glow = g_cfg.reload_hint_glow;
+    auto* base = hh_look_material(look);
+    if (base == nullptr || c == nullptr) return false;
     API::UObject* mid = nullptr;
     {
         alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
@@ -197,7 +217,7 @@ bool hh_make(HintHull& h, int kind, API::UObject* target, API::UObject* mesh) {
     auto* owner = API::get()->get_local_pawn(0);
     if (owner == nullptr || target == nullptr || mesh == nullptr) return false;
     const int look = std::clamp(g_cfg.reload_hint_look, 0, kHintLookCount - 1);
-    if (find_or_load_material(kHintLooks[look].path) == nullptr) { hh_style(h, nullptr, look); return false; }
+    if (hh_look_material(look) == nullptr) return false;
     auto* c = holster_marker_spawn_mesh(owner, mesh, 1.0);
     if (c == nullptr) return false;
     { alignas(16) uint8_t q[64] = {0}; c->call_function(L"SetAbsolute", q); }   // relative to its parent from here
@@ -236,9 +256,17 @@ API::UObject* hh_gun_magazine() {
     return hit;
 }
 
+// The engine stopping (manual reload switched off): every hull goes.
+void hint_outline_release() {
+    for (auto& h : s_hh) hh_destroy(h);
+    for (bool& f : s_hh_failed) f = false;
+    s_hh_actor = nullptr;
+}
+
 bool hint_outline_ready(int kind) {
     if (kind < 0 || kind >= kHtCount) return false;
     if (s_hh[kind].comp.get() != nullptr) return true;
+    if (s_hh_failed[kind]) return false;   // could not be made here: the words stand in
     if (kind == kHtPull) return s_np_slide.get() != nullptr;
     if (kind == kHtMag || kind == kHtShell) return s_engine_tick - s_pr_belt_mesh_tick <= 30u && s_pr_belt_mesh.get() != nullptr;
     return false;
@@ -246,13 +274,16 @@ bool hint_outline_ready(int kind) {
 
 // Every engine tick, with the hint Engine_prompt.inl decided (-1 = none) and whether the INSERT ghost is due.
 void hint_outline_tick(int due) {
+    const long long nowt = now_ticks();
     const bool on = g_cfg.reload_prompts && (g_cfg.reload_hint_style == 1 || g_cfg.reload_hint_style == 2);
     auto* actor = fp_weapon_actor();
     if (actor != s_hh_actor) {   // a new weapon: its parts are new
         for (auto& h : s_hh) hh_destroy(h);
+        for (bool& f : s_hh_failed) f = false;
+        s_hh_ins_miss = 0;
         s_hh_actor = actor;
+        s_hh_actor_at = nowt;
     }
-    const long long nowt = now_ticks();
     const float fade_s = (float)std::clamp(g_cfg.reload_prompt_fade_ms, 1, 2000) * 0.001f;
     static long long s_last = 0;
     float dt = s_last != 0 ? (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_last)).count() : 0.0f;
@@ -267,10 +298,15 @@ void hint_outline_tick(int due) {
         else if (k == kHtMag || k == kHtShell) target = (s_engine_tick - s_pr_belt_mesh_tick <= 30u) ? s_pr_belt_mesh.get() : nullptr;
         else target = h.target.get();   // INSERT keeps the magazine it was made from
         // The INSERT ghost is made ahead, while the magazine is seated and still, so it records the seat.
+        // Only once the weapon has been up a while and no reload of the game's is running, so the magazine is at rest
+        // where it seats; a weapon with no magazine part is given up on after a few looks.
         if (k == kHtInsert && on && h.comp.get() == nullptr && s_reload == ReloadState::Idle && actor != nullptr &&
+            !am_game_reloading() && nowt - s_hh_actor_at > ms_to_ticks(1500) && s_hh_ins_miss < 5 &&
             nowt - s_hh_try_at[k] > ms_to_ticks(1000)) {
             s_hh_try_at[k] = nowt;
-            if (auto* m = hh_gun_magazine()) hh_make(h, k, m, hh_static_mesh(m));
+            auto* m = hh_gun_magazine();
+            if (m == nullptr) { if (++s_hh_ins_miss >= 5) s_hh_failed[k] = true; }
+            else if (!hh_make(h, k, m, hh_static_mesh(m))) s_hh_failed[k] = true;
             continue;
         }
         // Gone or changed under it (a belt item redrawn, the look or thickness changed): made again when next wanted.
@@ -284,7 +320,7 @@ void hint_outline_tick(int due) {
         }
         if (want && h.comp.get() == nullptr && k != kHtInsert && target != nullptr && nowt - s_hh_try_at[k] > ms_to_ticks(500)) {
             s_hh_try_at[k] = nowt;
-            hh_make(h, k, target, hh_static_mesh(target));
+            if (!hh_make(h, k, target, hh_static_mesh(target))) s_hh_failed[k] = true;
         }
         auto* c = h.comp.get();
         if (c == nullptr) continue;
