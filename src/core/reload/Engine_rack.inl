@@ -2690,8 +2690,37 @@ bool sp_spawn(API::UObject* actor, API::UObject* src) {
     }
     return true;
 }
+// PUT A DROP'S PHYSICS BOX WHERE IT BELONGS, AND MAKE SURE IT IS THERE. Placed by a world transform and read back; the
+// readback found the box simulating from the WORLD ORIGIN, hundreds of metres from the magazine riding it (log
+// 2026-11-24). Falling straight that looked right, the magazine keeping its huge offset; any turn of the box swung the
+// magazine away by that lever arm, and it vanished. A second try teleports it again. True = within 50 cm of `bw`.
+bool sp_box_place(API::UObject* box, const XformD& bw, const char* when) {
+    auto put = [&]() {
+        if (auto* fn = sc_fn(box, L"K2_SetWorldTransform")) {
+            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true; const bool no = false, yes = true;
+            sm_put(fn, p, sizeof(p), L"NewTransform", &bw, sizeof(XformD), &ok);
+            sm_put(fn, p, sizeof(p), L"bSweep", &no, 1, &ok);
+            sm_put(fn, p, sizeof(p), L"bTeleport", &yes, 1, &ok);
+            if (ok) fn->call(box, p);
+        }
+    };
+    auto off = [&]() -> double {
+        Vec3 at{};
+        if (!call_ret_vec3(box, L"K2_GetComponentLocation", &at)) return 1e9;
+        const double dx = at.x - bw.tx, dy = at.y - bw.ty, dz = at.z - bw.tz;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+    double d = off();
+    if (d <= 50.0) return true;
+    put();
+    d = off();
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop box %s: %s (%.0f cm from its place)", when,
+                                                  d <= 50.0 ? "placed again" : "NOT where it belongs", d);
+    return d <= 50.0;
+}
 // A physics box proxy for a dropped mesh component that has no collision of its own: an
-// invisible BoxComponent from the mesh's world bounds simulates, the mesh rides it.
+// invisible BoxComponent from the mesh's world bounds simulates, the mesh rides it. Null when the box cannot be put where
+// the mesh is (see sp_box_place): the caller then lets the mesh fall on its own.
 API::UObject* sp_drop_proxy_for(API::UObject* m) {
     double origin[3] = {0, 0, 0}, extent[3] = {2, 2, 4};
     if (auto* fn = sc_fn(m, L"K2_GetComponentBounds")) {
@@ -2703,25 +2732,29 @@ API::UObject* sp_drop_proxy_for(API::UObject* m) {
     auto* actor = fp_weapon_actor();
     auto* box = (bcls && actor) ? API::get()->add_component_by_class(actor, bcls, false) : nullptr;
     if (box == nullptr) return nullptr;
+    // ABSOLUTE, AS EVERY COMPONENT THIS PLUGIN ADDS AND PLACES IN THE WORLD (Markers.cpp spawn_marker_mesh): placed by a
+    // world transform without it, the box simulated from the map origin.
+    { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; box->call_function(L"SetAbsolute", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0; box->call_function(L"K2_DetachFromComponent", p); }
     { alignas(16) uint8_t p[64] = {0}; auto* d = reinterpret_cast<double*>(p); d[0] = std::fmax(1.0, extent[0]); d[1] = std::fmax(1.0, extent[1]); d[2] = std::fmax(1.0, extent[2]); p[24] = 1; box->call_function(L"SetBoxExtent", p); }
     XformD cw{};
-    if (sc_component_world(m, &cw)) {
-        XformD bw = cw; bw.tx = origin[0]; bw.ty = origin[1]; bw.tz = origin[2]; bw.sx = bw.sy = bw.sz = 1.0;
-        if (auto* fn = sc_fn(box, L"K2_SetWorldTransform")) {
-            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true; const bool no = false, yes = true;
-            sm_put(fn, p, sizeof(p), L"NewTransform", &bw, sizeof(XformD), &ok);
-            sm_put(fn, p, sizeof(p), L"bSweep", &no, 1, &ok);
-            sm_put(fn, p, sizeof(p), L"bTeleport", &yes, 1, &ok);
-            if (ok) fn->call(box, p);
-        }
-    }
+    if (!sc_component_world(m, &cw)) { ue_destroy_component(box); return nullptr; }
+    XformD bw = cw; bw.tx = origin[0]; bw.ty = origin[1]; bw.tz = origin[2]; bw.sx = bw.sy = bw.sz = 1.0;
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; box->call_function(L"SetHiddenInGame", p); }
-    sp_attach(m, box, make_fname(L"None"), 1);   // KeepWorld
-    { alignas(16) uint8_t p[64] = {0}; p[0] = 0; m->call_function(L"SetCollisionEnabled", p); }
+    // Collision first, then the place: the body exists before it is put, so the teleport moves it.
     { alignas(16) uint8_t p[64] = {0}; API::FName nm = make_fname(L"PhysicsActor"); memcpy(p, &nm, sizeof(int32_t) * 2); p[8] = 1; box->call_function(L"SetCollisionProfileName", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 3; box->call_function(L"SetCollisionEnabled", p); }
+    // Placed BEFORE the mesh rides it: a box in the wrong place would carry the mesh at that offset.
+    if (!sp_box_place(box, bw, "before the drop")) { ue_destroy_component(box); return nullptr; }
+    sp_attach(m, box, make_fname(L"None"), 1);   // KeepWorld
+    { alignas(16) uint8_t p[64] = {0}; p[0] = 0; m->call_function(L"SetCollisionEnabled", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; box->call_function(L"SetSimulatePhysics", p); }
+    // ...and again once it simulates: a body begun from a stale place is teleported where it belongs.
+    if (!sp_box_place(box, bw, "as it began to fall")) {
+        { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0; m->call_function(L"K2_DetachFromComponent", p); }
+        ue_destroy_component(box);
+        return nullptr;
+    }
     return box;
 }
 // ---- NATIVE PARTS (mode 7). The game's own rack component, found among the real mesh's
@@ -3073,19 +3106,19 @@ bool slide_parts_mag_drop() {
             auto* bcls = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.BoxComponent");
             auto* actor = fp_weapon_actor();
             auto* box = (bcls && actor) ? API::get()->add_component_by_class(actor, bcls, false) : nullptr;
+            if (box != nullptr) { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; box->call_function(L"SetAbsolute", p); }   // as sp_drop_proxy_for
             if (box != nullptr) {
                 { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0; box->call_function(L"K2_DetachFromComponent", p); }
                 { alignas(16) uint8_t p[64] = {0}; auto* d = reinterpret_cast<double*>(p); d[0] = std::fmax(1.0, extent[0]); d[1] = std::fmax(1.0, extent[1]); d[2] = std::fmax(1.0, extent[2]); p[24] = 1; box->call_function(L"SetBoxExtent", p); }
+                bool placed = false;
                 if (sc_component_world(m, &cw)) {
                     XformD bw = cw; bw.tx = origin[0]; bw.ty = origin[1]; bw.tz = origin[2]; bw.sx = bw.sy = bw.sz = 1.0;
-                    if (auto* fn = sc_fn(box, L"K2_SetWorldTransform")) {
-                        alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true; const bool no = false, yes = true;
-                        sm_put(fn, p, sizeof(p), L"NewTransform", &bw, sizeof(XformD), &ok);
-                        sm_put(fn, p, sizeof(p), L"bSweep", &no, 1, &ok);
-                        sm_put(fn, p, sizeof(p), L"bTeleport", &yes, 1, &ok);
-                        if (ok) fn->call(box, p);
-                    }
+                    placed = sp_box_place(box, bw, "under the part");
                 }
+                // Not where the part is: no box. The part falls on its own (mode 0) rather than ride a box elsewhere.
+                if (!placed) { ue_destroy_component(box); box = nullptr; }
+            }
+            if (box != nullptr) {
                 { alignas(16) uint8_t p[64] = {0}; box->call_function(L"SetHiddenInGame", p); p[0] = 1; box->call_function(L"SetHiddenInGame", p); }
                 // The part rides the box, keeping its world placement.
                 if (auto* fn = sc_fn(m, L"K2_AttachToComponent")) {
