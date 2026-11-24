@@ -447,6 +447,8 @@ bool shell_feed_now() { return g_rw_shell_now.load(std::memory_order_relaxed); }
 bool am_counting() { return s_am_have; }
 long long s_am_last_shot_at = 0;
 long long am_last_shot_at() { return s_am_last_shot_at; }
+long long s_am_reload_began_at = 0;   // the tick the game's magazine last began a reload, asked or not
+long long am_game_reload_began_at() { return s_am_reload_began_at; }
 }  // namespace
 std::atomic<long long> g_am_shot_at{0};   // the same instant, for other threads (ReloadEngine.hpp)
 namespace {
@@ -642,11 +644,18 @@ void am_tick() {
         }
     }
 
-    // THE GAME'S OWN RELOAD, UNASKED (the auto-reload after the last round, or one after an ammo
-    // pickup): hidden like ours. The press we sent is ours if it went out in the last 800 ms.
+    if (m.reloading && !s_am_prev_reloading) s_am_reload_began_at = nowt;
+    // THE GAME'S OWN RELOAD, UNASKED: hidden like ours. The press we sent is ours if it went out in the last 800 ms.
+    // The reload button reaches the game as it goes DOWN (reloadwithhold off) and our tap is only known on release, so
+    // this is also every reload the button starts before our own press (a tap after a shot), a press held past the tap
+    // time, a remapped reload button, and a tap the engine ignores on the shotgun or the Spiker. Plus the game's
+    // auto-reload after the last round, or after an ammo pickup.
     if (m.reloading && !s_am_prev_reloading && reload_hidden_mode() && (s_sl_press_at == 0 || nowt - s_sl_press_at > ms_to_ticks(800))) {
         ak_mute_begin();
         reload_state_hold_begin();
+        // The first clamp now, not at the next tick's hold: the game set its reload state this frame, and every frame it
+        // stands is a frame of the reload animation blending in.
+        reload_state_hold_tick();
         reload_anim_rate_begin();
         if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] HIDDEN: the game reloads by itself (%d/%d, reserve %d); hidden, ours stays %d",
                                                       m.loaded, m.loaded_max, m.reserve, s_am.loaded());
