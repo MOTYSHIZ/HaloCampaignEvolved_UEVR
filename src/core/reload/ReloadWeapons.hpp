@@ -67,13 +67,18 @@ struct AnimRange {
     bool set() const { return !anim.empty() && to != from; }
 };
 
-// A RELOAD HINT'S PLACE (the prompts): cm from where the hint marks by default, in the frame it rides -- PULL the aim
-// controller's, MAG / SHELL the body's at the belt -- as right, up, back; and a size factor.
+// A RELOAD HINT'S PLACE (the prompts): cm from where the hint marks by default, in the frame it rides -- PULL and INSERT
+// the drawn gun's (its rack part, its magazine), MAG / SHELL the body's at the belt -- as right, up, back; a size factor;
+// which way its chevron points; and, for a hint that turns with the gun (reloadhintturn), its rotation in the gun's frame.
 struct PromptAdj {
     float off[3] = {0.0f, 0.0f, 0.0f};
     float scale = 1.0f;
-    bool  is_default() const { return off[0] == 0.0f && off[1] == 0.0f && off[2] == 0.0f && scale == 1.0f; }
+    int   dir = -1;               // the chevron: -1 the hint's own (down; INSERT up), 0 down, 1 right, 2 up, 3 left
+    bool  has_rot = false;        // turned with the gun: `rot` (pitch, yaw, roll, degrees) in the gun's frame
+    float rot[3] = {0.0f, 0.0f, 0.0f};
+    bool  is_default() const { return off[0] == 0.0f && off[1] == 0.0f && off[2] == 0.0f && scale == 1.0f && dir < 0 && !has_rot; }
 };
+constexpr int kPromptKinds = 4;   // 0 PULL, 1 MAG, 2 SHELL, 3 INSERT
 
 struct Rack {
     std::vector<std::string> parts;   // the weapon parts (sockets) that move together; empty = no rack
@@ -279,7 +284,7 @@ struct Weapon {
     std::string insert_sound;
     // THE RELOAD HINTS' PLACE FOR THIS WEAPON ("prompts": pull / mag / shell; the menu's hint calibration), on top of the
     // file's base: 0 PULL, 1 MAG, 2 SHELL.
-    PromptAdj prompt[3];
+    PromptAdj prompt[kPromptKinds];
     // THE RECEIVER'S REACH (user 2026-11-16: "I want to tune how easy it is to insert shells into the shotgun"): how near a
     // held magazine must come to the well, or a shell to the load port, to go in -- cm. < 0 = the setting reloadseat.
     // Set by the menu's Calibrate receiver zone; "Show grab zones" draws it.
@@ -320,9 +325,10 @@ struct Weapon {
 struct Table {
     std::vector<Weapon> weapons;      // in file order
     Weapon fallback;                  // "default"
-    // The reload hints' base place and size for every weapon ("prompts" at the top of the file): 0 PULL, 1 MAG, 2 SHELL.
+    // The reload hints' base place and size for every weapon ("prompts" at the top of the file): 0 PULL, 1 MAG, 2 SHELL,
+    // 3 INSERT.
     // A weapon's own "prompts" add to it (offsets) and multiply it (size).
-    PromptAdj prompt_base[3];
+    PromptAdj prompt_base[kPromptKinds];
 };
 
 Table default_table();

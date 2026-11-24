@@ -11,7 +11,7 @@
 
 namespace halo {
 
-enum class ReloadPromptKind : int { None = 0, Pull = 1, Mag = 2, Shell = 3 };
+enum class ReloadPromptKind : int { None = 0, Pull = 1, Mag = 2, Shell = 3, Insert = 4 };
 
 // WHERE THE SPOT IS, in a frame the compositor rebuilds every rendered frame (never a world point from the tick):
 //   on the body (the belt pouch): `room_m`, the spot minus the head in room metres (as the poses report them);
@@ -27,7 +27,13 @@ struct ReloadPromptSpot {
     // ON THE DRAWN GUN: `world` is the rack part plus `part_off_cm` (right, up, back in real cm, in the gun's frame), and
     // it is read again from the part every rendered frame (reload_prompt_frame), so it moves exactly as the gun is drawn.
     bool part = false;
+    int   part_kind = 0;                        // the gun part it rides: 0 the rack part (PULL), 3 the magazine (INSERT)
     float part_off_cm[3] = {0.0f, 0.0f, 0.0f};
+    // TURNED WITH THE GUN (reloadhintturn, part spots only): the picture keeps `turn_rot` (pitch, yaw, roll in the gun's
+    // frame) instead of facing the player.
+    bool  turn = false;
+    float turn_rot[3] = {0.0f, 0.0f, 0.0f};
+    int   dir = 0;                              // the chevron: 0 down, 1 right, 2 up, 3 left (its tip is the spot)
     Vec3 world{};
     float scale = 1.0f;   // times reloadpromptwidth (the hint calibration's size)
 };
@@ -38,8 +44,9 @@ void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot);
 // EVERY RENDERED FRAME, on the game thread after the arms and gun are posed for it (Plugin.cpp, the stereo view
 // callback): a hint that rides the drawn gun is put where the gun's part is NOW. Cheap when nothing rides it.
 void reload_prompt_frame();
-// The rack part's world point plus a gun-frame offset (real cm: right, up, back), read now. False = no part.
-bool reload_engine_part_point(const float off_cm[3], Vec3* out);
+// The gun part's world point plus a gun-frame offset (real cm: right, up, back), read now, and the part's rotation.
+// part_kind 0 the rack part, 3 the magazine. False = no part.
+bool reload_engine_part_point(int part_kind, const float off_cm[3], Vec3* out, Quat* q);
 
 // Draw the words now, at a quiet moment (a weapon arriving), rather than when the first prompt is due: the game's font
 // is drawn by the engine and read back once, which waits for the GPU. Cheap once done.
