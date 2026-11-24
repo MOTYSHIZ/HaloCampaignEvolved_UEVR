@@ -601,6 +601,10 @@ Table default_table() {
     magnum.rack.locked_pull = 0.015f;
     // A tighter reach than the 16 cm default: that reached the support hand cupping the grip (user 2026-11-12).
     magnum.rack.zone_radius = 0.08f;
+    // ONE ROUND OUT OF A RACK (user 2026-11-23: "the magnum is ejecting two bullets"): its round part is the top of the
+    // magazine, two rounds side by side, so the rack throws a single round instead -- the Battle Rifle's, smaller.
+    magnum.rack.eject_round = "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default";
+    magnum.rack.eject_round_scale = 0.85f;
     // The game never puts the left hand on this slide (its empty reload drops the slide by itself), so the grip
     // is the assault rifle's charging-handle grip, carried onto the slide (user 2026-11-12).
     magnum.rack.hand = Hand::Handle;
@@ -676,6 +680,9 @@ Table default_table() {
     // The magazine as the game's own reload pulls it out of the well (the hand closed round it).
     ar.have_hold = true;
     { const float h[7] = {13.21f, 10.95f, -5.67f, -0.1125f, -0.8072f, -0.3201f, -0.4831f}; for (int i = 0; i < 7; ++i) ar.hold[i] = h[i]; }
+    // As the Magnum (user 2026-11-23): its round part is several rounds, drawn untextured once copied; one BR round instead.
+    ar.rack.eject_round = "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default";
+    ar.rack.eject_round_scale = 0.9f;
     t.weapons.push_back(ar);
     // As the Battle Rifle: its empty reload pulls the charging handle by hand (recorded 2026-11-13).
     Weapon sniper = weapon("SniperRifle", "Ejector_L");

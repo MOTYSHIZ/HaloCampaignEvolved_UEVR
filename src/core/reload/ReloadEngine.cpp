@@ -1746,7 +1746,10 @@ bool reload_engine_mag_resurvey(int rank) { return g_cfg.reload_mag_pick != 0 ? 
 // The tick's last word on the marker: it may only be visible while what is on it was picked for
 // the weapon in hand. Everything else -- a crate, an ammo pickup, the frag grenade, the previous
 // weapon's magazine, the seed the component was spawned with -- is held hidden rather than drawn.
+TrackedObject s_pr_belt_mesh;           // the belt magazine (or shell) last drawn, for the MAG / SHELL prompt's spot
+uint32_t      s_pr_belt_mesh_tick = 0;
 void reload_engine_mag_drawn(API::UObject* m, bool wanted) {
+    if (m != nullptr && wanted) { s_pr_belt_mesh.set(m); s_pr_belt_mesh_tick = s_engine_tick; }
     if (g_cfg.reload_mag_pick == 0 || m == nullptr || !wanted) return;
     const std::string wk = weapon_key();
     if (!wk.empty() && wk == s_mag_show_key) return;

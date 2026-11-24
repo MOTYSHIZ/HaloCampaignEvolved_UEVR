@@ -92,9 +92,11 @@ bool compose(ReloadPromptKind k, const Key& key, std::vector<uint8_t>& out) {
     std::string used;
     if (!gamefont::rasterise_line(word, w, band, (gamefont::Face)key.font, 0.78f, 0.14f, wc, &used)) return false;
 
+    // The word sits lower in its band, close over the chevron (user 2026-11-23: "the gap lessened").
     std::vector<float> cov((size_t)w * h, 0.0f);
+    const int drop = std::min((int)((float)h * 0.12f), h - band);
     for (int y = 0; y < band; ++y)
-        for (int x = 0; x < w; ++x) cov[(size_t)y * w + x] = (float)wc[(size_t)y * w + x] / 255.0f;
+        for (int x = 0; x < w; ++x) cov[(size_t)(y + drop) * w + x] = (float)wc[(size_t)y * w + x] / 255.0f;
 
     // THE CHEVRON: an open V pointing down, its tip the spot.
     const float cx = (float)w * 0.5f, tip = (float)h * (1.0f - kPad);
@@ -184,9 +186,12 @@ void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {
     }
     const std::vector<uint8_t>* art = art_for(kind);
     if (art == nullptr) return;
+    // ANOTHER WORD: the showing one is let go first, so the pin starts afresh with the new picture (user 2026-11-23: MAG
+    // stayed up over the charging handle where PULL belonged).
+    if (s_shown != ReloadPromptKind::None && s_shown != kind) { xrtext_unpin(1); s_shown = ReloadPromptKind::None; }
     // The chevron's tip `lift` over the spot: the picture's centre is half its height above its bottom, the tip kPad of
     // the height above that bottom. Both in real cm, then UE cm through the player's world scale.
-    const float width = std::clamp(g_cfg.reload_prompt_width_cm, 4.0f, 50.0f);
+    const float width = std::clamp(g_cfg.reload_prompt_width_cm, 2.0f, 50.0f);
     const float height = width * (float)s_key.h / (float)s_key.w;
     const float up = (std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) + height * (0.5f - kPad)) * uevr_world_scale();
     XrTextPinAt at;

@@ -148,7 +148,8 @@ void round_eject_spawn() {
     API::UObject* mesh = nullptr;
     Vec3 loc{}, rot{}, scl{1.0f, 1.0f, 1.0f};
     bool have_loc = false;
-    if (s_am_bul.n > 0) {
+    // The entry's own round first: the Magnum's round part shows the TWO rounds at the top of its magazine.
+    if (s_am_bul.n > 0 && s_round_mesh.get() == nullptr) {
         if (auto* part = s_am_bul.parts[0].get()) {
             auto** pm = part->get_property_data<API::UObject*>(L"StaticMesh");
             if (pm != nullptr && !IsBadReadPtr(pm, sizeof(void*)) && *pm != nullptr && call_ret_vec3(part, L"K2_GetComponentLocation", &loc)) {
