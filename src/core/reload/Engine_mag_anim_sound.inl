@@ -1153,39 +1153,114 @@ int ak_unregister_detour(uint64_t go) {
     }
     return s_ak_unregister_orig(go);
 }
-bool ak_hook_one(int rva, const uint8_t* prologue, size_t n, void* detour, void** orig, const char* what) {
-    if (rva == 0) return false;
+// ---- THE WWISE FUNCTIONS, FOUND ON WHATEVER BINARY THIS IS.
+// An exe RVA is a measurement of ONE build: the Microsoft Store (WinGDK) exe lays the same functions out elsewhere. Each
+// function is therefore described by a masked signature -- its opening instructions with every rel32 and RIP-relative
+// displacement wildcarded -- checked offline to match exactly once in the Steam exe (capstone-masked, 2026-11-24). The
+// configured RVA is only a hint: trusted where the whole signature matches there (no scan; the Steam case), else the
+// module is scanned for the one place it matches, OFF THE GAME THREAD (~150 ms a signature), and an absent or ambiguous
+// match hooks nothing. A 16-byte prologue compare was the gate before; three of these functions share that prologue,
+// so a moved build could have hooked the wrong one.
+// ADDR-HYGIENE: resolved -- signatures; the RVAs are hints, see ak_post_rva in ConfigFields.inl.
+enum AkSiteId { kAkPost, kAkSetListeners, kAkSetSwitch, kAkSetRtpc, kAkSetPosition, kAkRegister, kAkUnregister, kAkSiteCount };
+constexpr unsigned char AKSIG_POST[] = {0x48,0x8B,0xC4,0x48,0x89,0x58,0x08,0x48,0x89,0x68,0x10,0x48,0x89,0x70,0x18,0x4C,0x89,0x70,0x20,0x41,0x57,0x48,0x83,0xEC,0x70,0x45,0x33,0xD2,0x49,0x8B,0xF1};
+constexpr char AKMASK_POST[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+constexpr unsigned char AKSIG_LISTENERS[] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x41,0x8B,0xD8,0x48,0x8B,0xFA,0x48,0x8B,0xF1,0x75,0x15,0xB8,0x66,0x00,0x00,0x00};
+constexpr char AKMASK_LISTENERS[] = "xxxxxxxxxxxxxxxxx????xxxxxxxxxxxxxxxxx";
+constexpr unsigned char AKSIG_SWITCH[] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x49,0x8B,0xD8,0x8B,0xFA,0x8B,0xF1,0x75,0x15};
+constexpr char AKMASK_SWITCH[] = "xxxxxxxxxxxxxxxxx????xxxxxxxxxx";
+constexpr unsigned char AKSIG_RTPC[] = {0x48,0x83,0xEC,0x48,0x0F,0xB6,0x44,0x24,0x78,0x88,0x44,0x24,0x30,0x8B,0x44,0x24,0x70,0x89,0x44,0x24,0x28,0x44,0x89,0x4C,0x24,0x20,0x45,0x33,0xC9};
+constexpr char AKMASK_RTPC[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+constexpr unsigned char AKSIG_POSITION[] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x41,0x0F,0xB6,0xF8,0x48,0x8B,0xDA,0x48,0x8B,0xF1};
+constexpr char AKMASK_POSITION[] = "xxxxxxxxxxxxxxxxx????xxxxxxxxxxx";
+// Register and Unregister open identically; the monitor error code they pass (0x0B / 0x0C) tells them apart.
+constexpr unsigned char AKSIG_REGISTER[] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x48,0x8B,0xD9,0x75,0x0B,0xB8,0x66,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0x48,0x83,0xFB,0xE0,0x72,0x0B,0xB8,0x1F,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0xE8,0x00,0x00,0x00,0x00,0x48,0x8B,0x0D,0x00,0x00,0x00,0x00,0xBA,0x0B,0x00,0x00,0x00};
+constexpr char AKMASK_REGISTER[] = "xxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxx????xxxxx";
+constexpr unsigned char AKSIG_UNREGISTER[] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x48,0x8B,0xD9,0x75,0x0B,0xB8,0x66,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0x48,0x83,0xFB,0xE0,0x72,0x0B,0xB8,0x1F,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0xE8,0x00,0x00,0x00,0x00,0x48,0x8B,0x0D,0x00,0x00,0x00,0x00,0xBA,0x0C,0x00,0x00,0x00};
+constexpr char AKMASK_UNREGISTER[] = "xxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxx????xxxxx";
+static_assert(sizeof(AKSIG_POST) == sizeof(AKMASK_POST) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_LISTENERS) == sizeof(AKMASK_LISTENERS) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_SWITCH) == sizeof(AKMASK_SWITCH) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_RTPC) == sizeof(AKMASK_RTPC) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_POSITION) == sizeof(AKMASK_POSITION) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_REGISTER) == sizeof(AKMASK_REGISTER) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_UNREGISTER) == sizeof(AKMASK_UNREGISTER) - 1, "signature and mask must pair up");
+struct AkSite { const char* what; addrcascade::Signature sig; };
+const AkSite kAkSites[kAkSiteCount] = {
+    { "PostEvent",         { AKSIG_POST,       AKMASK_POST,       sizeof(AKSIG_POST) } },
+    { "SetListeners",      { AKSIG_LISTENERS,  AKMASK_LISTENERS,  sizeof(AKSIG_LISTENERS) } },
+    { "SetSwitch",         { AKSIG_SWITCH,     AKMASK_SWITCH,     sizeof(AKSIG_SWITCH) } },
+    { "SetRTPCValue",      { AKSIG_RTPC,       AKMASK_RTPC,       sizeof(AKSIG_RTPC) } },
+    { "SetPosition",       { AKSIG_POSITION,   AKMASK_POSITION,   sizeof(AKSIG_POSITION) } },
+    { "RegisterGameObj",   { AKSIG_REGISTER,   AKMASK_REGISTER,   sizeof(AKSIG_REGISTER) } },
+    { "UnregisterGameObj", { AKSIG_UNREGISTER, AKMASK_UNREGISTER, sizeof(AKSIG_UNREGISTER) } },
+};
+uintptr_t         s_ak_addr[kAkSiteCount] = {};   // written before s_ak_res_state goes to 2 (release), read after (acquire)
+std::atomic<int>  s_ak_res_state{0};              // 0 not started, 1 scanning, 2 done
+bool ak_sig_at(const uint8_t* p, const addrcascade::Signature& s) {
+    if (addrcascade::readable_bytes(p, s.size) < s.size) return false;
+    for (size_t i = 0; i < s.size; ++i) if (s.mask[i] == 'x' && p[i] != s.bytes[i]) return false;
+    return true;
+}
+// True once every site is resolved or refused. The first call checks the hints on this thread (a few compares) and,
+// only for a site whose hint does not hold, starts the scan on a thread of its own; until that ends, nothing is hooked.
+bool ak_resolve_ready() {
+    const int st = s_ak_res_state.load(std::memory_order_acquire);
+    if (st != 0) return st == 2;
+    s_ak_res_state.store(1, std::memory_order_relaxed);
     const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
-    void* target = (void*)(exe + (uintptr_t)(uint32_t)rva);
-    if (IsBadReadPtr(target, n) || memcmp(target, prologue, n) != 0) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s prologue mismatch at exe+0x%X -- not hooked", what, (unsigned)rva); return false; }
+    const int hint[kAkSiteCount] = { g_cfg.ak_post_rva, g_cfg.ak_setlisteners_rva, g_cfg.ak_setswitch_rva, g_cfg.ak_setrtpc_rva,
+                                     g_cfg.ak_setposition_rva, g_cfg.ak_register_rva, g_cfg.ak_unregister_rva };
+    bool scan[kAkSiteCount] = {}; bool any = false;
+    for (int i = 0; i < kAkSiteCount; ++i) {
+        if (hint[i] == 0 || exe == nullptr) continue;   // 0 = off
+        const uint8_t* p = exe + (uintptr_t)(uint32_t)hint[i];
+        if (ak_sig_at(p, kAkSites[i].sig)) s_ak_addr[i] = (uintptr_t)p;
+        else { scan[i] = true; any = true; }
+    }
+    if (!any) { s_ak_res_state.store(2, std::memory_order_release); return true; }
+    std::thread([exe, scan, hint]() {
+        for (int i = 0; i < kAkSiteCount; ++i) {
+            if (!scan[i]) continue;
+            const auto t0 = std::chrono::steady_clock::now();
+            const addrcascade::ScanResult hit = addrcascade::scan_signature((void*)exe, kAkSites[i].sig);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (hit.unique()) {
+                s_ak_addr[i] = hit.address;
+                API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s is not at exe+0x%X on this build; found by its signature at exe+0x%llX (%.0f ms)",
+                                     kAkSites[i].what, (unsigned)hint[i], (unsigned long long)(hit.address - (uintptr_t)exe), ms);
+            } else {
+                API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s not found on this build (%zu signature match(es), %.0f ms) -- not hooked",
+                                     kAkSites[i].what, hit.matches, ms);
+            }
+        }
+        s_ak_res_state.store(2, std::memory_order_release);
+    }).detach();
+    return false;
+}
+bool ak_hook_one(int site, void* detour, void** orig) {
+    const char* what = kAkSites[site].what;
+    void* target = (void*)s_ak_addr[site];
+    if (target == nullptr) return false;   // off, or refused (said when resolved)
+    const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
     const int id = API::get()->param()->functions->register_inline_hook(target, detour, orig);
     if (id < 0 || *orig == nullptr) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s register FAILED (id=%d)", what, id); *orig = nullptr; return false; }
-    API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s hooked at exe+0x%X id=%d", what, (unsigned)rva, id);
+    API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s hooked at exe+0x%llX id=%d", what, (unsigned long long)((const uint8_t*)target - exe), id);
     return true;
 }
 void ak_recipe_hooks_install() {
     static bool s_tried = false;
-    if (s_tried) return;
+    if (s_tried || !ak_resolve_ready()) return;
     s_tried = true;
-    static const uint8_t P_LSP[16] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80};   // SetListeners / SetSwitch / SetPosition(inner) share it
-    static const uint8_t P_RTPC[16] = {0x48,0x83,0xEC,0x48,0x0F,0xB6,0x44,0x24,0x78,0x88,0x44,0x24,0x30,0x8B,0x44,0x24};
-    static const uint8_t P_REG[16] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0xA7,0xF5,0xD6,0x02,0x00,0x48,0x8B,0xD9};
-    static const uint8_t P_UNREG[16] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0xD7,0x97,0xD6,0x02,0x00,0x48,0x8B,0xD9};
-    ak_hook_one(g_cfg.ak_fn_setlisteners, P_LSP, 16, (void*)&ak_setlisteners_detour, (void**)&s_ak_setlisteners_orig, "SetListeners");
-    ak_hook_one(g_cfg.ak_fn_setswitch, P_LSP, 16, (void*)&ak_setswitch_detour, (void**)&s_ak_setswitch_orig, "SetSwitch");
-    ak_hook_one(g_cfg.ak_fn_setrtpc, P_RTPC, 16, (void*)&ak_setrtpc_detour, (void**)&s_ak_setrtpc_orig, "SetRTPCValue");
-    ak_hook_one(g_cfg.ak_fn_setposition, P_LSP, 16, (void*)&ak_setposition_detour, (void**)&s_ak_setposition_orig, "SetPosition");
-    const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
-    auto check = [&](int rva, const uint8_t* pro, const char* what) -> void* {
-        void* t = (void*)(exe + (uintptr_t)(uint32_t)rva);
-        if (IsBadReadPtr(t, 16) || memcmp(t, pro, 16) != 0) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s prologue mismatch at exe+0x%X -- not used", what, (unsigned)rva); return nullptr; }
-        return t;
-    };
-    s_ak_register = (AkRegisterFn)check(g_cfg.ak_fn_register, P_REG, "RegisterGameObj");
-    if (ak_hook_one(g_cfg.ak_fn_unregister, P_UNREG, 16, (void*)&ak_unregister_detour, (void**)&s_ak_unregister_orig, "UnregisterGameObj"))
+    ak_hook_one(kAkSetListeners, (void*)&ak_setlisteners_detour, (void**)&s_ak_setlisteners_orig);
+    ak_hook_one(kAkSetSwitch, (void*)&ak_setswitch_detour, (void**)&s_ak_setswitch_orig);
+    ak_hook_one(kAkSetRtpc, (void*)&ak_setrtpc_detour, (void**)&s_ak_setrtpc_orig);
+    ak_hook_one(kAkSetPosition, (void*)&ak_setposition_detour, (void**)&s_ak_setposition_orig);
+    s_ak_register = (AkRegisterFn)s_ak_addr[kAkRegister];
+    if (ak_hook_one(kAkUnregister, (void*)&ak_unregister_detour, (void**)&s_ak_unregister_orig))
         s_ak_unregister = s_ak_unregister_orig;   // our own unregisters go straight to the engine
     else
-        s_ak_unregister = (AkUnregisterFn)check(g_cfg.ak_fn_unregister, P_UNREG, "UnregisterGameObj");
+        s_ak_unregister = (AkUnregisterFn)s_ak_addr[kAkUnregister];
 }
 // Our emitters, unregistered a while after their post.
 struct AkOurs { uint64_t go; long long at; };
@@ -1262,22 +1337,22 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
     return s_ak_post_orig(id, go, flags, cb, cookie, next, pext, playing);
 }
 void ak_hook_install() {
-    if (s_ak_hook_tried) return;
+    if (s_ak_hook_tried || !ak_resolve_ready()) return;
     s_ak_hook_tried = true;
-    if (g_cfg.ak_post_rva == 0) return;
-    const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
-    if (exe == nullptr) return;
-    void* target = (void*)(exe + (uintptr_t)(uint32_t)g_cfg.ak_post_rva);
-    static const uint8_t PROLOGUE[16] = {0x48,0x8B,0xC4,0x48,0x89,0x58,0x08,0x48,0x89,0x68,0x10,0x48,0x89,0x70,0x18,0x4C};
-    if (IsBadReadPtr(target, sizeof(PROLOGUE)) || memcmp(target, PROLOGUE, sizeof(PROLOGUE)) != 0) {
-        API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: prologue mismatch at exe+0x%X -- the game moved; NOT hooking", (unsigned)g_cfg.ak_post_rva);
+    if (s_ak_addr[kAkPost] == 0) {
+        if (g_cfg.reload_ak_mute == 4)
+            API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: no PostEvent hook -- reloadakmute 4 falls back to 1 (the reload events' ids zeroed for the window)");
         return;
     }
-    const int id = API::get()->param()->functions->register_inline_hook(target, (void*)&ak_post_detour, (void**)&s_ak_post_orig);
-    if (id < 0 || s_ak_post_orig == nullptr) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: register_inline_hook FAILED (id=%d)", id); s_ak_post_orig = nullptr; return; }
-    s_ak_hook_id = id;
-    API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: PostEvent hooked at exe+0x%X id=%d", (unsigned)g_cfg.ak_post_rva, id);
+    if (!ak_hook_one(kAkPost, (void*)&ak_post_detour, (void**)&s_ak_post_orig) && g_cfg.reload_ak_mute == 4)
+        API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: no PostEvent hook -- reloadakmute 4 falls back to 1 (the reload events' ids zeroed for the window)");
 }
+// The mute mode in force: mode 4 needs the PostEvent hook, and without one (a build it could not be found on) mode 1 does
+// the same job by value -- the event objects' own ids, found by value, not by layout.
+int ak_mute_mode() {
+    return (g_cfg.reload_ak_mute == 4 && s_ak_hook_tried && s_ak_post_orig == nullptr) ? 1 : g_cfg.reload_ak_mute;
+}
+int s_akm_mode = 0;   // the mode the open window was opened in, so its end undoes exactly what its begin did
 void ak_set_rtpc(API::UObject* actor, float value, const char* why);   // defined with the step posts below
 // reloadakmute: the weapon's reload events with their ids zeroed for the window.
 struct AkMuted { TrackedObject ev; uint32_t id; };
@@ -1287,16 +1362,18 @@ long long s_akm_until = 0;
 // re-check the handles (one slot compare each). Up to 25 walks per press before (audit, 2026-09-06).
 // SEVERAL weapons are remembered: with one, two weapons reloaded in turn walked the array on every
 // reload.
-struct AkMuteCache { std::string stem; AkMuted ev[24]; int n = 0; long long used = 0; };
+// A WALK THAT FOUND NOTHING is remembered too, for 30 s (walked_at): a weapon whose reload events are not loaded, or are
+// named otherwise on another build, walked the whole array on every press and every hidden reload.
+struct AkMuteCache { std::string stem; AkMuted ev[24]; int n = 0; long long used = 0; long long walked_at = 0; };
 AkMuteCache s_akm_caches[6];
 AkMuteCache* ak_mute_cache_find(const std::string& stem) {
-    for (auto& c : s_akm_caches) if (c.n > 0 && c.stem == stem) return &c;
+    for (auto& c : s_akm_caches) if (c.stem == stem && (c.n > 0 || (c.walked_at != 0 && now_ticks() - c.walked_at < ms_to_ticks(30000)))) return &c;
     return nullptr;
 }
 AkMuteCache* ak_mute_cache_slot(const std::string& stem) {
     if (auto* c = ak_mute_cache_find(stem)) return c;
     AkMuteCache* oldest = &s_akm_caches[0];
-    for (auto& c : s_akm_caches) { if (c.n == 0) return &c; if (c.used < oldest->used) oldest = &c; }
+    for (auto& c : s_akm_caches) { if (c.n == 0 && c.walked_at == 0) return &c; if (c.used < oldest->used) oldest = &c; }
     return oldest;
 }
 const char* ak_weapon_token(const std::string& stem) {
@@ -1324,6 +1401,7 @@ void ak_id_mute_begin() {
         if (until > s_akm_until) { s_akm_until = until; g_ak_win_until.store(until, std::memory_order_relaxed); }
         return;
     }
+    s_akm_mode = ak_mute_mode();   // a new window: its mode, held to its end
     std::string stem; { const std::wstring w = ak_weapon_stem(); stem.assign(w.begin(), w.end()); }
     const char* tok = ak_weapon_token(stem);
     if (tok == nullptr) {
@@ -1350,8 +1428,8 @@ void ak_id_mute_begin() {
             for (int i = 0; i < c->n; ++i) {
                 s_akm[i] = c->ev[i];
                 if (auto* o = s_akm[i].ev.get()) {
-                    if (g_cfg.reload_ak_mute == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = 0; }
-                    else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
+                    if (s_akm_mode == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = 0; }
+                    else if (s_akm_mode == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
                 }
             }
             s_akm_n = c->n;
@@ -1376,11 +1454,11 @@ void ak_id_mute_begin() {
         uint32_t* idp = ak_event_id_ptr(o); if (idp == nullptr || *idp == 0) continue;
         s_akm[s_akm_n].ev.set_at(o, i); s_akm[s_akm_n].id = *idp; ++s_akm_n;
         if (g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute covers %ls (id %u)", fnm->to_string().c_str(), *idp);
-        if (g_cfg.reload_ak_mute == 1) *idp = 0;
-        else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
+        if (s_akm_mode == 1) *idp = 0;
+        else if (s_akm_mode == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
     }
     AkMuteCache* c = ak_mute_cache_slot(stem);
-    c->stem = stem; c->n = s_akm_n; c->used = now_ticks();
+    c->stem = stem; c->n = s_akm_n; c->used = now_ticks(); c->walked_at = c->used;
     for (int i = 0; i < s_akm_n; ++i) c->ev[i] = s_akm[i];
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute set for '%s': %d event(s), walk %.1f ms", stem.c_str(), s_akm_n, walk_ms_since(t0));
     }
@@ -1405,13 +1483,13 @@ void ak_id_mute_begin() {
     if (g_cfg.reload_ak_mute == 4 || g_cfg.ak_log) ak_hook_install();
     if (g_cfg.ak_mimic != 0) ak_recipe_hooks_install();
     if (g_cfg.ak_rtpc_global) ak_set_rtpc(nullptr, g_cfg.ak_rtpc_value, "window open");
-    if (g_cfg.reload_vr_log || g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute mode %d: %d reload event(s) of '%s' for %d ms", g_cfg.reload_ak_mute, s_akm_n, stem.c_str(), g_cfg.reload_mute_ms);
+    if (g_cfg.reload_vr_log || g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute mode %d: %d reload event(s) of '%s' for %d ms", s_akm_mode, s_akm_n, stem.c_str(), g_cfg.reload_mute_ms);
 }
 void ak_id_mute_end() {
     for (int i = 0; i < s_akm_n; ++i) {
         if (auto* o = s_akm[i].ev.get()) {
-            if (g_cfg.reload_ak_mute == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = s_akm[i].id; }
-            else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"LoadData", p); }
+            if (s_akm_mode == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = s_akm[i].id; }
+            else if (s_akm_mode == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"LoadData", p); }
         }
         s_akm[i] = AkMuted{};
     }
@@ -1441,7 +1519,7 @@ AkPosted s_ak_posted[8]; int s_ak_posted_i = 0;
 void ak_note_posted(API::UObject* ev) { s_ak_posted[s_ak_posted_i].ev.set(ev); s_ak_posted[s_ak_posted_i].at = now_ticks(); s_ak_posted_i = (s_ak_posted_i + 1) % 8; }
 bool ak_posted_recently(API::UObject* ev) { const long long t = now_ticks(); for (auto& p : s_ak_posted) if (p.ev.get() == ev && t - p.at < ms_to_ticks(1500)) return true; return false; }
 void ak_mute_stop_tick() {
-    if (g_cfg.reload_ak_mute != 3 || s_akm_n == 0) return;
+    if (s_akm_mode != 3 || s_akm_n == 0) return;
     auto* wpn = fp_weapon_actor();
     if (wpn == nullptr) return;
     API::UObject* owner = nullptr;
@@ -1584,17 +1662,19 @@ API::UObject* ak_find_event(const std::string& name_in) {
     // The table: every step name the session has asked for, hit or miss. The old one-entry cache
     // thrashed between alternating steps and never remembered a miss, so every rack walked the
     // whole object array (perf audit, 2026-09-06). A miss is retried after 20 s.
-    struct AkEvCache { std::string name; TrackedObject obj; long long at; bool found; };
+    struct AkEvCache { std::string name; TrackedObject obj; long long at; bool found; int misses; };
     static AkEvCache s_tab[32]; static int s_tab_n = 0;
     const long long nowt = now_ticks();
     AkEvCache* slot = nullptr;
     for (int i = 0; i < s_tab_n; ++i) if (s_tab[i].name == name) { slot = &s_tab[i]; break; }
     if (slot != nullptr) {
         if (slot->found) { if (auto* o = slot->obj.get()) return o; }
-        else if (nowt - slot->at < ms_to_ticks(20000)) return nullptr;
+        // A miss is retried after 20 s, then 40, 80 ... up to 5 min: an event that is never loaded (or named otherwise on
+        // another build) must not walk the object array during every reload.
+        else if (nowt - slot->at < ms_to_ticks((std::min)(20000 << (std::min)(slot->misses, 4), 300000))) return nullptr;
     } else {
         slot = &s_tab[s_tab_n < 32 ? s_tab_n++ : 31];
-        slot->name = name;
+        slot->name = name; slot->misses = 0;
     }
     slot->found = false; slot->at = nowt; slot->obj = TrackedObject{};
     auto* arr = API::get()->get_uobject_array(); if (arr == nullptr) return nullptr;
@@ -1614,6 +1694,7 @@ API::UObject* ak_find_event(const std::string& name_in) {
         }
     }
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE step event '%s' not loaded (%.1f ms)", name.c_str(), walk_ms_since(t0));
+    ++slot->misses;
     return nullptr;
 }
 // The RTPC (see Config.hpp ak_rtpc): the AkRtpc asset by name, set on an actor (or globally).
@@ -1696,7 +1777,14 @@ void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* ste
         }
     }
     if (evo == nullptr || wpn == nullptr || fn == nullptr || cdo == nullptr) {
-        API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: event '%s' %s, weapon %s, PostEvent %s", step, ev.c_str(), evo ? "found" : "NOT FOUND", wpn ? "ok" : "none", fn ? "ok" : "NOT FOUND");
+        // Said once per event and reason, not on every step.
+        static std::string s_said[16]; static int s_said_i = 0;
+        const std::string key = ev + (evo ? "|f" : "|n") + (wpn ? "w" : "-") + (fn ? "p" : "-");
+        bool said = false; for (auto& k : s_said) if (k == key) { said = true; break; }
+        if (!said || g_cfg.reload_vr_log) {
+            if (!said) { s_said[s_said_i] = key; s_said_i = (s_said_i + 1) % 16; }
+            API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: event '%s' %s, weapon %s, PostEvent %s", step, ev.c_str(), evo ? "found" : "NOT FOUND", wpn ? "ok" : "none", fn ? "ok" : "NOT FOUND");
+        }
         return;
     }
     alignas(16) uint8_t p[256] = {0};
@@ -1721,7 +1809,7 @@ void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* ste
     if (!ok) return;
     if (!g_cfg.ak_rtpc_global && g_cfg.reload_step_via != 3 && g_cfg.reload_step_via != 4) ak_set_rtpc(on, g_cfg.ak_rtpc_value, step);
     // A muted event posts with its real id for this one call.
-    const uint32_t muted = (g_cfg.reload_ak_mute == 1) ? ak_muted_id_of(evo) : 0;
+    const uint32_t muted = (s_akm_n > 0 && s_akm_mode == 1) ? ak_muted_id_of(evo) : 0;
     uint32_t* idp = muted ? ak_event_id_ptr(evo) : nullptr;
     if (idp != nullptr) *idp = muted;
     uint32_t playing = 0;

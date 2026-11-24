@@ -9,6 +9,8 @@
 #include "XrText.hpp"                   // the calibrations tell their steps on the text panel
 #include "core/reload/ReloadPrompt.hpp"  // the reload prompts: PULL / MAG / SHELL over what a stalled reload waits on
 #include "core/config/CfgRead.hpp"
+#include "addrcascade/AddressCascade.hpp"   // the Wwise functions found by signature when the known RVA does not hold
+#include <thread>
 #include "core/PalettePose.hpp"   // placement_aim_fix
 
 #include "Gesture.hpp"

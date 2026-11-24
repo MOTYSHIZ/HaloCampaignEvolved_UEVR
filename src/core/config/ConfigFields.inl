@@ -1671,9 +1671,9 @@
     //                   touched: no ids are zeroed, no data unloaded.
     //   aklog=1         every post inside the window is logged (id, game object, flags, verdict),
     //                   capped, so a reload sound posted under an id we do not know shows up.
-    // ADDR-HYGIENE: guarded, weakly -- prologue-gated: ak_hook_install hooks only if the 16 bytes at
-    // exe+rva match PostEvent's prologue, else logs AKHOOK: prologue mismatch and does not hook. It is a
-    // generic MSVC prologue, so another function at the same RVA on another build could pass.
+    // ADDR-HYGIENE: resolved -- a HINT only (0 = off). ak_resolve() trusts it only where PostEvent's whole masked
+    // signature (kAkSites, Engine_mag_anim_sound.inl) matches; else scan_signature finds the one place it does, off the
+    // game thread, and an ambiguous or absent match hooks nothing (reloadakmute 4 then falls back to 1).
     int   ak_post_rva = 0xA551FA0;
     bool  ak_log = false;
     // FOLEY POSTED WITH THE RELOAD (aklog 2026-09-05, ids resolved by hashing the pak names): the
@@ -1798,12 +1798,15 @@
     // of the game's reload sound, so the test cannot be mistaken for the game's own audio. Empty =
     // re-issue the game's sound.
     char  ak_mimic4_event[96] = "Play_WEP_Magnum_DryFire";
-    int   ak_fn_setlisteners = 0xA557A70;
-    int   ak_fn_setswitch = 0xA558E90;
-    int   ak_fn_setrtpc = 0xA558690;
-    int   ak_fn_setposition = 0xA5584D0;   // the inner function; the public one is a 12-byte stub
-    int   ak_fn_register = 0xA554C50;
-    int   ak_fn_unregister = 0xA55AA20;
+    // ADDR-HYGIENE: resolved -- hints, exactly as ak_post_rva above: each is trusted only where its own masked signature
+    // matches, else found by a unique scan, else not hooked (the recipe modes then do without it).
+    int   ak_setlisteners_rva = 0xA557A70;
+    int   ak_setswitch_rva = 0xA558E90;
+    int   ak_setrtpc_rva = 0xA558690;
+    int   ak_setposition_rva = 0xA5584D0;   // the inner function; the public one is a 12-byte stub
+    // ADDR-HYGIENE: resolved -- hints, as above (each checked against its own signature, else a unique scan).
+    int   ak_register_rva = 0xA554C50;
+    int   ak_unregister_rva = 0xA55AA20;
     // THE GAME SHIPS THE RELOAD AS SEPARATE PER-STEP WWISE EVENTS (pak index, 2026-09-05):
     // "006_chm_ge_weaanim_<weapon>_<step>_player" for the magnum, AR, BR, sniper, needler, plasma
     // pistol, sentinel beam and rocket launcher ("spnker"), and "Play_WEP_..._1P" for the shotgun,
