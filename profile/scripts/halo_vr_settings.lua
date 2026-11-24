@@ -453,8 +453,9 @@ local reload_cal = 0       -- plugin-reported reload calibration: 0 none, 1 maga
 local reload_cal_tgt = 0   -- which animation range mode 7 calibrates
 local reload_wpn = 0       -- the weapon in hand: 0 none, 1 no entry, 2 entry off, 3 on
 local reload_wpn_name = ""
-local reload_cover = false   -- the weapon in hand has a cover (the rocket launcher)
-local reload_pullmag = false -- ...and a magazine the hand pulls out of the gun
+-- What the weapon in hand has (one table: the main chunk is near Lua's 200-local limit): a cover (the rocket launcher),
+-- and a magazine the hand pulls out of the gun.
+local reload_has = { cover = false, pullmag = false }
 local reload_engine = 0    -- 1: manual reload runs, so the support grip zone has its live calibration
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
 local tier_state   = {}    -- tier name -> { on, source }
@@ -642,8 +643,8 @@ local function refresh()
     reload_wpn      = tonumber(status:match("reloadwpn=(%d+)") or "0") or 0
     reload_engine   = tonumber(status:match("reloadengine=(%d+)") or "0") or 0
     reload_wpn_name = status:match("reloadwpnname=([^\r\n]*)") or ""
-    reload_cover    = status:match("reloadcover=1") ~= nil
-    reload_pullmag  = status:match("reloadpullmag=1") ~= nil
+    reload_has.cover   = status:match("reloadcover=1") ~= nil
+    reload_has.pullmag = status:match("reloadpullmag=1") ~= nil
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FEAT_FILE)
     if ftext ~= nil and ftext ~= "" then
@@ -1259,7 +1260,7 @@ local function draw_reload_calibration()
            "the round should fly. Left stick up/down: faster/slower (the arrow grows). X throws a test round, Y puts\n" ..
            "the default back. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
            "Put the round eject of the weapon in your hand back to the default throw (from the charging handle, out to the right).")
-        if reload_cover then
+        if reload_has.cover then
             ma("reloadcal:zone:0", 10, 0, "Calibrate cover grab zone", "Cancel cover zone calibration", "handlezone",
                "Where your hand grabs the cover to lift it open or push it shut, and how near it must be.\n" ..
                "With the cover open, a grip goes to whichever is nearer: the cover or the rockets.\n" .. zone_tip,
@@ -1269,8 +1270,8 @@ local function draw_reload_calibration()
                "Where your hand grabs the slide, pump or charging handle, and how near it must be.\n" .. zone_tip,
                "Put the charge handle grab zone of the weapon in your hand back to its built-in place.")
         end
-        if reload_pullmag then
-            ma("reloadcal:zone:1", 10, 1, reload_cover and "Calibrate rocket grab zone" or "Calibrate magazine grab zone (pull-out magazines)",
+        if reload_has.pullmag then
+            ma("reloadcal:zone:1", 10, 1, reload_has.cover and "Calibrate rocket grab zone" or "Calibrate magazine grab zone (pull-out magazines)",
                "Cancel magazine zone calibration", "magzone",
                "Where your hand takes a magazine you pull out of the gun (the rockets, the Fuel Rod's rods, the Spike\n" ..
                "Rifle's magazine), and how near it must be.\n" .. zone_tip,
@@ -1366,7 +1367,7 @@ local function draw_reload_calibration()
         ma("reloadcal:sound:2", 9, 2, "Choose insert sound", "Cancel insert sound choice", "insertsound",
            "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound.\n" .. pick,
            "Clear the insert sound of the weapon in your hand (the automatic seat sound comes back).")
-        if reload_cover then
+        if reload_has.cover then
         imgui.text("The cover:")
         ma("reloadcal:sound:3", 9, 3, "Choose cover grab sound", "Cancel cover grab sound choice", "covergrabsound",
            "The sound as your hand takes the cover, to lift it open or to push it shut.\n" .. pick,
