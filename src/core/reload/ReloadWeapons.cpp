@@ -175,6 +175,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"ejectFrom\": " + (r.have_eject ? "[" + num(r.eject_from[0]) + ", " + num(r.eject_from[1]) + ", " + num(r.eject_from[2]) + "]" : std::string("null")) + ",\n";
     o += "        \"ejectDir\": [" + num(r.eject_dir[0]) + ", " + num(r.eject_dir[1]) + ", " + num(r.eject_dir[2]) + "],\n";
     o += "        \"ejectSpeed\": " + num(r.eject_speed) + ",\n";
+    o += std::string("        \"ejectsLiveRound\": ") + (r.ejects_live ? "true" : "false") + ",\n";
     o += "        \"handGrip\": ";
     if (!r.have_hand_grip) o += "null,\n";
     else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
@@ -349,6 +350,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
                 return c.fail(e, w + " must be null or a StaticMesh object path starting with / (e.g. /Game/.../SM_X.SM_X)");
             r.eject_round = e.s;
         }
+        else if (k == "ejectsLiveRound") { if (!read_bool(c, e, w, r.ejects_live)) return false; }
         else if (k == "ejectFrom") { if (!read_vec3(c, e, w, r.have_eject, r.eject_from, "forward, right, up (cm)")) return false; }
         else if (k == "ejectDir") {
             bool have = false; float d[3] = {0.0f, 0.0f, 0.0f};
@@ -656,10 +658,12 @@ Table default_table() {
     magnum.rack.locked_pull = 0.015f;
     // A tighter reach than the 16 cm default: that reached the support hand cupping the grip (user 2026-11-12).
     magnum.rack.zone_radius = 0.08f;
-    // ONE ROUND OUT OF A RACK (user 2026-11-23: "the magnum is ejecting two bullets"): its round part is the top of the
-    // magazine, two rounds side by side, so the rack throws a single round instead -- the Battle Rifle's, smaller.
-    magnum.rack.eject_round = "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default";
-    magnum.rack.eject_round_scale = 0.85f;
+    // ONE ROUND OUT OF A RACK (user 2026-11-23: "the magnum is ejecting two bullets"; a rifle round "does not look right"):
+    // its round part is the top of the magazine, two rounds in ONE section (probed: one material slot), so neither can be
+    // hidden; the game has no single pistol round. It throws the Magnum's own casing (MI_Magnum_ShellCasing, the brass its
+    // firing effect throws; one section, so no hidden tip), at the game's own size.
+    magnum.rack.eject_round = "/Game/FX/Meshes/weapons/ShellCasings/SM_ShellCasing_Pistol.SM_ShellCasing_Pistol";
+    magnum.rack.eject_round_scale = 1.0f;
     // The game never puts the left hand on this slide (its empty reload drops the slide by itself), so the grip
     // is the assault rifle's charging-handle grip, carried onto the slide (user 2026-11-12).
     magnum.rack.hand = Hand::Handle;
@@ -750,6 +754,9 @@ Table default_table() {
     t.weapons.push_back(sniper);
     Weapon smg = weapon("SMG", "EjectorJnt_R");
     smg.rack.zone_radius = 0.08f;    // as the Magnum: the default reach took the two-handed grip
+    // No ejection port (user 2026-11-23): the M7 fires caseless rounds and throws nothing out when it fires, so a rack
+    // leaves the chambered round in.
+    smg.rack.ejects_live = false;
     // Calibrated in the headset (user 2026-11-13): held as the rifle's empty reload holds its magazine, the hand
     // where the controller puts it, and the handle gripped as the rifle's.
     smg.have_ctrl_hold = true;
@@ -913,6 +920,7 @@ std::string table_to_json(const Table& t, bool stamp) {
          "(an empty open sound plays magazine.unlockSound). chargeHandle.ejectFrom / ejectDir / ejectSpeed: where a racked "
          "round is thrown from (cm forward, right, up on the gun), which way (the same axes) and how fast (m/s), set with the "
          "menu's Calibrate round eject; ejectFrom null = the default throw, from the charging handle out to the right and up. "
+         "chargeHandle.ejectsLiveRound: false = a rack leaves a chambered round in (a gun with no ejection port: the SMG). "
          "chargeHandle.coverTravel: cm your hand moves, up or down, for the whole open or shut (null = 12). "
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
          "handHoldOffset: cm the magazine or shell sits from where its hold puts it, in the wrist's frame, on top of any hold or "
@@ -1043,7 +1051,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; w.hide_game_drop = b->hide_game_drop; }
         if (b != nullptr) { w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale;
                             w.rack.cover_grab_sound = b->rack.cover_grab_sound; w.rack.cover_open_sound = b->rack.cover_open_sound;
-                            w.rack.cover_close_sound = b->rack.cover_close_sound; }   // came after version 8, as above
+                            w.rack.cover_close_sound = b->rack.cover_close_sound; w.rack.ejects_live = b->rack.ejects_live; }   // came after version 8, as above
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
         fix_stale_anim_names(w);
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;

@@ -480,7 +480,7 @@ long long s_am_eject_at = 0;    // ...if it comes within a second; a later chang
 // when the player releases"): the rack calls this as the part reaches the back of its stroke, and the next round comes up
 // at once, so the hand can work it forward and back again for the next without letting go. True = a round left.
 bool am_on_rack_back() {
-    if (!s_am_have || !g_cfg.rack_eject || s_sl_lock_pending || !s_am.rack_eject(g_cfg.rack_eject_lose)) return false;
+    if (!s_am_have || !g_cfg.rack_eject || !rw_held().rack.ejects_live || s_sl_lock_pending || !s_am.rack_eject(g_cfg.rack_eject_lose)) return false;
     round_eject_spawn();
     s_am_eject_said = true; s_am_eject_at = now_ticks();
     am_log_state(g_cfg.rack_eject_lose ? "racked: the chambered round ejected and lost" : "racked: the chambered round ejected, back to the reserve");
