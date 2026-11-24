@@ -143,7 +143,9 @@ void prompt_tick() {
     ReloadPromptKind want = ReloadPromptKind::None;
     ReloadPromptSpot at;
     float adj[3] = {0.0f, 0.0f, 0.0f}, scale = 1.0f;
-    if (((on && pull) || (cal_kind == 0 && rack_fresh)) && s_pr_rack_dev >= 0) {
+    // Calibrating PULL it shows whether or not a rack is due: the handle's spot is noted every tick either way.
+    const bool rack_seen = (s_engine_tick - s_pr_rack_tick) <= 2u;
+    if (((on && pull) || (cal_kind == 0 && rack_seen)) && s_pr_rack_dev >= 0) {
         want = ReloadPromptKind::Pull;
         prompt_adj(0, adj, &scale);
         at.device = true;
