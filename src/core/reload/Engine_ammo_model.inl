@@ -396,6 +396,7 @@ void am_bullets_restore() {
 }
 void round_eject_prepare(API::UObject* actor);   // Engine_ammo_dump_magdrop.inl
 void chamber_round_tick();                       // Engine_chamber_round.inl
+bool chamber_lift_shows();                       // Engine_chamber_round.inl: the round part is lifted into the port
 void am_bullets_tick(bool want) {
     auto* actor = fp_weapon_actor();
     const long long nowt = now_ticks();
@@ -415,6 +416,8 @@ void am_bullets_tick(bool want) {
         });
     }
     if (s_am_bul.n == 0) return;
+    // Lifted into the port for a press check, the chambered round shows even with the magazine empty.
+    if (chamber_lift_shows()) want = true;
     const int w = want ? 1 : 0;
     if (w == s_am_bul.shown && (w == 1 || nowt - s_am_bul.at < ms_to_ticks(500))) return;
     if (w != s_am_bul.shown && g_cfg.reload_vr_log)
