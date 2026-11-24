@@ -115,12 +115,17 @@ void prompt_adj(int kind, float off_m[3], float* scale, int* dir = nullptr, bool
 // player: its picture looks along the gun's right (left for a left-handed aim), upright with the gun.
 void prompt_default_rot(float rot[3]) { rot[0] = 0.0f; rot[1] = g_cfg.aim_left_hand ? -90.0f : 90.0f; rot[2] = 0.0f; }
 
-// THE DRAWN GUN'S PART a hint rides, and its rotation, read now. kind 0 (PULL): the rack part, its world centre the one
+// THE DRAWN PART a hint rides, and its rotation, read now. kind 0 (PULL): the gun's rack part, its world centre the one
 // the rack zone tests use (sl_part_world_now), the rotation that component's own. kind 3 (INSERT): the gun's magazine
-// (hidden while out), where a magazine seats (mag_well_world_now).
+// (hidden while out), where a magazine seats (mag_well_world_now). kinds 1 / 2 (MAG / SHELL): the magazine or shell
+// drawn on the belt, at its top, in its own frame.
 bool prompt_part_frame(int kind, Vec3* centre, Quat* q) {
     Vec3 rot{};
-    if (kind == 3) {
+    if (kind == 1 || kind == 2) {
+        auto* bm = s_pr_belt_mesh.get();
+        if (bm == nullptr || s_engine_tick - s_pr_belt_mesh_tick > 30u || !prompt_mesh_top(bm, centre)) return false;
+        if (!call_ret_vec3(bm, L"K2_GetComponentRotation", &rot)) return false;
+    } else if (kind == 3) {
         bool rot_ok = false;
         if (!mag_well_world_now(centre, &rot, &rot_ok) || !rot_ok) return false;
     } else {
@@ -142,7 +147,8 @@ Vec3 prompt_part_offset(const Quat& q, const float off_cm[3]) {
 // reloadhintturn: a hint on the gun keeps its rotation in the gun's frame (its own, or facing out of the gun's side).
 void prompt_turn(ReloadPromptSpot& at) {
     const bool had = at.turn;   // prompt_adj wrote whether a rotation is set into `turn`
-    at.turn = g_cfg.reload_hint_turn && at.part;
+    // A belt hint turns only once placed that way: a belt item's own axes give no sensible facing to start from.
+    at.turn = g_cfg.reload_hint_turn && at.part && (had || at.part_kind == 0 || at.part_kind == 3);
     if (at.turn && !had) prompt_default_rot(at.turn_rot);
 }
 void hint_outline_tick(int due);   // Engine_hint_outline.inl: draws the outline for the hint due (-1 none)
@@ -231,13 +237,29 @@ void prompt_tick() {
         spot = Vec3{spot.x + adj[0] * s_belt_yc + adj[2] * s_belt_ys, spot.y + adj[1], spot.z - adj[0] * s_belt_ys + adj[2] * s_belt_yc};
         at.room_m = Vec3{spot.x - s_snap.head.x, spot.y - s_snap.head.y, spot.z - s_snap.head.z};
         at.world = reload_hand_world(spot, s_snap.head);
+        // ON THE DRAWN BELT ITEM, when it can be read: as PULL rides the gun's part -- re-read every rendered frame, the
+        // offset in the item's own frame (user 2026-11-24: "apply these fixes to the mag hint"). The body frame above is
+        // the fallback.
+        const int bk = want == ReloadPromptKind::Shell ? 2 : 1;
+        Vec3 pc{}; Quat pq{};
+        if (prompt_part_frame(bk, &pc, &pq)) {
+            prompt_adj(bk, adj, &scale, &at.dir, &at.turn, at.turn_rot);
+            at.part = true; at.part_kind = bk;
+            for (int i = 0; i < 3; ++i) at.part_off_cm[i] = adj[i] * 100.0f;
+            const Vec3 o = prompt_part_offset(pq, at.part_off_cm);
+            at.world = Vec3{pc.x + o.x, pc.y + o.y, pc.z + o.z};
+            prompt_turn(at);
+        }
     }
     // INSERT (outline only): a magazine in the hand and not yet home, on PULL's terms -- the same wait, or at once when
     // the trigger asks.
-    const bool ins_wait = s_reload == ReloadState::MagHeld && !rw_shell_feed();
+    // Its own wait (reloadinsertdelay) from the moment a magazine is in the hand and NOT being pushed in (the push by the
+    // weapon's animation, ma_on_gun; the slide onto the well's axis, s_slide_start; a port's): the push starting
+    // takes it away, and a magazine drawn back off the mouth starts the wait again (user 2026-11-24).
+    const bool ins_wait = s_reload == ReloadState::MagHeld && !rw_shell_feed() && !ma_on_gun() && s_slide_start == 0 && !s_port_active;
     if (!ins_wait) { s_pr_ins_since = 0; s_pr_ins_now = false; }
     else { if (s_pr_ins_since == 0) s_pr_ins_since = now; if (trig) s_pr_ins_now = true; }
-    const bool ins = on && ins_wait && (s_pr_ins_now || now - s_pr_ins_since >= ms_to_ticks(std::clamp(g_cfg.reload_prompt_delay_ms, 0, 20000)));
+    const bool ins = on && ins_wait && (s_pr_ins_now || now - s_pr_ins_since >= ms_to_ticks(std::clamp(g_cfg.reload_insert_delay_ms, 0, 20000)));
     // INSERT AS WORDS TOO: under the magazine well, on the drawn gun's magazine, its chevron pointing up into it by default.
     if (want == ReloadPromptKind::None && (ins || cal_kind == 3)) {
         Vec3 pc{}; Quat pq{};

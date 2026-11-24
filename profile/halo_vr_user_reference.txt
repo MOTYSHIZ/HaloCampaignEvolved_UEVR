@@ -479,6 +479,9 @@
 # The hints on the gun (PULL over the charging handle, INSERT under the magazine well) turn with the gun
 # instead of facing you: 1 on. Each keeps the way it faced you when you last placed it in its calibration.
 #reloadhintturn=0
+# How long a magazine is in your hand, and not being pushed in, before the INSERT hint shows (ms). Drawing
+# it back off the magazine well starts the wait again. Pulling the trigger shows it at once.
+#reloadinsertdelay=2500
 # The outline's material, one the game draws in its own world: 0 the UNSC holotable hologram. 1 (the Spartan
 # shield shimmer) and 2 (the overshield glow) do not show on weapon parts yet.
 #reloadhintlook=0

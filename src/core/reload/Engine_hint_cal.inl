@@ -10,9 +10,9 @@
 // (again: on the built-in place). Saved in halo_vr_reloads.json: "prompts" at the top (the base) and in the weapon's entry.
 //
 // Frames, as the hints ride them (Engine_prompt.inl): PULL and INSERT in the drawn gun's frame at its rack part / its
-// magazine (cm right, up, back), so each is a point on the gun; MAG / SHELL in the body's frame at the belt.
-// The off stick LEFT / RIGHT turns the chevron (down, right, up, left). With reloadhintturn on, a gun hint let go of keeps
-// the way it faced you then, turned with the gun from there.
+// magazine (cm right, up, back), so each is a point on the gun; MAG / SHELL in the frame of the item drawn on the belt.
+// The off stick LEFT / RIGHT turns the chevron (down, right, up, left). With reloadhintturn on, a carried hint turns with
+// the hand and keeps that turn when let go, turned with its part from there.
 
 namespace {   // with the declarations in ReloadEngine.cpp
 
@@ -28,8 +28,39 @@ std::string s_hc_panel_last;     // the instructions shown last (cal_panel_hint)
 Vec3  s_hc_pc{};                 // PULL: the rack part's world centre this tick
 Quat  s_hc_pq{};                 // ...and the part's world rotation (the frame its offset is in)
 int s_hc_kind_shown() { return s_hc_kind; }
-bool hc_on_gun() { return s_hc_kind == 0 || s_hc_kind == 3; }
+// Every hint is placed against a drawn part in the world now: PULL / INSERT the gun's, MAG / SHELL the belt item.
+bool hc_on_gun() { return s_hc_kind >= 0 && s_hc_kind < rw::kPromptKinds; }
+bool hc_gun_kind() { return s_hc_kind == 0 || s_hc_kind == 3; }
 bool s_hc_stick_x_prev = false;   // the off stick held left/right last tick (the chevron turns once per push)
+// TURNED WITH ITS PART (reloadhintturn): the hint's facing and up in the carrying hand's frame at the grab (room), so it
+// turns with the hand while carried and keeps that turn when let go.
+Vec3  s_hc_grab_f{}, s_hc_grab_u{};
+bool  s_hc_grab_turn = false;
+// A world rotation from where its x axis points and where its z axis is up (UE axes, roll included). Of the two roll
+// senses, the one whose z lands nearer `u` is kept, so it cannot hinge on a sign convention.
+Quat hc_quat_from_fwd_up(Vec3 f, Vec3 u) {
+    const float fl = std::sqrt(f.x * f.x + f.y * f.y + f.z * f.z);
+    if (fl < 1e-6f) return Quat{0.0f, 0.0f, 0.0f, 1.0f};
+    f = Vec3{f.x / fl, f.y / fl, f.z / fl};
+    const float pitch = std::atan2(f.z, std::sqrt(f.x * f.x + f.y * f.y)) * 57.29578f, yaw = std::atan2(f.y, f.x) * 57.29578f;
+    const Quat q0 = rotator_to_quat(pitch, yaw, 0.0f);
+    const Vec3 u0 = quat_rotate(q0, Vec3{0.0f, 0.0f, 1.0f}), r0 = quat_rotate(q0, Vec3{0.0f, 1.0f, 0.0f});
+    const float roll = std::atan2(u.x * r0.x + u.y * r0.y + u.z * r0.z, u.x * u0.x + u.y * u0.y + u.z * u0.z) * 57.29578f;
+    const Quat qa = rotator_to_quat(pitch, yaw, roll), qb = rotator_to_quat(pitch, yaw, -roll);
+    const Vec3 za = quat_rotate(qa, Vec3{0.0f, 0.0f, 1.0f}), zb = quat_rotate(qb, Vec3{0.0f, 0.0f, 1.0f});
+    return (za.x * u.x + za.y * u.y + za.z * u.z) >= (zb.x * u.x + zb.y * u.y + zb.z * u.z) ? qa : qb;
+}
+// A world direction at a world point, into the room (and back): the two maps the hands and the world are joined by.
+Vec3 hc_dir_to_room(const Vec3& at_w, const Vec3& d) {
+    const float k = 10.0f;   // UE cm: far enough apart to resolve, near enough to be the local direction
+    const Vec3 a = reload_world_room(at_w, s_snap.head), b = reload_world_room(Vec3{at_w.x + d.x * k, at_w.y + d.y * k, at_w.z + d.z * k}, s_snap.head);
+    return Vec3{b.x - a.x, b.y - a.y, b.z - a.z};
+}
+Vec3 hc_dir_to_world(const Vec3& at_r, const Vec3& d) {
+    const float k = 0.1f;   // room metres
+    const Vec3 a = reload_hand_world(at_r, s_snap.head), b = reload_hand_world(Vec3{at_r.x + d.x * k, at_r.y + d.y * k, at_r.z + d.z * k}, s_snap.head);
+    return Vec3{b.x - a.x, b.y - a.y, b.z - a.z};
+}
 const char* hc_name(int k) { return k == 0 ? "PULL" : k == 1 ? "MAG" : k == 2 ? "SHELL" : "INSERT"; }
 
 // The spot the hint marks with no offset at all, in the room, and the frame its offset is in. False = not there now.
@@ -115,24 +146,26 @@ void cal_tick_hint() {
         if (gpress) {
             s_hc_grab_d = quat_rotate(quat_conj(s_snap.off_q), Vec3{spot.x - s_snap.off.x, spot.y - s_snap.off.y, spot.z - s_snap.off.z});
             s_hc_held = true;
+            // TURNED WITH ITS PART: the hint's world facing now (its own rotation, or the default the gun hints start
+            // from), into the room, into the hand's frame.
+            s_hc_grab_turn = g_cfg.reload_hint_turn;
+            if (s_hc_grab_turn) {
+                float r[3] = {s_pr_cal.rot[0], s_pr_cal.rot[1], s_pr_cal.rot[2]};
+                if (!s_pr_cal.has_rot) prompt_default_rot(r);
+                const Quat qh = quat_mul(s_hc_pq, rotator_to_quat(r[0], r[1], r[2]));
+                const Vec3 o = prompt_part_offset(s_hc_pq, s_pr_cal.off);
+                const Vec3 at{s_hc_pc.x + o.x, s_hc_pc.y + o.y, s_hc_pc.z + o.z};
+                const Quat inv = quat_conj(s_snap.off_q);
+                s_hc_grab_f = quat_rotate(inv, hc_dir_to_room(at, quat_rotate(qh, Vec3{1.0f, 0.0f, 0.0f})));
+                s_hc_grab_u = quat_rotate(inv, hc_dir_to_room(at, quat_rotate(qh, Vec3{0.0f, 0.0f, 1.0f})));
+            }
             cal_panel_now();
         }
         if (s_hc_held && !grip) {
             s_hc_held = false; s_cal_moved = true;
-            // TURNED WITH THE GUN: let go, it keeps the way it faces you now -- upright, looking from your head to it --
-            // as a rotation in the gun's frame.
-            if (g_cfg.reload_hint_turn && hc_on_gun()) {
-                const Vec3 hw = reload_hand_world(s_snap.head, s_snap.head);
-                const Vec3 o = prompt_part_offset(s_hc_pq, s_pr_cal.off);
-                const Vec3 f{s_hc_pc.x + o.x - hw.x, s_hc_pc.y + o.y - hw.y, s_hc_pc.z + o.z - hw.z};
-                const float n = std::sqrt(f.x * f.x + f.y * f.y);
-                if (n > 1e-3f || std::fabs(f.z) > 1e-3f) {
-                    const Quat qw = rotator_to_quat(std::atan2(f.z, n) * 57.29578f, std::atan2(f.y, f.x) * 57.29578f, 0.0f);
-                    const Quat ql = quat_mul(quat_conj(s_hc_pq), qw);
-                    quat_to_rotator(ql.x, ql.y, ql.z, ql.w, &s_pr_cal.rot[0], &s_pr_cal.rot[1], &s_pr_cal.rot[2]);
-                    s_pr_cal.has_rot = true;
-                }
-            }
+            // TURNED WITH ITS PART: let go, it keeps the turn the hand gave it (set while carried, below) -- it is not
+            // re-aimed at you (user 2026-11-24: "once I let go, they try to face the camera").
+            s_hc_grab_turn = false;
             cal_panel_now();
         }
         if (s_hc_held) {
@@ -151,6 +184,15 @@ void cal_tick_hint() {
             s_pr_cal.off[0] = std::clamp(l.x * 100.0f, -60.0f, 60.0f);
             s_pr_cal.off[1] = std::clamp(l.y * 100.0f, -60.0f, 60.0f);
             s_pr_cal.off[2] = std::clamp(l.z * 100.0f, -60.0f, 60.0f);
+            // ...and, turned with its part, the hand's turn: the facing it had at the grab, carried by the hand, back
+            // into the world and into the part's frame.
+            if (s_hc_grab_turn && hc_on_gun()) {
+                const Vec3 fw = hc_dir_to_world(want, quat_rotate(s_snap.off_q, s_hc_grab_f));
+                const Vec3 uw = hc_dir_to_world(want, quat_rotate(s_snap.off_q, s_hc_grab_u));
+                const Quat ql = quat_mul(quat_conj(s_hc_pq), hc_quat_from_fwd_up(fw, uw));
+                quat_to_rotator(ql.x, ql.y, ql.z, ql.w, &s_pr_cal.rot[0], &s_pr_cal.rot[1], &s_pr_cal.rot[2]);
+                s_pr_cal.has_rot = true;
+            }
             s_hc_reset = 0;
             cal_panel_soon();
         }
@@ -247,8 +289,8 @@ void cal_panel_hint() {
     sprintf_s(b, sizeof(b), "- *Now: right %.1f, up %.1f, back %.1f cm; size x%.2f*\n", s_pr_cal.off[0], s_pr_cal.off[1], s_pr_cal.off[2], s_pr_cal.scale);
     md += b;
     md += "- **" + Side + " grip, anywhere**: the hint moves with your hand, keeping its distance; let go and it rides " +
-          std::string(hc_on_gun() ? "the gun" : "your belt") + " again" +
-          (g_cfg.reload_hint_turn && hc_on_gun() ? ", turned with it the way it faced you as you let go" : "") + "\n";
+          std::string(hc_gun_kind() ? "the gun" : "the belt item") + " again" +
+          (g_cfg.reload_hint_turn ? "; it turns with your hand while carried and keeps that turn" : "") + "\n";
     md += "- **" + Side + " stick up / down**: bigger / smaller\n";
     md += "- **" + Side + " stick left / right**: turn the arrow (down, right, up, left)\n";
     md += "- **" + Aim + " trigger**: save for this weapon (it does not fire)\n";
