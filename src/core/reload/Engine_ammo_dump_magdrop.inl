@@ -106,7 +106,8 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
     if (g_cfg.slide_part_dropmode == 1) {
         { alignas(16) uint8_t p[64] = {0}; m->call_function(L"SetAbsolute", p); }   // follow the parent again
         if (auto* box = sp_drop_proxy_for(m)) { s_magdrop_proxy.set(box); body = box; }
-    } else {
+    }
+    if (body == nullptr) {   // no proxy asked for, or none could be put where the magazine is: it falls on its own
         alignas(16) uint8_t p[64] = {0}; p[0] = 1;
         m->call_function(L"SetSimulatePhysics", p);
         body = m;
