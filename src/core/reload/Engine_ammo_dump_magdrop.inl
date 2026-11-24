@@ -129,7 +129,58 @@ std::string   s_round_mesh_path;     // ...and the path it was loaded for ("" = 
 // Called when the weapon in hand changes: find (or load) its ejectRound mesh now, at the swap, never at the rack.
 // Once per weapon actor and path: a failed load is not retried until either changes (a blocking load every tick would
 // be a hitch every tick).
+// WHAT A ROUND MESH IS MADE OF (reloadvrlog, once a session, when the Magnum first comes up): its sections, the
+// material in each slot and its size, read off the asset. Answers whether the Magnum's two-round piece could have one
+// round hidden (a section each) and whether the pistol casing hides a bullet tip (a section the effect never shows).
+void round_mesh_probe(const char* path) {
+    API::UObject* m = load_asset_by_path(path);
+    if (m == nullptr) { API::get()->log_info("[Halo-CampE-UEVR] RELOAD mesh probe %s: NOT LOADED", path); return; }
+    int32_t sections = -1;
+    if (auto* fn = m->get_class() != nullptr ? m->get_class()->find_function(L"GetNumSections") : nullptr) {
+        alignas(16) uint8_t q[64] = {0};
+        bool ok = true; const int32_t lod = 0;
+        sm_put(fn, q, sizeof(q), L"InLOD", &lod, sizeof(lod), &ok);
+        if (ok && (size_t)fn->get_properties_size() <= sizeof(q)) {
+            m->process_event(fn, q);
+            if (auto* rp = fn->find_property(L"ReturnValue")) sections = *reinterpret_cast<int32_t*>(q + rp->get_offset());
+        }
+    }
+    double box[6] = {0, 0, 0, 0, 0, 0};
+    if (auto* fn = m->get_class() != nullptr ? m->get_class()->find_function(L"GetBoundingBox") : nullptr) {
+        alignas(16) uint8_t q[128] = {0};
+        if ((size_t)fn->get_properties_size() <= sizeof(q)) {
+            m->process_event(fn, q);
+            if (auto* rp = fn->find_property(L"ReturnValue")) memcpy(box, q + rp->get_offset(), sizeof(box));
+        }
+    }
+    std::string mats;
+    if (auto* fn = m->get_class() != nullptr ? m->get_class()->find_function(L"GetMaterial") : nullptr) {
+        for (int32_t i = 0; i < 8; ++i) {
+            alignas(16) uint8_t q[64] = {0};
+            bool ok = true;
+            sm_put(fn, q, sizeof(q), L"MaterialIndex", &i, sizeof(i), &ok);
+            if (!ok || (size_t)fn->get_properties_size() > sizeof(q)) break;
+            m->process_event(fn, q);
+            auto* rp = fn->find_property(L"ReturnValue");
+            API::UObject* mat = rp != nullptr ? *reinterpret_cast<API::UObject**>(q + rp->get_offset()) : nullptr;
+            if (mat == nullptr) break;
+            const std::wstring nm = mat->get_fname() != nullptr ? mat->get_fname()->to_string() : L"?";
+            mats += (i ? ", " : "") + std::to_string(i) + "=" + std::string(nm.begin(), nm.end());
+        }
+    }
+    API::get()->log_info("[Halo-CampE-UEVR] RELOAD mesh probe %s: %d section(s) at LOD0; materials [%s]; box (%.2f %.2f %.2f) to (%.2f %.2f %.2f) cm",
+                         path, (int)sections, mats.c_str(), box[0], box[1], box[2], box[3], box[4], box[5]);
+}
 void round_eject_prepare(API::UObject* actor) {
+    if (g_cfg.reload_vr_log && actor != nullptr) {
+        static bool s_probed = false;
+        static API::UObject* s_looked = nullptr;   // the name is read once per weapon, not every tick
+        if (!s_probed && actor != s_looked && (s_looked = actor, class_name_of(actor).find(L"Magnum") != std::wstring::npos)) {
+            s_probed = true;
+            round_mesh_probe("/Game/weapons/Pistol/magnum/Default/Mesh/Nanite/SM_Magnum_Bullet_Default.SM_Magnum_Bullet_Default");
+            round_mesh_probe("/Game/FX/Meshes/weapons/ShellCasings/SM_ShellCasing_Pistol.SM_ShellCasing_Pistol");
+        }
+    }
     static API::UObject* s_for = nullptr;
     const std::string& want = rw_held().rack.eject_round;
     if (actor == s_for && want == s_round_mesh_path) return;
