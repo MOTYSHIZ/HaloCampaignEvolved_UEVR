@@ -175,6 +175,9 @@ void belt_zone_tick();        // Engine_calib.inl: the belt magazine's grab zone
 void prompt_note_rack(bool due, bool held, const Vec3& zone_room, const Vec3& aim_room, const Quat& aim_q, int aim_index,
                       const Vec3& world);   // Engine_prompt.inl: the rack's prompt state, each tick
 void prompt_tick();                                               // Engine_prompt.inl: the prompt wanted now
+void hint_outline_release();                                       // Engine_hint_outline.inl: every outline goes
+void chl_release();                                                // Engine_chamber_round.inl: the lifted round back
+void ch_hide();                                                    // Engine_chamber_round.inl: the shown chambered round
 void receiver_zone_tick();    // Engine_calib.inl: the receiver's zone (port or well), drawn
 // Set by reload_release_all (the manual reload switched off) around its ma_reset: the gun's hand-back must not start a
 // hold of the game's reload animation then, because nothing would end it with the reload off.
@@ -1610,6 +1613,9 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
 
 void reload_engine_released() {
     reload_release_all("manual reload and rack switched off");
+    hint_outline_release();   // the outlines and the lifted round go back too (Fable review 2026-11-24)
+    chl_release();
+    ch_hide();
     s_reload_on = false;
     ak_engine_released();   // the Wwise detours stand down, an open mute window closes, an adopted emitter goes back
     // The state went Idle above with the engine already off, so its state hook did not run: the magazine

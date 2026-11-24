@@ -59,7 +59,7 @@ local FILES = {
 -- NOT DRAWN. The fork's weapon placement driver (palettewpn, armdriver 3) is deprecated in favour of
 -- the base mod's own arms: its switch, its two capture keys and its calibration resets are left out
 -- of every panel. The keys still work from a cfg file. Deleting the driver starts with this list.
-local MENU_HIDDEN = { palettewpn = true, palettecalibkey = true, palettewpncalibkey = true }
+local MENU_HIDDEN = { palettewpn = true, palettecalibkey = true, palettewpncalibkey = true, reloadhintlook = true }
 
 -- Developer leftovers in the player catalog: placeholder hand and magazine meshes from before Player IK, the arm-hide
 -- internals, the first reload's belt keys, and the calibration-written per-weapon lines. Kept off the player's pages;
@@ -260,6 +260,7 @@ local HINTS = {
     reloadhintthick   = { t = "drag", min = 0.02, max = 3 },
     reloadhintalpha   = { t = "drag", min = 0, max = 4 },
     reloadhintglow    = { t = "drag", min = 0, max = 4 },
+    reloadhintcolor   = { t = "text" },
     reloadpromptfont  = { t = "enum", items = { "the game's HUD font (Oxanium)", "the game's subtitle font (Normative Pro)", "a Windows font (Bahnschrift)" }, values = { 0, 1, 2 } },
     reloadwithhold = { t = "bool" },
     reloadvrlog    = { t = "bool" },
@@ -395,7 +396,7 @@ local LABELS = {
     holstergren = "Grab grenades from your chest pouches",
     stabilitygrenminthrow = "Slowest swing that still throws",
     forcetubelog = "Record the gunstock kicks",
-    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", rackejectgravity = "Ejected rounds fall (x gravity)", coverbuttonhand = "Reload button opens a cover with your left hand", reloadprompts = "Show reload prompts", reloadpromptdelay = "Prompt delay for the charging handle (ms)", reloadpromptwidth = "Prompt size (cm wide)", reloadpromptlift = "Prompt height over the spot (cm)", reloadpromptalpha = "Prompt opacity", reloadpromptfade = "Prompt fade (ms)", reloadpromptfont = "Prompt font", reloadhintstyle = "Reload hints show as", reloadhintlook = "Outline look", reloadhintthick = "Outline thickness (cm)", reloadhintalpha = "Outline strength", reloadhintglow = "Outline glow", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
+    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", rackejectgravity = "Ejected rounds fall (x gravity)", coverbuttonhand = "Reload button opens a cover with your left hand", reloadprompts = "Show reload prompts", reloadpromptdelay = "Prompt delay for the charging handle (ms)", reloadpromptwidth = "Prompt size (cm wide)", reloadpromptlift = "Prompt height over the spot (cm)", reloadpromptalpha = "Prompt opacity", reloadpromptfade = "Prompt fade (ms)", reloadpromptfont = "Prompt font", reloadhintstyle = "Reload hints show as", reloadhintlook = "Outline look", reloadhintthick = "Outline thickness (cm)", reloadhintalpha = "Outline strength", reloadhintglow = "Outline glow", reloadhintcolor = "Outline colour (red,green,blue 0 to 1)", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
     holsterpollthrowlog = "Record grenade throws",
     grenadeswallowlog = "Record the grenade button strip",
     palettetwohandmin = "Two-handed hold: closest grip", palettetwohandmax = "Two-handed hold: furthest grip",
@@ -1745,7 +1746,7 @@ local RELOAD_ADVANCED = {
     { "Charge handle (slide, pump, cover)", { "chargehandleradius", "slidetravel", "shotpumpwait", "coverbuttonhand", "slideoff",
                     "slidezoneback", "slidepartrotaxis", "slidefire", "slidefireback", "slidefireentry" } },
     { "Prompts", { "reloadpromptdelay", "reloadpromptwidth", "reloadpromptlift", "reloadpromptalpha", "reloadpromptfade",
-                   "reloadpromptfont", "reloadhintthick", "reloadhintalpha", "reloadhintglow" } },
+                   "reloadpromptfont", "reloadhintthick", "reloadhintalpha", "reloadhintglow", "reloadhintcolor" } },
     { "Feel and sound", { "shotkick", "reloadhapticms", "reloadpumphapticms", "reloadrumblemute", "reloadringscale",
                     "reloadringthick", "reloadringalpha", "reloadakmute", "reloadakmimic" } },
     { "The game's reload underneath", { "reloadpresspartial", "reloadposefreeze", "reloadgunhold", "reloadgunholdms",
