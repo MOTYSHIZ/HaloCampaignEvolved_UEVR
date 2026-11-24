@@ -168,6 +168,26 @@ void prompt_tick() {
         at.world = reload_hand_world(spot, s_snap.head);
     }
     reload_prompt_show(want, at);
+    // WHY NO HINT (reloadvrlog; user 2026-11-23: no hint shows in play, any weapon, while the calibration shows them):
+    // every gate the decision above passes through, and slot 14's submit counts, logged when any of them changes (at
+    // most twice a second), so one test names the gate.
+    if (g_cfg.reload_vr_log) {
+        static std::string s_last;
+        static long long s_last_at = 0;
+        uint32_t cand = 0, dropped = 0; int why = 0;
+        xrlayer_slot_counts(XRLAYER_SLOT_PROMPT, &cand, &dropped, &why);
+        char b[400];
+        sprintf_s(b, sizeof(b), "want=%d on=%d [prompts=%d manual=%d off=%d calmode=%d poses=%d] pull: due=%d fresh=%d held=%d dev=%d now=%d waited=%d pump=%d "
+                  "| trig=%d fire=%d | mag: state=%d latched=%d shell=%d belt=%d",
+                  (int)want, (int)on, (int)g_cfg.reload_prompts, (int)reload_manual_available(), (int)rw_manual_off(), s_cal_mode, (int)s_snap.poses_ok,
+                  (int)s_pr_rack_due, (int)rack_fresh, (int)s_pr_rack_held, s_pr_rack_dev, (int)s_pr_rack_now,
+                  (int)(s_pr_rack_since != 0 && now - s_pr_rack_since >= ms_to_ticks(std::clamp(g_cfg.reload_prompt_delay_ms, 0, 20000))), (int)pump,
+                  (int)trig, (int)held_now, (int)s_reload, (int)s_pr_mag, (int)s_pr_shell, (int)belt_fresh);
+        if (s_last != b && now - s_last_at > ms_to_ticks(500)) {
+            s_last = b; s_last_at = now;
+            API::get()->log_info("[Halo-CampE-UEVR] PROMPT %s | slot14 cand=%u dropped=%u last=%d", b, cand, dropped, why);
+        }
+    }
 }
 
 }  // namespace

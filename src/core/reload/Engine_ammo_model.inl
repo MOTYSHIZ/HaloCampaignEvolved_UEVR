@@ -391,7 +391,7 @@ void am_shell_drain() {
 struct AmBullets { API::UObject* actor = nullptr; TrackedObject parts[4]; int n = 0; int shown = -1; long long at = 0; long long looked_at = 0; long long since = 0; };
 AmBullets s_am_bul;
 void am_bullets_restore() {
-    for (int i = 0; i < s_am_bul.n; ++i) if (auto* c = s_am_bul.parts[i].get()) mag_set_visible(c, true);
+    for (int i = 0; i < s_am_bul.n; ++i) if (auto* c = s_am_bul.parts[i].get()) { mag_set_visible(c, true); mag_set_hidden_in_game(c, false); }
     s_am_bul = AmBullets{};
 }
 void round_eject_prepare(API::UObject* actor);   // Engine_ammo_dump_magdrop.inl
@@ -420,10 +420,24 @@ void am_bullets_tick(bool want) {
     if (chamber_lift_shows()) want = true;
     const int w = want ? 1 : 0;
     if (w == s_am_bul.shown && (w == 1 || nowt - s_am_bul.at < ms_to_ticks(500))) return;
+    // SHOWN AGAIN BEHIND OUR BACK? (user 2026-11-23: rounds still seen with the slide locked back on an empty magazine.)
+    // The weapon's Blueprint answers the game's round count, which stays full under the player's own count. Read back on
+    // the half-second re-hide; logged a few times a session with reloadvrlog.
+    if (w == 0 && w == s_am_bul.shown && g_cfg.reload_vr_log) {
+        static int s_said = 0;
+        if (s_said < 5) {
+            if (auto* c = s_am_bul.parts[0].get()) {
+                alignas(16) uint8_t q[64] = {0};
+                c->call_function(L"IsVisible", q);
+                if (q[0] != 0) { ++s_said; API::get()->log_info("[Halo-CampE-UEVR] AMMO the round part was visible again while hidden (the game showed it): hidden again"); }
+            }
+        }
+    }
     if (w != s_am_bul.shown && g_cfg.reload_vr_log)
         API::get()->log_info("[Halo-CampE-UEVR] AMMO the rounds in the gun are %s (%d part(s))", want ? "shown" : "hidden: the magazine in it is empty or out", s_am_bul.n);
     s_am_bul.shown = w; s_am_bul.at = nowt;
-    for (int i = 0; i < s_am_bul.n; ++i) if (auto* c = s_am_bul.parts[i].get()) mag_set_visible(c, want);
+    // Hidden in game as well as invisible: a Blueprint that sets visibility leaves the hidden-in-game flag alone.
+    for (int i = 0; i < s_am_bul.n; ++i) if (auto* c = s_am_bul.parts[i].get()) { mag_set_visible(c, want); mag_set_hidden_in_game(c, !want); }
 }
 
 bool am_game_reloading() { return s_am_have && s_am_mag.reloading; }

@@ -678,12 +678,9 @@ Table default_table() {
     magnum.rack.locked_pull = 0.015f;
     // A tighter reach than the 16 cm default: that reached the support hand cupping the grip (user 2026-11-12).
     magnum.rack.zone_radius = 0.08f;
-    // ONE ROUND OUT OF A RACK (user 2026-11-23: "the magnum is ejecting two bullets"; a rifle round "does not look right"):
-    // its round part is the top of the magazine, two rounds in ONE section (probed: one material slot), so neither can be
-    // hidden; the game has no single pistol round. It throws the Magnum's own casing (MI_Magnum_ShellCasing, the brass its
-    // firing effect throws; one section, so no hidden tip), at the game's own size.
-    magnum.rack.eject_round = "/Game/FX/Meshes/weapons/ShellCasings/SM_ShellCasing_Pistol.SM_ShellCasing_Pistol";
-    magnum.rack.eject_round_scale = 1.0f;
+    // A RACK THROWS THE GUN'S OWN ROUND PART (no ejectRound): two rounds in one section, which no material parameter can
+    // cut down to one, but a live round, as the player chose over the empty casing tried first (user 2026-11-23: "Maybe
+    // 2-bullets isn't so bad compared to having an empty casing come out").
     // A press check shows the gun's own round, lifted as its draw animation lifts it with the slide locked back
     // (A_Magnum_first_person_ready_initial: Bullet_M rises 2.14 cm along its own up; user 2026-11-23: "That extra is the
     // one that I want to be visible").
@@ -1087,8 +1084,12 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         // A BUILT-IN VALUE A SAVE FROZE INTO THE FILE, since retired: a calibration save writes the whole table, so the
         // Magnum's first ejectRound (the Battle Rifle's round, replaced by its own casing the same day) stayed in the
         // player's file and beat the new built-in one (user 2026-11-23: "still throwing rifle rounds").
-        if (b != nullptr && k == "Magnum" && w.rack.eject_round == "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default" &&
-            b->rack.eject_round != w.rack.eject_round) { w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale; }
+        // The same day the casing went too, for the gun's own round part.
+        if (b != nullptr && k == "Magnum" && b->rack.eject_round != w.rack.eject_round &&
+            (w.rack.eject_round == "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default" ||
+             w.rack.eject_round == "/Game/FX/Meshes/weapons/ShellCasings/SM_ShellCasing_Pistol.SM_ShellCasing_Pistol")) {
+            w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale;
+        }
         // ...and the Magnum's first chambered round, a copy of its casing at the built-in guess, replaced by the gun's own
         // round lifted into the port (user 2026-11-23: the casing was not the round the draw animation shows).
         if (b != nullptr && k == "Magnum" && w.rack.have_chamber_round && !b->rack.have_chamber_round &&
