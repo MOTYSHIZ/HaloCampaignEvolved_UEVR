@@ -2047,6 +2047,7 @@ int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { retu
 #include "core/reload/Engine_chamber_round.inl"   // the chambered round shown, placed by hand (mode 13)
 #include "core/reload/Engine_prompt.inl"  // the reload prompts: when PULL / MAG / SHELL shows
 #include "core/reload/Engine_hint_cal.inl"   // the reload hints placed by hand (mode 12)
+#include "core/reload/Engine_hint_outline.inl"   // the reload hints as outlines on the thing (reloadhintstyle)
 
 // ---- THE HELD MAGAZINE, RE-PLACED ON THE DRAWN HAND EVERY FRAME (reloadheldrender, default on). The tick places the
 // magazine from the drawn wrist as the TICK read it, and the render registry re-anchors that against the camera, so
