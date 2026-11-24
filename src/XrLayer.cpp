@@ -581,6 +581,16 @@ std::atomic<uint32_t> g_text_in_ms{0}, g_text_hold_ms{0}, g_text_out_ms{0};
 uint32_t              g_text_up_gen = 0;
 int                   g_text_up_level = -1;      // alpha step last written (0..kTextSteps)
 std::atomic<bool>     g_text_reupload{false};    // fill_upload wiped the cell: write it again
+
+// ---- THE RELOAD PROMPT (slot 14): the text panel's machinery, its own copy -------------------------
+std::mutex            g_prompt_mx;
+std::vector<uint8_t>  g_prompt_px;               // premultiplied RGBA, the prompt cell's size; g_prompt_mx
+std::atomic<uint32_t> g_prompt_gen{0};
+std::atomic<uint64_t> g_prompt_t0{0};
+std::atomic<uint32_t> g_prompt_in_ms{0}, g_prompt_hold_ms{0}, g_prompt_out_ms{0};
+uint32_t              g_prompt_up_gen = 0;
+int                   g_prompt_up_level = -1;
+std::atomic<bool>     g_prompt_reupload{false};
 // THE RELOAD RING (slot 13): the fill step the game thread wants, -1 = hidden; the step the submit
 // thread last wrote into the staging buffer; and a re-write after fill_upload wiped the cell.
 constexpr int         kRingSteps = 32;
@@ -1594,6 +1604,7 @@ bool fill_upload(float r, float g, float b, float a) {
     // cell likewise.
     g_text_reupload.store(true, std::memory_order_relaxed);
     g_ring_reupload.store(true, std::memory_order_relaxed);
+    g_prompt_reupload.store(true, std::memory_order_relaxed);
 
     void* mapped = nullptr;
     D3D12_RANGE none{0, 0};
@@ -1658,6 +1669,51 @@ bool text_upload_step(uint64_t now) {
     g_text_up_gen = gen;
     g_text_up_level = level;
     g_text_reupload.store(false, std::memory_order_relaxed);
+    return true;
+}
+
+// THE RELOAD PROMPT'S STAGING WRITE (slot 14): text_upload_step's terms exactly, on its own state.
+bool prompt_upload_step(uint64_t now) {
+    const Cell& tc = g_cell[XRLAYER_SLOT_PROMPT];
+    if (tc.dim <= 0 || g_upload == nullptr) return false;
+    const uint32_t gen = g_prompt_gen.load(std::memory_order_acquire);
+    const uint64_t t0  = g_prompt_t0.load(std::memory_order_relaxed);
+    const uint64_t fin = g_prompt_in_ms.load(std::memory_order_relaxed);
+    const uint64_t hld = g_prompt_hold_ms.load(std::memory_order_relaxed);
+    const uint64_t fot = g_prompt_out_ms.load(std::memory_order_relaxed);
+    float a = 0.0f;
+    if (gen != 0 && t0 != 0 && now >= t0) {
+        const uint64_t t = now - t0;
+        if (t < fin)                    a = (float)t / (float)fin;
+        else if (t < fin + hld)         a = 1.0f;
+        else if (t < fin + hld + fot)   a = 1.0f - (float)(t - fin - hld) / (float)fot;
+    }
+    const int level = (int)(a * (float)kTextSteps + 0.5f);
+    const bool reup = g_prompt_reupload.load(std::memory_order_relaxed);
+    if (gen == g_prompt_up_gen && level == g_prompt_up_level && !reup) return false;
+    if (g_fence != nullptr && g_fence_v != 0 && g_fence->GetCompletedValue() < g_fence_v) return false;
+    std::unique_lock<std::mutex> lk(g_prompt_mx, std::try_to_lock);
+    if (!lk.owns_lock()) return false;
+
+    const int w = tc.dim, h = cell_h(tc);
+    const bool have = g_prompt_px.size() == (size_t)w * (size_t)h * 4;
+    const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                           ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    void* mapped = nullptr;
+    D3D12_RANGE none{0, 0};
+    if (FAILED(g_upload->Map(0, &none, &mapped)) || mapped == nullptr) return false;
+    const uint32_t sc = (uint32_t)(level * 256 / kTextSteps);   // 0..256
+    for (int y = 0; y < h; ++y) {
+        uint8_t* d = (uint8_t*)mapped + (size_t)(tc.y + y) * row_pitch + (size_t)tc.x * 4;
+        if (!have || level <= 0) { memset(d, 0, (size_t)w * 4); continue; }
+        const uint8_t* s = g_prompt_px.data() + (size_t)y * (size_t)w * 4;
+        if (level >= kTextSteps) { memcpy(d, s, (size_t)w * 4); continue; }
+        for (int i = 0; i < w * 4; ++i) d[i] = (uint8_t)(((uint32_t)s[i] * sc) >> 8);
+    }
+    g_upload->Unmap(0, nullptr);
+    g_prompt_up_gen = gen;
+    g_prompt_up_level = level;
+    g_prompt_reupload.store(false, std::memory_order_relaxed);
     return true;
 }
 
@@ -1887,7 +1943,7 @@ constexpr D3D12_RESOURCE_STATES ENGINE_SRC_COLOR =
 // Every upstream instrument said "healthy", because every upstream stage WAS healthy. The one
 // question none of them asked is whether the pixels the quad points at survived the frame.
 bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool guide_cell, bool text_cell,
-               bool vehaim_cell, bool reload_cell) {
+               bool vehaim_cell, bool reload_cell, bool prompt_cell) {
     if (dst == nullptr || g_list == nullptr || g_queue == nullptr) return false;
 
     // Pick this frame's allocator and wait ONLY if the GPU has not finished what that allocator
@@ -2003,6 +2059,8 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
             if (vehaim_cell) lay_back(g_cell[XRLAYER_SLOT_VEHAIM]);
             // The reload ring, likewise: only while it is posed.
             if (reload_cell) lay_back(g_cell[XRLAYER_SLOT_RELOAD]);
+            // The reload prompt, on the text panel's terms: only while one is posed.
+            if (prompt_cell) lay_back(g_cell[XRLAYER_SLOT_PROMPT]);
         }
     }
 
@@ -2727,6 +2785,24 @@ void build_atlas_layout() {
         }
     }
 
+    // THE RELOAD PROMPT'S ROW (slot 14), under the text panel's on the same terms: laid last, so no cell above moves,
+    // and the first to go when the cap is tight. 256 x 160, the text panel's 8:5, so the prompt's layout is unchanged.
+    {
+        constexpr int PW = 256, PH = 160;
+        const int nw = (PW > g_sc_w) ? PW : g_sc_w;
+        if (!g_cfg.reload_prompts) {
+            logf("reload prompt: off (reloadprompts=0) -- no cell reserved.");
+        } else if (g_sc_h + PH > CAP || nw > CAP) {
+            logf("reload prompt: a %dx%d row would make the atlas %dx%d, over the %d cap -- no reload prompts this session.",
+                 PW, PH, nw, g_sc_h + PH, CAP);
+        } else {
+            g_cell[XRLAYER_SLOT_PROMPT] = Cell{0, (int32_t)g_sc_h, (int32_t)PW, (int32_t)PH};
+            g_sc_h += PH;
+            g_sc_w = nw;
+            logf("reload prompt: cell %dx%d at y=%d.", PW, PH, g_cell[XRLAYER_SLOT_PROMPT].y);
+        }
+    }
+
     // The guide is stated POSITIVELY here, not left to be inferred from the absence of the "no
     // slack" warning above. Inferring presence from a missing line is the weaker evidence, and it
     // reads identically to "that code never ran" -- which is exactly the ambiguity that cost a
@@ -3394,7 +3470,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
             ret_stale = !fresh;
         } else if (frame_pane) {
             // EXEMPT: its picture is this frame's eye image, which has no capture to go stale.
-        } else if (s == XRLAYER_SLOT_TEXT) {
+        } else if (s == XRLAYER_SLOT_TEXT || s == XRLAYER_SLOT_PROMPT) {
             // EXEMPT, like the guide below: generated art (XrText.cpp rasterises it), nothing to
             // capture, so the beat never moves. The pose's liveness above is the real gate.
         } else if (s == XRLAYER_SLOT_VEHAIM || s == XRLAYER_SLOT_RELOAD) {
@@ -3581,6 +3657,10 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     if (ring_upload_step()) {
         for (size_t i = 0; i < g_image_dirty.size(); ++i) g_image_dirty[i] = true;
     }
+    // The reload prompt: a new picture or the next step of its fade (never waits).
+    if (prompt_upload_step(now)) {
+        for (size_t i = 0; i < g_image_dirty.size(); ++i) g_image_dirty[i] = true;
+    }
 
     // The generated atlas never changes, so while nothing has been captured each image is written
     // once and then reused -- acquire/wait/release and nothing else. Once real art is arriving the
@@ -3607,9 +3687,13 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const bool reload_cell = from_atlas &&
                              g_tgt_live[XRLAYER_SLOT_RELOAD].load(std::memory_order_relaxed) &&
                              g_cell[XRLAYER_SLOT_RELOAD].dim > 0;
+    // The reload prompt's cell, on the guide's terms: re-laid over captured art while posed.
+    const bool prompt_cell = from_atlas &&
+                             g_tgt_live[XRLAYER_SLOT_PROMPT].load(std::memory_order_relaxed) &&
+                             g_cell[XRLAYER_SLOT_PROMPT].dim > 0;
     const bool need_copy  = from_atlas || (idx < g_image_dirty.size() && g_image_dirty[idx]);
     if (need_copy && idx < g_images.size()) {
-        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell, reload_cell) &&
+        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell, reload_cell, prompt_cell) &&
             idx < g_image_dirty.size()) {
             g_image_dirty[idx] = false;
         }
@@ -4150,6 +4234,28 @@ void xrlayer_text_cell(int* w, int* h) {
 }
 
 bool xrlayer_text_is_bgra() { return g_is_bgra; }
+
+void xrlayer_prompt_cell(int* w, int* h) {
+    const Cell& pc = g_cell[XRLAYER_SLOT_PROMPT];
+    if (w != nullptr) *w = (g_state.load(std::memory_order_relaxed) == State::Armed) ? pc.dim : 0;
+    if (h != nullptr) *h = (g_state.load(std::memory_order_relaxed) == State::Armed) ? cell_h(pc) : 0;
+}
+
+bool xrlayer_prompt_set(const uint8_t* rgba, int w, int h, uint64_t t0_ms,
+                        uint32_t fade_in_ms, uint32_t hold_ms, uint32_t fade_out_ms) {
+    const Cell& pc = g_cell[XRLAYER_SLOT_PROMPT];
+    if (rgba == nullptr || pc.dim <= 0 || w != pc.dim || h != cell_h(pc)) return false;
+    {
+        std::lock_guard<std::mutex> lk(g_prompt_mx);
+        g_prompt_px.assign(rgba, rgba + (size_t)w * (size_t)h * 4);
+    }
+    g_prompt_in_ms.store(fade_in_ms, std::memory_order_relaxed);
+    g_prompt_hold_ms.store(hold_ms, std::memory_order_relaxed);
+    g_prompt_out_ms.store(fade_out_ms, std::memory_order_relaxed);
+    g_prompt_t0.store(t0_ms != 0 ? t0_ms : 1, std::memory_order_relaxed);
+    g_prompt_gen.fetch_add(1, std::memory_order_release);   // RELEASE LAST, as the text panel's
+    return true;
+}
 
 bool xrlayer_text_set(const uint8_t* rgba, int w, int h, uint64_t t0_ms,
                       uint32_t fade_in_ms, uint32_t hold_ms, uint32_t fade_out_ms) {

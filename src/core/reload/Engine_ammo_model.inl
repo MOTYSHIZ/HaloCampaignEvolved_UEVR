@@ -395,11 +395,13 @@ void am_bullets_restore() {
     s_am_bul = AmBullets{};
 }
 void round_eject_prepare(API::UObject* actor);   // Engine_ammo_dump_magdrop.inl
+void chamber_round_tick();                       // Engine_chamber_round.inl
 void am_bullets_tick(bool want) {
     auto* actor = fp_weapon_actor();
     const long long nowt = now_ticks();
     if (actor != s_am_bul.actor) { am_bullets_restore(); s_am_bul.actor = actor; }
     if (actor != nullptr) round_eject_prepare(actor);   // the ejectRound mesh, loaded at the swap (cheap once done)
+    chamber_round_tick();                                // the chambered round shown for a press check (Engine_chamber_round.inl)
     // LOOKED FOR AGAIN until found: the weapon comes up a few ticks before its parts are attached, and one look
     // at the swap found nothing and kept nothing for that gun's whole life (field log 2026-11-12 22:55: the
     // Magnum's rounds never hid).

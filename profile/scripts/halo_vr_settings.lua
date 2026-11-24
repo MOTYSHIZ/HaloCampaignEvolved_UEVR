@@ -790,7 +790,7 @@ local reload_wpn = 0       -- the weapon in hand: 0 none, 1 no entry, 2 entry of
 local reload_wpn_name = ""
 -- What the weapon in hand has (one table: the main chunk is near Lua's 200-local limit): a cover (the rocket launcher),
 -- and a magazine the hand pulls out of the gun.
-local reload_has = { cover = false, pullmag = false }
+local reload_has = { cover = false, pullmag = false, chamber = false }
 local reload_engine = 0    -- 1: manual reload runs, so the support grip zone has its live calibration
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
 local tier_state   = {}    -- tier name -> { on, source }
@@ -1231,6 +1231,7 @@ local function refresh()
     reload_wpn_name = status:match("reloadwpnname=([^\r\n]*)") or ""
     reload_has.cover   = status:match("reloadcover=1") ~= nil
     reload_has.pullmag = status:match("reloadpullmag=1") ~= nil
+    reload_has.chamber = status:match("reloadchamber=1") ~= nil
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FILES.FEAT)
     if ftext ~= nil and ftext ~= "" then
@@ -2146,6 +2147,14 @@ local function draw_reload_calibration()
            "the round should fly. Left stick up/down: faster/slower (the arrow grows). X throws a test round, Y puts\n" ..
            "the default back. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
            "Put the round eject of the weapon in your hand back to the default throw (from the charging handle, out to the right).")
+        if reload_has.chamber then
+            ma("reloadcal:chamber", 13, 0, "Place chambered round", "Cancel chambered round placement", "chambercal",
+               "Where the round in the chamber sits, shown whenever one is chambered (pull the slide back a little to see it).\n" ..
+               "Press it, close this menu: the round shows. Grip it with your left hand to carry it: it keeps its place and\n" ..
+               "turn in your hand, so put it where the chamber is. Left stick up/down: bigger/smaller. Y puts the built-in\n" ..
+               "place back. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
+               "Put the chambered round of the weapon in your hand back to its built-in place.")
+        end
         if reload_has.cover then
             ma("reloadcal:zone:0", 10, 0, "Calibrate cover grab zone", "Cancel cover zone calibration", "handlezone",
                "Where your hand grabs the cover to lift it open or push it shut, and how near it must be.\n" ..
@@ -2267,8 +2276,9 @@ local function draw_reload_calibration()
         end
     end)
     step("7. Reload hints: where PULL, MAG and SHELL show", function()
-        local hint_tip = "Press it, close this menu: the hint stays up. Grip it with your left hand to carry it, and let go\n" ..
-                         "to see how it rides " .. "(PULL rides the gun, MAG and SHELL your belt). Left stick up/down: bigger/smaller.\n" ..
+        local hint_tip = "Press it, close this menu: the hint stays up beside these instructions. Grip anywhere with your left\n" ..
+                         "hand: the hint moves with your hand, keeping its distance. Let go to see how it rides (PULL rides the\n" ..
+                         "gun, MAG and SHELL your belt). Left stick up/down: bigger/smaller.\n" ..
                          "The RIGHT trigger saves it for this weapon (it does not fire); X saves it as the base for every\n" ..
                          "weapon; Y puts it back on the base (again: on the built-in place). Saved in halo_vr_reloads.json."
         ma("reloadcal:hint:0", 12, 0, "Place the PULL hint", "Cancel PULL hint placement", "pullhint",

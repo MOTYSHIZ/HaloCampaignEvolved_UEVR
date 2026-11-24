@@ -2044,6 +2044,7 @@ int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { retu
 
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
 #include "core/reload/Engine_eject_cal.inl"   // the round eject, calibrated by hand (mode 11)
+#include "core/reload/Engine_chamber_round.inl"   // the chambered round shown, placed by hand (mode 13)
 #include "core/reload/Engine_prompt.inl"  // the reload prompts: when PULL / MAG / SHELL shows
 #include "core/reload/Engine_hint_cal.inl"   // the reload hints placed by hand (mode 12)
 

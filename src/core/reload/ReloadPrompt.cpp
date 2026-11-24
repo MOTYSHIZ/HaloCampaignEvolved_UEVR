@@ -42,6 +42,36 @@ Key s_key;
 std::vector<uint8_t> s_art[4];
 bool s_tried[4] = {false, false, false, false};
 ReloadPromptKind s_shown = ReloadPromptKind::None;
+// ITS OWN COMPOSITOR SLOT (XRLAYER_SLOT_PROMPT): a notice on the text panel never hides it, nor it a notice. Posed here
+// every engine tick in its own frame; let go, it fades out where it was, then the quad is retired.
+bool     s_out = false;            // fading out
+uint64_t s_out_end = 0;            // ...until (GetTickCount64)
+ReloadPromptSpot s_last_spot{};    // the spot it fades out at
+float    s_last_up = 0.0f, s_last_w = 0.0f;
+
+void prompt_pose(const ReloadPromptSpot& spot, float up, float width_cm) {
+    const float ws = uevr_world_scale();
+    const float w_cm = width_cm * ws, h_cm = w_cm * (float)s_key.h / (float)(s_key.w > 0 ? s_key.w : 1);
+    xrlayer_set_quad_head_relative(XRLAYER_SLOT_PROMPT, false);
+    if (spot.device) {
+        xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, false);
+        // TWO-CLOCKS: controller (device-relative: the render path rebuilds it from that controller's render-time pose) -- the gun in the hand moves it
+        xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, Vec3{spot.world.x, spot.world.y, spot.world.z + up}, w_cm, 0.0f, /*priority=*/1, h_cm);
+        xrlayer_set_quad_device_relative(XRLAYER_SLOT_PROMPT, true, spot.device_index, spot.use_aim, spot.local_m, up);
+    } else {
+        xrlayer_set_quad_device_relative(XRLAYER_SLOT_PROMPT, false, -1, false, Vec3{}, 0.0f);
+        xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, true);
+        // The room's axes as room_to_world turns them: forward = -room z, right = room x, up = room y, UE cm.
+        const float cm = uevr_cm_per_metre();
+        const Vec3 room_cm{-spot.room_m.z * cm, spot.room_m.x * cm, spot.room_m.y * cm + up};
+        // TWO-CLOCKS: room / view base (an offset from the head in room space, rebuilt at render) -- the body (walking, turning) moves the belt
+        xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, room_cm, w_cm, 0.0f, /*priority=*/1, h_cm);
+    }
+}
+void prompt_retire() {
+    xrlayer_retire_quad(XRLAYER_SLOT_PROMPT);
+    s_shown = ReloadPromptKind::None; s_out = false; s_out_end = 0;
+}
 
 const wchar_t* word_of(ReloadPromptKind k) {
     switch (k) {
@@ -144,7 +174,7 @@ bool compose(ReloadPromptKind k, const Key& key, std::vector<uint8_t>& out) {
 // The current key, or false when the panel has no cell yet (the layer not up, xrtext off).
 bool current_key(Key* k) {
     int w = 0, h = 0;
-    xrlayer_text_cell(&w, &h);
+    xrlayer_prompt_cell(&w, &h);
     if (w <= 0 || h <= 0) return false;
     k->w = w; k->h = h;
     k->bgra = xrlayer_text_is_bgra();
@@ -158,7 +188,7 @@ const std::vector<uint8_t>* art_for(ReloadPromptKind k) {
     if (!current_key(&key)) return nullptr;
     if (!(key == s_key)) {
         // A new size, font or opacity: every word is drawn again (the showing one is let go first, its pixels change).
-        if (s_shown != ReloadPromptKind::None) { xrtext_unpin(1); s_shown = ReloadPromptKind::None; }
+        if (s_shown != ReloadPromptKind::None) prompt_retire();
         s_key = key;
         for (int i = 0; i < 4; ++i) { s_art[i].clear(); s_tried[i] = false; }
     }
@@ -180,34 +210,35 @@ void reload_prompt_prewarm() {
 
 void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {
     const int fade = std::clamp(g_cfg.reload_prompt_fade_ms, 1, 2000);
+    const uint64_t now = GetTickCount64();
     if (kind == ReloadPromptKind::None || !g_cfg.reload_prompts) {
-        if (s_shown != ReloadPromptKind::None) { xrtext_unpin(fade); s_shown = ReloadPromptKind::None; }
+        if (s_shown == ReloadPromptKind::None) return;
+        if (!s_out) {
+            // From full, down over the fade, where it last was.
+            const std::vector<uint8_t>* art = art_for(s_shown);
+            if (art == nullptr || !xrlayer_prompt_set(art->data(), s_key.w, s_key.h, now, 0, 0, (uint32_t)fade)) { prompt_retire(); return; }
+            s_out = true; s_out_end = now + (uint64_t)fade;
+        }
+        if (now >= s_out_end) { prompt_retire(); return; }
+        prompt_pose(s_last_spot, s_last_up, s_last_w);
         return;
     }
     const std::vector<uint8_t>* art = art_for(kind);
     if (art == nullptr) return;
-    // ANOTHER WORD: the showing one is let go first, so the pin starts afresh with the new picture (user 2026-11-23: MAG
-    // stayed up over the charging handle where PULL belonged).
-    if (s_shown != ReloadPromptKind::None && s_shown != kind) { xrtext_unpin(1); s_shown = ReloadPromptKind::None; }
     // The chevron's tip `lift` over the spot: the picture's centre is half its height above its bottom, the tip kPad of
     // the height above that bottom. Both in real cm, then UE cm through the player's world scale.
     const float width = std::clamp(g_cfg.reload_prompt_width_cm * std::clamp(spot.scale, 0.1f, 10.0f), 1.0f, 100.0f);
     const float height = width * (float)s_key.h / (float)s_key.w;
     const float up = (std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) + height * (0.5f - kPad)) * uevr_world_scale();
-    XrTextPinAt at;
-    at.world = Vec3{spot.world.x, spot.world.y, spot.world.z + up};
-    if (spot.device) {
-        at.device = true;
-        at.device_index = spot.device_index;
-        at.use_aim = spot.use_aim;
-        at.local_m = spot.local_m;
-        at.up_cm = up;
-    } else {
-        // The room's axes as room_to_world turns them: forward = -room z, right = room x, up = room y, UE cm.
-        const float cm = uevr_cm_per_metre();
-        at.room_cm = Vec3{-spot.room_m.z * cm, spot.room_m.x * cm, spot.room_m.y * cm + up};
+    // A NEW WORD, or back while it faded: the picture afresh, fading in, then held until let go (user 2026-11-23: MAG
+    // stayed up over the charging handle where PULL belonged, when the pin kept an old picture).
+    if (s_shown != kind || s_out) {
+        if (!xrlayer_prompt_set(art->data(), s_key.w, s_key.h, now, (uint32_t)fade, 0xFFFFFFFFu, 0)) return;
+        xrlayer_clear_quad_orientation(XRLAYER_SLOT_PROMPT);   // no orientation = it faces you
+        s_shown = kind; s_out = false;
     }
-    if (xrtext_pin(*art, s_key.w, s_key.h, at, width, fade)) s_shown = kind;
+    s_last_spot = spot; s_last_up = up; s_last_w = width;
+    prompt_pose(spot, up, width);
 }
 
 } // namespace halo
