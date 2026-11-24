@@ -2073,6 +2073,7 @@
     int   reload_hint_look = 0;            // reloadhintlook: the outline's material: 0 UNSC holotable, 1 Spartan shield, 2 overshield
     float reload_hint_thick_cm = 0.25f;    // reloadhintthick: how far the outline stands off the thing, cm (its own mesh units)
     float reload_hint_alpha = 1.0f;        // reloadhintalpha: times the material's own opacity
+    int   reload_insert_delay_ms = 2500;   // reloadinsertdelay: the INSERT hint, this long after a magazine is in the hand and not pushed in
     bool  reload_hint_turn = false;        // reloadhintturn: hints on the gun turn with it (else they face you)
     float reload_hint_glow = 0.1f;         // reloadhintglow: times the look's own emissive strength (0.1: blue, see-through; FA 2026-11-24)
     char  reload_hint_color[48] = "0.3,0.75,1";   // reloadhintcolor: the outline's colour, r,g,b (the HUD's blue)

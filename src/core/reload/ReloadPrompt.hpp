@@ -27,7 +27,8 @@ struct ReloadPromptSpot {
     // ON THE DRAWN GUN: `world` is the rack part plus `part_off_cm` (right, up, back in real cm, in the gun's frame), and
     // it is read again from the part every rendered frame (reload_prompt_frame), so it moves exactly as the gun is drawn.
     bool part = false;
-    int   part_kind = 0;                        // the gun part it rides: 0 the rack part (PULL), 3 the magazine (INSERT)
+    int   part_kind = 0;                        // the part it rides: 0 the rack part (PULL), 1 / 2 the belt item (MAG / SHELL),
+                                                // 3 the gun's magazine (INSERT)
     float part_off_cm[3] = {0.0f, 0.0f, 0.0f};
     // TURNED WITH THE GUN (reloadhintturn, part spots only): the picture keeps `turn_rot` (pitch, yaw, roll in the gun's
     // frame) instead of facing the player.
