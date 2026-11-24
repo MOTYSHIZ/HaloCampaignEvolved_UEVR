@@ -226,6 +226,9 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "ammoscrub")      == 0) { g_cfg.ammo_scrub = clampf((float)v, 0.0f, 120.0f); return true; }
     if (_stricmp(key, "magdrop")        == 0) { g_cfg.mag_drop = (v != 0.0); return true; }
     if (_stricmp(key, "magdropms")      == 0) { g_cfg.mag_drop_ms = (int)clampf((float)v, 500.0f, 30000.0f); return true; }
+    if (_stricmp(key, "reloadmagthrow") == 0) { g_cfg.reload_mag_throw = clampf((float)v, 0.0f, 3.0f); return true; }
+    if (_stricmp(key, "reloadmagthrowmax") == 0) { g_cfg.reload_mag_throw_max = clampf((float)v, 1.0f, 50.0f); return true; }
+    if (_stricmp(key, "reloadejectinherit") == 0) { g_cfg.reload_eject_inherit = clampf((float)v, 0.0f, 2.0f); return true; }
     return false;
 }
 

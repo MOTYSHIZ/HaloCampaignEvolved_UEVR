@@ -145,6 +145,108 @@ bool mag_well_world_now(Vec3* loc, Vec3* rot, bool* rot_ok);
 // fragment above) draws through it and it is defined in the rack fragment below.
 Vec3 reload_hand_world(const Vec3& hand_room, const Vec3& head_room);
 Vec3 reload_world_room(const Vec3& world, const Vec3& head_room);
+
+// ================================================================ THE HANDS' WORLD MOTION (reloadmagthrow, reloadejectinherit)
+//
+// What a magazine or a round leaves WITH when it leaves the hand or the gun. Each engine tick, from the snapshot, each
+// hand's frame is written down IN THE WORLD (its origin and three axes, UE cm): the room pose through the same
+// room-to-world map the held magazine is placed by, at that tick's camera and view yaw. A point that rode a hand -- the
+// magazine in it, the magazine well of the gun it holds -- then has a world position at each of the last few ticks, and
+// its velocity is their difference over about 70 ms (the smoothing: one average over the window, at tick rate).
+//
+// DIFFERENCED IN THE WORLD, the result already holds the player's walking, falling and turning. Nothing is added for the
+// pawn, so nothing is counted twice. The camera's travel over the same window is taken off only to clamp what is left
+// (the hand's own share: a tracking glitch must not launch a magazine) and is put straight back, unclamped, so a
+// magazine dropped in a fast fall still falls with the player. A snap turn or a teleport inside the window ends it there.
+// Game thread; arithmetic only, no engine call.
+struct HandFrame { Vec3 o{}, e[3]{}; };
+struct MotionSample { long long at = 0; HandFrame aim{}, off{}; Vec3 cam{}, room_x{}; };
+constexpr int kMotionRing = 8;
+MotionSample s_motion[kMotionRing];
+int s_motion_i = 0;
+void hand_motion_sample() {
+    if (!s_snap.poses_ok || !s_snap.cam_ok) return;   // a gap: the samples before it age out of the window
+    if (!g_cfg.mag_drop || (g_cfg.reload_mag_throw <= 0.0f && g_cfg.reload_eject_inherit <= 0.0f)) return;
+    s_motion_i = (s_motion_i + 1) % kMotionRing;
+    MotionSample& m = s_motion[s_motion_i];
+    auto world = [](const Vec3& room) { return holster_room_to_world_at(room, s_snap.head, s_snap.cam); };
+    auto frame = [&](const Vec3& p, const Quat& q, HandFrame* f) {
+        f->o = world(p);
+        const Vec3 ax[3] = {quat_rotate(q, Vec3{1.0f, 0.0f, 0.0f}), quat_rotate(q, Vec3{0.0f, 1.0f, 0.0f}), quat_rotate(q, Vec3{0.0f, 0.0f, 1.0f})};
+        for (int i = 0; i < 3; ++i) {
+            const Vec3 w = world(Vec3{p.x + ax[i].x, p.y + ax[i].y, p.z + ax[i].z});
+            f->e[i] = Vec3{w.x - f->o.x, w.y - f->o.y, w.z - f->o.z};
+        }
+    };
+    frame(s_snap.aim, s_snap.aim_q, &m.aim);
+    frame(s_snap.off, s_snap.off_q, &m.off);
+    const Vec3 h0 = world(s_snap.head), h1 = world(Vec3{s_snap.head.x + 1.0f, s_snap.head.y, s_snap.head.z});
+    m.room_x = Vec3{h1.x - h0.x, h1.y - h0.y, h1.z - h0.z};
+    m.cam = s_snap.cam;
+    m.at = now_ticks();
+}
+// The velocity of the world point `p` (UE cm) as it rode a hand over the window ending now. aim_hand: the hand that holds
+// the gun, else the other. v: UE cm/s = the camera's travel x carry_k + the hand's own share (clamped to
+// reloadmagthrowmax) x hand_k. w_deg (may be null): the hand's turn, degrees a second about the world's axes, x hand_k.
+// False when the window holds no two ticks to difference (tracking lost, a turn or teleport just now): the caller
+// leaves the body at rest, as it was before these keys.
+bool hand_motion_at(bool aim_hand, const Vec3& p, float carry_k, float hand_k, double v[3], double w_deg[3]) {
+    const MotionSample& now = s_motion[s_motion_i];
+    const long long nowt = now_ticks();
+    auto secs = [](long long a, long long b) { return std::chrono::duration<double>(clock_t_::duration(a - b)).count(); };
+    if (now.at == 0 || secs(nowt, now.at) > 0.1) return false;
+    const MotionSample* old = &now;
+    for (int k = 1; k < kMotionRing; ++k) {
+        const MotionSample& s = s_motion[(s_motion_i - k + kMotionRing) % kMotionRing];
+        const double step = s.at != 0 ? secs(old->at, s.at) : 0.0;
+        if (step <= 0.0 || step > 0.08 || secs(now.at, s.at) > 0.09) break;
+        // A snap turn (the room swung more than ~12 degrees in one tick) or a teleport (the camera over 80 m/s).
+        const double la = std::sqrt((double)s.room_x.x * s.room_x.x + (double)s.room_x.y * s.room_x.y + (double)s.room_x.z * s.room_x.z);
+        const double lb = std::sqrt((double)old->room_x.x * old->room_x.x + (double)old->room_x.y * old->room_x.y + (double)old->room_x.z * old->room_x.z);
+        const double dot = (double)s.room_x.x * old->room_x.x + (double)s.room_x.y * old->room_x.y + (double)s.room_x.z * old->room_x.z;
+        if (!(la > 1e-3) || !(lb > 1e-3) || dot / (la * lb) < 0.978) break;
+        const double cx = old->cam.x - s.cam.x, cy = old->cam.y - s.cam.y, cz = old->cam.z - s.cam.z;
+        if (std::sqrt(cx * cx + cy * cy + cz * cz) > 8000.0 * step) break;
+        old = &s;
+    }
+    const double dt = secs(now.at, old->at);
+    if (old == &now || dt < 0.015) return false;
+    const HandFrame& f1 = aim_hand ? now.aim : now.off;
+    const HandFrame& f0 = aim_hand ? old->aim : old->off;
+    const double cm = (double)uevr_cm_per_metre();
+    // Where the point sits in the hand's frame now, and so where it was when the window began. A point further from
+    // the hand than an arm's reach is not riding it: the hand's own origin stands in.
+    double r[3] = {(double)p.x - f1.o.x, (double)p.y - f1.o.y, (double)p.z - f1.o.z};
+    if (!(r[0] * r[0] + r[1] * r[1] + r[2] * r[2] < (0.8 * cm) * (0.8 * cm))) r[0] = r[1] = r[2] = 0.0;
+    double was[3] = {f0.o.x, f0.o.y, f0.o.z}, n1[3][3], n0[3][3];
+    for (int i = 0; i < 3; ++i) {
+        const double e1[3] = {f1.e[i].x, f1.e[i].y, f1.e[i].z}, e0[3] = {f0.e[i].x, f0.e[i].y, f0.e[i].z};
+        const double l1 = e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2], l0 = e0[0] * e0[0] + e0[1] * e0[1] + e0[2] * e0[2];
+        if (!(l1 > 1e-6) || !(l0 > 1e-6)) return false;
+        const double along = (r[0] * e1[0] + r[1] * e1[1] + r[2] * e1[2]) / l1;
+        for (int c = 0; c < 3; ++c) { was[c] += along * e0[c]; n1[i][c] = e1[c] / std::sqrt(l1); n0[i][c] = e0[c] / std::sqrt(l0); }
+    }
+    const double carry[3] = {((double)now.cam.x - old->cam.x) / dt, ((double)now.cam.y - old->cam.y) / dt, ((double)now.cam.z - old->cam.z) / dt};
+    double own[3] = {((double)f1.o.x + r[0] - was[0]) / dt - carry[0], ((double)f1.o.y + r[1] - was[1]) / dt - carry[1], ((double)f1.o.z + r[2] - was[2]) / dt - carry[2]};
+    const double top = (double)std::clamp(g_cfg.reload_mag_throw_max, 1.0f, 50.0f) * cm;
+    const double sp = std::sqrt(own[0] * own[0] + own[1] * own[1] + own[2] * own[2]);
+    if (sp > top) for (double& c : own) c *= top / sp;
+    for (int c = 0; c < 3; ++c) v[c] = carry[c] * carry_k + own[c] * hand_k;
+    if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) return false;
+    if (w_deg != nullptr) {
+        // The turn between the two frames, M = now x old^T, as an axis times its angle. Both frames are mirrored the
+        // same way by the room-to-world map, so M is a proper rotation of the world.
+        double M[3][3] = {};
+        for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) for (int i = 0; i < 3; ++i) M[a][b] += n1[i][a] * n0[i][b];
+        const double s[3] = {0.5 * (M[2][1] - M[1][2]), 0.5 * (M[0][2] - M[2][0]), 0.5 * (M[1][0] - M[0][1])};
+        const double sn = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+        const double ang = std::atan2(sn, 0.5 * (M[0][0] + M[1][1] + M[2][2] - 1.0));
+        double rate = sn > 1e-9 ? ang / dt * (180.0 / 3.14159265358979323846) : 0.0;   // degrees a second
+        if (rate > 1800.0) rate = 1800.0;   // five turns a second: past any wrist
+        for (int c = 0; c < 3; ++c) { w_deg[c] = sn > 1e-9 ? s[c] / sn * rate * hand_k : 0.0; if (!std::isfinite(w_deg[c])) w_deg[c] = 0.0; }
+    }
+    return true;
+}
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
 void shot_kick_fire();   // below, with the belt lists: the gun hand's kick for a shot

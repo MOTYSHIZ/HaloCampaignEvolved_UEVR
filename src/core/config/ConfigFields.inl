@@ -928,6 +928,15 @@
     // falls from the magwell; removed after mag_drop_ms. Presentation only.
     bool  mag_drop = true;
     int   mag_drop_ms = 5000;
+    // WHAT A DROP LEAVES WITH (hand_motion_at, ReloadEngine.cpp). Player keys.
+    // reloadmagthrow: a magazine let go of by the hand leaves as the hand was moving, so a flick throws it. The value
+    //   scales the hand's own share (the player's travel is always carried whole); 0 = it falls from rest, as before.
+    // reloadmagthrowmax: the most the hand's share may be, real m/s. A tracking glitch must not launch a magazine.
+    // reloadejectinherit: a magazine or round leaving the GUN carries the gun's motion (the player walking or
+    //   falling, plus the gun hand's swing) times this; 0 = it starts at rest in the world, as before.
+    float reload_mag_throw = 1.0f;
+    float reload_mag_throw_max = 15.0f;
+    float reload_eject_inherit = 1.0f;
     bool  slide_log = false;
     float palette_poke_amt  = 0.35f;  // Blam units, chosen to be unmissable rather than subtle
 

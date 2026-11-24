@@ -101,13 +101,17 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
       m->call_function(L"SetCollisionProfileName", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 3;   // ECollisionEnabled::QueryAndPhysics
       m->call_function(L"SetCollisionEnabled", p); }
+    API::UObject* body = nullptr;   // the component that simulates
     if (g_cfg.slide_part_dropmode == 1) {
         { alignas(16) uint8_t p[64] = {0}; m->call_function(L"SetAbsolute", p); }   // follow the parent again
-        if (auto* box = sp_drop_proxy_for(m)) s_magdrop_proxy.set(box);
+        if (auto* box = sp_drop_proxy_for(m)) { s_magdrop_proxy.set(box); body = box; }
     } else {
         alignas(16) uint8_t p[64] = {0}; p[0] = 1;
         m->call_function(L"SetSimulatePhysics", p);
+        body = m;
     }
+    // Let go of by the hand, it is thrown as the hand moved; fallen from the gun, it carries the gun's motion.
+    drop_body_launch(body, loc, at != nullptr);
     s_magdrop.set(m);
     s_magdrop_at = now_ticks();
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD mag dropped at (%.0f %.0f %.0f), scale %.2f", loc.x, loc.y, loc.z, scl.x);
@@ -311,6 +315,13 @@ void round_eject_spawn() {
         if (!have_v && call_ret_vec3(gun, L"GetRightVector", &r) && call_ret_vec3(gun, L"GetUpVector", &u)) {
             v[0] = (r.x * 1.2 + u.x * 1.5) * cm; v[1] = (r.y * 1.2 + u.y * 1.5) * cm; v[2] = (r.z * 1.2 + u.z * 1.5 + 0.5) * cm;
             have_v = true;
+        }
+        // ...ON TOP OF THE GUN'S OWN MOTION where the round leaves it (reloadejectinherit): the throw above is measured
+        // from the gun, so a round racked out while running or falling leaves the port as it would from a still gun.
+        if (have_v && g_cfg.reload_eject_inherit > 0.0f) {
+            double gv[3] = {0.0, 0.0, 0.0};
+            if (hand_motion_at(true, loc, g_cfg.reload_eject_inherit, g_cfg.reload_eject_inherit, gv, nullptr))
+                for (int i = 0; i < 3; ++i) v[i] += gv[i];
         }
         if (fn != nullptr && have_v) {
             alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
