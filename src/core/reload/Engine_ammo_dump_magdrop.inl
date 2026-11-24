@@ -235,11 +235,15 @@ void round_eject_spawn() {
         }
     }
     // The entry's own round first: the Magnum's round part shows the TWO rounds at the top of its magazine.
+    // ITS MATERIAL TOO: the weapon sets the part's material at run time, and a copy left on the mesh's own came out
+    // untextured (user 2026-11-23).
+    API::UObject* part_mat = nullptr;
     if (s_am_bul.n > 0 && s_round_mesh.get() == nullptr) {
         if (auto* part = s_am_bul.parts[0].get()) {
             auto** pm = part->get_property_data<API::UObject*>(L"StaticMesh");
             if (pm != nullptr && !IsBadReadPtr(pm, sizeof(void*)) && *pm != nullptr && call_ret_vec3(part, L"K2_GetComponentLocation", &loc)) {
                 mesh = *pm; have_loc = true;
+                part_mat = sp_get_material(part, 0);
                 call_ret_vec3(part, L"K2_GetComponentRotation", &rot);
                 call_ret_vec3(part, L"K2_GetComponentScale", &scl);
             }
@@ -271,6 +275,7 @@ void round_eject_spawn() {
     s_rounddrop[slot] = TrackedObject{}; s_rounddrop_at[slot] = 0;
     auto* m = holster_marker_spawn_mesh(owner, mesh, (double)(scl.x > 0.01f ? scl.x : 1.0f));
     if (m == nullptr) return;
+    if (part_mat != nullptr) sp_set_material(m, 0, part_mat);
     // TWO-CLOCKS: world (placed once at the throw; physics owns it from here) -- nothing moves it from the tick afterwards
     holster_marker_place_rot(m, loc, rot.x, rot.y, rot.z);
     holster_marker_show(m, true);

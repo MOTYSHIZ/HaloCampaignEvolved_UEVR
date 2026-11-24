@@ -4259,6 +4259,13 @@ void xrlayer_reload_ring(float fill) {
     g_ring_level.store(level, std::memory_order_relaxed);
 }
 
+void xrlayer_slot_counts(int slot, uint32_t* cand, uint32_t* dropped, int* last_reason) {
+    if (slot < 0 || slot >= XRLAYER_SLOTS) return;
+    if (cand != nullptr) *cand = g_slot_cand[slot].load(std::memory_order_relaxed);
+    if (dropped != nullptr) *dropped = g_slot_dropn[slot].load(std::memory_order_relaxed);
+    if (last_reason != nullptr) *last_reason = (int)g_slot_drop[slot].load(std::memory_order_relaxed);
+}
+
 bool xrlayer_slot_ready(int slot) {
     if (slot < 0 || slot >= XRLAYER_SLOTS) return false;
     if (!g_live.load(std::memory_order_relaxed)) return false;

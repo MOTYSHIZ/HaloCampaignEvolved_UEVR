@@ -494,6 +494,10 @@ bool xrlayer_pane_configure(int cell_px);
 // xrlayer_live(): if the compositor is not actually showing the marker, hiding the in-scene one
 // leaves the player with no waypoint at all.
 bool xrlayer_slot_ready(int slot);
+// GAME THREAD, diagnostics: a slot's cumulative submit counts -- ticks it had a pose (a candidate), ticks it was
+// then dropped, and the last drop reason (0 ok, 1 no pose, 2 pose stale, 3 no cell, 4 capture stale, 5 incoherent,
+// 6 layer budget). Any of the pointers may be null.
+void xrlayer_slot_counts(int slot, uint32_t* cand, uint32_t* dropped, int* last_reason);
 
 // The atlas cell edge this slot was sized at, or 0 if the slot has no cell (the atlas is built once
 // at bring-up). XrSource needs it: a source is only accepted if its own dimensions equal ITS CELL.
