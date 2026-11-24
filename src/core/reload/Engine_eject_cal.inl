@@ -46,8 +46,10 @@ bool ej_default(EjectAim* a) {
 API::UObject* ej_mesh(const char* path) {
     const std::string p(path);
     const std::wstring w = L"StaticMesh " + std::wstring(p.begin(), p.end());
-    API::UObject* m = API::get()->find_uobject<API::UObject>(w.c_str());
-    if (m == nullptr) m = load_asset_by_path(path);   // BasicShapes load on demand; once, at the arm
+    // LOAD FIRST (Markers.cpp's order): BasicShapes are in the paks but resident only once asked for, and a find_uobject
+    // miss walks the whole object array.
+    API::UObject* m = load_asset_by_path(path);
+    if (m == nullptr) m = API::get()->find_uobject<API::UObject>(w.c_str());
     return m;
 }
 
@@ -97,13 +99,21 @@ void ej_draw() {
         for (TrackedObject* t : {&s_ej_shaft, &s_ej_head}) { if (auto* c = t->get()) ue_destroy_component(c); *t = TrackedObject{}; }
         API::UObject* cyl = ej_mesh("/Engine/BasicShapes/Cylinder.Cylinder");
         API::UObject* cone = ej_mesh("/Engine/BasicShapes/Cone.Cone");
-        if (cyl == nullptr || cone == nullptr) return;
+        if (cyl == nullptr || cone == nullptr) {
+            static bool s_said = false;
+            if (!s_said) { s_said = true; API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL round eject: arrow shapes NOT loaded (cylinder %s, cone %s)", cyl ? "ok" : "missing", cone ? "ok" : "missing"); }
+            return;
+        }
         auto* a = holster_marker_spawn_mesh(owner, cyl, 1.0);
         auto* b = holster_marker_spawn_mesh(owner, cone, 1.0);
         if (a == nullptr || b == nullptr) return;
+        // The marker spawner makes its meshes ABSOLUTE (placed in the world): undone first, or the relative transform
+        // set below is read as a world one and the arrow sits at the map's origin.
+        for (API::UObject* c : {a, b}) { alignas(16) uint8_t q[64] = {0}; c->call_function(L"SetAbsolute", q); }
         const API::FName none = make_fname(L"None");
         sp_attach(a, gun, none, 0);   // KeepRelative: from here the engine carries it with the gun
         sp_attach(b, gun, none, 0);
+        API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL round eject: arrow drawn on %ls", class_name_of(gun).c_str());
         holster_marker_show(a, true);
         holster_marker_show(b, true);
         s_ej_shaft.set(a); s_ej_head.set(b);

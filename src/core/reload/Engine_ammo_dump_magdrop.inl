@@ -164,6 +164,26 @@ void round_eject_spawn() {
     API::UObject* mesh = nullptr;
     Vec3 loc{}, rot{}, scl{1.0f, 1.0f, 1.0f};
     bool have_loc = false;
+    // WHAT THE GUN'S ROUND PART IS MADE OF, once per mesh (logged with reloadvrlog): how many material slots it has and how
+    // big it is. A part showing two rounds with a slot each could have one hidden to throw a single round of its own.
+    if (s_am_bul.n > 0 && g_cfg.reload_vr_log) {
+        static API::UObject* s_said_mesh = nullptr;
+        if (auto* part = s_am_bul.parts[0].get()) {
+            auto** pm = part->get_property_data<API::UObject*>(L"StaticMesh");
+            API::UObject* pmesh = (pm != nullptr && !IsBadReadPtr(pm, sizeof(void*))) ? *pm : nullptr;
+            if (pmesh != nullptr && pmesh != s_said_mesh) {
+                s_said_mesh = pmesh;
+                alignas(16) uint8_t q[64] = {0};
+                part->call_function(L"GetNumMaterials", q);
+                const int32_t nmat = *reinterpret_cast<int32_t*>(q);
+                alignas(16) uint8_t b[RIG_PARAM_BUF] = {0};
+                part->call_function(L"K2_GetComponentBounds", b);
+                const double* bo = reinterpret_cast<const double*>(b);
+                API::get()->log_info("[Halo-CampE-UEVR] RELOAD round part %ls: %d material slot(s), bounds extent (%.2f %.2f %.2f) cm",
+                                     pmesh->get_full_name().c_str(), (int)nmat, bo[3], bo[4], bo[5]);
+            }
+        }
+    }
     // The entry's own round first: the Magnum's round part shows the TWO rounds at the top of its magazine.
     if (s_am_bul.n > 0 && s_round_mesh.get() == nullptr) {
         if (auto* part = s_am_bul.parts[0].get()) {

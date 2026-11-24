@@ -67,6 +67,14 @@ struct AnimRange {
     bool set() const { return !anim.empty() && to != from; }
 };
 
+// A RELOAD HINT'S PLACE (the prompts): cm from where the hint marks by default, in the frame it rides -- PULL the aim
+// controller's, MAG / SHELL the body's at the belt -- as right, up, back; and a size factor.
+struct PromptAdj {
+    float off[3] = {0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;
+    bool  is_default() const { return off[0] == 0.0f && off[1] == 0.0f && off[2] == 0.0f && scale == 1.0f; }
+};
+
 struct Rack {
     std::vector<std::string> parts;   // the weapon parts (sockets) that move together; empty = no rack
     Motion motion = Motion::Slide;
@@ -252,6 +260,9 @@ struct Weapon {
     // the menu's Choose magazine insert sound. While set it replaces the automatic "seat" step sound (played as the
     // magazine started into the well). Empty = the automatic one.
     std::string insert_sound;
+    // THE RELOAD HINTS' PLACE FOR THIS WEAPON ("prompts": pull / mag / shell; the menu's hint calibration), on top of the
+    // file's base: 0 PULL, 1 MAG, 2 SHELL.
+    PromptAdj prompt[3];
     // THE RECEIVER'S REACH (user 2026-11-16: "I want to tune how easy it is to insert shells into the shotgun"): how near a
     // held magazine must come to the well, or a shell to the load port, to go in -- cm. < 0 = the setting reloadseat.
     // Set by the menu's Calibrate receiver zone; "Show grab zones" draws it.
@@ -292,6 +303,9 @@ struct Weapon {
 struct Table {
     std::vector<Weapon> weapons;      // in file order
     Weapon fallback;                  // "default"
+    // The reload hints' base place and size for every weapon ("prompts" at the top of the file): 0 PULL, 1 MAG, 2 SHELL.
+    // A weapon's own "prompts" add to it (offsets) and multiply it (size).
+    PromptAdj prompt_base[3];
 };
 
 Table default_table();
