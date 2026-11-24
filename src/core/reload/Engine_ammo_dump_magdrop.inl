@@ -187,9 +187,9 @@ void round_eject_prepare(API::UObject* actor) {
     s_round_mesh_path = want;
     s_round_mesh = TrackedObject{};
     if (want.empty()) return;
-    const std::wstring wpath = L"StaticMesh " + std::wstring(want.begin(), want.end());
-    API::UObject* m = API::get()->find_uobject<API::UObject>(wpath.c_str());
-    if (m == nullptr) m = load_asset_by_path(want.c_str());
+    // By path alone: LoadAsset_Blocking hands back a resident mesh at once. A find_uobject first is a full object-array
+    // walk on a miss (~170 ms), at every weapon swap (Fable review 2026-11-24).
+    API::UObject* m = load_asset_by_path(want.c_str());
     if (m != nullptr) s_round_mesh.set(m);
     if (g_cfg.reload_vr_log || m == nullptr)
         API::get()->log_info("[Halo-CampE-UEVR] RELOAD ejected-round mesh %s: %s", m != nullptr ? "ready" : "NOT FOUND (a rack ejects nothing to see)", want.c_str());
