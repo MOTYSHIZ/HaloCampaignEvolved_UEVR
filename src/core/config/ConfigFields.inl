@@ -2044,6 +2044,10 @@
     float reload_prompt_lift_cm = 1.0f;    // reloadpromptlift: the chevron's tip this far above the spot, real cm
     float reload_prompt_alpha = 0.92f;     // reloadpromptalpha: its opacity
     int   reload_prompt_fade_ms = 250;     // reloadpromptfade: the fade in and the fade out
+    int   reload_hint_style = 0;           // reloadhintstyle: 0 the words, 1 an outline on the thing itself, 2 both
+    int   reload_hint_look = 0;            // reloadhintlook: the outline's material: 0 UNSC holotable, 1 Spartan shield, 2 overshield
+    float reload_hint_thick_cm = 0.25f;    // reloadhintthick: how far the outline stands off the thing, cm (its own mesh units)
+    float reload_hint_alpha = 1.0f;        // reloadhintalpha: times the material's own opacity
     int   reload_prompt_font = 0;          // reloadpromptfont: 0 the game's Oxanium, 1 the game's Normative Pro, 2 Windows' Bahnschrift
     bool  reload_vr_log = false;          // the manual reload's own evidence lines
     bool  holster_throw_log = false;      // the poll-rate throw's own evidence lines

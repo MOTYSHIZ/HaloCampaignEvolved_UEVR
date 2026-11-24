@@ -102,6 +102,11 @@ void prompt_adj(int kind, float off_m[3], float* scale) {
     *scale = b.scale * w.scale;
 }
 
+void hint_outline_tick(int due);   // Engine_hint_outline.inl: draws the outline for the hint due (-1 none)
+bool hint_outline_ready(int kind); // ...and whether it has something to outline for it
+bool      s_pr_ins_now = false;     // the trigger asked for the INSERT hint
+long long s_pr_ins_since = 0;       // since when a magazine has been in the hand
+
 void prompt_tick() {
     // The words are drawn once per session, the first time the engine runs with the layer up (the read-back of the
     // game's font waits for the GPU, which belongs at a quiet moment, not the instant the first prompt is due).
@@ -167,7 +172,18 @@ void prompt_tick() {
         at.room_m = Vec3{spot.x - s_snap.head.x, spot.y - s_snap.head.y, spot.z - s_snap.head.z};
         at.world = reload_hand_world(spot, s_snap.head);
     }
-    reload_prompt_show(want, at);
+    // INSERT (outline only): a magazine in the hand and not yet home, on PULL's terms -- the same wait, or at once when
+    // the trigger asks.
+    const bool ins_wait = s_reload == ReloadState::MagHeld && !rw_shell_feed();
+    if (!ins_wait) { s_pr_ins_since = 0; s_pr_ins_now = false; }
+    else { if (s_pr_ins_since == 0) s_pr_ins_since = now; if (trig) s_pr_ins_now = true; }
+    const bool ins = on && ins_wait && (s_pr_ins_now || now - s_pr_ins_since >= ms_to_ticks(std::clamp(g_cfg.reload_prompt_delay_ms, 0, 20000)));
+    const int due = want == ReloadPromptKind::Pull ? 0 : want == ReloadPromptKind::Mag ? 1 : want == ReloadPromptKind::Shell ? 2 : ins ? 3 : -1;
+    hint_outline_tick(cal ? -1 : due);
+    // THE WORDS: with the outline alone (reloadhintstyle 1) they stand in where there is nothing to outline, and a hint
+    // being placed by hand is always the words.
+    const bool words = cal || g_cfg.reload_hint_style != 1 || !hint_outline_ready(due);
+    reload_prompt_show(words ? want : ReloadPromptKind::None, at);
     // WHY NO HINT (reloadvrlog; user 2026-11-23: no hint shows in play, any weapon, while the calibration shows them):
     // every gate the decision above passes through, and slot 14's submit counts, logged when any of them changes (at
     // most twice a second), so one test names the gate.
