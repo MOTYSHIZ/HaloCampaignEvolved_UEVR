@@ -24,11 +24,17 @@ namespace {   // with the declarations in ReloadEngine.cpp
 
 enum HintTarget { kHtPull = 0, kHtMag = 1, kHtShell = 2, kHtInsert = 3, kHtCount = 4 };
 
-struct HintLook { const char* path; const wchar_t* opacity; };
+// Each look's opacity parameter (the fade) and the colour parameters reloadhintcolor goes into. The holotable colours by
+// world height between its Color Low and Color High (green to orange on a magazine as shipped, FA 2026-11-24), so all of
+// its colours take the one colour.
+struct HintLook { const char* path; const wchar_t* opacity; const wchar_t* colors[3]; };
 constexpr HintLook kHintLooks[] = {
-    { "/Game/FX/Materials/Library/Hologram/UNSC/MI_Hologram_UNSC_Topographical.MI_Hologram_UNSC_Topographical", L"Opacity" },
-    { "/Game/FX/Library/Sandbox/Characters/UNSC/Spartans/Shields/ShieldRecharge/MI_Spartan_Shield_Screen_Recharge_Mesh.MI_Spartan_Shield_Screen_Recharge_Mesh", L"OpacityFinalMultiply" },
-    { "/Game/FX/Library/Sandbox/Equipment/OverShield/Pickup/MI_Overshield_Pickup_GlowNoise.MI_Overshield_Pickup_GlowNoise", L"Opacity" },
+    { "/Game/FX/Materials/Library/Hologram/UNSC/MI_Hologram_UNSC_Topographical.MI_Hologram_UNSC_Topographical", L"Opacity",
+      { L"Holo_Color", L"Color High", L"Color Low" } },
+    { "/Game/FX/Library/Sandbox/Characters/UNSC/Spartans/Shields/ShieldRecharge/MI_Spartan_Shield_Screen_Recharge_Mesh.MI_Spartan_Shield_Screen_Recharge_Mesh", L"OpacityFinalMultiply",
+      { L"Color", L"WireColor", nullptr } },
+    { "/Game/FX/Library/Sandbox/Equipment/OverShield/Pickup/MI_Overshield_Pickup_GlowNoise.MI_Overshield_Pickup_GlowNoise", L"Opacity",
+      { L"Emissive Color", L"Emissive Particle Color", L"Diffuse Color" } },
 };
 constexpr int kHintLookCount = (int)(sizeof(kHintLooks) / sizeof(kHintLooks[0]));
 
@@ -43,6 +49,7 @@ struct HintHull {
     bool  shown = false;
     int   look = -1;
     float thick = -1.0f;
+    char  color[48] = {0};            // the reloadhintcolor it was given
 };
 HintHull       s_hh[kHtCount];
 API::UObject*  s_hh_actor = nullptr;   // the weapon the hulls were made for
@@ -105,26 +112,16 @@ void hh_fit(API::UObject* c, API::UObject* mesh, float t) {
     { alignas(16) uint8_t q[64] = {0}; memcpy(q, s, 24); c->call_function(L"SetRelativeScale3D", q); }
 }
 
-// A hull for `target` (`mesh` is what it renders), attached to it. INSERT then moves to the gun, keeping its world place:
-// the magazine it copied leaves with the hand, its seat does not.
-bool hh_make(HintHull& h, int kind, API::UObject* target, API::UObject* mesh) {
-    auto* owner = API::get()->get_local_pawn(0);
-    if (owner == nullptr || target == nullptr || mesh == nullptr) return false;
-    const int look = std::clamp(g_cfg.reload_hint_look, 0, kHintLookCount - 1);
+// THE LOOK on a hull: a fresh instance of the look's material on every slot, its colour, its own opacity read as the
+// fade's full value. Used when a hull is made and when the look or colour changes (the hull itself is kept: the INSERT
+// ghost's place can only be taken while the magazine is seated).
+bool hh_style(HintHull& h, API::UObject* c, int look) {
     auto* base = find_or_load_material(kHintLooks[look].path);
-    if (base == nullptr) {
+    if (base == nullptr || c == nullptr) {
+        if (base != nullptr) return false;
         if (!s_hh_said_mat) { s_hh_said_mat = true; API::get()->log_info("[Halo-CampE-UEVR] RELOAD hint outline: material NOT FOUND: %s", kHintLooks[look].path); }
         return false;
     }
-    auto* c = holster_marker_spawn_mesh(owner, mesh, 1.0);
-    if (c == nullptr) return false;
-    { alignas(16) uint8_t q[64] = {0}; c->call_function(L"SetAbsolute", q); }   // relative to its parent from here
-    sp_attach(c, target, make_fname(L"None"), 0);
-    // THE FAR SIDE ONLY: reversed culling makes the enlarged copy a rim around the real one.
-    if (auto* fn = sc_fn(c, L"SetReverseCulling")) { alignas(16) uint8_t q[64] = {0}; q[0] = 1; fn->call(c, q); }
-    else if (!s_hh_said_cull) { s_hh_said_cull = true; API::get()->log_info("[Halo-CampE-UEVR] RELOAD hint outline: no SetReverseCulling here: the hull draws as a shell"); }
-    { alignas(16) uint8_t q[64] = {0}; q[0] = 0; c->call_function(L"SetCastShadow", q); }
-    // The material on every slot, one instance shared.
     API::UObject* mid = nullptr;
     {
         alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
@@ -138,23 +135,56 @@ bool hh_make(HintHull& h, int kind, API::UObject* target, API::UObject* mesh) {
         c->call_function(L"GetNumMaterials", q);
         const int32_t n = std::clamp(*reinterpret_cast<int32_t*>(q), 1, 16);
         for (int32_t i = 1; i < n; ++i) sp_set_material(c, i, mid);
+        float r = 0.3f, g = 0.75f, b = 1.0f;
+        sscanf_s(g_cfg.reload_hint_color, "%f,%f,%f", &r, &g, &b);
+        for (const wchar_t* cn : kHintLooks[look].colors) {
+            if (cn == nullptr) continue;
+            alignas(16) uint8_t v[RIG_PARAM_BUF] = {0};
+            API::FName nm = make_fname(cn);
+            memcpy(v, &nm, sizeof(int32_t) * 2);
+            auto* t = reinterpret_cast<float*>(v + 8);
+            t[0] = r; t[1] = g; t[2] = b; t[3] = 1.0f;
+            mid->call_function(L"SetVectorParameterValue", v);
+        }
     }
-    h.comp.set(c); h.mid = TrackedObject{}; if (mid != nullptr) h.mid.set(mid);
-    h.target.set(target); h.mesh = mesh; h.look = look; h.a = 0.0f; h.a_set = -1.0f; h.shown = true;
-    // The material's own opacity is the fade's full value (a parameter it does not have reads 0: then 1).
+    h.mid = TrackedObject{}; if (mid != nullptr) h.mid.set(mid);
+    h.look = look;
+    strncpy_s(h.color, g_cfg.reload_hint_color, _TRUNCATE);
     h.base_op = 1.0f;
     if (mid != nullptr) {
         if (auto* fn = sc_fn(mid, L"K2_GetScalarParameterValue")) {
             alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true;
             API::FName nm = make_fname(kHintLooks[look].opacity);
             sm_put(fn, p, sizeof(p), L"ParameterName", &nm, sizeof(int32_t) * 2, &ok);
-            if (auto* r = fn->find_property(L"ReturnValue"); ok && r != nullptr) {
+            if (auto* rv = fn->find_property(L"ReturnValue"); ok && rv != nullptr) {
                 fn->call(mid, p);
-                const float v = *reinterpret_cast<float*>(p + r->get_offset());
+                const float v = *reinterpret_cast<float*>(p + rv->get_offset());
                 if (std::isfinite(v) && v > 0.001f) h.base_op = v;
             }
         }
     }
+    h.a_set = -1.0f;   // the fade is given to the new instance on the next step
+    return mid != nullptr;
+}
+
+// A hull for `target` (`mesh` is what it renders), attached to it. INSERT then moves to the gun, keeping its world place:
+// the magazine it copied leaves with the hand, its seat does not.
+bool hh_make(HintHull& h, int kind, API::UObject* target, API::UObject* mesh) {
+    auto* owner = API::get()->get_local_pawn(0);
+    if (owner == nullptr || target == nullptr || mesh == nullptr) return false;
+    const int look = std::clamp(g_cfg.reload_hint_look, 0, kHintLookCount - 1);
+    if (find_or_load_material(kHintLooks[look].path) == nullptr) { hh_style(h, nullptr, look); return false; }
+    auto* c = holster_marker_spawn_mesh(owner, mesh, 1.0);
+    if (c == nullptr) return false;
+    { alignas(16) uint8_t q[64] = {0}; c->call_function(L"SetAbsolute", q); }   // relative to its parent from here
+    sp_attach(c, target, make_fname(L"None"), 0);
+    // THE FAR SIDE ONLY: reversed culling makes the enlarged copy a rim around the real one.
+    if (auto* fn = sc_fn(c, L"SetReverseCulling")) { alignas(16) uint8_t q[64] = {0}; q[0] = 1; fn->call(c, q); }
+    else if (!s_hh_said_cull) { s_hh_said_cull = true; API::get()->log_info("[Halo-CampE-UEVR] RELOAD hint outline: no SetReverseCulling here: the hull draws as a shell"); }
+    { alignas(16) uint8_t q[64] = {0}; q[0] = 0; c->call_function(L"SetCastShadow", q); }
+    h.comp.set(c);
+    const bool styled = hh_style(h, c, look);
+    h.target.set(target); h.mesh = mesh; h.a = 0.0f; h.shown = true;
     h.thick = g_cfg.reload_hint_thick_cm;
     hh_fit(c, mesh, h.thick);
     if (kind == kHtInsert) {
@@ -163,7 +193,7 @@ bool hh_make(HintHull& h, int kind, API::UObject* target, API::UObject* mesh) {
     hh_set_opacity(h, 0.0f); h.a_set = 0.0f;
     if (g_cfg.reload_vr_log)
         API::get()->log_info("[Halo-CampE-UEVR] RELOAD hint outline %d made on %ls (look %d, opacity %.2f, %s)", kind,
-                             mesh->get_full_name().c_str(), look, h.base_op, mid != nullptr ? "own instance" : "NO material instance");
+                             mesh->get_full_name().c_str(), look, h.base_op, styled ? "own instance" : "NO material instance");
     return true;
 }
 
@@ -221,7 +251,13 @@ void hint_outline_tick(int due) {
         }
         // Gone or changed under it (a belt item redrawn, the look or thickness changed): made again when next wanted.
         if (h.comp.get() != nullptr && k != kHtInsert && (target == nullptr || h.target.get() != target)) hh_destroy(h);
-        if (h.comp.get() != nullptr && (h.look != std::clamp(g_cfg.reload_hint_look, 0, kHintLookCount - 1) || h.thick != g_cfg.reload_hint_thick_cm)) hh_destroy(h);
+        // A new look or colour is put on the hull it has; a new thickness needs it made again (the INSERT ghost only while
+        // the magazine is seated, where its place can be taken again).
+        if (auto* hc = h.comp.get()) {
+            const int lk = std::clamp(g_cfg.reload_hint_look, 0, kHintLookCount - 1);
+            if (h.look != lk || strcmp(h.color, g_cfg.reload_hint_color) != 0) hh_style(h, hc, lk);
+            if (h.thick != g_cfg.reload_hint_thick_cm && (k != kHtInsert || s_reload == ReloadState::Idle)) hh_destroy(h);
+        }
         if (want && h.comp.get() == nullptr && k != kHtInsert && target != nullptr && nowt - s_hh_try_at[k] > ms_to_ticks(500)) {
             s_hh_try_at[k] = nowt;
             hh_make(h, k, target, hh_static_mesh(target));
