@@ -1732,6 +1732,9 @@ std::string reload_engine_menu_status_line() {
     // Whether the engine (and so the support grip zone's live calibration) runs at all: without it the menu offers the
     // freeze-and-click grip calibration instead, which needs no manual reload.
     s += std::string(" reloadengine=") + (reload_manual_available() ? "1" : "0");
+    // What the weapon in hand has, so the menu offers only what applies to it: a cover (the rocket launcher), and a
+    // magazine the hand pulls out of the gun (the rockets, the Fuel Rod's rods, the Spike Rifle's).
+    if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadpullmag=" + (e.mag.pull_out.set() ? "1" : "0");
     if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
     return s;
 }
