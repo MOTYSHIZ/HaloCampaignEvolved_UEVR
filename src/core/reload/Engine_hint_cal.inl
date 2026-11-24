@@ -9,8 +9,8 @@
 // The AIM hand's trigger saves it for this weapon; X saves it as the base for every weapon; Y puts it back on the base
 // (again: on the built-in place). Saved in halo_vr_reloads.json: "prompts" at the top (the base) and in the weapon's entry.
 //
-// Frames, as the hints ride them (Engine_prompt.inl): PULL in the aim controller's frame (cm right, up, back), so it moves
-// with the gun in the hand; MAG / SHELL in the body's frame at the belt (cm right, up, back).
+// Frames, as the hints ride them (Engine_prompt.inl): PULL in the drawn gun's frame at its rack part (cm right, up, back),
+// so it is a point on the gun; MAG / SHELL in the body's frame at the belt (cm right, up, back).
 
 namespace {   // with the declarations in ReloadEngine.cpp
 
@@ -23,20 +23,18 @@ long long s_hc_stick_at = 0;
 int   s_hc_reset = 0;             // Y presses in a row: 1 = on the base, 2 = on the built-in place
 std::string s_hc_panel_last;     // the instructions shown last (cal_panel_hint)
 
+Vec3  s_hc_pc{};                 // PULL: the rack part's world centre this tick
+Quat  s_hc_pq{};                 // ...and the part's world rotation (the frame its offset is in)
 int s_hc_kind_shown() { return s_hc_kind; }
 const char* hc_name(int k) { return k == 0 ? "PULL" : k == 1 ? "MAG" : "SHELL"; }
 
 // The spot the hint marks with no offset at all, in the room, and the frame its offset is in. False = not there now.
 bool hc_frame(Vec3* spot0, Quat* frame_q) {
     if (s_hc_kind == 0) {
-        if (s_pr_rack_dev < 0 || s_engine_tick - s_pr_rack_tick > 2u) return false;
-        const Vec3 l = quat_rotate(s_pr_aim_q, s_pr_rack_local);
-        *spot0 = Vec3{s_pr_aim_room.x + l.x, s_pr_aim_room.y + l.y, s_pr_aim_room.z + l.z};
-        // PULL's offset is right / up / back as the player faces (the head's yaw), as the render path applies it.
-        const Vec3 f = quat_rotate(s_snap.head_q, Vec3{0.0f, 0.0f, -1.0f});
-        const float n = std::sqrt(f.x * f.x + f.z * f.z);
-        const float yaw = n > 1e-3f ? std::atan2(-f.x / n, -f.z / n) : 0.0f;   // about room up: (0,0,-1) turned onto the facing
-        *frame_q = Quat{0.0f, std::sin(0.5f * yaw), 0.0f, std::cos(0.5f * yaw)};
+        // The drawn gun's rack part, in the WORLD: PULL is placed there in the part's own frame (see the tick below).
+        if (!prompt_part_frame(&s_hc_pc, &s_hc_pq)) return false;
+        *spot0 = reload_world_room(s_hc_pc, s_snap.head);
+        *frame_q = s_hc_pq;   // a WORLD rotation, for kind 0 only
         return true;
     }
     if (!s_belt_seen || s_engine_tick - s_belt_tick > 2u) return false;
@@ -95,8 +93,14 @@ void cal_tick_hint() {
     const bool have = hc_frame(&s0, &fq) && s_snap.poses_ok;
     { static bool s_had = false; if (have != s_had) { s_had = have; cal_panel_now(); } }   // the wait ended or began
     if (have) {
-        const Vec3 off_r = quat_rotate(fq, Vec3{s_pr_cal.off[0] * 0.01f, s_pr_cal.off[1] * 0.01f, s_pr_cal.off[2] * 0.01f});
-        const Vec3 spot{s0.x + off_r.x, s0.y + off_r.y, s0.z + off_r.z};
+        Vec3 spot{};
+        if (s_hc_kind == 0) {   // the point on the gun, in the world, then into the room the hands are in
+            const Vec3 o = prompt_part_offset(s_hc_pq, s_pr_cal.off);
+            spot = reload_world_room(Vec3{s_hc_pc.x + o.x, s_hc_pc.y + o.y, s_hc_pc.z + o.z}, s_snap.head);
+        } else {
+            const Vec3 off_r = quat_rotate(fq, Vec3{s_pr_cal.off[0] * 0.01f, s_pr_cal.off[1] * 0.01f, s_pr_cal.off[2] * 0.01f});
+            spot = Vec3{s0.x + off_r.x, s0.y + off_r.y, s0.z + off_r.z};
+        }
         // TAKE IT, FROM ANYWHERE (user 2026-11-23: "grabbing anywhere means we are moving it, and it moves with the
         // controller while keeping its offset from the controller"): a hint is a picture, not a thing to reach. The
         // offset is held in the hand's own frame, so it swings with the controller as well as following it.
@@ -110,7 +114,15 @@ void cal_tick_hint() {
             // The new spot, back into the hint's own frame: the offset that puts it there.
             const Vec3 gd = quat_rotate(s_snap.off_q, s_hc_grab_d);
             const Vec3 want{s_snap.off.x + gd.x, s_snap.off.y + gd.y, s_snap.off.z + gd.z};
-            const Vec3 l = quat_rotate(quat_conj(fq), Vec3{want.x - s0.x, want.y - s0.y, want.z - s0.z});
+            Vec3 l{};
+            if (s_hc_kind == 0) {   // back out of the room into the world, then into the gun's frame, in real cm
+                const Vec3 ww = reload_hand_world(want, s_snap.head);
+                const Vec3 g = quat_rotate(quat_conj(s_hc_pq), Vec3{ww.x - s_hc_pc.x, ww.y - s_hc_pc.y, ww.z - s_hc_pc.z});
+                const float k = uevr_cm_per_metre_cached() * 0.01f;
+                l = k > 1e-4f ? Vec3{g.y / k * 0.01f, g.z / k * 0.01f, -g.x / k * 0.01f} : Vec3{};
+            } else {
+                l = quat_rotate(quat_conj(fq), Vec3{want.x - s0.x, want.y - s0.y, want.z - s0.z});
+            }
             s_pr_cal.off[0] = std::clamp(l.x * 100.0f, -60.0f, 60.0f);
             s_pr_cal.off[1] = std::clamp(l.y * 100.0f, -60.0f, 60.0f);
             s_pr_cal.off[2] = std::clamp(l.z * 100.0f, -60.0f, 60.0f);

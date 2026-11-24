@@ -135,6 +135,7 @@
 #include "features/vehcam/VehCam.hpp"   // veh_cam_next_prev() / veh_cam_mode_next(): left Y / left X in a vehicle
 #include "features/vehcam/VehCamSelect.hpp"   // vehcam_presets_init/poll: halo_vr_vehcams.json
 #include "core/reload/ReloadEngine.hpp"         // reload_weapons_init/poll: halo_vr_reloads.json
+#include "core/reload/ReloadPrompt.hpp"         // reload_prompt_frame: a hint riding the drawn gun, re-placed per frame
 #include "AimTrace.hpp"
 #include "MemScan.hpp"
 
@@ -13410,6 +13411,9 @@ public:
                 }
             }
         }
+
+        // A reload hint that rides the drawn gun goes where the gun's part is now, after the arms were posed above.
+        halo::reload_prompt_frame();
 
         if (features_stereo_view_override(rotation, is_double)) return;
         if (rotation == nullptr || !g_cfg.view_lock) return;

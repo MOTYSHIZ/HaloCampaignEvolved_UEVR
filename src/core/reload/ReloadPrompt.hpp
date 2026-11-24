@@ -24,12 +24,22 @@ struct ReloadPromptSpot {
     bool use_aim = true;
     Vec3 local_m{};
     Vec3 view_off_m{};   // device spots: right / up / back from it, in the head's yaw frame (not the device's)
+    // ON THE DRAWN GUN: `world` is the rack part plus `part_off_cm` (right, up, back in real cm, in the gun's frame), and
+    // it is read again from the part every rendered frame (reload_prompt_frame), so it moves exactly as the gun is drawn.
+    bool part = false;
+    float part_off_cm[3] = {0.0f, 0.0f, 0.0f};
     Vec3 world{};
     float scale = 1.0f;   // times reloadpromptwidth (the hint calibration's size)
 };
 
 // Every engine tick: the prompt wanted now and the spot it marks. None fades the showing one out.
 void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot);
+
+// EVERY RENDERED FRAME, on the game thread after the arms and gun are posed for it (Plugin.cpp, the stereo view
+// callback): a hint that rides the drawn gun is put where the gun's part is NOW. Cheap when nothing rides it.
+void reload_prompt_frame();
+// The rack part's world point plus a gun-frame offset (real cm: right, up, back), read now. False = no part.
+bool reload_engine_part_point(const float off_cm[3], Vec3* out);
 
 // Draw the words now, at a quiet moment (a weapon arriving), rather than when the first prompt is due: the game's font
 // is drawn by the engine and read back once, which waits for the GPU. Cheap once done.
