@@ -490,6 +490,17 @@
 # The prompt's font: 0 the game's HUD font (Oxanium), 1 the game's subtitle font (Normative Pro),
 # 2 a Windows font (Bahnschrift).
 #reloadpromptfont=0
+# How a reload hint shows: 0 the words (PULL, MAG, SHELL), 1 a glowing outline on the thing itself (the
+# charging handle, the magazine or shell on your belt, and a ghost of the magazine where it goes in), 2 both.
+# With the outline alone, the words still show for anything that has nothing to outline.
+#reloadhintstyle=0
+# The outline's look, all drawn with the game's own materials: 0 the UNSC holotable hologram, 1 the Spartan
+# shield shimmer, 2 the overshield glow.
+#reloadhintlook=0
+# How far the outline stands off the thing it marks, in cm.
+#reloadhintthick=0.25
+# The outline's strength: 1 is the material's own, 0 hides it, up to 4.
+#reloadhintalpha=1
 # Hold the weapon still while you reload. Your weapon hand is busy performing the reload, and every
 # bit of that motion normally goes into where the weapon is drawn, so the gun is pulled about by the
 # very gesture you are making on it. 1 leaves the weapon exactly where you last had it from the
