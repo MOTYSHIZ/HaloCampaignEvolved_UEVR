@@ -9,8 +9,10 @@
 // The AIM hand's trigger saves it for this weapon; X saves it as the base for every weapon; Y puts it back on the base
 // (again: on the built-in place). Saved in halo_vr_reloads.json: "prompts" at the top (the base) and in the weapon's entry.
 //
-// Frames, as the hints ride them (Engine_prompt.inl): PULL in the drawn gun's frame at its rack part (cm right, up, back),
-// so it is a point on the gun; MAG / SHELL in the body's frame at the belt (cm right, up, back).
+// Frames, as the hints ride them (Engine_prompt.inl): PULL and INSERT in the drawn gun's frame at its rack part / its
+// magazine (cm right, up, back), so each is a point on the gun; MAG / SHELL in the body's frame at the belt.
+// The off stick LEFT / RIGHT turns the chevron (down, right, up, left). With reloadhintturn on, a gun hint let go of keeps
+// the way it faced you then, turned with the gun from there.
 
 namespace {   // with the declarations in ReloadEngine.cpp
 
@@ -26,13 +28,15 @@ std::string s_hc_panel_last;     // the instructions shown last (cal_panel_hint)
 Vec3  s_hc_pc{};                 // PULL: the rack part's world centre this tick
 Quat  s_hc_pq{};                 // ...and the part's world rotation (the frame its offset is in)
 int s_hc_kind_shown() { return s_hc_kind; }
-const char* hc_name(int k) { return k == 0 ? "PULL" : k == 1 ? "MAG" : "SHELL"; }
+bool hc_on_gun() { return s_hc_kind == 0 || s_hc_kind == 3; }
+bool s_hc_stick_x_prev = false;   // the off stick held left/right last tick (the chevron turns once per push)
+const char* hc_name(int k) { return k == 0 ? "PULL" : k == 1 ? "MAG" : k == 2 ? "SHELL" : "INSERT"; }
 
 // The spot the hint marks with no offset at all, in the room, and the frame its offset is in. False = not there now.
 bool hc_frame(Vec3* spot0, Quat* frame_q) {
-    if (s_hc_kind == 0) {
-        // The drawn gun's rack part, in the WORLD: PULL is placed there in the part's own frame (see the tick below).
-        if (!prompt_part_frame(&s_hc_pc, &s_hc_pq)) return false;
+    if (hc_on_gun()) {
+        // The drawn gun's part, in the WORLD: PULL / INSERT is placed there in the part's own frame (see the tick below).
+        if (!prompt_part_frame(s_hc_kind, &s_hc_pc, &s_hc_pq)) return false;
         *spot0 = reload_world_room(s_hc_pc, s_snap.head);
         *frame_q = s_hc_pq;   // a WORLD rotation, for kind 0 only
         return true;
@@ -47,11 +51,12 @@ bool hc_frame(Vec3* spot0, Quat* frame_q) {
 
 bool cal_arm_hint(int kind) {
     if (!reload_manual_available()) { cal_panel("# Calibration needs manual reload\n*Switch on Manual reload first.*\n", true); return false; }
-    // PULL wants the gun at rest; MAG and SHELL are placed with a reload waiting, since only then is the belt item drawn.
+    // PULL wants the gun at rest; MAG and SHELL are placed with a reload waiting, since only then is the belt item drawn;
+    // INSERT with the magazine out (it waits for that, the panel says so).
     if (kind == 0 && s_reload != ReloadState::Idle) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
     const std::string key = weapon_key();
     if (key.empty()) { cal_panel("# Hold a weapon first\n*The hint is placed for the weapon in your hand.*\n", true); return false; }
-    s_hc_kind = std::clamp(kind, 0, 2);
+    s_hc_kind = std::clamp(kind, 0, rw::kPromptKinds - 1);
     Vec3 s0{}; Quat fq{};
     if (s_hc_kind == 0 && !hc_frame(&s0, &fq)) {
         cal_panel("# No charging handle here\n*This weapon has no charging handle zone (or the rack is off).*\n", true);
@@ -62,6 +67,9 @@ bool cal_arm_hint(int kind) {
     const rw::PromptAdj& w = rw_held_entry().prompt[s_hc_kind];
     for (int i = 0; i < 3; ++i) s_pr_cal.off[i] = b.off[i] + w.off[i];
     s_pr_cal.scale = b.scale * w.scale;
+    s_pr_cal.dir = w.dir >= 0 ? w.dir : b.dir;
+    { const rw::PromptAdj& r = w.has_rot ? w : b; s_pr_cal.has_rot = r.has_rot; for (int i = 0; i < 3; ++i) s_pr_cal.rot[i] = r.rot[i]; }
+    s_hc_stick_x_prev = true;   // a stick already pushed as it arms does not turn the chevron
     s_pr_cal_on = true;
     s_cal_weapon = key;
     if (two_hand_latched()) two_hand_reset("reload calibration");
@@ -94,7 +102,7 @@ void cal_tick_hint() {
     { static bool s_had = false; if (have != s_had) { s_had = have; cal_panel_now(); } }   // the wait ended or began
     if (have) {
         Vec3 spot{};
-        if (s_hc_kind == 0) {   // the point on the gun, in the world, then into the room the hands are in
+        if (hc_on_gun()) {   // the point on the gun, in the world, then into the room the hands are in
             const Vec3 o = prompt_part_offset(s_hc_pq, s_pr_cal.off);
             spot = reload_world_room(Vec3{s_hc_pc.x + o.x, s_hc_pc.y + o.y, s_hc_pc.z + o.z}, s_snap.head);
         } else {
@@ -109,13 +117,30 @@ void cal_tick_hint() {
             s_hc_held = true;
             cal_panel_now();
         }
-        if (s_hc_held && !grip) { s_hc_held = false; s_cal_moved = true; cal_panel_now(); }
+        if (s_hc_held && !grip) {
+            s_hc_held = false; s_cal_moved = true;
+            // TURNED WITH THE GUN: let go, it keeps the way it faces you now -- upright, looking from your head to it --
+            // as a rotation in the gun's frame.
+            if (g_cfg.reload_hint_turn && hc_on_gun()) {
+                const Vec3 hw = reload_hand_world(s_snap.head, s_snap.head);
+                const Vec3 o = prompt_part_offset(s_hc_pq, s_pr_cal.off);
+                const Vec3 f{s_hc_pc.x + o.x - hw.x, s_hc_pc.y + o.y - hw.y, s_hc_pc.z + o.z - hw.z};
+                const float n = std::sqrt(f.x * f.x + f.y * f.y);
+                if (n > 1e-3f || std::fabs(f.z) > 1e-3f) {
+                    const Quat qw = rotator_to_quat(std::atan2(f.z, n) * 57.29578f, std::atan2(f.y, f.x) * 57.29578f, 0.0f);
+                    const Quat ql = quat_mul(quat_conj(s_hc_pq), qw);
+                    quat_to_rotator(ql.x, ql.y, ql.z, ql.w, &s_pr_cal.rot[0], &s_pr_cal.rot[1], &s_pr_cal.rot[2]);
+                    s_pr_cal.has_rot = true;
+                }
+            }
+            cal_panel_now();
+        }
         if (s_hc_held) {
             // The new spot, back into the hint's own frame: the offset that puts it there.
             const Vec3 gd = quat_rotate(s_snap.off_q, s_hc_grab_d);
             const Vec3 want{s_snap.off.x + gd.x, s_snap.off.y + gd.y, s_snap.off.z + gd.z};
             Vec3 l{};
-            if (s_hc_kind == 0) {   // back out of the room into the world, then into the gun's frame, in real cm
+            if (hc_on_gun()) {   // back out of the room into the world, then into the gun's frame, in real cm
                 const Vec3 ww = reload_hand_world(want, s_snap.head);
                 const Vec3 g = quat_rotate(quat_conj(s_hc_pq), Vec3{ww.x - s_hc_pc.x, ww.y - s_hc_pc.y, ww.z - s_hc_pc.z});
                 const float k = uevr_cm_per_metre_cached() * 0.01f;
@@ -129,6 +154,19 @@ void cal_tick_hint() {
             s_hc_reset = 0;
             cal_panel_soon();
         }
+    }
+    // THE CHEVRON ON THE STICK: each push right turns it on (down, right, up, left), each push left back.
+    {
+        const float sx = s_cal_stick.load(std::memory_order_relaxed);
+        const bool pushed = std::fabs(sx) > 0.7f;
+        if (pushed && !s_hc_stick_x_prev) {
+            const int cur = s_pr_cal.dir >= 0 ? s_pr_cal.dir : prompt_default_dir(s_hc_kind);
+            s_pr_cal.dir = (cur + (sx > 0.0f ? 1 : 3)) % 4;
+            s_cal_moved = true; s_hc_reset = 0;
+            cal_panel_soon();
+        }
+        if (std::fabs(sx) < 0.3f) s_hc_stick_x_prev = false;
+        else if (pushed) s_hc_stick_x_prev = true;
     }
     // THE SIZE ON THE STICK: up bigger, down smaller, a factor of e a second at full tilt; a quarter to four times.
     {
@@ -149,8 +187,11 @@ void cal_tick_hint() {
     const rw::PromptAdj wpn = rw_held_entry().prompt[s_hc_kind];
     if (ypress) {
         s_hc_reset = s_hc_reset == 1 ? 2 : 1;
-        if (s_hc_reset == 1) { for (int i = 0; i < 3; ++i) s_pr_cal.off[i] = base.off[i]; s_pr_cal.scale = base.scale; }
-        else { for (float& v : s_pr_cal.off) v = 0.0f; s_pr_cal.scale = 1.0f; }
+        if (s_hc_reset == 1) {
+            for (int i = 0; i < 3; ++i) s_pr_cal.off[i] = base.off[i];
+            s_pr_cal.scale = base.scale; s_pr_cal.dir = base.dir;
+            s_pr_cal.has_rot = base.has_rot; for (int i = 0; i < 3; ++i) s_pr_cal.rot[i] = base.rot[i];
+        } else { for (float& v : s_pr_cal.off) v = 0.0f; s_pr_cal.scale = 1.0f; s_pr_cal.dir = -1; s_pr_cal.has_rot = false; }
         s_hc_held = false; s_cal_moved = true;
         cal_panel_now();
     }
@@ -163,6 +204,8 @@ void cal_tick_hint() {
         rw::PromptAdj& nb = t.prompt_base[k];
         for (int i = 0; i < 3; ++i) nb.off[i] = s_pr_cal.off[i] - wpn.off[i];
         nb.scale = std::clamp(s_pr_cal.scale / (wpn.scale > 1e-3f ? wpn.scale : 1.0f), 0.25f, 4.0f);
+        // The chevron and the turn go on the base too (a weapon's own, where it has one, still wins).
+        nb.dir = s_pr_cal.dir; nb.has_rot = s_pr_cal.has_rot; for (int i = 0; i < 3; ++i) nb.rot[i] = s_pr_cal.rot[i];
         if (!rw_write(t, "hint base")) return;
         API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s hint base saved: (%.1f %.1f %.1f) cm x%.2f", hc_name(k), nb.off[0], nb.off[1], nb.off[2], nb.scale);
         s_cal_saved_md = std::string("# ") + hc_name(k) + " hint saved for every weapon\n" + b;
@@ -177,7 +220,12 @@ void cal_tick_hint() {
     rw::PromptAdj nw{};
     for (int i = 0; i < 3; ++i) nw.off[i] = s_pr_cal.off[i] - base.off[i];
     nw.scale = std::clamp(s_pr_cal.scale / (base.scale > 1e-3f ? base.scale : 1.0f), 0.25f, 4.0f);
-    cal_save_ma([&](rw::Weapon& e) { e.prompt[k] = nw; }, std::string("prompts.") + (k == 0 ? "pull" : k == 1 ? "mag" : "shell"),
+    // This weapon's chevron and turn only where they differ from the base's.
+    nw.dir = s_pr_cal.dir != base.dir ? s_pr_cal.dir : -1;
+    const bool rot_same = s_pr_cal.has_rot == base.has_rot && (!s_pr_cal.has_rot ||
+        (s_pr_cal.rot[0] == base.rot[0] && s_pr_cal.rot[1] == base.rot[1] && s_pr_cal.rot[2] == base.rot[2]));
+    if (!rot_same && s_pr_cal.has_rot) { nw.has_rot = true; for (int i = 0; i < 3; ++i) nw.rot[i] = s_pr_cal.rot[i]; }
+    cal_save_ma([&](rw::Weapon& e) { e.prompt[k] = nw; }, std::string("prompts.") + (k == 0 ? "pull" : k == 1 ? "mag" : k == 2 ? "shell" : "insert"),
                 std::string("# ") + hc_name(k) + " hint saved for this weapon\n" + b);
 }
 
@@ -190,7 +238,8 @@ void cal_panel_hint() {
     Vec3 ws0{}; Quat wfq{};
     const bool waiting = !hc_frame(&ws0, &wfq);
     md += waiting ? (s_hc_kind == 0 ? "## Waiting for the charging handle\n"
-                                    : "## Waiting for the belt item: drop the magazine (or fire the gun empty of shells) so it is drawn\n")
+                     : s_hc_kind == 3 ? "## Waiting for the magazine well: drop the magazine\n"
+                                      : "## Waiting for the belt item: drop the magazine (or fire the gun empty of shells) so it is drawn\n")
         : s_hc_held ? "## Carrying it: let go to see it ride\n"
         : s_hc_reset == 1 ? "## Back on the base\n" : s_hc_reset == 2 ? "## Back on the built-in place\n"
         : s_cal_moved ? "## Moved. Again, or save\n" : "## Grab the hint and move it\n";
@@ -198,8 +247,10 @@ void cal_panel_hint() {
     sprintf_s(b, sizeof(b), "- *Now: right %.1f, up %.1f, back %.1f cm; size x%.2f*\n", s_pr_cal.off[0], s_pr_cal.off[1], s_pr_cal.off[2], s_pr_cal.scale);
     md += b;
     md += "- **" + Side + " grip, anywhere**: the hint moves with your hand, keeping its distance; let go and it rides " +
-          std::string(s_hc_kind == 0 ? "the gun" : "your belt") + " again\n";
+          std::string(hc_on_gun() ? "the gun" : "your belt") + " again" +
+          (g_cfg.reload_hint_turn && hc_on_gun() ? ", turned with it the way it faced you as you let go" : "") + "\n";
     md += "- **" + Side + " stick up / down**: bigger / smaller\n";
+    md += "- **" + Side + " stick left / right**: turn the arrow (down, right, up, left)\n";
     md += "- **" + Aim + " trigger**: save for this weapon (it does not fire)\n";
     md += "- **" + fx + "**: save as the base for every weapon\n";
     md += "- **" + fy + "**: back to the base; again: back to the built-in place\n";

@@ -39,8 +39,10 @@ struct Key {
     bool operator==(const Key& o) const { return w == o.w && h == o.h && font == o.font && bgra == o.bgra && alpha == o.alpha; }
 };
 Key s_key;
-std::vector<uint8_t> s_art[4];
-bool s_tried[4] = {false, false, false, false};
+constexpr int kArts = 4 * 4;   // four words, four chevron directions
+std::vector<uint8_t> s_art[kArts];
+bool s_tried[kArts] = {};
+int  s_shown_dir = 0;
 ReloadPromptKind s_shown = ReloadPromptKind::None;
 // ITS OWN COMPOSITOR SLOT (XRLAYER_SLOT_PROMPT): a notice on the text panel never hides it, nor it a notice. Posed here
 // every engine tick in its own frame; let go, it fades out where it was, then the quad is retired.
@@ -48,9 +50,18 @@ bool     s_out = false;            // fading out
 uint64_t s_out_end = 0;            // ...until (GetTickCount64)
 ReloadPromptSpot s_last_spot{};    // the spot it fades out at
 float    s_frame_w_cm = 0.0f, s_frame_h_cm = 0.0f;   // the part spot's quad size, for the per-frame re-place
+
+// A part spot's facing: toward the player (no override), or turned with the gun (reloadhintturn).
+void prompt_face(const ReloadPromptSpot& spot, const Quat& gun_q) {
+    if (!spot.turn) { xrlayer_clear_quad_orientation(XRLAYER_SLOT_PROMPT); return; }
+    const Quat q = quat_mul(gun_q, rotator_to_quat(spot.turn_rot[0], spot.turn_rot[1], spot.turn_rot[2]));
+    xrlayer_set_quad_orientation(XRLAYER_SLOT_PROMPT, quat_rotate(q, Vec3{1.0f, 0.0f, 0.0f}), quat_rotate(q, Vec3{0.0f, 0.0f, 1.0f}));
+}
 float    s_last_up = 0.0f, s_last_w = 0.0f;
 
+// `up` is no longer added to the point: the chevron's tip is the pivot (xrlayer_set_quad_pivot), set by the caller.
 void prompt_pose(const ReloadPromptSpot& spot, float up, float width_cm) {
+    up = 0.0f;
     const float ws = uevr_world_scale();
     const float w_cm = width_cm * ws, h_cm = w_cm * (float)s_key.h / (float)(s_key.w > 0 ? s_key.w : 1);
     xrlayer_set_quad_head_relative(XRLAYER_SLOT_PROMPT, false);
@@ -60,6 +71,9 @@ void prompt_pose(const ReloadPromptSpot& spot, float up, float width_cm) {
         // TWO-CLOCKS: world (the drawn gun's part) -- reload_prompt_frame re-reads the part every rendered frame, so this tick's point is only the first frame's
         xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, Vec3{spot.world.x, spot.world.y, spot.world.z + up}, w_cm, 0.0f, /*priority=*/1, h_cm);
         s_frame_w_cm = w_cm; s_frame_h_cm = h_cm;
+        Vec3 w{}; Quat q{};
+        if (spot.turn && reload_engine_part_point(spot.part_kind, spot.part_off_cm, &w, &q)) prompt_face(spot, q);
+        else xrlayer_clear_quad_orientation(XRLAYER_SLOT_PROMPT);
     } else if (spot.device) {
         xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, false);
         // TWO-CLOCKS: controller (device-relative: the render path rebuilds it from that controller's render-time pose) -- the gun in the hand moves it
@@ -85,6 +99,7 @@ const wchar_t* word_of(ReloadPromptKind k) {
         case ReloadPromptKind::Pull:  return L"PULL";
         case ReloadPromptKind::Mag:   return L"MAG";
         case ReloadPromptKind::Shell: return L"SHELL";
+        case ReloadPromptKind::Insert: return L"INSERT";
         default:                      return nullptr;
     }
 }
@@ -120,30 +135,50 @@ void box_blur(std::vector<float>& v, int w, int h, int r) {
     }
 }
 
-bool compose(ReloadPromptKind k, const Key& key, std::vector<uint8_t>& out) {
+// THE PICTURE FOR A CHEVRON DIRECTION (0 down, 1 right, 2 up, 3 left). The chevron's tip is the point the hint marks,
+// kPad of the height in from that edge; the word takes the rest: above a down chevron, below an up one, beside a side one.
+bool compose(ReloadPromptKind k, int dir, const Key& key, std::vector<uint8_t>& out) {
     const wchar_t* word = word_of(k);
     if (word == nullptr) return false;
     const int w = key.w, h = key.h;
-    const int band = std::max(8, (int)((float)h * kBand));
+    const float pad = (float)h * kPad;
+    const float arm = (float)h * 0.24f, half = (float)h * 0.22f, th = std::max(2.0f, (float)h * 0.05f);
+    // The word's box.
+    int wx = 0, wy = 0, ww = w, wh = std::max(8, (int)((float)h * kBand));
+    if (dir == 0) { wy = std::min((int)((float)h * 0.12f), h - wh); }
+    else if (dir == 2) { wy = h - wh - std::min((int)((float)h * 0.12f), h - wh); }
+    else {
+        const int chev = (int)(pad + arm + th * 2.0f + (float)h * 0.04f);   // the chevron's own strip at the side
+        ww = std::max(8, w - chev); wh = std::max(8, (int)((float)h * 0.5f)); wy = (h - wh) / 2;
+        wx = dir == 1 ? 0 : w - ww;
+    }
     std::vector<uint8_t> wc;
     std::string used;
-    if (!gamefont::rasterise_line(word, w, band, (gamefont::Face)key.font, 0.78f, 0.14f, wc, &used)) return false;
-
-    // The word sits lower in its band, close over the chevron (user 2026-11-23: "the gap lessened").
+    if (!gamefont::rasterise_line(word, ww, wh, (gamefont::Face)key.font, 0.78f, 0.14f, wc, &used)) return false;
     std::vector<float> cov((size_t)w * h, 0.0f);
-    const int drop = std::min((int)((float)h * 0.12f), h - band);
-    for (int y = 0; y < band; ++y)
-        for (int x = 0; x < w; ++x) cov[(size_t)(y + drop) * w + x] = (float)wc[(size_t)y * w + x] / 255.0f;
+    for (int y = 0; y < wh; ++y)
+        for (int x = 0; x < ww; ++x) {
+            const int X = x + wx, Y = y + wy;
+            if (X >= 0 && X < w && Y >= 0 && Y < h) cov[(size_t)Y * w + X] = (float)wc[(size_t)y * ww + x] / 255.0f;
+        }
 
-    // THE CHEVRON: an open V pointing down, its tip the spot.
-    const float cx = (float)w * 0.5f, tip = (float)h * (1.0f - kPad);
-    const float arm = (float)h * 0.24f, half = (float)h * 0.22f, th = std::max(2.0f, (float)h * 0.05f);
-    const int y0 = std::max(0, (int)(tip - arm - th)), y1 = std::min(h - 1, (int)(tip + th));
-    const int x0 = std::max(0, (int)(cx - half - th)), x1 = std::min(w - 1, (int)(cx + half + th));
+    // THE CHEVRON: an open V pointing `dir`, its tip the spot. Built pointing down about the tip, then turned.
+    float tx = (float)w * 0.5f, ty = (float)h - pad;          // the tip
+    if (dir == 1) { tx = (float)w - pad; ty = (float)h * 0.5f; }
+    else if (dir == 2) { tx = (float)w * 0.5f; ty = pad; }
+    else if (dir == 3) { tx = pad; ty = (float)h * 0.5f; }
+    // The arms' far ends, from the tip back against the pointing direction.
+    float ax, ay, bx, by;
+    if (dir == 0)      { ax = tx - half; ay = ty - arm; bx = tx + half; by = ty - arm; }
+    else if (dir == 2) { ax = tx - half; ay = ty + arm; bx = tx + half; by = ty + arm; }
+    else if (dir == 1) { ax = tx - arm; ay = ty - half; bx = tx - arm; by = ty + half; }
+    else               { ax = tx + arm; ay = ty - half; bx = tx + arm; by = ty + half; }
+    const int x0 = std::max(0, (int)(std::min({tx, ax, bx}) - th)), x1 = std::min(w - 1, (int)(std::max({tx, ax, bx}) + th));
+    const int y0 = std::max(0, (int)(std::min({ty, ay, by}) - th)), y1 = std::min(h - 1, (int)(std::max({ty, ay, by}) + th));
     for (int y = y0; y <= y1; ++y)
         for (int x = x0; x <= x1; ++x) {
             const float px = (float)x + 0.5f, py = (float)y + 0.5f;
-            const float d = std::min(seg_dist(px, py, cx - half, tip - arm, cx, tip), seg_dist(px, py, cx + half, tip - arm, cx, tip));
+            const float d = std::min(seg_dist(px, py, ax, ay, tx, ty), seg_dist(px, py, bx, by, tx, ty));
             const float c = std::clamp(th * 0.5f - d + 0.5f, 0.0f, 1.0f);
             float& v = cov[(size_t)y * w + x];
             v = std::max(v, c);
@@ -190,20 +225,21 @@ bool current_key(Key* k) {
     return true;
 }
 
-const std::vector<uint8_t>* art_for(ReloadPromptKind k) {
+const std::vector<uint8_t>* art_for(ReloadPromptKind k, int dir) {
     Key key;
     if (!current_key(&key)) return nullptr;
     if (!(key == s_key)) {
         // A new size, font or opacity: every word is drawn again (the showing one is let go first, its pixels change).
         if (s_shown != ReloadPromptKind::None) prompt_retire();
         s_key = key;
-        for (int i = 0; i < 4; ++i) { s_art[i].clear(); s_tried[i] = false; }
+        for (int i = 0; i < kArts; ++i) { s_art[i].clear(); s_tried[i] = false; }
     }
-    const int i = (int)k;
-    if (i <= 0 || i > 3) return nullptr;
+    if ((int)k <= 0 || (int)k > 4) return nullptr;
+    dir = std::clamp(dir, 0, 3);
+    const int i = ((int)k - 1) * 4 + dir;
     if (s_art[i].empty() && !s_tried[i]) {
         s_tried[i] = true;   // once per key: a word that cannot be drawn is not retried every tick
-        compose(k, s_key, s_art[i]);
+        compose(k, dir, s_key, s_art[i]);
     }
     return s_art[i].empty() ? nullptr : &s_art[i];
 }
@@ -212,16 +248,19 @@ const std::vector<uint8_t>* art_for(ReloadPromptKind k) {
 
 void reload_prompt_frame() {
     if (s_shown == ReloadPromptKind::None || !s_last_spot.part || s_frame_w_cm <= 0.0f) return;
-    Vec3 w{};
-    if (!reload_engine_part_point(s_last_spot.part_off_cm, &w)) return;
+    Vec3 w{}; Quat q{};
+    if (!reload_engine_part_point(s_last_spot.part_kind, s_last_spot.part_off_cm, &w, &q)) return;
     s_last_spot.world = w;   // a fade-out stays where the gun last had it
+    if (s_last_spot.turn) prompt_face(s_last_spot, q);
     // TWO-CLOCKS: world (the drawn gun's part, read this rendered frame after the gun was posed for it)
     xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, Vec3{w.x, w.y, w.z + s_last_up}, s_frame_w_cm, 0.0f, /*priority=*/1, s_frame_h_cm);
 }
 
 void reload_prompt_prewarm() {
     if (!g_cfg.reload_prompts) return;
-    for (ReloadPromptKind k : {ReloadPromptKind::Pull, ReloadPromptKind::Mag, ReloadPromptKind::Shell}) art_for(k);
+    for (ReloadPromptKind k : {ReloadPromptKind::Pull, ReloadPromptKind::Mag, ReloadPromptKind::Shell})
+        art_for(k, 0);
+    art_for(ReloadPromptKind::Insert, 2);
 }
 
 void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {
@@ -231,7 +270,7 @@ void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {
         if (s_shown == ReloadPromptKind::None) return;
         if (!s_out) {
             // From full, down over the fade, where it last was.
-            const std::vector<uint8_t>* art = art_for(s_shown);
+            const std::vector<uint8_t>* art = art_for(s_shown, s_shown_dir);
             if (art == nullptr || !xrlayer_prompt_set(art->data(), s_key.w, s_key.h, now, 0, 0, (uint32_t)fade)) { prompt_retire(); return; }
             s_out = true; s_out_end = now + (uint64_t)fade;
         }
@@ -239,19 +278,28 @@ void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {
         prompt_pose(s_last_spot, s_last_up, s_last_w);
         return;
     }
-    const std::vector<uint8_t>* art = art_for(kind);
+    const std::vector<uint8_t>* art = art_for(kind, spot.dir);
     if (art == nullptr) return;
     // The chevron's tip `lift` over the spot: the picture's centre is half its height above its bottom, the tip kPad of
     // the height above that bottom. Both in real cm, then UE cm through the player's world scale.
     const float width = std::clamp(g_cfg.reload_prompt_width_cm * std::clamp(spot.scale, 0.1f, 10.0f), 1.0f, 100.0f);
     const float height = width * (float)s_key.h / (float)s_key.w;
     const float up = (std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) + height * (0.5f - kPad)) * uevr_world_scale();
+    // THE CHEVRON'S TIP IS THE SPOT: the pivot is the tip, reloadpromptlift beyond it, in the picture's own plane.
+    {
+        const float lift = std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f);
+        const float ext_v = height * (0.5f - kPad) + lift, ext_h = width * 0.5f - height * kPad + lift;
+        const float ws = uevr_world_scale();
+        const int d = std::clamp(spot.dir, 0, 3);
+        xrlayer_set_quad_pivot(XRLAYER_SLOT_PROMPT, (d == 1 ? ext_h : d == 3 ? -ext_h : 0.0f) * ws,
+                               (d == 0 ? -ext_v : d == 2 ? ext_v : 0.0f) * ws);
+    }
     // A NEW WORD, or back while it faded: the picture afresh, fading in, then held until let go (user 2026-11-23: MAG
     // stayed up over the charging handle where PULL belonged, when the pin kept an old picture).
-    if (s_shown != kind || s_out) {
+    if (s_shown != kind || s_out || s_shown_dir != spot.dir) {
         if (!xrlayer_prompt_set(art->data(), s_key.w, s_key.h, now, (uint32_t)fade, 0xFFFFFFFFu, 0)) return;
         xrlayer_clear_quad_orientation(XRLAYER_SLOT_PROMPT);   // no orientation = it faces you
-        s_shown = kind; s_out = false;
+        s_shown = kind; s_out = false; s_shown_dir = spot.dir;
     }
     s_last_spot = spot; s_last_up = up; s_last_w = width;
     prompt_pose(spot, up, width);

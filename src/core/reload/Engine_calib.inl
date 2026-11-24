@@ -1634,6 +1634,7 @@ void rw_menu_clear(const std::string& field) {
     else if (field == "pullhint") { e.prompt[0] = rw::PromptAdj{}; label = "PULL hint (this weapon)"; }
     else if (field == "maghint") { e.prompt[1] = rw::PromptAdj{}; label = "MAG hint (this weapon)"; }
     else if (field == "shellhint") { e.prompt[2] = rw::PromptAdj{}; label = "SHELL hint (this weapon)"; }
+    else if (field == "inserthint") { e.prompt[3] = rw::PromptAdj{}; label = "INSERT hint (this weapon)"; }
     else if (field == "chambercal") {
         const rw::Table def = rw::default_table();
         const rw::Weapon* bw = nullptr;
@@ -1698,7 +1699,7 @@ bool reload_engine_menu_command(const std::string& line) {
         if (rw_write(t, "receiver reset")) cal_panel("# Receiver zone reset\n## " + cal_weapon_name(key) + "\n*Back to the global reach (reloadseat).*\n", true);
         return true;
     }
-    if (line == "reloadcal:hint:0" || line == "reloadcal:hint:1" || line == "reloadcal:hint:2") {
+    if (line == "reloadcal:hint:0" || line == "reloadcal:hint:1" || line == "reloadcal:hint:2" || line == "reloadcal:hint:3") {
         const int k = line.back() - '0';
         if (s_cal_mode != 0) cal_end(false, "another calibration armed");
         cal_arm_hint(k);

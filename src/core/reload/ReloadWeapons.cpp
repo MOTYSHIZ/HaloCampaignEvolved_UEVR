@@ -115,7 +115,7 @@ std::string mag_json(const MagAnim& m) {
 }
 
 // One entry, every field written, so the file is the whole table and nothing in it is hidden.
-std::string prompts_json(const PromptAdj p[3]);   // below, with its reader
+std::string prompts_json(const PromptAdj p[kPromptKinds]);   // below, with its reader
 std::string weapon_json(const Weapon& w, bool fallback) {
     std::string o = "{\n";
     if (!fallback) o += "      \"match\": " + str_list(w.match) + ",\n";
@@ -259,15 +259,17 @@ bool read_pose(Ctx& c, const Value& e, const std::string& where, std::string& ou
 bool read_hold(Ctx& c, const Value& e, const std::string& where, bool& have, float out[7]);
 bool read_range(Ctx& c, const Value& e, const std::string& where, AnimRange& r);
 bool read_vec3(Ctx& c, const Value& e, const std::string& where, bool& have, float out[3], const char* what);
-// "prompts": { "pull": { "offset": [right, up, back], "scale": x }, "mag": ..., "shell": ... }, or null.
-bool read_prompts(Ctx& c, const Value& v, const std::string& where, PromptAdj out[3]) {
-    if (v.is_null()) { for (int i = 0; i < 3; ++i) out[i] = PromptAdj{}; return true; }
-    if (!v.is_obj()) return c.fail(v, where + " must be null or an object with pull / mag / shell");
+// "prompts": { "pull": { "offset": [right, up, back], "scale": x, "chevron": "down", "rotation": [p, y, r] }, "mag": ...,
+// "shell": ..., "insert": ... }, or null. "chevron" (down / right / up / left) and "rotation" are optional.
+const char* const kChevron[4] = {"down", "right", "up", "left"};
+bool read_prompts(Ctx& c, const Value& v, const std::string& where, PromptAdj out[kPromptKinds]) {
+    if (v.is_null()) { for (int i = 0; i < kPromptKinds; ++i) out[i] = PromptAdj{}; return true; }
+    if (!v.is_obj()) return c.fail(v, where + " must be null or an object with pull / mag / shell / insert");
     for (std::size_t i = 0; i < v.keys.size(); ++i) {
         const std::string& k = v.keys[i];
         if (!k.empty() && k[0] == '_') continue;
-        const int idx = k == "pull" ? 0 : k == "mag" ? 1 : k == "shell" ? 2 : -1;
-        if (idx < 0) return c.fail(v.items[i], where + "." + k + ": only pull, mag and shell");
+        const int idx = k == "pull" ? 0 : k == "mag" ? 1 : k == "shell" ? 2 : k == "insert" ? 3 : -1;
+        if (idx < 0) return c.fail(v.items[i], where + "." + k + ": only pull, mag, shell and insert");
         const Value& e = v.items[i];
         PromptAdj a{};
         if (!e.is_null()) {
@@ -279,19 +281,33 @@ bool read_prompts(Ctx& c, const Value& v, const std::string& where, PromptAdj ou
                                      for (float& o : a.off) o = std::clamp(o, -100.0f, 100.0f); }
                 else if (f == "scale") { if (!read_num(c, e.items[j], w, a.scale, true, 1.0f)) return false;
                                          if (!(a.scale >= 0.1f && a.scale <= 10.0f)) a.scale = 1.0f; }
+                else if (f == "chevron") {
+                    const Value& cv = e.items[j];
+                    if (cv.is_null()) { a.dir = -1; continue; }
+                    if (!cv.is_str()) return c.fail(cv, w + " must be \"down\", \"right\", \"up\" or \"left\"");
+                    a.dir = -1;
+                    for (int d = 0; d < 4; ++d) if (lower(cv.s) == kChevron[d]) a.dir = d;
+                    if (a.dir < 0) return c.fail(cv, w + " must be \"down\", \"right\", \"up\" or \"left\"");
+                }
+                else if (f == "rotation") { if (!read_vec3(c, e.items[j], w, a.has_rot, a.rot, "pitch, yaw, roll (degrees, in the gun's frame)")) return false; }
             }
         }
         out[idx] = a;
     }
     return true;
 }
-std::string prompts_json(const PromptAdj p[3]) {
-    if (p[0].is_default() && p[1].is_default() && p[2].is_default()) return "null";
+std::string prompts_json(const PromptAdj p[kPromptKinds]) {
+    bool any = false;
+    for (int i = 0; i < kPromptKinds; ++i) if (!p[i].is_default()) any = true;
+    if (!any) return "null";
     std::string o = "{";
-    const char* names[3] = {"pull", "mag", "shell"};
-    for (int i = 0; i < 3; ++i) {
+    const char* names[kPromptKinds] = {"pull", "mag", "shell", "insert"};
+    for (int i = 0; i < kPromptKinds; ++i) {
         o += std::string(i ? ", " : " ") + "\"" + names[i] + "\": { \"offset\": [" + num(p[i].off[0]) + ", " + num(p[i].off[1]) + ", " +
-             num(p[i].off[2]) + "], \"scale\": " + num(p[i].scale) + " }";
+             num(p[i].off[2]) + "], \"scale\": " + num(p[i].scale);
+        if (p[i].dir >= 0 && p[i].dir < 4) o += std::string(", \"chevron\": \"") + kChevron[p[i].dir] + "\"";
+        if (p[i].has_rot) o += ", \"rotation\": [" + num(p[i].rot[0]) + ", " + num(p[i].rot[1]) + ", " + num(p[i].rot[2]) + "]";
+        o += " }";
     }
     return o + " }";
 }

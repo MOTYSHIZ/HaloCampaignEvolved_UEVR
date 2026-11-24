@@ -29,7 +29,7 @@ bool      s_pr_warm = false;        // the words drawn (reload_prompt_prewarm) f
 Vec3      s_pr_aim_room{};          // the aim controller as the handle spot was noted (room metres), and its turn
 Quat      s_pr_aim_q{0.0f, 0.0f, 0.0f, 1.0f};
 // THE HINT CALIBRATION'S LIVE PLACE (Engine_hint_cal.inl): while it runs, its hint is shown here, base and weapon together.
-struct PromptCalLive { float off[3] = {0.0f, 0.0f, 0.0f}; float scale = 1.0f; };
+struct PromptCalLive { float off[3] = {0.0f, 0.0f, 0.0f}; float scale = 1.0f; int dir = -1; bool has_rot = false; float rot[3] = {0.0f, 0.0f, 0.0f}; };
 PromptCalLive s_pr_cal;
 bool      s_pr_cal_on = false;
 int       s_hc_kind_shown();       // Engine_hint_cal.inl
@@ -89,27 +89,47 @@ Vec3 prompt_belt_spot() {
         spot = reload_world_room(top, s_snap.head);
     return spot;
 }
-// Where a hint goes for the weapon in hand: the base plus this weapon's own, or the calibration's live values.
-void prompt_adj(int kind, float off_m[3], float* scale) {
+// The chevron a hint has with nothing set: INSERT's points up into the well, the rest down onto what they mark.
+int prompt_default_dir(int kind) { return kind == 3 ? 2 : 0; }
+// Where a hint goes for the weapon in hand: the base plus this weapon's own, or the calibration's live values. The
+// chevron and the turned rotation are the weapon's own when it has them, else the base's.
+void prompt_adj(int kind, float off_m[3], float* scale, int* dir = nullptr, bool* has_rot = nullptr, float rot[3] = nullptr) {
     if (s_pr_cal_on && s_cal_mode == 12 && s_hc_kind_shown() == kind) {
         for (int i = 0; i < 3; ++i) off_m[i] = s_pr_cal.off[i] * 0.01f;
         *scale = s_pr_cal.scale;
+        if (dir) *dir = s_pr_cal.dir >= 0 ? s_pr_cal.dir : prompt_default_dir(kind);
+        if (has_rot) *has_rot = s_pr_cal.has_rot;
+        if (rot) for (int i = 0; i < 3; ++i) rot[i] = s_pr_cal.rot[i];
         return;
     }
     const rw::PromptAdj& b = s_rw_table.prompt_base[kind];
     const rw::PromptAdj& w = rw_held().prompt[kind];
     for (int i = 0; i < 3; ++i) off_m[i] = (b.off[i] + w.off[i]) * 0.01f;
     *scale = b.scale * w.scale;
+    if (dir) *dir = w.dir >= 0 ? w.dir : b.dir >= 0 ? b.dir : prompt_default_dir(kind);
+    const rw::PromptAdj& r = w.has_rot ? w : b;
+    if (has_rot) *has_rot = r.has_rot;
+    if (rot) for (int i = 0; i < 3; ++i) rot[i] = r.rot[i];
 }
+// A hint turned with the gun (reloadhintturn) with no rotation of its own faces out of the gun's side toward the
+// player: its picture looks along the gun's right (left for a left-handed aim), upright with the gun.
+void prompt_default_rot(float rot[3]) { rot[0] = 0.0f; rot[1] = g_cfg.aim_left_hand ? -90.0f : 90.0f; rot[2] = 0.0f; }
 
-// THE DRAWN GUN'S RACK PART and its rotation, read now: the frame PULL rides. The part's world centre is the one the rack
-// zone tests use (sl_part_world_now); the rotation is that component's own.
-bool prompt_part_frame(Vec3* centre, Quat* q) {
-    void* key = nullptr;
-    if (!sl_part_world_now(centre, &key) || key == nullptr) return false;
+// THE DRAWN GUN'S PART a hint rides, and its rotation, read now. kind 0 (PULL): the rack part, its world centre the one
+// the rack zone tests use (sl_part_world_now), the rotation that component's own. kind 3 (INSERT): the gun's magazine
+// (hidden while out), where a magazine seats (mag_well_world_now).
+bool prompt_part_frame(int kind, Vec3* centre, Quat* q) {
     Vec3 rot{};
-    if (!call_ret_vec3(static_cast<API::UObject*>(key), L"K2_GetComponentRotation", &rot)) return false;
+    if (kind == 3) {
+        bool rot_ok = false;
+        if (!mag_well_world_now(centre, &rot, &rot_ok) || !rot_ok) return false;
+    } else {
+        void* key = nullptr;
+        if (!sl_part_world_now(centre, &key) || key == nullptr) return false;
+        if (!call_ret_vec3(static_cast<API::UObject*>(key), L"K2_GetComponentRotation", &rot)) return false;
+    }
     if (!std::isfinite(rot.x) || !std::isfinite(rot.y) || !std::isfinite(rot.z)) return false;
+    if (!std::isfinite(centre->x) || !std::isfinite(centre->y) || !std::isfinite(centre->z)) return false;
     *q = rotator_to_quat(rot.x, rot.y, rot.z);
     return true;
 }
@@ -119,6 +139,12 @@ Vec3 prompt_part_offset(const Quat& q, const float off_cm[3]) {
     return quat_rotate(q, Vec3{-off_cm[2] * k, off_cm[0] * k, off_cm[1] * k});
 }
 
+// reloadhintturn: a hint on the gun keeps its rotation in the gun's frame (its own, or facing out of the gun's side).
+void prompt_turn(ReloadPromptSpot& at) {
+    const bool had = at.turn;   // prompt_adj wrote whether a rotation is set into `turn`
+    at.turn = g_cfg.reload_hint_turn && at.part;
+    if (at.turn && !had) prompt_default_rot(at.turn_rot);
+}
 void hint_outline_tick(int due);   // Engine_hint_outline.inl: draws the outline for the hint due (-1 none)
 bool hint_outline_ready(int kind); // ...and whether it has something to outline for it
 bool      s_pr_ins_now = false;     // the trigger asked for the INSERT hint
@@ -169,15 +195,15 @@ void prompt_tick() {
     const bool rack_seen = (s_engine_tick - s_pr_rack_tick) <= 2u;
     if (((on && pull) || (cal_kind == 0 && rack_seen)) && s_pr_rack_dev >= 0) {
         want = ReloadPromptKind::Pull;
-        prompt_adj(0, adj, &scale);
+        prompt_adj(0, adj, &scale, &at.dir, &at.turn, at.turn_rot);
         // ON THE DRAWN GUN, when its rack part can be read: the overlay is put where the gun's part is, every rendered
         // frame (reload_prompt_frame), and its offset is fixed in the gun's frame -- a point on the gun, at its true depth
         // in stereo and on the same line of sight in mono (user 2026-11-24: "I want them tracked in game world space so
         // they look proper as the gun moves"). The controller frame below is the fallback: the visible gun is posed by
         // Player IK with smoothing and reach limits, so a point riding the controller drifted from the handle it marks.
         Vec3 pc{}; Quat pq{};
-        if (prompt_part_frame(&pc, &pq)) {
-            at.part = true;
+        if (prompt_part_frame(0, &pc, &pq)) {
+            at.part = true; at.part_kind = 0;
             for (int i = 0; i < 3; ++i) at.part_off_cm[i] = adj[i] * 100.0f;
             const Vec3 o = prompt_part_offset(pq, at.part_off_cm);
             at.world = Vec3{pc.x + o.x, pc.y + o.y, pc.z + o.z};
@@ -193,9 +219,10 @@ void prompt_tick() {
         at.view_off_m = Vec3{adj[0], adj[1], adj[2]};
         if (!at.part) at.world = s_pr_rack_w;
         at.scale = scale;
+        prompt_turn(at);
     } else if (((on && (s_pr_mag || s_pr_shell)) || cal_kind == 1 || cal_kind == 2) && belt_fresh) {
         want = cal_kind == 2 || (cal_kind < 0 && s_pr_shell) ? ReloadPromptKind::Shell : ReloadPromptKind::Mag;
-        prompt_adj(want == ReloadPromptKind::Shell ? 2 : 1, adj, &scale);
+        prompt_adj(want == ReloadPromptKind::Shell ? 2 : 1, adj, &scale, &at.dir);
         at.scale = scale;
         // The pouch belongs to the body: the room offset from the head, both from the room the poses report. The spot is
         // the top of the magazine (or shell) drawn there, read this tick and taken into the same room.
@@ -211,7 +238,22 @@ void prompt_tick() {
     if (!ins_wait) { s_pr_ins_since = 0; s_pr_ins_now = false; }
     else { if (s_pr_ins_since == 0) s_pr_ins_since = now; if (trig) s_pr_ins_now = true; }
     const bool ins = on && ins_wait && (s_pr_ins_now || now - s_pr_ins_since >= ms_to_ticks(std::clamp(g_cfg.reload_prompt_delay_ms, 0, 20000)));
-    const int due = want == ReloadPromptKind::Pull ? 0 : want == ReloadPromptKind::Mag ? 1 : want == ReloadPromptKind::Shell ? 2 : ins ? 3 : -1;
+    // INSERT AS WORDS TOO: under the magazine well, on the drawn gun's magazine, its chevron pointing up into it by default.
+    if (want == ReloadPromptKind::None && (ins || cal_kind == 3)) {
+        Vec3 pc{}; Quat pq{};
+        if (prompt_part_frame(3, &pc, &pq)) {
+            want = ReloadPromptKind::Insert;
+            prompt_adj(3, adj, &scale, &at.dir, &at.turn, at.turn_rot);
+            at.part = true; at.part_kind = 3;
+            for (int i = 0; i < 3; ++i) at.part_off_cm[i] = adj[i] * 100.0f;
+            const Vec3 o = prompt_part_offset(pq, at.part_off_cm);
+            at.world = Vec3{pc.x + o.x, pc.y + o.y, pc.z + o.z};
+            at.scale = scale;
+            prompt_turn(at);
+        }
+    }
+    const int due = want == ReloadPromptKind::Pull ? 0 : want == ReloadPromptKind::Mag ? 1 : want == ReloadPromptKind::Shell ? 2 :
+                    (want == ReloadPromptKind::Insert || ins) ? 3 : -1;
     hint_outline_tick(cal ? -1 : due);
     // THE WORDS: with the outline alone (reloadhintstyle 1) they stand in where there is nothing to outline, and a hint
     // being placed by hand is always the words.

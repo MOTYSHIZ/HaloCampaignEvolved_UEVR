@@ -396,6 +396,7 @@ std::atomic<int>      g_dev_idx[XRLAYER_SLOTS]{};
 std::atomic<bool>     g_dev_aim[XRLAYER_SLOTS]{};
 std::atomic<float>    g_dev_lx[XRLAYER_SLOTS]{}, g_dev_ly[XRLAYER_SLOTS]{}, g_dev_lz[XRLAYER_SLOTS]{}, g_dev_up[XRLAYER_SLOTS]{};
 std::atomic<float>    g_dev_vx[XRLAYER_SLOTS]{}, g_dev_vy[XRLAYER_SLOTS]{}, g_dev_vz[XRLAYER_SLOTS]{};   // the head-yaw offset
+std::atomic<float>    g_piv_r[XRLAYER_SLOTS]{}, g_piv_u[XRLAYER_SLOTS]{};   // xrlayer_set_quad_pivot, UE cm
 // The MONO camera the head-relative offsets were measured against, published for readers on the
 // SUBMIT thread that need to turn an offset back into a world point. note_eye writes it every
 // frame. Anything reading g_tgt_* for WORLD-SPACE maths must add this back when the slot's
@@ -2316,7 +2317,7 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
                   float cam_yaw, float cam_pitch, float cam_roll,
                   float world_cm, float hold_cm, float flat_m,
                   XrPosef* out_pose, float* out_size_m, float* out_ang,
-                  const XrQuaternionf* orient = nullptr) {
+                  const XrQuaternionf* orient = nullptr, float piv_r_cm = 0.0f, float piv_u_cm = 0.0f) {
     const Mirror m = mirror_load();
 
     auto* p = API::get()->param();
@@ -2492,6 +2493,13 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
     // and the head-local basis is identity, so this reduces to head_q -- byte for byte the behaviour
     // every slot had before the pane existed.
     out_pose->orientation = (orient != nullptr) ? xr_mul(head_q, *orient) : head_q;
+    // THE PIVOT (xrlayer_set_quad_pivot): the target is that point of the picture, not its centre. In the quad's own axes
+    // (x right, y up), at the scale the flattening gave the quad.
+    if (piv_r_cm != 0.0f || piv_u_cm != 0.0f) {
+        const float pk = flattened ? (flat_m / dist_m) : 1.0f;
+        const XrVector3f o = xr_rotate(out_pose->orientation, XrVector3f{piv_r_cm / cm_per_m * pk, piv_u_cm / cm_per_m * pk, 0.0f});
+        out_pose->position.x -= o.x; out_pose->position.y -= o.y; out_pose->position.z -= o.z;
+    }
     return true;
 }
 
@@ -3891,6 +3899,13 @@ void xrlayer_retire_quad(int slot) {
     // Same reasoning for room-relative: the next user of the slot must opt in, not inherit it.
     g_tgt_viewrel[slot].store(false, std::memory_order_relaxed);
     g_tgt_devrel[slot].store(false, std::memory_order_relaxed);
+    g_piv_r[slot].store(0.0f, std::memory_order_relaxed); g_piv_u[slot].store(0.0f, std::memory_order_relaxed);
+}
+
+void xrlayer_set_quad_pivot(int slot, float right_cm, float up_cm) {
+    if (slot < 0 || slot >= XRLAYER_SLOTS) return;
+    g_piv_r[slot].store(std::isfinite(right_cm) ? right_cm : 0.0f, std::memory_order_relaxed);
+    g_piv_u[slot].store(std::isfinite(up_cm) ? up_cm : 0.0f, std::memory_order_relaxed);
 }
 
 void xrlayer_invalidate_capture(int slot) {
@@ -4608,7 +4623,8 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
                                 g_tgt_cm[s].load(std::memory_order_relaxed),
                                 g_tgt_hold[s].load(std::memory_order_relaxed),
                                 flat_m,
-                                &sn.pose, &sn.size_m, &sn.ang, orient_p);
+                                &sn.pose, &sn.size_m, &sn.ang, orient_p,
+                                g_piv_r[s].load(std::memory_order_relaxed), g_piv_u[s].load(std::memory_order_relaxed));
         // Second extent, through the SAME cm_per_m compute_pose used for the first -- read back off
         // size_m rather than re-deriving, so the two axes cannot end up on different scales if the
         // world-scale handling in compute_pose ever changes.
