@@ -120,6 +120,11 @@ struct Rack {
     float chamber_at[3] = {0.0f, 0.0f, 0.0f};
     float chamber_rot[3] = {0.0f, 0.0f, 0.0f};
     float chamber_scale = 1.0f;
+    // THE GUN'S OWN ROUND, LIFTED INTO THE PORT ("chamberLift", cm; user 2026-11-23: the round the Magnum's draw shows):
+    // while a round is chambered, the game's own round part (the *_Bullet_* part on the magazine) rises this far along its
+    // own up as the slide comes back, all of it once the slide is back 2.5 cm, so a press check shows the chambered round
+    // the way the game's draw animation does (it lifts the Magnum's 2.14 cm with the slide locked back). 0 = never.
+    float chamber_lift = 0.0f;
     float eject_from[3] = {0.0f, 0.0f, 0.0f};
     float eject_dir[3] = {0.0f, 0.62f, 0.78f};
     float eject_speed = 2.0f;

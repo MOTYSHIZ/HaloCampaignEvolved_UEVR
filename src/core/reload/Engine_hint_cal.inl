@@ -16,6 +16,7 @@ namespace {   // with the declarations in ReloadEngine.cpp
 
 int   s_hc_kind = 0;              // 0 PULL, 1 MAG, 2 SHELL
 bool  s_hc_held = false;          // the off hand is carrying it
+bool  s_hc_grip_prev = false;     // its own: cal_tick() has already moved s_cal_grip_prev on by the time this runs
 Vec3  s_hc_grab_d{};              // the hint's spot in the hand's own frame at the grab (room metres)
 bool  s_hc_aim_prev = false;
 long long s_hc_stick_at = 0;
@@ -63,7 +64,7 @@ bool cal_arm_hint(int kind) {
     s_cal_weapon = key;
     if (two_hand_latched()) two_hand_reset("reload calibration");
     cal_face_buttons(&s_cal_bx_prev, &s_cal_by_prev);
-    s_cal_grip_prev = cal_off_grip();
+    s_hc_grip_prev = cal_off_grip();
     s_hc_aim_prev = s_cal_trig_aim.load(std::memory_order_relaxed);
     s_hc_held = false; s_hc_stick_at = 0; s_hc_reset = 0;
     s_hc_panel_last.clear();   // the instructions show again for this arm
@@ -84,8 +85,8 @@ void cal_tick_hint() {
     const bool xpress = bx && !s_cal_bx_prev, ypress = by && !s_cal_by_prev;
     s_cal_bx_prev = bx; s_cal_by_prev = by;
     const bool grip = cal_off_grip();
-    const bool gpress = grip && !s_cal_grip_prev;
-    s_cal_grip_prev = grip;
+    const bool gpress = grip && !s_hc_grip_prev;
+    s_hc_grip_prev = grip;
     Vec3 s0{}; Quat fq{};
     const bool have = hc_frame(&s0, &fq) && s_snap.poses_ok;
     { static bool s_had = false; if (have != s_had) { s_had = have; cal_panel_now(); } }   // the wait ended or began

@@ -3,8 +3,8 @@
 //
 // A weapon whose entry has a chamberRound shows a copy of its ejected round (chargeHandle.ejectRound: the Magnum's own
 // casing) in the chamber while the player's count has a round there. It is ATTACHED to the gun component, so the engine
-// carries it with the gun at render rate, and the slide covers it until a press check opens the port. The game's own gun
-// has no chambered round to show (its only round part is the top of the magazine).
+// carries it with the gun at render rate, and the slide covers it until a press check opens the port. The Magnum no
+// longer uses it: its press check lifts the gun's own round part instead (chamberLift, below).
 //
 // Its place is calibrated by hand (mode 13, "Place chambered round"): the round shows; the off grip carries it, keeping
 // its place and turn in the hand; the off stick sizes it; the aim trigger saves; Y puts back the built-in place.
@@ -72,10 +72,12 @@ void ch_hide() {
     s_ch_last[0] = 1e9;   // a new copy needs its place set
 }
 
+void chamber_lift_tick();   // below: the gun's own round lifted for a press check
 // Every engine tick: shown, placed and hidden.
 void chamber_round_tick() {
     const rw::Rack& r = rw_held().rack;
     const bool cal = s_ch_cal.on && s_cal_mode == 13;
+    chamber_lift_tick();
     const bool want = cal || (r.have_chamber_round && g_cfg.mag_drop && am_counting() && am_chamber() > 0);
     auto* gun = want ? reload_weapon_default_comp() : nullptr;
     API::UObject* mesh = s_round_mesh.get();
@@ -116,6 +118,58 @@ void chamber_round_tick() {
     }
     { alignas(16) uint8_t q2[64] = {0}; const double s3[3] = {sc, sc, sc}; memcpy(q2, s3, 24); c->call_function(L"SetRelativeScale3D", q2); }
 }
+
+// ---- THE GUN'S OWN ROUND, LIFTED (chargeHandle.chamberLift; user 2026-11-23: "the equip animation shows an extra round
+// ... That extra is the one that I want to be visible"). The Magnum's draw animation raises its round part (Bullet_M, the
+// magazine's top rounds) 2.14 cm along the part's own up while the slide is locked back, which puts its top round in the
+// open port. A press check does the same: with a round chambered, the part rises with the slide's pull, all the way once
+// the slide is back 2.5 cm, and is shown even with the magazine otherwise empty. Its socket keeps every game animation;
+// the lift is an offset on the part's relative place, set only when it changes.
+struct ChLift { TrackedObject comp; double orig[3] = {0, 0, 0}; double up[3] = {0, 0, 1}; double last = 0.0; bool shows = false; };
+ChLift s_chl;
+
+void chl_set(API::UObject* c, double lift) {
+    const double loc[3] = {s_chl.orig[0] + s_chl.up[0] * lift, s_chl.orig[1] + s_chl.up[1] * lift, s_chl.orig[2] + s_chl.up[2] * lift};
+    if (auto* fn = sc_fn(c, L"K2_SetRelativeLocation")) {
+        alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true; const bool no = false, yes = true;
+        sm_put(fn, p, sizeof(p), L"NewLocation", loc, 24, &ok);
+        sm_put(fn, p, sizeof(p), L"bSweep", &no, 1, &ok);
+        sm_put(fn, p, sizeof(p), L"bTeleport", &yes, 1, &ok);
+        if (ok) fn->call(c, p);
+    }
+    s_chl.last = lift;
+}
+
+// Puts the part back where the game had it (a weapon change, the lift switched off).
+void chl_release() {
+    if (auto* c = s_chl.comp.get()) {
+        if (s_chl.last != 0.0) chl_set(c, 0.0);
+    }
+    s_chl = ChLift{};
+}
+
+// Every engine tick, after am_bullets_tick (which shows the part while the magazine has rounds).
+void chamber_lift_tick() {
+    const rw::Rack& r = rw_held().rack;
+    API::UObject* c = (r.chamber_lift > 0.0f && g_cfg.mag_drop && am_counting() && s_am_bul.n > 0) ? s_am_bul.parts[0].get() : nullptr;
+    if (c == nullptr) { if (s_chl.comp.get() != nullptr || s_chl.last != 0.0) chl_release(); return; }
+    if (s_chl.comp.get() != c) {
+        chl_release();
+        s_chl.comp.set(c);
+        if (auto* pl = c->get_property_data<double>(L"RelativeLocation")) if (!IsBadReadPtr(pl, 24)) { s_chl.orig[0] = pl[0]; s_chl.orig[1] = pl[1]; s_chl.orig[2] = pl[2]; }
+        double rr[3] = {0, 0, 0};
+        if (auto* pr = c->get_property_data<double>(L"RelativeRotation")) if (!IsBadReadPtr(pr, 24)) { rr[0] = pr[0]; rr[1] = pr[1]; rr[2] = pr[2]; }
+        const QD q = rot_to_qd(rr);
+        const double z[3] = {0, 0, 1};
+        qd_rot(q, z, s_chl.up);   // the part's own up, in its socket's frame
+    }
+    const bool chambered = am_chamber() > 0 && s_reload == ReloadState::Idle;
+    const double pull_cm = (double)g_slide_pull.load(std::memory_order_relaxed) * 304.8;
+    const double want = chambered ? (double)r.chamber_lift * std::clamp(pull_cm / 2.5, 0.0, 1.0) : 0.0;
+    if (std::fabs(want - s_chl.last) > 0.01) chl_set(c, want);
+    s_chl.shows = want > 0.01;   // am_bullets_tick shows the part while lifted, the magazine empty or not
+}
+bool chamber_lift_shows() { return s_chl.shows; }
 
 // ---- mode 13: placing it by hand.
 void ch_cal_end() { s_ch_cal.on = false; s_ch_held = false; }
