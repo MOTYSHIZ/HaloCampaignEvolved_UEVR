@@ -1899,9 +1899,11 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
 
     // The staging-buffer path: either the WHOLE generated atlas (nothing captured yet), or the
     // GENERATED cells laid back over a captured atlas -- cell 0 for the reticule's stale fall-back,
-    // the guide's cell whenever the guide is being drawn, the text panel's while a notice shows, and the
-    // vehicle-facing marker's while it is posed.
-    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell || reload_cell) {
+    // the guide's cell whenever the guide is being drawn, the text panel's while a notice shows, the
+    // vehicle-facing marker's while it is posed, the reload ring's and the reload prompt's while they show.
+    // Every generated cell that can be posed must be a term here: the CopyResource above has just written
+    // the captured atlas, in which that cell is empty, so a cell left out is submitted as a clear quad.
+    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell || reload_cell || prompt_cell) {
         const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
                                ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
 
