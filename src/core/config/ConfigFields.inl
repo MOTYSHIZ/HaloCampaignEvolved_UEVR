@@ -2028,6 +2028,8 @@
     // ...and that round comes off the reserve for good (rackejectlose). Off by default: losing reserve ammunition adds
     // little to play, so the round leaves the gun and is back in the reserve.
     bool  rack_eject_lose = false;
+    // rackejectgravity: how heavy a round the rack throws falls, times the world's gravity (user 2026-11-23: 1.5).
+    float rack_eject_gravity = 1.5f;
     // THE LEFT HAND PLAYS THE COVER'S OPENING when the eject button opens it (coverbuttonhand): the drawn hand goes to the
     // cover and plays the game's own grip frames while it opens. Off by default, as a hand taken off the controller by a
     // button press is intrusive; the hand stays on the controller. Player key, live.

@@ -218,6 +218,7 @@ local HINTS = {
     reloadholdfire = { t = "bool" },
     rackeject      = { t = "bool" },
     rackejectlose  = { t = "bool" },
+    rackejectgravity = { t = "drag", min = 0, max = 5 },
     coverbuttonhand = { t = "bool" },
     reloadprompts  = { t = "bool" },
     reloadpromptdelay = { t = "drag", min = 0, max = 10000 },
@@ -357,7 +358,7 @@ local LABELS = {
     holstergren = "Grab grenades from your chest pouches",
     stabilitygrenminthrow = "Slowest swing that still throws",
     forcetubelog = "Record the gunstock kicks",
-    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", coverbuttonhand = "Reload button opens a cover with your left hand", reloadprompts = "Show reload prompts", reloadpromptdelay = "Prompt delay for the charging handle (ms)", reloadpromptwidth = "Prompt size (cm wide)", reloadpromptlift = "Prompt height over the spot (cm)", reloadpromptalpha = "Prompt opacity", reloadpromptfade = "Prompt fade (ms)", reloadpromptfont = "Prompt font", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
+    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", rackejectgravity = "Ejected rounds fall (x gravity)", coverbuttonhand = "Reload button opens a cover with your left hand", reloadprompts = "Show reload prompts", reloadpromptdelay = "Prompt delay for the charging handle (ms)", reloadpromptwidth = "Prompt size (cm wide)", reloadpromptlift = "Prompt height over the spot (cm)", reloadpromptalpha = "Prompt opacity", reloadpromptfade = "Prompt fade (ms)", reloadpromptfont = "Prompt font", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
     holsterpollthrowlog = "Record grenade throws",
     grenadeswallowlog = "Record the grenade button strip",
     palettetwohandmin = "Two-handed hold: closest grip", palettetwohandmax = "Two-handed hold: furthest grip",
@@ -1247,6 +1248,13 @@ local function draw_reload_calibration()
            "Press it, close this menu: the zone is drawn at the receiver. Left stick up/down grows or shrinks it;\n" ..
            "it does not move. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
            "Put the receiver zone of the weapon in your hand back to the global reach (reloadseat).")
+        ma("reloadcal:eject", 11, 0, "Calibrate round eject", "Cancel round eject calibration", "ejectcal",
+           "Where a round the charging handle throws out leaves the gun, which way it flies and how fast.\n" ..
+           "Press it, close this menu: an arrow is drawn on the gun from the ejection point. Grip it with your left\n" ..
+           "hand to carry it: it keeps its place in your hand, so move it to the ejection port and turn it the way\n" ..
+           "the round should fly. Left stick up/down: faster/slower (the arrow grows). X throws a test round, Y puts\n" ..
+           "the default back. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.",
+           "Put the round eject of the weapon in your hand back to the default throw (from the charging handle, out to the right).")
         ma("reloadcal:zone:0", 10, 0, "Calibrate charge handle grab zone", "Cancel charge handle zone calibration", "handlezone",
            "Where your hand grabs the slide, pump or charging handle, and how near it must be.\n" .. zone_tip,
            "Put the charge handle grab zone of the weapon in your hand back to its built-in place.")

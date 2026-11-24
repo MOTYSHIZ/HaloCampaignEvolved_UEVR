@@ -169,6 +169,9 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"coverGrabSound\": " + (r.cover_grab_sound.empty() ? std::string("null") : "\"" + esc(r.cover_grab_sound) + "\"") + ",\n";
     o += "        \"coverOpenSound\": " + (r.cover_open_sound.empty() ? std::string("null") : "\"" + esc(r.cover_open_sound) + "\"") + ",\n";
     o += "        \"coverCloseSound\": " + (r.cover_close_sound.empty() ? std::string("null") : "\"" + esc(r.cover_close_sound) + "\"") + ",\n";
+    o += "        \"ejectFrom\": " + (r.have_eject ? "[" + num(r.eject_from[0]) + ", " + num(r.eject_from[1]) + ", " + num(r.eject_from[2]) + "]" : std::string("null")) + ",\n";
+    o += "        \"ejectDir\": [" + num(r.eject_dir[0]) + ", " + num(r.eject_dir[1]) + ", " + num(r.eject_dir[2]) + "],\n";
+    o += "        \"ejectSpeed\": " + num(r.eject_speed) + ",\n";
     o += "        \"handGrip\": ";
     if (!r.have_hand_grip) o += "null,\n";
     else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
@@ -246,6 +249,7 @@ bool read_pose(Ctx& c, const Value& e, const std::string& where, std::string& ou
 
 bool read_hold(Ctx& c, const Value& e, const std::string& where, bool& have, float out[7]);
 bool read_range(Ctx& c, const Value& e, const std::string& where, AnimRange& r);
+bool read_vec3(Ctx& c, const Value& e, const std::string& where, bool& have, float out[3], const char* what);
 bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
     if (v.is_null()) return true;
     if (!v.is_obj()) return c.fail(v, where + " must be an object");
@@ -305,6 +309,17 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
             if (!e.is_str() || e.s.size() < 2 || e.s[0] != '/' || e.s.size() > 255)
                 return c.fail(e, w + " must be null or a StaticMesh object path starting with / (e.g. /Game/.../SM_X.SM_X)");
             r.eject_round = e.s;
+        }
+        else if (k == "ejectFrom") { if (!read_vec3(c, e, w, r.have_eject, r.eject_from, "forward, right, up (cm)")) return false; }
+        else if (k == "ejectDir") {
+            bool have = false; float d[3] = {0.0f, 0.0f, 0.0f};
+            if (!read_vec3(c, e, w, have, d, "forward, right, up")) return false;
+            const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (have && n > 1e-4f) for (int j = 0; j < 3; ++j) r.eject_dir[j] = d[j] / n;
+        }
+        else if (k == "ejectSpeed") {
+            if (!read_num(c, e, w, r.eject_speed, true, 2.0f)) return false;
+            if (!(r.eject_speed >= 0.1f && r.eject_speed <= 10.0f)) r.eject_speed = 2.0f;
         }
         else if (k == "coverGrabSound" || k == "coverOpenSound" || k == "coverCloseSound") {
             std::string& dst = k == "coverGrabSound" ? r.cover_grab_sound : k == "coverOpenSound" ? r.cover_open_sound : r.cover_close_sound;
@@ -855,7 +870,10 @@ std::string table_to_json(const Table& t, bool stamp) {
          "(by hand, or the button again) and a fresh one goes in with the cover held open, then push the cover down and it shuts "
          "through this range. chargeHandle.coverGrabSound / coverOpenSound / coverCloseSound: sounds (Wwise event names) as "
          "the hand takes the cover, as it reaches open and as it reaches shut, chosen in the menu's Sounds step; null = none "
-         "(an empty open sound plays magazine.unlockSound). chargeHandle.coverTravel: cm your hand moves, up or down, for the whole open or shut (null = 12). "
+         "(an empty open sound plays magazine.unlockSound). chargeHandle.ejectFrom / ejectDir / ejectSpeed: where a racked "
+         "round is thrown from (cm forward, right, up on the gun), which way (the same axes) and how fast (m/s), set with the "
+         "menu's Calibrate round eject; ejectFrom null = the default throw, from the charging handle out to the right and up. "
+         "chargeHandle.coverTravel: cm your hand moves, up or down, for the whole open or shut (null = 12). "
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
          "handHoldOffset: cm the magazine or shell sits from where its hold puts it, in the wrist's frame, on top of any hold or "
          "pose override; set by Calibrate magazine hand offset (its X clears it); null = none. "
