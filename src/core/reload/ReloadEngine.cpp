@@ -125,6 +125,7 @@ struct ZoneSnap {
     unsigned seq = 0;            // which snapshot this is: a consumer logs it, never re-samples
     bool  poses_ok = false;      // the head and both hands resolved: the tests may use this snapshot
     Vec3  head{};                // HMD, room metres
+    Quat  head_q{};              // ...and its rotation
     Vec3  aim{};  Quat aim_q{};  // the AIMING hand, aim pose (the frame the weapon is placed on)
     Quat  aim_fix{};             // the placement's own fix on that pose, resolved once here
     Vec3  r{}, u{}, f{};         // the aim-fixed frame: right, up, forward

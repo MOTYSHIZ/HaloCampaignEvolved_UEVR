@@ -3328,6 +3328,7 @@ void zone_snapshot_take() {
     const bool aim_ok  = aidx >= 0 && get_pose(aidx, &s.aim, &s.aim_q, /*use_aim=*/true);
     const bool off_ok  = oidx >= 0 && get_pose(oidx, &s.off, &s.off_q, /*use_aim=*/false);
     s.poses_ok = head_ok && aim_ok && off_ok;
+    s.head_q = hq;
     if (aim_ok) {
         s.aim_fix = placement_aim_fix(s.aim_q);
         s.f = quat_forward(s.aim_fix);

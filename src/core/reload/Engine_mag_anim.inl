@@ -779,6 +779,15 @@ bool ma_line_progress(const Vec3& hand_w, float* u) {
     *u = (float)(d / L2);
     return true;
 }
+// How far the hand is from the line at the point it has reached (gun-frame cm): what the projection above throws away.
+bool ma_line_offset(const Vec3& hand_w, float u, float* off_cm) {
+    double h[3];
+    if (!ma_world_to_gun(hand_w, h)) return false;
+    double o2 = 0.0;
+    for (int i = 0; i < 3; ++i) { const double c = h[i] - (s_ma_h0[i] + (s_ma_le[i] - s_ma_ls[i]) * u); o2 += c * c; }
+    *off_cm = (float)std::sqrt(o2);
+    return true;
+}
 bool ma_line_point(float u, Vec3* w) {
     double l[3];
     for (int i = 0; i < 3; ++i) l[i] = s_ma_ls[i] + (s_ma_le[i] - s_ma_ls[i]) * u;
@@ -1226,7 +1235,17 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
         }
         float d = 0.0f;
         if (hand && ma_line_progress(hw, &d)) {
-            if (d < -0.35f) {   // taken back off the mouth: in the hand again
+            // TAKEN BACK OFF THE MOUTH: drawn back behind it, or pulled away from the line in any direction. The progress
+            // is a projection onto the line, so a hand taken sideways or out kept the magazine in the well however far it
+            // went (user 2026-11-24: "once you start a mag pushing, it's hard to cancel ... my hand is stuck"). Leaving
+            // takes half again the reach that put it on (no flicker at the edge), and drawing back a fifth of the path.
+            float off = 0.0f;
+            const float reach = (ma_w().grab_radius > 0.0f ? ma_w().grab_radius : 12.0f) * 1.5f;
+            const bool away = ma_line_offset(hw, std::clamp(d, 0.0f, 1.0f), &off) && off > reach;
+            if (d < -0.2f || away) {
+                if (g_cfg.reload_vr_log)
+                    API::get()->log_info("[Halo-CampE-UEVR] MAGANIM push let go of: the hand %s (%.0f%% along, %.1f cm off the line)",
+                                         away ? "left the line" : "drew back off the mouth", d * 100.0f, off);
                 s_ma_unblend_at = now_ticks(); s_ma_blend_at = 0;
                 ma_pose(s_ma_range, s_ma_p0);
                 s_ma_mouth_armed = false;
