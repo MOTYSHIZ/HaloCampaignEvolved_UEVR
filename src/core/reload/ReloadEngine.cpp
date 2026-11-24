@@ -2539,6 +2539,29 @@ bool reload_engine_part_point(int part_kind, const float off_cm[3], Vec3* out, Q
     return std::isfinite(out->x) && std::isfinite(out->y) && std::isfinite(out->z);
 }
 
+// EVERY RENDERED FRAME (Plugin.cpp, beside reload_prompt_frame): the dropped magazine is put where its box is now.
+void reload_drop_frame() {
+    if (!s_md_follow) return;
+    auto* m = s_magdrop.get();
+    auto* b = s_magdrop_proxy.get();
+    XformD bx{};
+    if (m == nullptr || b == nullptr || !sc_component_world(b, &bx)) return;
+    const Quat qb = quat_normalize(Quat{(float)bx.qx, (float)bx.qy, (float)bx.qz, (float)bx.qw});
+    const Vec3 o = quat_rotate(qb, s_md_rel_p);
+    const Quat qm = quat_mul(qb, s_md_rel_q);
+    XformD mw{};
+    mw.qx = qm.x; mw.qy = qm.y; mw.qz = qm.z; mw.qw = qm.w;
+    mw.tx = bx.tx + o.x; mw.ty = bx.ty + o.y; mw.tz = bx.tz + o.z;
+    mw.sx = s_md_scale[0]; mw.sy = s_md_scale[1]; mw.sz = s_md_scale[2];
+    if (auto* fn = sc_fn(m, L"K2_SetWorldTransform")) {
+        alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true; const bool no = false, yes = true;
+        sm_put(fn, p, sizeof(p), L"NewTransform", &mw, sizeof(XformD), &ok);
+        sm_put(fn, p, sizeof(p), L"bSweep", &no, 1, &ok);
+        sm_put(fn, p, sizeof(p), L"bTeleport", &yes, 1, &ok);
+        if (ok) fn->call(m, p);
+    }
+}
+
 bool reload_pose_freeze_wanted() {
     if (g_cfg.reload_pose_freeze == 0) return false;
     if (!reload_manual_available()) return false;

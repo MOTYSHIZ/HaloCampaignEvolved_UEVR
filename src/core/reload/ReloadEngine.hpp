@@ -98,6 +98,8 @@ void reload_engine_gesture_reset();
 void reload_engine_ticks(bool poses_ok, const Vec3& hpos);
 // The engine switched off (both availabilities gone): every lock, record, hidden part and marker let go.
 void reload_engine_released();
+// Every rendered frame, game thread (the stereo view callback): a dropped magazine is put where its physics box is.
+void reload_drop_frame();
 // A reload is in progress: the engine runs and the magazine is out, the seat is pending, or the lock
 // waits for the rack. Game thread.
 bool reload_engine_reload_busy();

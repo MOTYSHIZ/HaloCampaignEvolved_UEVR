@@ -62,7 +62,23 @@ void wpn_ammo_dump_tick() {
 // simulate -- a component that simulates while attached fights its parent every frame.
 TrackedObject s_magdrop, s_magdrop_proxy;
 long long     s_magdrop_at = 0;
-API::UObject* sp_drop_proxy_for(API::UObject* m);   // defined with the parts code below
+API::UObject* sp_drop_proxy_for(API::UObject* m, bool attach, XformD* bw_out);   // defined with the parts code below
+void drop_body_launch(API::UObject* body, const Vec3& at, bool from_hand, double* v_out, double* w_out);
+void drop_body_set_vel(API::UObject* body, const double v[3], const double w[3]);
+// THE MAGAZINE FOLLOWS ITS BOX, NOT ATTACHED TO IT. Attached, it kept whatever offset the box had at that instant, and the
+// box was found simulating from the map origin while every readback at the drop said it was in place (log 2026-11-24:
+// the magazine swung off hundreds of metres; CLAUDE.md "SPAWNED COMPONENTS"). Now the magazine is put where the box is,
+// at its offset from the box's INTENDED place, every rendered frame (reload_drop_frame); and a box found far from where
+// it was dropped in its first moments is put back, with its velocities, up to three times -- then let go, the magazine
+// falling on its own.
+bool     s_md_follow = false;
+XformD   s_md_bw{};                       // where the box was put
+Vec3     s_md_rel_p{};                    // the magazine in the box's frame (UE cm)
+Quat     s_md_rel_q{0.0f, 0.0f, 0.0f, 1.0f};
+double   s_md_scale[3] = {1.0, 1.0, 1.0};
+double   s_md_v[3] = {0.0, 0.0, 0.0}, s_md_w[3] = {0.0, 0.0, 0.0};
+int      s_md_tries = 0;
+bool     s_md_said = false;
 void mag_drop_spawn_at(const Vec3* at, const Quat* at_q);
 void mag_drop_spawn() { mag_drop_spawn_at(nullptr, nullptr); }
 // From where the gun's magazine is, or (at != null) from a place of the caller's: a spent magazine let go of in the hand.
@@ -87,9 +103,10 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
     }
     auto* owner = API::get()->get_local_pawn(0);
     if (owner == nullptr) return;
-    // A previous drop still falling is destroyed first; one at a time keeps this cheap.
+    // A previous drop still falling is destroyed first, its box with it; one at a time keeps this cheap.
     if (auto* old = s_magdrop.get()) { alignas(16) uint8_t p[64] = {0}; ue_destroy_component(old); }
-    s_magdrop = TrackedObject{};
+    if (auto* ob = s_magdrop_proxy.get()) ue_destroy_component(ob);
+    s_magdrop = TrackedObject{}; s_magdrop_proxy = TrackedObject{}; s_md_follow = false;
     auto* m = holster_marker_spawn_mesh(owner, *pm, (double)(scl.x > 0.01f ? scl.x : 1.0f));
     if (m == nullptr) return;
     holster_marker_place_rot(m, loc, rot.x, rot.y, rot.z);
@@ -104,7 +121,21 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
     API::UObject* body = nullptr;   // the component that simulates
     if (g_cfg.slide_part_dropmode == 1) {
         { alignas(16) uint8_t p[64] = {0}; m->call_function(L"SetAbsolute", p); }   // follow the parent again
-        if (auto* box = sp_drop_proxy_for(m)) { s_magdrop_proxy.set(box); body = box; }
+        XformD bw{};
+        if (auto* box = sp_drop_proxy_for(m, /*attach=*/false, &bw)) {
+            s_magdrop_proxy.set(box); body = box;
+            XformD mw{};
+            if (sc_component_world(m, &mw)) {
+                const Quat qb = quat_normalize(Quat{(float)bw.qx, (float)bw.qy, (float)bw.qz, (float)bw.qw});
+                const Quat qm = quat_normalize(Quat{(float)mw.qx, (float)mw.qy, (float)mw.qz, (float)mw.qw});
+                s_md_rel_p = quat_rotate(quat_conj(qb), Vec3{(float)(mw.tx - bw.tx), (float)(mw.ty - bw.ty), (float)(mw.tz - bw.tz)});
+                s_md_rel_q = quat_mul(quat_conj(qb), qm);
+                s_md_scale[0] = mw.sx; s_md_scale[1] = mw.sy; s_md_scale[2] = mw.sz;
+                s_md_bw = bw; s_md_tries = 0; s_md_said = false;
+                s_md_follow = true;
+                for (int i = 0; i < 3; ++i) { s_md_v[i] = 0.0; s_md_w[i] = 0.0; }
+            }
+        }
     }
     if (body == nullptr) {   // no proxy asked for, or none could be put where the magazine is: it falls on its own
         alignas(16) uint8_t p[64] = {0}; p[0] = 1;
@@ -112,7 +143,7 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
         body = m;
     }
     // Let go of by the hand, it is thrown as the hand moved; fallen from the gun, it carries the gun's motion.
-    drop_body_launch(body, loc, at != nullptr);
+    drop_body_launch(body, loc, at != nullptr, s_md_v, s_md_w);
     s_magdrop.set(m);
     s_magdrop_at = now_ticks();
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD mag dropped at (%.0f %.0f %.0f), scale %.2f", loc.x, loc.y, loc.z, scl.x);
@@ -369,6 +400,31 @@ void mag_drop_tick() {
         }
     }
     if (s_magdrop_at == 0) return;
+    // A BOX FAR FROM WHERE IT WAS PUT in its first half second (the origin, hundreds of metres off) is put back with its
+    // velocities; three times, then let go and the magazine falls on its own.
+    if (s_md_follow && now_ticks() - s_magdrop_at < ms_to_ticks(600)) {
+        auto* b = s_magdrop_proxy.get();
+        Vec3 bp{};
+        if (b != nullptr && call_ret_vec3(b, L"K2_GetComponentLocation", &bp)) {
+            const double dx = bp.x - s_md_bw.tx, dy = bp.y - s_md_bw.ty, dz = bp.z - s_md_bw.tz;
+            const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (d > 1500.0) {
+                ++s_md_tries;
+                if (s_md_tries <= 3) {
+                    sp_box_place(b, s_md_bw, "found far from its drop");
+                    drop_body_set_vel(b, s_md_v, s_md_w);
+                } else if (auto* m = s_magdrop.get()) {
+                    s_md_follow = false;
+                    ue_destroy_component(b); s_magdrop_proxy = TrackedObject{};
+                    { alignas(16) uint8_t p[64] = {0}; p[0] = 1; m->call_function(L"SetSimulatePhysics", p); }
+                    drop_body_set_vel(m, s_md_v, s_md_w);
+                }
+                if (g_cfg.reload_vr_log)
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop box %.0f cm from where it was put (try %d): %s", d, s_md_tries,
+                                         s_md_tries <= 3 ? "put back" : "let go, the magazine falls on its own");
+            }
+        }
+    }
 #if HALO_VR_DEV
     // WHERE THE DROP GOES (reloadvrlog): its place, whether it simulates and whether it shows, at 0.1, 0.5 and 1.5 s --
     // tells a magazine that fell through the floor from one flung away or one that never showed.
@@ -396,6 +452,6 @@ void mag_drop_tick() {
     if (now_ticks() - s_magdrop_at < ms_to_ticks(g_cfg.mag_drop_ms)) return;
     if (auto* m = s_magdrop.get()) ue_destroy_component(m);
     if (auto* b = s_magdrop_proxy.get()) ue_destroy_component(b);
-    s_magdrop = TrackedObject{}; s_magdrop_proxy = TrackedObject{};
+    s_magdrop = TrackedObject{}; s_magdrop_proxy = TrackedObject{}; s_md_follow = false;
     s_magdrop_at = 0;
 }
