@@ -2533,6 +2533,14 @@ ReloadHoldWindow reload_hold_window() {
 //
 // The edge is logged on the reload's own log switch, so the evidence sits beside the rest of the
 // reload's lines and costs nothing with the log off. Game thread only, like the state it reads.
+bool reload_engine_part_point(const float off_cm[3], Vec3* out) {
+    Vec3 c{}; Quat q{};
+    if (!prompt_part_frame(&c, &q)) return false;
+    const Vec3 o = prompt_part_offset(q, off_cm);
+    *out = Vec3{c.x + o.x, c.y + o.y, c.z + o.z};
+    return std::isfinite(out->x) && std::isfinite(out->y) && std::isfinite(out->z);
+}
+
 bool reload_pose_freeze_wanted() {
     if (g_cfg.reload_pose_freeze == 0) return false;
     if (!reload_manual_available()) return false;
