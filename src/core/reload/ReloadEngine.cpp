@@ -351,8 +351,8 @@ float mag_belt_radius() {
 
 void reload_engine_tick_begin(float dt, bool active) {
     s_gest_dt = dt;
-    // RELOADHOLD's window, sampled here and nowhere else. Above the `active` return on purpose: an
-    // engine that switches off mid-reload must close the window rather than leave it standing.
+    // RELOADHOLD's window, sampled here and again after am_tick below, nowhere else. Above the `active` return on
+    // purpose: an engine that switches off mid-reload must close the window rather than leave it standing.
     reload_hold_window_publish();
     reload_rumble_tick();   // the game's rumble rides the same window, from the same published level
     // The manual reload family (reloadvr / slidevr, on by default). Every tick below
@@ -398,6 +398,8 @@ void reload_engine_tick_begin(float dt, bool active) {
         g_wpn_obj_index.store(idx, std::memory_order_relaxed);
     }
     am_tick();
+    // ...and once more: a game reload am_tick has just seen opens the gun hold this tick, not the next.
+    reload_hold_window_publish();
 }
 
 void reload_engine_disabled() {
@@ -2387,6 +2389,14 @@ void reload_hold_window_publish() {
         }
     }
     if (s_cut && pressed != s_cut_press) s_cut = false;
+    // A GAME RELOAD BEGUN AT OR AFTER THE CUTTING SHOT is a new reload, not the one the shot cut short. The button reaches
+    // the game as it goes down, so a tap after a shot, a held press or a remapped reload starts the game's reload with no
+    // press of ours yet (or none at all), and the cut left its animation on the gun and the arms (audit 2026-11-24). The
+    // same tick counts: an auto-reload the last round starts is stamped with that shot's tick. A shot during it cuts again.
+    if (s_cut && reload_hidden_mode() && am_game_reloading() && am_game_reload_began_at() >= s_cut_shot) {
+        s_cut = false;
+        if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD hold window: the game began a reload after the shot, held until it ends");
+    }
     const bool want = reload_manual_available()
                    && (dry_hidden
                        || (!s_cut && (am_game_reloading()
