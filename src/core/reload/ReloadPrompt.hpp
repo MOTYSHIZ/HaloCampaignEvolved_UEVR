@@ -23,6 +23,7 @@ struct ReloadPromptSpot {
     int  device_index = -1;
     bool use_aim = true;
     Vec3 local_m{};
+    Vec3 view_off_m{};   // device spots: right / up / back from it, in the head's yaw frame (not the device's)
     Vec3 world{};
     float scale = 1.0f;   // times reloadpromptwidth (the hint calibration's size)
 };

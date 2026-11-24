@@ -57,7 +57,7 @@ void prompt_pose(const ReloadPromptSpot& spot, float up, float width_cm) {
         xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, false);
         // TWO-CLOCKS: controller (device-relative: the render path rebuilds it from that controller's render-time pose) -- the gun in the hand moves it
         xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, Vec3{spot.world.x, spot.world.y, spot.world.z + up}, w_cm, 0.0f, /*priority=*/1, h_cm);
-        xrlayer_set_quad_device_relative(XRLAYER_SLOT_PROMPT, true, spot.device_index, spot.use_aim, spot.local_m, up);
+        xrlayer_set_quad_device_relative(XRLAYER_SLOT_PROMPT, true, spot.device_index, spot.use_aim, spot.local_m, up, spot.view_off_m);
     } else {
         xrlayer_set_quad_device_relative(XRLAYER_SLOT_PROMPT, false, -1, false, Vec3{}, 0.0f);
         xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, true);

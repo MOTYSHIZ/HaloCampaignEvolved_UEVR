@@ -354,7 +354,11 @@ void xrlayer_set_quad_view_relative(int slot, bool on);
 // prompt over the charging handle -- where any game-tick frame (the rig is posed from the hand only on the tick) would
 // step at the tick rate as the hand moves. Publish the world point with xrlayer_notice_quad as usual (head- and
 // view-relative OFF): it is the fallback for a frame the poses do not read. Retiring the slot clears it.
-void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm);
+// `view_off_m` (room metres: right, up, back) is added AFTER the device's rotation, in the frame of the head's yaw read
+// that same frame: the spot rides the device, the offset from it does not roll or pitch with it (a label kept above the
+// thing it marks, from where the player stands).
+void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm,
+                                      const Vec3& view_off_m = Vec3{});
 
 // RENDER THREAD, each frame before xrlayer_note_eye: the view base's rotation for this frame.
 void xrlayer_note_view_base(float pitch, float yaw, float roll);
