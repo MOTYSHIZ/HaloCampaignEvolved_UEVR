@@ -3002,6 +3002,37 @@ void np_tick() {
         }
     }
 }
+// A BODY THAT HAS JUST BEGUN TO SIMULATE LEAVES WITH THE HAND'S MOTION (hand_motion_at, ReloadEngine.cpp). Called once,
+// at the drop, never per tick.
+//   from_hand (reloadmagthrow): a magazine let go of by the hand that held it. It goes as that hand was moving, turn
+//     included, so a flick throws it; the key scales the hand's share and leaves the player's own travel whole.
+//   otherwise (reloadejectinherit): it left the gun. It carries the motion of the gun hand at the place it left from --
+//     the player's walking or falling plus the swing of the gun -- scaled as a whole by the key.
+// Either key at 0, or no motion to read, leaves the body at rest in the world, as before the keys.
+void drop_body_launch(API::UObject* body, const Vec3& at, bool from_hand) {
+    const float k = from_hand ? g_cfg.reload_mag_throw : g_cfg.reload_eject_inherit;
+    if (body == nullptr || !(k > 0.0f)) return;
+    double v[3] = {0.0, 0.0, 0.0}, w[3] = {0.0, 0.0, 0.0};
+    if (!hand_motion_at(!from_hand, at, from_hand ? 1.0f : k, k, v, w)) return;
+    const bool add = false;
+    if (auto* fn = sc_fn(body, L"SetPhysicsLinearVelocity")) {
+        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+        bool ok = true;
+        sm_put(fn, q, sizeof(q), L"NewVel", v, sizeof(v), &ok);
+        sm_put(fn, q, sizeof(q), L"bAddToCurrent", &add, 1, &ok);
+        if (ok && (size_t)fn->get_properties_size() <= sizeof(q)) body->process_event(fn, q);
+    }
+    if (auto* fn = sc_fn(body, L"SetPhysicsAngularVelocityInDegrees")) {
+        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+        bool ok = true;
+        sm_put(fn, q, sizeof(q), L"NewAngVel", w, sizeof(w), &ok);
+        sm_put(fn, q, sizeof(q), L"bAddToCurrent", &add, 1, &ok);
+        if (ok && (size_t)fn->get_properties_size() <= sizeof(q)) body->process_event(fn, q);
+    }
+    if (g_cfg.reload_vr_log)
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop leaves %s at (%.0f %.0f %.0f) cm/s, turning (%.0f %.0f %.0f) deg/s",
+                             from_hand ? "the hand" : "the gun", v[0], v[1], v[2], w[0], w[1], w[2]);
+}
 // THE MAGAZINE PART DROPS. Called on the reload press: the gun's own mag part detaches (keep
 // world), takes a physics profile and falls. Returns true when it handled the drop, so the
 // copy drop (of the game's hidden magazine mesh) stands down. A fresh part comes on the seat.
@@ -3078,6 +3109,7 @@ bool slide_parts_mag_drop() {
         }
         { alignas(16) uint8_t p[64] = {0}; p[0] = 3; sim->call_function(L"SetCollisionEnabled", p); }
         { alignas(16) uint8_t p[64] = {0}; p[0] = 1; sim->call_function(L"SetSimulatePhysics", p); }
+        { Vec3 at{}; if (call_ret_vec3(sim, L"K2_GetComponentLocation", &at)) drop_body_launch(sim, at, false); }   // it left the gun
         int simulating = -1;
         if (auto* fn = sc_fn(sim, L"IsSimulatingPhysics")) {
             alignas(16) uint8_t p[64] = {0}; auto* r = fn->find_property(L"ReturnValue");
@@ -3329,4 +3361,5 @@ void zone_snapshot_take() {
     if (reload_rack_available() && slide_weapon_ok()) s.part_ok = sl_part_world_now(&s.part, &s.part_key);
     if (s_reload != ReloadState::Idle) s.well_ok = mag_well_world_now(&s.well, &s.well_rot, &s.well_rot_ok);
     s_snap = s;
+    hand_motion_sample();   // the hands' world frames at this same instant, for what a drop leaves with
 }
