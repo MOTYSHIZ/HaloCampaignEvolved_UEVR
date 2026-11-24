@@ -834,6 +834,10 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why) {
 // Unlocked; shut: the gun back to its own animation); short of it, back where it was. True = this weapon has a cover:
 // the rack does nothing more with the part.
 Vec3  s_cov_grab{};
+// The cover's grab zone as the rack last handed it over (room metres) and when: the magazine's grab asks it which is nearer.
+Vec3     s_cov_zone{};
+float    s_cov_zone_r = 0.0f;
+uint32_t s_cov_zone_tick = 0;
 bool  s_cov_closing = false;
 float s_cov_frac = 0.0f;
 bool  s_cov_far = false;   // within this grab the cover has reached the far end of its travel (and not come back)
@@ -931,6 +935,7 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
     const auto& cl = rw_held().rack.cover_close;
     const auto& m = ma_w();
     if (!cl.set() || !m.unlock.set()) return false;
+    s_cov_zone = zone; s_cov_zone_r = zone_r; s_cov_zone_tick = s_engine_tick;
     // LIFTED BY THE HAND it plays the unlock range, which may run BACKWARDS (to < from): the rocket launcher's is its close
     // range reversed, because the game's own opening is a flick that pops the cover and a lift the hand drives did not
     // match it, while the close is the hand on the cover throughout. Set by calibrating a start after its end, so the same
@@ -1376,6 +1381,17 @@ void ma_tick_body() {
     // The hand in the zone keeps the two-handed grip from closing there (ma_two_hand_blocked): it took the grip first and
     // the magazine never came (user 2026-11-14: "difficult to grab the mags out").
     s_ma_zone_hot = dx * dx + dy * dy + dz * dz <= radius * radius;
+    // OPEN UNDER A COVER, THE NEARER ONE TAKES THE GRIP (user 2026-11-23: "sometimes I accidentally grab the rocket when I
+    // mean to grab the cover handle"). The cover already stood aside for a nearer magazine (cover_tick); the magazine
+    // now stands aside for a nearer cover, both measured in real metres, so neither wins just by being checked first.
+    if (s_ma_zone_hot && s_ma == Ma::Unlocked && rw_held().rack.cover_close.set() && s_snap.poses_ok &&
+        s_engine_tick - s_cov_zone_tick <= 2u) {
+        const float cx = s_snap.off.x - s_cov_zone.x, cy = s_snap.off.y - s_cov_zone.y, cz = s_snap.off.z - s_cov_zone.z;
+        const float dc2 = cx * cx + cy * cy + cz * cz;
+        const float cmpm = uevr_cm_per_metre();
+        const float dm2 = (dx * dx + dy * dy + dz * dz) / (cmpm * cmpm);
+        if (dc2 <= s_cov_zone_r * s_cov_zone_r && dc2 < dm2) s_ma_zone_hot = false;
+    }
     // A grip closed just before the hand got there still takes it: a hand closes as it arrives, not after.
     const bool fresh = grip && s_ma_gpress_at != 0 && now_ticks() - s_ma_gpress_at < ms_to_ticks(300);
     if (!fresh) return;
