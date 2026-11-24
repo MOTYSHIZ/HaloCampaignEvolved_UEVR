@@ -259,6 +259,7 @@ local HINTS = {
     reloadpromptalpha = { t = "drag", min = 0.1, max = 1 },
     reloadpromptfade  = { t = "drag", min = 1, max = 2000 },
     reloadhintstyle   = { t = "enum", items = { "words", "an outline on the thing", "both" }, values = { 0, 1, 2 } },
+    reloadhintturn    = { t = "bool" },
     reloadhintlook    = { t = "enum", items = { "UNSC holotable", "Spartan shield shimmer", "overshield glow" }, values = { 0, 1, 2 } },
     reloadhintthick   = { t = "drag", min = 0.02, max = 3 },
     reloadhintalpha   = { t = "drag", min = 0, max = 4 },
@@ -399,7 +400,7 @@ local LABELS = {
     holstergren = "Grab grenades from your chest pouches",
     stabilitygrenminthrow = "Slowest swing that still throws",
     forcetubelog = "Record the gunstock kicks",
-    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", rackejectgravity = "Ejected rounds fall (x gravity)", reloadmagthrow = "Throw magazines you let go of (x hand speed)", reloadmagthrowmax = "Fastest magazine throw (m/s)", reloadejectinherit = "Dropped magazines and rounds keep your motion", coverbuttonhand = "Reload button opens a cover with your left hand", reloadprompts = "Show reload prompts", reloadpromptdelay = "Prompt delay for the charging handle (ms)", reloadpromptwidth = "Prompt size (cm wide)", reloadpromptlift = "Prompt height over the spot (cm)", reloadpromptalpha = "Prompt opacity", reloadpromptfade = "Prompt fade (ms)", reloadpromptfont = "Prompt font", reloadhintstyle = "Reload hints show as", reloadhintlook = "Outline look", reloadhintthick = "Outline thickness (cm)", reloadhintalpha = "Outline strength", reloadhintglow = "Outline glow", reloadhintcolor = "Outline colour (red,green,blue 0 to 1)", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
+    reloadholdfire = "No firing while the magazine is out", rackeject = "Pulling charging handle can eject usable rounds", rackejectlose = "Ejected rounds come out of your reserve", rackejectgravity = "Ejected rounds fall (x gravity)", reloadmagthrow = "Throw magazines you let go of (x hand speed)", reloadmagthrowmax = "Fastest magazine throw (m/s)", reloadejectinherit = "Dropped magazines and rounds keep your motion", coverbuttonhand = "Reload button opens a cover with your left hand", reloadprompts = "Show reload prompts", reloadpromptdelay = "Prompt delay for the charging handle (ms)", reloadpromptwidth = "Prompt size (cm wide)", reloadpromptlift = "Prompt distance from the spot (cm)", reloadpromptalpha = "Prompt opacity", reloadpromptfade = "Prompt fade (ms)", reloadpromptfont = "Prompt font", reloadhintstyle = "Reload hints show as", reloadhintturn = "Hints on the gun turn with it", reloadhintlook = "Outline look", reloadhintthick = "Outline thickness (cm)", reloadhintalpha = "Outline strength", reloadhintglow = "Outline glow", reloadhintcolor = "Outline colour (red,green,blue 0 to 1)", reloadvrlog = "Record the reload gesture", reloadresetholds = "Clear the reload after a death or a ride", reloadshotgunlog = "Record every reload value",
     holsterpollthrowlog = "Record grenade throws",
     grenadeswallowlog = "Record the grenade button strip",
     palettetwohandmin = "Two-handed hold: closest grip", palettetwohandmax = "Two-handed hold: furthest grip",
@@ -1740,7 +1741,7 @@ end
 -- ADVANCED grouped by what each setting is about. Every key listed here, and every other setting the plugin lists
 -- under either feature, is drawn there and nowhere else; a setting of theirs not listed lands in Advanced > Other,
 -- so a key added later is never lost from the menu.
-local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "rackeject", "rackejectlose", "reloadprompts", "reloadhintstyle", "reloadhidearms" }
+local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "rackeject", "rackejectlose", "reloadprompts", "reloadhintstyle", "reloadhintturn", "reloadhidearms" }
 local RELOAD_MARKERS = { "slidemarker", "gripzonemarker", "slidemarkeralpha" }
 local RELOAD_ADVANCED = {
     { "Magazine", { "reloadseat", "reloadalign", "reloadlift", "reloadslidems", "reloadslidekeep", "reloadmagpick",
@@ -2284,10 +2285,10 @@ local function draw_reload_calibration()
            "Clear the cover close sound of the weapon in your hand.")
         end
     end)
-    step("7. Reload hints: where PULL, MAG and SHELL show", function()
+    step("7. Reload hints: where PULL, MAG, SHELL and INSERT show", function()
         local hint_tip = "Press it, close this menu: the hint stays up beside these instructions. Grip anywhere with your left\n" ..
                          "hand: the hint moves with your hand, keeping its distance. Let go to see how it rides (PULL rides the\n" ..
-                         "gun, MAG and SHELL your belt). Left stick up/down: bigger/smaller.\n" ..
+                         "gun, MAG and SHELL your belt). Left stick up/down: bigger/smaller; left/right: turn the arrow.\n" ..
                          "The RIGHT trigger saves it for this weapon (it does not fire); X saves it as the base for every\n" ..
                          "weapon; Y puts it back on the base (again: on the built-in place). Saved in halo_vr_reloads.json."
         ma("reloadcal:hint:0", 12, 0, "Place the PULL hint", "Cancel PULL hint placement", "pullhint",
@@ -2299,6 +2300,9 @@ local function draw_reload_calibration()
         ma("reloadcal:hint:2", 12, 2, "Place the SHELL hint", "Cancel SHELL hint placement", "shellhint",
            "Where SHELL shows over the shell on your belt (shell-fed weapons).\n" .. hint_tip,
            "Clear this weapon's own SHELL hint place (the base stays).")
+        ma("reloadcal:hint:3", 12, 3, "Place the INSERT hint", "Cancel INSERT hint placement", "inserthint",
+           "Where INSERT shows under the magazine well while you hold a magazine. Drop the magazine first.\n" .. hint_tip,
+           "Clear this weapon's own INSERT hint place (the base stays).")
     end)
     step("Hand poses (for editing halo_vr_reloads.json)", function()
         one(5, "Capture a hand pose", "Cancel hand pose capture",

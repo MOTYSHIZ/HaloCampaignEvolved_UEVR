@@ -360,6 +360,12 @@ void xrlayer_set_quad_view_relative(int slot, bool on);
 void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm,
                                       const Vec3& view_off_m = Vec3{});
 
+// GAME THREAD. THE TARGET IS NOT THE QUAD'S CENTRE: it is this far from the centre, in the quad's own plane (UE cm at its
+// true distance; right, up as the quad's picture is drawn). Applied after the quad's facing is settled -- toward the
+// viewer, or an orientation override -- so a picture's point (a chevron's tip) lands on the target however it is turned.
+// Scales with the quad when the mono flattening pushes it out. Retiring the slot clears it.
+void xrlayer_set_quad_pivot(int slot, float right_cm, float up_cm);
+
 // RENDER THREAD, each frame before xrlayer_note_eye: the view base's rotation for this frame.
 void xrlayer_note_view_base(float pitch, float yaw, float roll);
 
