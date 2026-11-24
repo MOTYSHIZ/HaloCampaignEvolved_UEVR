@@ -176,6 +176,10 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"ejectDir\": [" + num(r.eject_dir[0]) + ", " + num(r.eject_dir[1]) + ", " + num(r.eject_dir[2]) + "],\n";
     o += "        \"ejectSpeed\": " + num(r.eject_speed) + ",\n";
     o += std::string("        \"ejectsLiveRound\": ") + (r.ejects_live ? "true" : "false") + ",\n";
+    o += "        \"chamberRound\": " + (r.have_chamber_round
+             ? "{ \"at\": [" + num(r.chamber_at[0]) + ", " + num(r.chamber_at[1]) + ", " + num(r.chamber_at[2]) + "], \"rot\": [" +
+               num(r.chamber_rot[0]) + ", " + num(r.chamber_rot[1]) + ", " + num(r.chamber_rot[2]) + "], \"scale\": " + num(r.chamber_scale) + " }"
+             : std::string("null")) + ",\n";
     o += "        \"handGrip\": ";
     if (!r.have_hand_grip) o += "null,\n";
     else { o += "["; for (int i = 0; i < 7; ++i) o += (i ? ", " : "") + num(r.hand_grip[i]); o += "],\n"; }
@@ -349,6 +353,19 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
             if (!e.is_str() || e.s.size() < 2 || e.s[0] != '/' || e.s.size() > 255)
                 return c.fail(e, w + " must be null or a StaticMesh object path starting with / (e.g. /Game/.../SM_X.SM_X)");
             r.eject_round = e.s;
+        }
+        else if (k == "chamberRound") {
+            if (e.is_null()) { r.have_chamber_round = false; continue; }
+            if (!e.is_obj()) return c.fail(e, w + " must be null or { at, rot, scale }");
+            r.have_chamber_round = true;
+            for (std::size_t j = 0; j < e.keys.size(); ++j) {
+                const std::string& f = e.keys[j];
+                bool have = false;
+                if (f == "at") { if (!read_vec3(c, e.items[j], w + ".at", have, r.chamber_at, "forward, right, up (cm)")) return false; }
+                else if (f == "rot") { if (!read_vec3(c, e.items[j], w + ".rot", have, r.chamber_rot, "pitch, yaw, roll (degrees)")) return false; }
+                else if (f == "scale") { if (!read_num(c, e.items[j], w + ".scale", r.chamber_scale, true, 1.0f)) return false;
+                                         if (!(r.chamber_scale >= 0.1f && r.chamber_scale <= 10.0f)) r.chamber_scale = 1.0f; }
+            }
         }
         else if (k == "ejectsLiveRound") { if (!read_bool(c, e, w, r.ejects_live)) return false; }
         else if (k == "ejectFrom") { if (!read_vec3(c, e, w, r.have_eject, r.eject_from, "forward, right, up (cm)")) return false; }
@@ -664,6 +681,12 @@ Table default_table() {
     // firing effect throws; one section, so no hidden tip), at the game's own size.
     magnum.rack.eject_round = "/Game/FX/Meshes/weapons/ShellCasings/SM_ShellCasing_Pistol.SM_ShellCasing_Pistol";
     magnum.rack.eject_round_scale = 1.0f;
+    // ...and that casing shown in the chamber while a round is chambered, for a press check (user 2026-11-23). A first
+    // guess from the parts' places: ahead of and above the magazine's top round, under the slide; the casing's long axis
+    // (its Y) turned onto the barrel. Placed by hand with the menu's Place chambered round.
+    magnum.rack.have_chamber_round = true;
+    { const float a[3] = {2.0f, 0.0f, 11.8f}, rr[3] = {0.0f, -90.0f, 0.0f};
+      for (int i = 0; i < 3; ++i) { magnum.rack.chamber_at[i] = a[i]; magnum.rack.chamber_rot[i] = rr[i]; } }
     // The game never puts the left hand on this slide (its empty reload drops the slide by itself), so the grip
     // is the assault rifle's charging-handle grip, carried onto the slide (user 2026-11-12).
     magnum.rack.hand = Hand::Handle;
@@ -920,6 +943,8 @@ std::string table_to_json(const Table& t, bool stamp) {
          "(an empty open sound plays magazine.unlockSound). chargeHandle.ejectFrom / ejectDir / ejectSpeed: where a racked "
          "round is thrown from (cm forward, right, up on the gun), which way (the same axes) and how fast (m/s), set with the "
          "menu's Calibrate round eject; ejectFrom null = the default throw, from the charging handle out to the right and up. "
+         "chargeHandle.chamberRound: null, or { at: [forward, right, up] cm, rot: [pitch, yaw, roll], scale } -- a copy of "
+         "ejectRound shown in the chamber while a round is chambered (a press check), set by the menu's Place chambered round. "
          "chargeHandle.ejectsLiveRound: false = a rack leaves a chambered round in (a gun with no ejection port: the SMG). "
          "chargeHandle.coverTravel: cm your hand moves, up or down, for the whole open or shut (null = 12). "
          "chargeHandle.grabOffset: [forward, right, up], cm from the part to where you grip it (Unreal's axes). Files written before 2026-11-13 call chargeHandle 'rack' and use zoneBack/Up/Right and zoneRadius in metres; both still read. "
@@ -1051,8 +1076,15 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
         if (b != nullptr) { w.chamber = b->chamber; w.chamber_rounds = b->chamber_rounds; w.mag.ammo_parts = b->mag.ammo_parts; w.mag.ammo_show_at = b->mag.ammo_show_at; w.body_bone = b->body_bone; w.hide_game_drop = b->hide_game_drop; }
         if (b != nullptr) { w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale;
                             w.rack.cover_grab_sound = b->rack.cover_grab_sound; w.rack.cover_open_sound = b->rack.cover_open_sound;
-                            w.rack.cover_close_sound = b->rack.cover_close_sound; w.rack.ejects_live = b->rack.ejects_live; }   // came after version 8, as above
+                            w.rack.cover_close_sound = b->rack.cover_close_sound; w.rack.ejects_live = b->rack.ejects_live;
+                            w.rack.have_chamber_round = b->rack.have_chamber_round; w.rack.chamber_scale = b->rack.chamber_scale;
+                            for (int j = 0; j < 3; ++j) { w.rack.chamber_at[j] = b->rack.chamber_at[j]; w.rack.chamber_rot[j] = b->rack.chamber_rot[j]; } }   // came after version 8, as above
         if (!read_weapon(c, ws->items[i], k, w)) { res.error = c.err; return res; }
+        // A BUILT-IN VALUE A SAVE FROZE INTO THE FILE, since retired: a calibration save writes the whole table, so the
+        // Magnum's first ejectRound (the Battle Rifle's round, replaced by its own casing the same day) stayed in the
+        // player's file and beat the new built-in one (user 2026-11-23: "still throwing rifle rounds").
+        if (b != nullptr && k == "Magnum" && w.rack.eject_round == "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default" &&
+            b->rack.eject_round != w.rack.eject_round) { w.rack.eject_round = b->rack.eject_round; w.rack.eject_round_scale = b->rack.eject_round_scale; }
         fix_stale_anim_names(w);
         if (v1 && b != nullptr && k == "Magnum" && w.rack.hand == Hand::Free) w.rack.hand = b->rack.hand;
         // WHAT VERSION 8 ADDED (the cover, 2026-11-16): an entry whose built-in part is a cover gets the cover's flow -- its

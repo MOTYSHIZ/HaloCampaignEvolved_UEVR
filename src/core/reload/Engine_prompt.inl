@@ -107,7 +107,7 @@ void prompt_tick() {
     // game's font waits for the GPU, which belongs at a quiet moment, not the instant the first prompt is due).
     if (!s_pr_warm && g_cfg.reload_prompts) {
         int cw = 0, ch = 0;
-        xrlayer_text_cell(&cw, &ch);
+        xrlayer_prompt_cell(&cw, &ch);
         if (cw > 0) { s_pr_warm = true; reload_prompt_prewarm(); }
     }
     const long long now = now_ticks();

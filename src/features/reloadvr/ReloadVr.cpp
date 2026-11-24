@@ -129,7 +129,7 @@ void reload_vr_xinput_cal(_XINPUT_STATE* state) {
     BYTE&  aim_trig = left ? state->Gamepad.bRightTrigger : state->Gamepad.bLeftTrigger;
     // THE GRAB-ZONE CALIBRATION (mode 10) saves on the AIM hand's trigger: read, and kept from the game -- through the
     // save and until it is let go, so the pull that saved never fires the gun.
-    if (calm == 10 || calm == 11 || calm == 12) { reload_engine_cal_input_aim(aim_trig >= 128); aim_trig = 0; s_eat_aim = true; }
+    if (calm == 10 || calm == 11 || calm == 12 || calm == 13) { reload_engine_cal_input_aim(aim_trig >= 128); aim_trig = 0; s_eat_aim = true; }
     else if (s_eat_aim) { if (aim_trig < 30) s_eat_aim = false; else aim_trig = 0; }
     const WORD face = (WORD)(left ? 0xA000 : 0x5000);
     if (!cal) {
