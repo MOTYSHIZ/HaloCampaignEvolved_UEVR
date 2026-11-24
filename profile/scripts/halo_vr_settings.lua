@@ -257,7 +257,7 @@ local HINTS = {
     coverbuttonhand = { t = "bool" },
     reloadprompts  = { t = "bool" },
     reloadpromptdelay = { t = "drag", min = 0, max = 10000 },
-    reloadpromptwidth = { t = "drag", min = 4, max = 50 },
+    reloadpromptwidth = { t = "drag", min = 2, max = 50 },
     reloadpromptlift  = { t = "drag", min = 0, max = 30 },
     reloadpromptalpha = { t = "drag", min = 0.1, max = 1 },
     reloadpromptfade  = { t = "drag", min = 1, max = 2000 },
@@ -2269,8 +2269,8 @@ local function draw_reload_calibration()
            "whose button drops it (it replaces the automatic drop sound).\n" .. pick,
            "Clear the unlock sound of the weapon in your hand.")
         ma("reloadcal:sound:1", 9, 1, "Choose grab sound", "Cancel grab sound choice", "grabsound",
-           "The sound as you take a magazine (or shell) from your belt, so you know you have it without looking; your\n" ..
-           "hand pulses too.\n" .. pick,
+           "The sound as you take a magazine (or shell) from your belt, so you know you have it without looking, or\n" ..
+           "pull one out of the gun by hand (the rocket launcher's tubes); your hand pulses too.\n" .. pick,
            "Clear the grab sound of the weapon in your hand (the grab still pulses your hand).")
         ma("reloadcal:sound:2", 9, 2, "Choose insert sound", "Cancel insert sound choice", "insertsound",
            "The sound as a magazine (or shell) goes home in the gun; it replaces the automatic seat sound.\n" .. pick,

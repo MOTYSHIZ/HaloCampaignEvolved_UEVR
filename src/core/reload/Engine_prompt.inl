@@ -3,7 +3,10 @@
 // A waypoint over what a stalled manual reload is waiting on, after the shape of the Halo MCC VR mod's reload prompts:
 //   PULL   over the charging handle: a round is waiting to be chambered (a rack due after a seat, or an empty chamber
 //          with rounds in the magazine) and the handle has not been worked for reloadpromptdelay (2 s) -- or at once
-//          when the trigger is pulled while it is due.
+//          when the trigger is pulled while it is due. A PUMP shows it only on that pull (user 2026-11-23: every shot
+//          leaves a pump due, and a prompt after every shot "can get very annoying").
+// Every trigger case needs a NEW press made while the thing was already waiting: the press that fired the shot which
+// left a pump due (or emptied the tube) is not the player asking.
 //   MAG    over the belt pouch: the trigger pulled with the magazine out. Until a magazine is taken.
 //   SHELL  over the belt pouch: the trigger pulled on an empty shell-fed gun with shells to load. Until one is taken.
 // PULL first. Each fades out the moment the player takes hold of what it points at: the handle grabbed (and if it is
@@ -23,6 +26,31 @@ bool      s_pr_rack_now = false;    // the trigger was pulled while it was due: 
 bool      s_pr_mag = false;         // latched by a trigger pull with the magazine out
 bool      s_pr_shell = false;       // latched by a trigger pull on an empty shell-fed gun
 bool      s_pr_warm = false;        // the words drawn (reload_prompt_prewarm) for this session
+bool      s_pr_trig_prev = false;   // the trigger was held last tick (a press is its rising edge)
+bool      s_pr_rack_prev = false;   // last tick: a rack was due / the magazine was out / shells were wanted
+bool      s_pr_mag_prev = false;
+bool      s_pr_shell_prev = false;
+
+// THE TOP OF THE DRAWN BELT MAGAZINE (or shell), world cm: the centre of its bounds raised to their top. The belt spot
+// itself is the mesh's pivot, which sat to one side of a magazine and below a shell (user 2026-11-23).
+bool prompt_mesh_top(API::UObject* m, Vec3* out) {
+    auto* cls = m != nullptr ? m->get_class() : nullptr;
+    auto* fn = cls != nullptr ? cls->find_function(L"K2_GetComponentBounds") : nullptr;
+    if (fn == nullptr) return false;
+    auto* po = fn->find_property(L"Origin");
+    auto* pe = fn->find_property(L"BoxExtent");
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    if (po == nullptr || pe == nullptr || (size_t)fn->get_properties_size() > sizeof(p)) return false;
+    const int32_t oo = po->get_offset(), oe = pe->get_offset();
+    if (oo < 0 || oe < 0 || (size_t)oo + 24 > sizeof(p) || (size_t)oe + 24 > sizeof(p)) return false;
+    m->process_event(fn, p);
+    const double* o = reinterpret_cast<const double*>(p + oo);
+    const double* e = reinterpret_cast<const double*>(p + oe);
+    for (int i = 0; i < 3; ++i) if (!std::isfinite(o[i]) || !std::isfinite(e[i])) return false;
+    if (std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]) < 1e-3 || e[2] < 0.0 || e[2] > 50.0) return false;
+    *out = Vec3{(float)o[0], (float)o[1], (float)(o[2] + e[2])};
+    return true;
+}
 
 void prompt_note_rack(bool due, bool held, const Vec3& zone_room, const Vec3& aim_room, const Quat& aim_q, int aim_index,
                       const Vec3& world) {
@@ -55,23 +83,29 @@ void prompt_tick() {
     }
     const long long now = now_ticks();
     const long long fire = g_ft_fire_at.load(std::memory_order_relaxed);
-    const bool trig = fire != 0 && now - fire < ms_to_ticks(150);   // the player's own fire input, this moment
+    const bool held_now = fire != 0 && now - fire < ms_to_ticks(150);   // the player's own fire input, this moment
+    const bool trig = held_now && !s_pr_trig_prev;                      // ...pressed just now
+    s_pr_trig_prev = held_now;
     const bool on = g_cfg.reload_prompts && reload_manual_available() && !rw_manual_off() && s_cal_mode == 0 && s_snap.poses_ok;
 
     // MAG: latched by the trigger with the magazine out; gone once a magazine is in the hand (the state moves on).
     if (s_reload != ReloadState::MagOut) s_pr_mag = false;
-    else if (trig) s_pr_mag = true;
+    else if (trig && s_pr_mag_prev) s_pr_mag = true;
+    s_pr_mag_prev = s_reload == ReloadState::MagOut;
     // SHELL: latched by the trigger on an empty shell-fed gun with a shell to load; gone once one is in the hand (the
     // state leaves Idle) or in the tube.
     const bool shells_wanted = s_reload == ReloadState::Idle && rw_shell_feed() && am_pouch_open() && s_am_have &&
                                s_am.loaded() == 0;
     if (!shells_wanted) s_pr_shell = false;
-    else if (trig) s_pr_shell = true;
+    else if (trig && s_pr_shell_prev) s_pr_shell = true;
+    s_pr_shell_prev = shells_wanted;
     // PULL: due, fresh this tick, not in the hand, and the delay run (or the trigger asked).
     const bool rack_fresh = s_pr_rack_due && (s_engine_tick - s_pr_rack_tick) <= 2u;
-    if (rack_fresh && trig && !s_pr_rack_held) s_pr_rack_now = true;
+    if (rack_fresh && trig && s_pr_rack_prev && !s_pr_rack_held) s_pr_rack_now = true;
+    s_pr_rack_prev = rack_fresh;
+    const bool pump = rw_held().rack.motion == rw::Motion::Pump;
     const bool pull = rack_fresh && !s_pr_rack_held &&
-                      (s_pr_rack_now || now - s_pr_rack_since >= ms_to_ticks(std::clamp(g_cfg.reload_prompt_delay_ms, 0, 20000)));
+                      (s_pr_rack_now || (!pump && now - s_pr_rack_since >= ms_to_ticks(std::clamp(g_cfg.reload_prompt_delay_ms, 0, 20000))));
     const bool belt_fresh = s_belt_seen && (s_engine_tick - s_belt_tick) <= 2u;
 
     ReloadPromptKind want = ReloadPromptKind::None;
@@ -85,9 +119,14 @@ void prompt_tick() {
         at.world = s_pr_rack_w;
     } else if (on && (s_pr_mag || s_pr_shell) && belt_fresh) {
         want = s_pr_shell ? ReloadPromptKind::Shell : ReloadPromptKind::Mag;
-        // The pouch belongs to the body: the room offset from the head, both from the room the poses report.
-        at.room_m = Vec3{s_belt_room.x - s_snap.head.x, s_belt_room.y - s_snap.head.y, s_belt_room.z - s_snap.head.z};
-        at.world = reload_hand_world(s_belt_room, s_snap.head);
+        // The pouch belongs to the body: the room offset from the head, both from the room the poses report. The spot is
+        // the top of the magazine (or shell) drawn there, read this tick and taken into the same room.
+        Vec3 spot = s_belt_room;
+        Vec3 top{};
+        if (auto* bm = s_pr_belt_mesh.get(); bm != nullptr && s_engine_tick - s_pr_belt_mesh_tick <= 30u && prompt_mesh_top(bm, &top))
+            spot = reload_world_room(top, s_snap.head);
+        at.room_m = Vec3{spot.x - s_snap.head.x, spot.y - s_snap.head.y, spot.z - s_snap.head.z};
+        at.world = reload_hand_world(spot, s_snap.head);
     }
     reload_prompt_show(want, at);
 }

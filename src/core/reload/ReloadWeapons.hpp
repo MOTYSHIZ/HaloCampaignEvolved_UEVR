@@ -84,8 +84,9 @@ struct Rack {
     // chargeHandle.grabRadius in cm (zoneRadius, metres, before 2026-11-13); zone_back/up/right are its grabOffset.
     float zone_radius = -1.0f;
     // THE ROUND A RACK EJECTS, for a gun with no round part of its own to copy (the Sniper Rifle: its rounds are inside
-    // the magazine mesh). A StaticMesh object path, loaded when the weapon comes up; empty = copy the gun's own round
-    // part, or none. `eject_round_scale` multiplies the mesh's own size.
+    // the magazine mesh) or whose part shows more than one round (the Magnum). A StaticMesh object path, loaded when the
+    // weapon comes up, and used before the gun's own round part; empty = copy that part, or none. `eject_round_scale`
+    // multiplies the mesh's own size.
     std::string eject_round;
     float eject_round_scale = 1.0f;
     // A COVER'S SOUNDS (coverCloseAnim set, the rocket launcher; user 2026-11-23): Wwise event names, chosen in the menu's
