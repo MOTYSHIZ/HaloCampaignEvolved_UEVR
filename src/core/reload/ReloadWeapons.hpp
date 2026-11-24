@@ -95,6 +95,14 @@ struct Rack {
     std::string cover_grab_sound;
     std::string cover_open_sound;
     std::string cover_close_sound;
+    // WHERE AND HOW A RACKED ROUND IS THROWN (the menu's Calibrate round eject; user 2026-11-23): from `eject_from`, cm in
+    // the gun's frame (forward, right, up on the drawn weapon), along `eject_dir` (the same axes; normalised when used) at
+    // `eject_speed` real metres a second. have_eject false = the default throw: from the charging handle, out to the right
+    // and up.
+    bool  have_eject = false;
+    float eject_from[3] = {0.0f, 0.0f, 0.0f};
+    float eject_dir[3] = {0.0f, 0.62f, 0.78f};
+    float eject_speed = 2.0f;
     // THE GRIP, chosen from the game's own reload (the pose library, "<clip>:<frame>", e.g. "rifle-handle:792"): the
     // fingers and where the hand sits on the part while it works it. Empty = the built-in charging-handle grip.
     // Set by the menu's Calibrate slide grab.

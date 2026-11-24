@@ -467,6 +467,8 @@
 # Ejected rounds come out of your reserve. 0: a round the charging handle throws out goes back to
 # your reserve ammunition, so it costs you a round in the gun but not overall. 1: it is gone for good.
 #rackejectlose=0
+# How fast a round the charging handle throws out falls, times normal gravity.
+#rackejectgravity=1.5
 # A cover (the rocket launcher's) opened by the reload button: 1 sends your left hand to the cover to
 # play its opening; 0 leaves the hand where your controller is.
 #coverbuttonhand=0

@@ -144,6 +144,21 @@ void round_eject_prepare(API::UObject* actor) {
     if (g_cfg.reload_vr_log || m == nullptr)
         API::get()->log_info("[Halo-CampE-UEVR] RELOAD ejected-round mesh %s: %s", m != nullptr ? "ready" : "NOT FOUND (a rack ejects nothing to see)", want.c_str());
 }
+// THE CALIBRATED THROW (chargeHandle.ejectFrom / ejectDir / ejectSpeed), in the gun's frame. The round-eject
+// calibration (Engine_eject_cal.inl) puts its live values here while it runs, so a test round flies as set now.
+struct EjectAim { bool on = false; double from[3] = {0, 0, 0}; double dir[3] = {0, 0, 1}; float speed = 2.0f; };
+EjectAim s_ej_cal;
+bool ma_gun_world(XformD* gx);
+Vec3 ma_gun_vec(const XformD& gx, const float v[3]);
+bool ma_gun_to_world(const double l[3], Vec3* w);
+bool eject_aim_now(EjectAim* out) {
+    if (s_ej_cal.on) { *out = s_ej_cal; return true; }
+    const rw::Rack& r = rw_held().rack;
+    if (!r.have_eject) return false;
+    for (int i = 0; i < 3; ++i) { out->from[i] = r.eject_from[i]; out->dir[i] = r.eject_dir[i]; }
+    out->speed = r.eject_speed;
+    return true;
+}
 void round_eject_spawn() {
     if (!g_cfg.mag_drop) return;
     API::UObject* mesh = nullptr;
@@ -166,7 +181,10 @@ void round_eject_spawn() {
         scl = Vec3{k, k, k};
         if (gun != nullptr) { have_loc = call_ret_vec3(gun, L"K2_GetComponentLocation", &loc); call_ret_vec3(gun, L"K2_GetComponentRotation", &rot); }
     }
-    { Vec3 at{}; auto* rack = s_np_slide.get(); if (rack != nullptr && call_ret_vec3(rack, L"K2_GetComponentLocation", &at)) { loc = at; have_loc = true; } }
+    EjectAim aim{};
+    const bool aimed = eject_aim_now(&aim);
+    if (aimed) { Vec3 at{}; if (ma_gun_to_world(aim.from, &at)) { loc = at; have_loc = true; } }
+    else { Vec3 at{}; auto* rack = s_np_slide.get(); if (rack != nullptr && call_ret_vec3(rack, L"K2_GetComponentLocation", &at)) { loc = at; have_loc = true; } }
     if (mesh == nullptr || !have_loc) {
         if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD rack ejected a round with nothing to show (%s)", mesh == nullptr ? "no round part and no ejectRound mesh" : "no place to throw it from");
         return;
@@ -200,13 +218,26 @@ void round_eject_spawn() {
     // THROWN: out to the gun's right and up, about 1.2 m/s and 1.5 m/s in real units (UE cm through the player's world
     // scale). The weapon's Default mesh has UE +Y as the gun's right and +Z its up (the slide zone reads the drawn
     // weapon's axes the same way, Engine_rack.inl zone_snap 2).
+    // CALIBRATED, it goes along ejectDir on the gun at ejectSpeed instead.
     if (gun != nullptr) {
         Vec3 r{}, u{};
         auto* cls = m->get_class();
         auto* fn = cls != nullptr ? cls->find_function(L"SetPhysicsLinearVelocity") : nullptr;
-        if (fn != nullptr && call_ret_vec3(gun, L"GetRightVector", &r) && call_ret_vec3(gun, L"GetUpVector", &u)) {
-            const double cm = (double)uevr_cm_per_metre();
-            const double v[3] = {(r.x * 1.2 + u.x * 1.5) * cm, (r.y * 1.2 + u.y * 1.5) * cm, (r.z * 1.2 + u.z * 1.5 + 0.5) * cm};
+        bool have_v = false;
+        double v[3] = {0.0, 0.0, 0.0};
+        const double cm = (double)uevr_cm_per_metre();
+        XformD gx{};
+        if (aimed && ma_gun_world(&gx)) {
+            const float d[3] = {(float)aim.dir[0], (float)aim.dir[1], (float)aim.dir[2]};
+            const Vec3 w = ma_gun_vec(gx, d);
+            const double n = std::sqrt((double)w.x * w.x + (double)w.y * w.y + (double)w.z * w.z);
+            if (n > 1e-6) { for (int i = 0; i < 3; ++i) v[i] = (i == 0 ? w.x : i == 1 ? w.y : w.z) / n * aim.speed * cm; have_v = true; }
+        }
+        if (!have_v && call_ret_vec3(gun, L"GetRightVector", &r) && call_ret_vec3(gun, L"GetUpVector", &u)) {
+            v[0] = (r.x * 1.2 + u.x * 1.5) * cm; v[1] = (r.y * 1.2 + u.y * 1.5) * cm; v[2] = (r.z * 1.2 + u.z * 1.5 + 0.5) * cm;
+            have_v = true;
+        }
+        if (fn != nullptr && have_v) {
             alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
             bool ok = true;
             sm_put(fn, q, sizeof(q), L"NewVel", v, sizeof(v), &ok);
@@ -219,6 +250,31 @@ void round_eject_spawn() {
                                                   s_am_bul.n > 0 ? "" : " (the entry's ejectRound mesh)");
 }
 void mag_drop_tick() {
+    // HEAVIER THAN THE WORLD (rackejectgravity, user 2026-11-23: "1.5x the gravity"): the extra pull added to each round's
+    // velocity every tick, so it holds whatever the physics rate is. The world's own gravity is 980 game cm/s^2.
+    {
+        static long long s_grav_at = 0;
+        const long long nowt = now_ticks();
+        float dt = s_grav_at != 0 ? (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_grav_at)).count() : 0.0f;
+        s_grav_at = nowt;
+        if (dt > 0.1f) dt = 0.1f;
+        const float extra = std::clamp(g_cfg.rack_eject_gravity, 0.0f, 5.0f) - 1.0f;
+        if (dt > 0.0f && std::fabs(extra) > 1e-3f)
+            for (int i = 0; i < kRoundDrops; ++i) {
+                auto* r = s_rounddrop[i].get();
+                if (r == nullptr) continue;
+                auto* cls = r->get_class();
+                auto* fn = cls != nullptr ? cls->find_function(L"SetPhysicsLinearVelocity") : nullptr;
+                if (fn == nullptr) continue;
+                const double dv[3] = {0.0, 0.0, -980.0 * extra * dt};
+                const bool add = true;
+                alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+                bool ok = true;
+                sm_put(fn, q, sizeof(q), L"NewVel", dv, sizeof(dv), &ok);
+                sm_put(fn, q, sizeof(q), L"bAddToCurrent", &add, 1, &ok);
+                if (ok) r->process_event(fn, q);
+            }
+    }
     for (int i = 0; i < kRoundDrops; ++i) {
         if (s_rounddrop_at[i] != 0 && now_ticks() - s_rounddrop_at[i] >= ms_to_ticks(g_cfg.mag_drop_ms)) {
             if (auto* r = s_rounddrop[i].get()) ue_destroy_component(r);
