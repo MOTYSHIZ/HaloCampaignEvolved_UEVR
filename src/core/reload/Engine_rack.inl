@@ -2723,7 +2723,7 @@ bool sp_box_place(API::UObject* box, const XformD& bw, const char* when) {
 // A physics box proxy for a dropped mesh component that has no collision of its own: an
 // invisible BoxComponent from the mesh's world bounds simulates, the mesh rides it. Null when the box cannot be put where
 // the mesh is (see sp_box_place): the caller then lets the mesh fall on its own.
-API::UObject* sp_drop_proxy_for(API::UObject* m) {
+API::UObject* sp_drop_proxy_for(API::UObject* m, bool attach, XformD* bw_out) {
     double origin[3] = {0, 0, 0}, extent[3] = {2, 2, 4};
     if (auto* fn = sc_fn(m, L"K2_GetComponentBounds")) {
         alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
@@ -2748,12 +2748,13 @@ API::UObject* sp_drop_proxy_for(API::UObject* m) {
     { alignas(16) uint8_t p[64] = {0}; p[0] = 3; box->call_function(L"SetCollisionEnabled", p); }
     // Placed BEFORE the mesh rides it: a box in the wrong place would carry the mesh at that offset.
     if (!sp_box_place(box, bw, "before the drop")) { ue_destroy_component(box); return nullptr; }
-    sp_attach(m, box, make_fname(L"None"), 1);   // KeepWorld
+    if (bw_out != nullptr) *bw_out = bw;
+    if (attach) sp_attach(m, box, make_fname(L"None"), 1);   // KeepWorld
     { alignas(16) uint8_t p[64] = {0}; p[0] = 0; m->call_function(L"SetCollisionEnabled", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; box->call_function(L"SetSimulatePhysics", p); }
     // ...and again once it simulates: a body begun from a stale place is teleported where it belongs.
     if (!sp_box_place(box, bw, "as it began to fall")) {
-        { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0; m->call_function(L"K2_DetachFromComponent", p); }
+        if (attach) { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0; m->call_function(L"K2_DetachFromComponent", p); }
         ue_destroy_component(box);
         return nullptr;
     }
@@ -3044,11 +3045,15 @@ void np_tick() {
 //   otherwise (reloadejectinherit): it left the gun. It carries the motion of the gun hand at the place it left from --
 //     the player's walking or falling plus the swing of the gun -- scaled as a whole by the key.
 // Either key at 0, or no motion to read, leaves the body at rest in the world, as before the keys.
-void drop_body_launch(API::UObject* body, const Vec3& at, bool from_hand) {
+// Sets the body's velocities. v_out / w_out (may be null) get them, for a re-launch after a re-place.
+void drop_body_set_vel(API::UObject* body, const double v[3], const double w[3]);
+void drop_body_launch(API::UObject* body, const Vec3& at, bool from_hand, double* v_out = nullptr, double* w_out = nullptr) {
     const float k = from_hand ? g_cfg.reload_mag_throw : g_cfg.reload_eject_inherit;
     if (body == nullptr || !(k > 0.0f)) return;
     double v[3] = {0.0, 0.0, 0.0}, w[3] = {0.0, 0.0, 0.0};
     if (!hand_motion_at(!from_hand, at, from_hand ? 1.0f : k, k, v, w)) return;
+    if (v_out) for (int i = 0; i < 3; ++i) v_out[i] = v[i];
+    if (w_out) for (int i = 0; i < 3; ++i) w_out[i] = w[i];
     const bool add = false;
     if (auto* fn = sc_fn(body, L"SetPhysicsLinearVelocity")) {
         alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
@@ -3067,6 +3072,22 @@ void drop_body_launch(API::UObject* body, const Vec3& at, bool from_hand) {
     if (g_cfg.reload_vr_log)
         API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop leaves %s at (%.0f %.0f %.0f) cm/s, turning (%.0f %.0f %.0f) deg/s",
                              from_hand ? "the hand" : "the gun", v[0], v[1], v[2], w[0], w[1], w[2]);
+}
+void drop_body_set_vel(API::UObject* body, const double v[3], const double w[3]) {
+    if (body == nullptr) return;
+    const bool add = false;
+    if (auto* fn = sc_fn(body, L"SetPhysicsLinearVelocity")) {
+        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0}; bool ok = true;
+        sm_put(fn, q, sizeof(q), L"NewVel", v, sizeof(double) * 3, &ok);
+        sm_put(fn, q, sizeof(q), L"bAddToCurrent", &add, 1, &ok);
+        if (ok && (size_t)fn->get_properties_size() <= sizeof(q)) body->process_event(fn, q);
+    }
+    if (auto* fn = sc_fn(body, L"SetPhysicsAngularVelocityInDegrees")) {
+        alignas(16) uint8_t q[RIG_PARAM_BUF] = {0}; bool ok = true;
+        sm_put(fn, q, sizeof(q), L"NewAngVel", w, sizeof(double) * 3, &ok);
+        sm_put(fn, q, sizeof(q), L"bAddToCurrent", &add, 1, &ok);
+        if (ok && (size_t)fn->get_properties_size() <= sizeof(q)) body->process_event(fn, q);
+    }
 }
 // THE MAGAZINE PART DROPS. Called on the reload press: the gun's own mag part detaches (keep
 // world), takes a physics profile and falls. Returns true when it handled the drop, so the

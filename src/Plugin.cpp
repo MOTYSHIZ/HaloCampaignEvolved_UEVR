@@ -13418,6 +13418,7 @@ public:
 
         // A reload hint that rides the drawn gun goes where the gun's part is now, after the arms were posed above.
         halo::reload_prompt_frame();
+        halo::reload_drop_frame();
 
         if (features_stereo_view_override(rotation, is_double)) return;
         if (rotation == nullptr || !g_cfg.view_lock) return;
