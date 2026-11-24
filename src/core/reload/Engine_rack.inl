@@ -581,7 +581,21 @@ void slide_update(const Vec3& head) {
         g_slide_pull.store(s_sl_release_pull * (1.0f - t), std::memory_order_relaxed);
         if (t >= 1.0f) { s_sl_release_at = 0; g_slide_pull.store(0.0f, std::memory_order_relaxed); }
     }
-    if (!reload_rack_available() || !g_slide_node_valid.load(std::memory_order_relaxed) || !slide_weapon_ok()) {
+    // THE RACK IS WORKABLE BY THE SAME TEST THE AMMUNITION MODEL USES (am_rack_workable). The native rack (slideparthide 7)
+    // works the game's own part components, found by reflection (slide_rack_available); it needs nothing from the Blam
+    // object table. Asking g_slide_node_valid there made the grab depend on that table resolving, while the model decided
+    // "this gun must be racked" without it: on a build where the table does not resolve, an empty seat left a gun that
+    // could neither be racked nor fired. The palette-node slide (any other mode) does need the node, and keeps the test.
+    const bool rack_ok = g_cfg.slide_part_hide == 7 ? slide_rack_available() : g_slide_node_valid.load(std::memory_order_relaxed);
+    if (!reload_rack_available() || !rack_ok || !slide_weapon_ok()) {
+        if (s_sl_lock_pending && reload_rack_available() && slide_weapon_ok()) {
+            static std::string s_said;
+            if (s_said != rw_held().name) {
+                s_said = rw_held().name;
+                API::get()->log_info("[Halo-CampE-UEVR] SLIDE rack wanted on '%s' but not workable (slideparthide %d, %s)", s_said.c_str(),
+                                     g_cfg.slide_part_hide, g_cfg.slide_part_hide == 7 ? "no rack part found" : "no weapon node");
+            }
+        }
         release("unavailable"); return;
     }
     // THE ZONE IS AIM-HAND-RELATIVE, NOT THE NODE'S WORLD POSITION. The published node sits on

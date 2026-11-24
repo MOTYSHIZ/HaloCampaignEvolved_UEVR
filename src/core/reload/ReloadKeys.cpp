@@ -87,12 +87,12 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadakmimic")        == 0) { g_cfg.ak_mimic = (int)clampf((float)v, 0.0f, 7.0f); return true; }
     if (_stricmp(key, "akadoptany")           == 0) { g_cfg.ak_adopt_any = v != 0.0; return true; }
     if (_stricmp(key, "akmimic4event")  == 0) { strncpy_s(g_cfg.ak_mimic4_event, val, _TRUNCATE); return true; }
-    if (_stricmp(key, "akfnsetlisteners") == 0) { g_cfg.ak_fn_setlisteners = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnsetswitch")  == 0) { g_cfg.ak_fn_setswitch = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnsetrtpc")    == 0) { g_cfg.ak_fn_setrtpc = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnsetposition") == 0) { g_cfg.ak_fn_setposition = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnregister")   == 0) { g_cfg.ak_fn_register = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnunregister") == 0) { g_cfg.ak_fn_unregister = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetlisteners") == 0) { g_cfg.ak_setlisteners_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetswitch")  == 0) { g_cfg.ak_setswitch_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetrtpc")    == 0) { g_cfg.ak_setrtpc_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetposition") == 0) { g_cfg.ak_setposition_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnregister")   == 0) { g_cfg.ak_register_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnunregister") == 0) { g_cfg.ak_unregister_rva = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "akstack")        == 0) { g_cfg.ak_stack = (v != 0.0); return true; }
     if (_stricmp(key, "aklog")          == 0) { g_cfg.ak_log = (v != 0.0); return true; }
     if (_stricmp(key, "akvtdump")       == 0) { g_cfg.ak_vt_dump = (v != 0.0); return true; }
