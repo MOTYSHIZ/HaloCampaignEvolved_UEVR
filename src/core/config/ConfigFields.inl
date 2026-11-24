@@ -2048,6 +2048,7 @@
     int   reload_hint_look = 0;            // reloadhintlook: the outline's material: 0 UNSC holotable, 1 Spartan shield, 2 overshield
     float reload_hint_thick_cm = 0.25f;    // reloadhintthick: how far the outline stands off the thing, cm (its own mesh units)
     float reload_hint_alpha = 1.0f;        // reloadhintalpha: times the material's own opacity
+    char  reload_hint_color[48] = "0.3,0.75,1";   // reloadhintcolor: the outline's colour, r,g,b (the HUD's blue)
     int   reload_prompt_font = 0;          // reloadpromptfont: 0 the game's Oxanium, 1 the game's Normative Pro, 2 Windows' Bahnschrift
     bool  reload_vr_log = false;          // the manual reload's own evidence lines
     bool  holster_throw_log = false;      // the poll-rate throw's own evidence lines

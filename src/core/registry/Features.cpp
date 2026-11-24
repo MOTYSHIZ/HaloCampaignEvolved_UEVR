@@ -229,7 +229,7 @@ const FeatureRow kFeatures[] = {
     { "reloadvr",     1, Tier::Stable, "", "Manual reload",
       "Drop the magazine, fetch a fresh one from your belt and push it into the gun.",
       "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadhandoff,reloadhandrot,"
-      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,rackeject,rackejectlose,rackejectgravity,coverbuttonhand,reloadprompts,reloadpromptdelay,reloadpromptwidth,reloadpromptlift,reloadpromptalpha,reloadpromptfade,reloadpromptfont,reloadhintstyle,reloadhintlook,reloadhintthick,reloadhintalpha,reloadgunholdramp,reloadlift,reloadpawnlead,reloadheldrender,reloadmagbelt,"
+      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,rackeject,rackejectlose,rackejectgravity,coverbuttonhand,reloadprompts,reloadpromptdelay,reloadpromptwidth,reloadpromptlift,reloadpromptalpha,reloadpromptfade,reloadpromptfont,reloadhintstyle,reloadhintlook,reloadhintthick,reloadhintalpha,reloadhintcolor,reloadgunholdramp,reloadlift,reloadpawnlead,reloadheldrender,reloadmagbelt,"
       "reloadmagoffw,reloadmagpick,"
       "reloadposefreeze,reloadpresspartial,reloadresetholds,reloadring,"
       "reloadroomanchor,reloadseat,reloadalign,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
