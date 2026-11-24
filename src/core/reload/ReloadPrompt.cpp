@@ -47,13 +47,20 @@ ReloadPromptKind s_shown = ReloadPromptKind::None;
 bool     s_out = false;            // fading out
 uint64_t s_out_end = 0;            // ...until (GetTickCount64)
 ReloadPromptSpot s_last_spot{};    // the spot it fades out at
+float    s_frame_w_cm = 0.0f, s_frame_h_cm = 0.0f;   // the part spot's quad size, for the per-frame re-place
 float    s_last_up = 0.0f, s_last_w = 0.0f;
 
 void prompt_pose(const ReloadPromptSpot& spot, float up, float width_cm) {
     const float ws = uevr_world_scale();
     const float w_cm = width_cm * ws, h_cm = w_cm * (float)s_key.h / (float)(s_key.w > 0 ? s_key.w : 1);
     xrlayer_set_quad_head_relative(XRLAYER_SLOT_PROMPT, false);
-    if (spot.device) {
+    if (spot.part) {
+        xrlayer_set_quad_device_relative(XRLAYER_SLOT_PROMPT, false, -1, false, Vec3{}, 0.0f);
+        xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, false);
+        // TWO-CLOCKS: world (the drawn gun's part) -- reload_prompt_frame re-reads the part every rendered frame, so this tick's point is only the first frame's
+        xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, Vec3{spot.world.x, spot.world.y, spot.world.z + up}, w_cm, 0.0f, /*priority=*/1, h_cm);
+        s_frame_w_cm = w_cm; s_frame_h_cm = h_cm;
+    } else if (spot.device) {
         xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, false);
         // TWO-CLOCKS: controller (device-relative: the render path rebuilds it from that controller's render-time pose) -- the gun in the hand moves it
         xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, Vec3{spot.world.x, spot.world.y, spot.world.z + up}, w_cm, 0.0f, /*priority=*/1, h_cm);
@@ -202,6 +209,15 @@ const std::vector<uint8_t>* art_for(ReloadPromptKind k) {
 }
 
 } // namespace
+
+void reload_prompt_frame() {
+    if (s_shown == ReloadPromptKind::None || !s_last_spot.part || s_frame_w_cm <= 0.0f) return;
+    Vec3 w{};
+    if (!reload_engine_part_point(s_last_spot.part_off_cm, &w)) return;
+    s_last_spot.world = w;   // a fade-out stays where the gun last had it
+    // TWO-CLOCKS: world (the drawn gun's part, read this rendered frame after the gun was posed for it)
+    xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, Vec3{w.x, w.y, w.z + s_last_up}, s_frame_w_cm, 0.0f, /*priority=*/1, s_frame_h_cm);
+}
 
 void reload_prompt_prewarm() {
     if (!g_cfg.reload_prompts) return;

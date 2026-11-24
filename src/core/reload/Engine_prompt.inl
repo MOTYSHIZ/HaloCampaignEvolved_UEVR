@@ -102,6 +102,23 @@ void prompt_adj(int kind, float off_m[3], float* scale) {
     *scale = b.scale * w.scale;
 }
 
+// THE DRAWN GUN'S RACK PART and its rotation, read now: the frame PULL rides. The part's world centre is the one the rack
+// zone tests use (sl_part_world_now); the rotation is that component's own.
+bool prompt_part_frame(Vec3* centre, Quat* q) {
+    void* key = nullptr;
+    if (!sl_part_world_now(centre, &key) || key == nullptr) return false;
+    Vec3 rot{};
+    if (!call_ret_vec3(static_cast<API::UObject*>(key), L"K2_GetComponentRotation", &rot)) return false;
+    if (!std::isfinite(rot.x) || !std::isfinite(rot.y) || !std::isfinite(rot.z)) return false;
+    *q = rotator_to_quat(rot.x, rot.y, rot.z);
+    return true;
+}
+// A gun-frame offset in real cm (right, up, back) as a world displacement: the part's axes are forward x, right y, up z.
+Vec3 prompt_part_offset(const Quat& q, const float off_cm[3]) {
+    const float k = uevr_cm_per_metre_cached() * 0.01f;   // real cm -> UE cm, at the player's world scale
+    return quat_rotate(q, Vec3{-off_cm[2] * k, off_cm[0] * k, off_cm[1] * k});
+}
+
 void hint_outline_tick(int due);   // Engine_hint_outline.inl: draws the outline for the hint due (-1 none)
 bool hint_outline_ready(int kind); // ...and whether it has something to outline for it
 bool      s_pr_ins_now = false;     // the trigger asked for the INSERT hint
@@ -153,6 +170,18 @@ void prompt_tick() {
     if (((on && pull) || (cal_kind == 0 && rack_seen)) && s_pr_rack_dev >= 0) {
         want = ReloadPromptKind::Pull;
         prompt_adj(0, adj, &scale);
+        // ON THE DRAWN GUN, when its rack part can be read: the overlay is put where the gun's part is, every rendered
+        // frame (reload_prompt_frame), and its offset is fixed in the gun's frame -- a point on the gun, at its true depth
+        // in stereo and on the same line of sight in mono (user 2026-11-24: "I want them tracked in game world space so
+        // they look proper as the gun moves"). The controller frame below is the fallback: the visible gun is posed by
+        // Player IK with smoothing and reach limits, so a point riding the controller drifted from the handle it marks.
+        Vec3 pc{}; Quat pq{};
+        if (prompt_part_frame(&pc, &pq)) {
+            at.part = true;
+            for (int i = 0; i < 3; ++i) at.part_off_cm[i] = adj[i] * 100.0f;
+            const Vec3 o = prompt_part_offset(pq, at.part_off_cm);
+            at.world = Vec3{pc.x + o.x, pc.y + o.y, pc.z + o.z};
+        }
         at.device = true;
         at.device_index = s_pr_rack_dev;
         at.use_aim = true;   // as slide_update reads the aim hand
@@ -162,7 +191,7 @@ void prompt_tick() {
         // controller's frame swung around the handle with every turn of the wrist.
         at.local_m = s_pr_rack_local;
         at.view_off_m = Vec3{adj[0], adj[1], adj[2]};
-        at.world = s_pr_rack_w;
+        if (!at.part) at.world = s_pr_rack_w;
         at.scale = scale;
     } else if (((on && (s_pr_mag || s_pr_shell)) || cal_kind == 1 || cal_kind == 2) && belt_fresh) {
         want = cal_kind == 2 || (cal_kind < 0 && s_pr_shell) ? ReloadPromptKind::Shell : ReloadPromptKind::Mag;
