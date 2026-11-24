@@ -2051,8 +2051,8 @@
     // own font with a downward chevron; it fades out as the player takes hold of what it points at. Player keys, live.
     bool  reload_prompts = true;
     int   reload_prompt_delay_ms = 2000;   // reloadpromptdelay: how long a due rack waits before PULL shows
-    float reload_prompt_width_cm = 16.0f;  // reloadpromptwidth: the prompt's width, real cm
-    float reload_prompt_lift_cm = 6.0f;    // reloadpromptlift: the chevron's tip this far above the spot, real cm
+    float reload_prompt_width_cm = 4.0f;  // reloadpromptwidth: the prompt's width, real cm
+    float reload_prompt_lift_cm = 1.0f;    // reloadpromptlift: the chevron's tip this far above the spot, real cm
     float reload_prompt_alpha = 0.92f;     // reloadpromptalpha: its opacity
     int   reload_prompt_fade_ms = 250;     // reloadpromptfade: the fade in and the fade out
     int   reload_prompt_font = 0;          // reloadpromptfont: 0 the game's Oxanium, 1 the game's Normative Pro, 2 Windows' Bahnschrift

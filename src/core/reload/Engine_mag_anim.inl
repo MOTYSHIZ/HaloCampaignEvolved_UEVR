@@ -821,6 +821,7 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why) {
     reload_engine_press_accepted();   // whose magazine, and whether the gun was empty as it left
     s_grab_pos = s_snap.off; s_grab_live = true;
     s_ma_spent = true; s_ma_blend_at = 0; s_ma_unblend_at = 0;
+    if (!rw_held().grab_sound.empty()) ak_post_event_named(rw_held().grab_sound, "grab");   // as one taken from the belt
     ma_set(Ma::Pull, why);
     set_state(ReloadState::MagHeld, why);
     return true;
@@ -835,7 +836,7 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why) {
 Vec3  s_cov_grab{};
 bool  s_cov_closing = false;
 float s_cov_frac = 0.0f;
-bool  s_cov_sounded = false;   // this grab's open or close sound has played (it re-arms below half way)
+bool  s_cov_far = false;   // within this grab the cover has reached the far end of its travel (and not come back)
 // THE COVER'S SOUNDS (chargeHandle.cover*Sound): open falls back to the magazine's unlock sound, as the button plays it.
 void cover_sound(int which) {
     const auto& rk = rw_held().rack;
@@ -942,12 +943,16 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
         const float t = r.from + (r.to - r.from) * frac;
         if (std::fabs(frac - s_cov_frac) > 1e-3f) ma_pose(r, t);
         s_cov_frac = frac;
-        // Its sound as it REACHES open or shut, the hand still on it; worked back past half way, it can sound again.
-        if (frac >= 0.95f && !s_cov_sounded) { s_cov_sounded = true; cover_sound(s_cov_closing ? 2 : 1); }
-        else if (frac < 0.5f) s_cov_sounded = false;
+        // ITS SOUND FOLLOWS THE COVER (user 2026-11-23: "it seems like it's defined at grip time"): reaching the far end
+        // sounds as that end (open for a lift, shut for a push), and coming all the way back within the same grab sounds
+        // as the end it started from.
+        const int far_snd = s_cov_closing ? 2 : 1, near_snd = s_cov_closing ? 1 : 2;
+        if (frac >= 0.95f && !s_cov_far) { s_cov_far = true; cover_sound(far_snd); }
+        else if (frac <= 0.05f && s_cov_far) { s_cov_far = false; cover_sound(near_snd); }
         if (grip) return true;
         const bool through = frac >= 0.5f;
-        if (through && !s_cov_sounded) { s_cov_sounded = true; cover_sound(s_cov_closing ? 2 : 1); }   // let go to finish it
+        if (through && !s_cov_far) cover_sound(far_snd);         // let go: it plays on to the far end...
+        else if (!through && s_cov_far) cover_sound(near_snd);   // ...or back to where it started
         const int sup = reload_gun_hand() ? 1 : 2;
         if (s_cov_closing) {
             if (through) { reload_haptic_step("cover shut", sup, 0.05f, 0.7f); ma_play(r, t, r.to, MaWhy::CoverClose); }
@@ -998,7 +1003,7 @@ bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up
     }
     s_cov_grab = hand;
     s_cov_frac = 0.0f;
-    s_cov_sounded = false;
+    s_cov_far = false;
     cover_sound(0);
     s_ma_weapon = weapon_key();
     ma_set(Ma::Cover, s_cov_closing ? "the hand pushes the cover down" : "the hand lifts the cover");
@@ -1391,6 +1396,7 @@ void ma_tick_body() {
         return;
     }
     // Unlocked, nothing to pull along: it comes straight off into the hand.
+    if (!rw_held().grab_sound.empty()) ak_post_event_named(rw_held().grab_sound, "grab");
     reload_engine_press_accepted();
     s_grab_pos = s_snap.off; s_grab_live = true;
     ma_release("taken off");

@@ -478,9 +478,9 @@
 # How long a round waits to be chambered before the PULL prompt shows, in milliseconds.
 #reloadpromptdelay=2000
 # The prompt's width, in cm.
-#reloadpromptwidth=16
+#reloadpromptwidth=4
 # How far above the spot the prompt's arrow tip sits, in cm.
-#reloadpromptlift=6
+#reloadpromptlift=1
 # The prompt's opacity, 0.1 to 1.
 #reloadpromptalpha=0.92
 # How long the prompt takes to fade in and out, in milliseconds.
