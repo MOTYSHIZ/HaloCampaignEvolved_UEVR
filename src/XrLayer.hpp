@@ -195,7 +195,13 @@ constexpr int XRLAYER_SLOT_VEHAIM   = 12;
 // notice: the same point, the same anchoring and orientation, a little larger.
 constexpr int XRLAYER_SLOT_RELOAD   = 13;
 
-constexpr int XRLAYER_SLOTS         = 14;
+// SLOT 14 -- THE RELOAD PROMPT (reloadprompts: PULL / MAG / SHELL). It was drawn on the text panel (slot 11), and a
+// notice up kept it off: the hint calibration's own instructions hid the hint being placed (user 2026-11-23: "Can they
+// both be visible at the same time"), and any notice mid-game hid a due prompt. Its own cell now, a row of its own under
+// the text panel's on the same terms (generated art, a fade, posed by its owner in its own frame), 256 x 160.
+constexpr int XRLAYER_SLOT_PROMPT   = 14;
+
+constexpr int XRLAYER_SLOTS         = 15;
 
 // GAME THREAD. The reload ring's fill, 0..1, or below 0 to hide it. Atomics only; call it every tick
 // or on change. Drawn only while the reticule is noticed (it rides xrlayer_notice_reticule).
@@ -216,6 +222,11 @@ bool xrlayer_text_set(const uint8_t* rgba, int w, int h, uint64_t t0_ms,
                       uint32_t fade_in_ms, uint32_t hold_ms, uint32_t fade_out_ms);
 // GAME THREAD. True when the layer's swapchain stores B,G,R,A (so a caller writes that order).
 bool xrlayer_text_is_bgra();
+// THE RELOAD PROMPT'S PIXELS (slot 14), as the text panel's above: its cell's size (0 x 0 = none this session), and a
+// finished picture with its fade. Posed by the caller with xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, ...).
+void xrlayer_prompt_cell(int* w, int* h);
+bool xrlayer_prompt_set(const uint8_t* rgba, int w, int h, uint64_t t0_ms,
+                        uint32_t fade_in_ms, uint32_t hold_ms, uint32_t fade_out_ms);
 
 // GAME THREAD, tick rate. Same contract as xrlayer_notice_reticule: one snapshot write, no OpenXR,
 // cheap enough to call unconditionally.

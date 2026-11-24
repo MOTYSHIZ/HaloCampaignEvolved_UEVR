@@ -284,11 +284,13 @@ const char* cal_ma_name(int mode);
 std::string s_cal_saved_md;   // the magazine-by-animation calibrations' closing panel
 void ej_cal_hide();            // Engine_eject_cal.inl: the arrow goes with the calibration
 void hc_end();                 // Engine_hint_cal.inl: the hint calibration's live place goes with it
+void ch_cal_end();             // Engine_chamber_round.inl: the chambered round's live place goes with it
 int  s_hc_kind_shown();        // Engine_hint_cal.inl: which hint it places
 void cal_end(bool saved, const char* why) {
     const int was = s_cal_mode;
     ej_cal_hide();
     hc_end();
+    ch_cal_end();
     if (was == 7 && s_ma == Ma::None) ma_release("calibration ended");   // the gun back to the game
     s_cal_mode = 0;
     s_cal_mode_pub.store(0, std::memory_order_relaxed);
@@ -381,6 +383,7 @@ int s_cz_tgt_name = 0;
 const char* cal_ma_name(int mode) {
     if (mode == 11) return "round eject";
     if (mode == 12) return "reload hint";
+    if (mode == 13) return "chambered round";
     if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone" : "magazine grab zone";
     return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 9)] : mode == 8 ? "magazine pull-out end"
          : kCalSndName[std::clamp(s_cal_snd_tgt, 0, 5)];
@@ -577,10 +580,12 @@ bool cal_save_ma(F&& put, const std::string& what, const std::string& closing) {
 void cal_panel_zone();
 void cal_panel_eject();   // Engine_eject_cal.inl
 void cal_panel_hint();    // Engine_hint_cal.inl
+void cal_panel_chamber(); // Engine_chamber_round.inl
 void cal_panel_ma() {
     if (s_cal_mode == 10) { cal_panel_zone(); return; }
     if (s_cal_mode == 11) { cal_panel_eject(); return; }
     if (s_cal_mode == 12) { cal_panel_hint(); return; }
+    if (s_cal_mode == 13) { cal_panel_chamber(); return; }
     const std::string side = off_side();
     const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
     const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
@@ -634,6 +639,8 @@ void cal_panel_ma() {
 void cal_tick_zone();
 void cal_tick_eject();   // Engine_eject_cal.inl
 void cal_tick_hint();    // Engine_hint_cal.inl
+void cal_tick_chamber(); // Engine_chamber_round.inl
+bool cal_arm_chamber();
 bool cal_arm_hint(int kind);
 void hc_end();
 bool cal_arm_eject();
@@ -641,6 +648,7 @@ void cal_tick_ma(bool tpress) {
     if (s_cal_mode == 10) { cal_tick_zone(); return; }
     if (s_cal_mode == 11) { cal_tick_eject(); return; }
     if (s_cal_mode == 12) { cal_tick_hint(); return; }
+    if (s_cal_mode == 13) { cal_tick_chamber(); return; }
     { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
     bool bx = false, by = false;
     cal_face_buttons(&bx, &by);
@@ -1626,6 +1634,15 @@ void rw_menu_clear(const std::string& field) {
     else if (field == "pullhint") { e.prompt[0] = rw::PromptAdj{}; label = "PULL hint (this weapon)"; }
     else if (field == "maghint") { e.prompt[1] = rw::PromptAdj{}; label = "MAG hint (this weapon)"; }
     else if (field == "shellhint") { e.prompt[2] = rw::PromptAdj{}; label = "SHELL hint (this weapon)"; }
+    else if (field == "chambercal") {
+        const rw::Table def = rw::default_table();
+        const rw::Weapon* bw = nullptr;
+        for (const rw::Weapon& w : def.weapons) if (w.name == e.name) bw = &w;
+        const rw::Rack& br = bw != nullptr ? bw->rack : def.fallback.rack;
+        e.rack.have_chamber_round = br.have_chamber_round; e.rack.chamber_scale = br.chamber_scale;
+        for (int i = 0; i < 3; ++i) { e.rack.chamber_at[i] = br.chamber_at[i]; e.rack.chamber_rot[i] = br.chamber_rot[i]; }
+        label = "Chambered round";
+    }
     else if (field == "ejectcal") { e.rack.have_eject = false; label = "Round eject"; }
     else if (field == "covergrabsound") { e.rack.cover_grab_sound.clear(); label = "Cover grab sound"; }
     else if (field == "coveropensound") { e.rack.cover_open_sound.clear(); label = "Cover open sound"; }
@@ -1687,6 +1704,10 @@ bool reload_engine_menu_command(const std::string& line) {
         cal_arm_hint(k);
         return true;
     }
+    if (line == "reloadcal:chamber") {
+        if (s_cal_mode != 13) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_chamber(); }
+        return true;
+    }
     if (line == "reloadcal:eject") {
         if (s_cal_mode != 11) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_eject(); }
         return true;
@@ -1735,7 +1756,7 @@ std::string reload_engine_menu_status_line() {
     // What the weapon in hand has, so the menu offers only what applies to it: a cover (the rocket launcher), and a
     // magazine the hand takes out of the gun -- pulled along an animation (the Fuel Rod's rods, the Spike Rifle's) or
     // lifted off once unlocked (the rockets, which have no pull-out animation): either way the magazine grab zone decides.
-    if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadpullmag=" +
+    if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadchamber=" + (e.rack.have_chamber_round ? "1" : "0") + " reloadpullmag=" +
                          (e.mag.pull_out.set() || e.mag.eject_button == rw::EjectButton::Unlock ? "1" : "0");
     if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
     return s;

@@ -16,7 +16,7 @@ namespace {   // with the declarations in ReloadEngine.cpp
 
 int   s_hc_kind = 0;              // 0 PULL, 1 MAG, 2 SHELL
 bool  s_hc_held = false;          // the off hand is carrying it
-Vec3  s_hc_grab_d{};              // the hint's spot minus the hand at the grab (room metres)
+Vec3  s_hc_grab_d{};              // the hint's spot in the hand's own frame at the grab (room metres)
 bool  s_hc_aim_prev = false;
 long long s_hc_stick_at = 0;
 int   s_hc_reset = 0;             // Y presses in a row: 1 = on the base, 2 = on the built-in place
@@ -92,20 +92,19 @@ void cal_tick_hint() {
     if (have) {
         const Vec3 off_r = quat_rotate(fq, Vec3{s_pr_cal.off[0] * 0.01f, s_pr_cal.off[1] * 0.01f, s_pr_cal.off[2] * 0.01f});
         const Vec3 spot{s0.x + off_r.x, s0.y + off_r.y, s0.z + off_r.z};
-        // TAKE IT: the grip within 10 cm of the spot or of the hint just above it.
+        // TAKE IT, FROM ANYWHERE (user 2026-11-23: "grabbing anywhere means we are moving it, and it moves with the
+        // controller while keeping its offset from the controller"): a hint is a picture, not a thing to reach. The
+        // offset is held in the hand's own frame, so it swings with the controller as well as following it.
         if (gpress) {
-            const float lift = std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) * 0.01f + 0.02f * s_pr_cal.scale;
-            auto d2 = [&](float up) { const float x = s_snap.off.x - spot.x, y = s_snap.off.y - (spot.y + up), z = s_snap.off.z - spot.z; return x * x + y * y + z * z; };
-            if ((std::min)(d2(0.0f), d2(lift)) <= 0.10f * 0.10f) {
-                s_hc_grab_d = Vec3{spot.x - s_snap.off.x, spot.y - s_snap.off.y, spot.z - s_snap.off.z};
-                s_hc_held = true;
-                cal_panel_now();
-            }
+            s_hc_grab_d = quat_rotate(quat_conj(s_snap.off_q), Vec3{spot.x - s_snap.off.x, spot.y - s_snap.off.y, spot.z - s_snap.off.z});
+            s_hc_held = true;
+            cal_panel_now();
         }
         if (s_hc_held && !grip) { s_hc_held = false; s_cal_moved = true; cal_panel_now(); }
         if (s_hc_held) {
             // The new spot, back into the hint's own frame: the offset that puts it there.
-            const Vec3 want{s_snap.off.x + s_hc_grab_d.x, s_snap.off.y + s_hc_grab_d.y, s_snap.off.z + s_hc_grab_d.z};
+            const Vec3 gd = quat_rotate(s_snap.off_q, s_hc_grab_d);
+            const Vec3 want{s_snap.off.x + gd.x, s_snap.off.y + gd.y, s_snap.off.z + gd.z};
             const Vec3 l = quat_rotate(quat_conj(fq), Vec3{want.x - s0.x, want.y - s0.y, want.z - s0.z});
             s_pr_cal.off[0] = std::clamp(l.x * 100.0f, -60.0f, 60.0f);
             s_pr_cal.off[1] = std::clamp(l.y * 100.0f, -60.0f, 60.0f);
@@ -165,9 +164,6 @@ void cal_tick_hint() {
                 std::string("# ") + hc_name(k) + " hint saved for this weapon\n" + b);
 }
 
-// THE INSTRUCTIONS SHARE THE HINT'S PANEL (the text panel is one picture: a notice up keeps a pinned hint off it), so
-// here they show only when the calibration is armed and when what it waits for changes, and then fade, leaving the panel
-// to the hint being placed. Moving it or sizing it never brings them back over it.
 
 void cal_panel_hint() {
     const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
@@ -184,17 +180,14 @@ void cal_panel_hint() {
     char b[200];
     sprintf_s(b, sizeof(b), "- *Now: right %.1f, up %.1f, back %.1f cm; size x%.2f*\n", s_pr_cal.off[0], s_pr_cal.off[1], s_pr_cal.off[2], s_pr_cal.scale);
     md += b;
-    md += "- **" + Side + " grip on the hint**: carry it; let go and it rides " + (s_hc_kind == 0 ? "the gun" : "your belt") + " again\n";
+    md += "- **" + Side + " grip, anywhere**: the hint moves with your hand, keeping its distance; let go and it rides " +
+          std::string(s_hc_kind == 0 ? "the gun" : "your belt") + " again\n";
     md += "- **" + Side + " stick up / down**: bigger / smaller\n";
     md += "- **" + Aim + " trigger**: save for this weapon (it does not fire)\n";
     md += "- **" + fx + "**: save as the base for every weapon\n";
     md += "- **" + fy + "**: back to the base; again: back to the built-in place\n";
     md += "\n*Cancel from the settings menu. Saved in halo_vr_reloads.json.*\n";
-    // Once per state (armed, waiting, ready), faded out after the usual notice time.
-    const std::string state = std::to_string(s_hc_kind) + (waiting ? "w" : "r") + s_cal_weapon;
-    if (state == s_hc_panel_last) return;
-    s_hc_panel_last = state;
-    cal_panel(md, true);
+    cal_panel(md, false);   // stays up: the hint has its own compositor slot, so both show
 }
 
 }  // namespace

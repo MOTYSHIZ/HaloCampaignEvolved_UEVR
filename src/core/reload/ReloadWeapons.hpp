@@ -112,6 +112,14 @@ struct Rack {
     // port: the SMG (user 2026-11-23: caseless, "it doesn't even eject shells when firing"). Racking it then leaves the
     // chambered round where it is, as rackeject=0 does for every gun.
     bool  ejects_live = true;
+    // THE CHAMBERED ROUND, SHOWN ("chamberRound"; the menu's Place chambered round; user 2026-11-23: press checks): a
+    // copy of ejectRound in the chamber while a round is chambered, attached to the gun at `chamber_at` (cm forward,
+    // right, up in the gun's frame), turned by `chamber_rot` (pitch, yaw, roll degrees), sized by `chamber_scale` (times
+    // ejectRoundScale). have_chamber_round false = none shown.
+    bool  have_chamber_round = false;
+    float chamber_at[3] = {0.0f, 0.0f, 0.0f};
+    float chamber_rot[3] = {0.0f, 0.0f, 0.0f};
+    float chamber_scale = 1.0f;
     float eject_from[3] = {0.0f, 0.0f, 0.0f};
     float eject_dir[3] = {0.0f, 0.62f, 0.78f};
     float eject_speed = 2.0f;
