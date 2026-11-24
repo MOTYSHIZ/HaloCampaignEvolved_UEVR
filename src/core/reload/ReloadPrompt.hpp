@@ -24,6 +24,7 @@ struct ReloadPromptSpot {
     bool use_aim = true;
     Vec3 local_m{};
     Vec3 world{};
+    float scale = 1.0f;   // times reloadpromptwidth (the hint calibration's size)
 };
 
 // Every engine tick: the prompt wanted now and the spot it marks. None fades the showing one out.

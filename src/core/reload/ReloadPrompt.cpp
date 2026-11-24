@@ -191,7 +191,7 @@ void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {
     if (s_shown != ReloadPromptKind::None && s_shown != kind) { xrtext_unpin(1); s_shown = ReloadPromptKind::None; }
     // The chevron's tip `lift` over the spot: the picture's centre is half its height above its bottom, the tip kPad of
     // the height above that bottom. Both in real cm, then UE cm through the player's world scale.
-    const float width = std::clamp(g_cfg.reload_prompt_width_cm, 2.0f, 50.0f);
+    const float width = std::clamp(g_cfg.reload_prompt_width_cm * std::clamp(spot.scale, 0.1f, 10.0f), 1.0f, 100.0f);
     const float height = width * (float)s_key.h / (float)s_key.w;
     const float up = (std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) + height * (0.5f - kPad)) * uevr_world_scale();
     XrTextPinAt at;

@@ -1,4 +1,5 @@
 #include "core/reload/ReloadWeapons.hpp"
+#include <algorithm>
 
 #include "core/JsonLite.hpp"
 
@@ -114,6 +115,7 @@ std::string mag_json(const MagAnim& m) {
 }
 
 // One entry, every field written, so the file is the whole table and nothing in it is hidden.
+std::string prompts_json(const PromptAdj p[3]);   // below, with its reader
 std::string weapon_json(const Weapon& w, bool fallback) {
     std::string o = "{\n";
     if (!fallback) o += "      \"match\": " + str_list(w.match) + ",\n";
@@ -140,6 +142,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"grabSound\": " + (w.grab_sound.empty() ? std::string("null") : "\"" + esc(w.grab_sound) + "\"") + ",\n";
     o += "      \"seatRadius\": " + (w.seat_radius < 0.0f ? std::string("null") : num(w.seat_radius)) + ",\n";
     o += "      \"insertSound\": " + (w.insert_sound.empty() ? std::string("null") : "\"" + esc(w.insert_sound) + "\"") + ",\n";
+    o += "      \"prompts\": " + prompts_json(w.prompt) + ",\n";
     o += "      \"bodyBone\": " + (w.body_bone.empty() ? std::string("null") : "\"" + esc(w.body_bone) + "\"") + ",\n";
     o += "      \"hideGameDrop\": " + (w.hide_game_drop.empty() ? std::string("null") : "\"" + esc(w.hide_game_drop) + "\"") + ",\n";
     o += "      \"shotAnimTrimMs\": " + (w.shot_anim_trim_ms < 0 ? std::string("null") : std::to_string(w.shot_anim_trim_ms)) + ",\n";
@@ -250,6 +253,42 @@ bool read_pose(Ctx& c, const Value& e, const std::string& where, std::string& ou
 bool read_hold(Ctx& c, const Value& e, const std::string& where, bool& have, float out[7]);
 bool read_range(Ctx& c, const Value& e, const std::string& where, AnimRange& r);
 bool read_vec3(Ctx& c, const Value& e, const std::string& where, bool& have, float out[3], const char* what);
+// "prompts": { "pull": { "offset": [right, up, back], "scale": x }, "mag": ..., "shell": ... }, or null.
+bool read_prompts(Ctx& c, const Value& v, const std::string& where, PromptAdj out[3]) {
+    if (v.is_null()) { for (int i = 0; i < 3; ++i) out[i] = PromptAdj{}; return true; }
+    if (!v.is_obj()) return c.fail(v, where + " must be null or an object with pull / mag / shell");
+    for (std::size_t i = 0; i < v.keys.size(); ++i) {
+        const std::string& k = v.keys[i];
+        if (!k.empty() && k[0] == '_') continue;
+        const int idx = k == "pull" ? 0 : k == "mag" ? 1 : k == "shell" ? 2 : -1;
+        if (idx < 0) return c.fail(v.items[i], where + "." + k + ": only pull, mag and shell");
+        const Value& e = v.items[i];
+        PromptAdj a{};
+        if (!e.is_null()) {
+            if (!e.is_obj()) return c.fail(e, where + "." + k + " must be null or { offset, scale }");
+            for (std::size_t j = 0; j < e.keys.size(); ++j) {
+                const std::string& f = e.keys[j];
+                const std::string w = where + "." + k + "." + f;
+                if (f == "offset") { bool have = false; if (!read_vec3(c, e.items[j], w, have, a.off, "right, up, back (cm)")) return false;
+                                     for (float& o : a.off) o = std::clamp(o, -100.0f, 100.0f); }
+                else if (f == "scale") { if (!read_num(c, e.items[j], w, a.scale, true, 1.0f)) return false;
+                                         if (!(a.scale >= 0.1f && a.scale <= 10.0f)) a.scale = 1.0f; }
+            }
+        }
+        out[idx] = a;
+    }
+    return true;
+}
+std::string prompts_json(const PromptAdj p[3]) {
+    if (p[0].is_default() && p[1].is_default() && p[2].is_default()) return "null";
+    std::string o = "{";
+    const char* names[3] = {"pull", "mag", "shell"};
+    for (int i = 0; i < 3; ++i) {
+        o += std::string(i ? ", " : " ") + "\"" + names[i] + "\": { \"offset\": [" + num(p[i].off[0]) + ", " + num(p[i].off[1]) + ", " +
+             num(p[i].off[2]) + "], \"scale\": " + num(p[i].scale) + " }";
+    }
+    return o + " }";
+}
 bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
     if (v.is_null()) return true;
     if (!v.is_obj()) return c.fail(v, where + " must be an object");
@@ -522,6 +561,7 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             if (!e.is_str() || e.s.empty() || e.s.size() > 95) return c.fail(e, where + " must be null or an actor class's name (1-95 characters)");
             w.hide_game_drop = e.s;
         }
+        else if (k == "prompts") { if (!read_prompts(c, e, where + ".prompts", w.prompt)) return false; }
         else if (k == "insertSound") {
             if (e.is_null()) { w.insert_sound.clear(); continue; }
             if (!e.is_str()) return c.fail(e, where + " must be null or a sound's name");
@@ -897,7 +937,12 @@ std::string table_to_json(const Table& t, bool stamp) {
          "as a magazine seats, the same way (insertAnim in older files is the empty one). grabOffset / grabRadius: where the hand takes the "
          "magazine, cm from its part (null radius = 12). The menu's Calibrate ... animation buttons scrub the gun's own "
          "animations and save these. "
+         "prompts (at the top, and in a weapon's entry): where the reload hints sit -- pull over the charging handle, mag "
+         "and shell over the belt -- as { offset: [right, up, back] cm, scale }, set by the menu's hint calibration; the top "
+         "one is the base for every weapon, a weapon's own adds to it. PULL's offset is in the aim controller's frame, MAG's and "
+         "SHELL's in the body's at the belt. "
          "Delete this file to get the built-in table back.\",\n";
+    o += "  \"prompts\": " + prompts_json(t.prompt_base) + ",\n";
     o += "  \"weapons\": {\n";
     for (const Weapon& w : t.weapons) o += "    \"" + esc(w.name) + "\": " + weapon_json(w, false) + ",\n";
     o += "    \"default\": " + weapon_json(t.fallback, true) + "\n";
@@ -954,7 +999,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     const bool before_v7 = ver == nullptr || ver->n < 7.0;
     for (std::size_t i = 0; i < root.keys.size(); ++i) {
         const std::string& k = root.keys[i];
-        if (k == "version" || k == "weapons" || (!k.empty() && k[0] == '_')) continue;
+        if (k == "version" || k == "weapons" || k == "prompts" || (!k.empty() && k[0] == '_')) continue;
         res.ignored.push_back(k);
     }
     const Value* ws = root.get("weapons");
@@ -964,6 +1009,7 @@ ParseResult table_from_json(const char* text, std::size_t len, Table& out) {
     Table t;
     const Table builtin = default_table();
     t.fallback = builtin.fallback;
+    if (const Value* pv = root.get("prompts")) { if (!read_prompts(c, *pv, "prompts", t.prompt_base)) { res.error = c.err; return res; } }
     if (const Value* d = ws->get("default")) {
         if (!read_weapon(c, *d, "default", t.fallback)) { res.error = c.err; return res; }
         fix_stale_anim_names(t.fallback);

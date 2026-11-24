@@ -209,6 +209,7 @@ int grip_pose_now(const reloadweapons::Weapon& w);
 Vec3 s_cal_belt{};                // mode 2: the belt spot as it is being placed, body frame, metres
 Quat s_cal_belt_q{0.0f, 0.0f, 0.0f, 1.0f};   // mode 2: its turn from the plain hang, as it is being placed
 float s_cal_belt_r = 0.15f;                    // mode 2: its grab reach as it is being sized (metres, real)
+float s_belt_yc = 1.0f, s_belt_ys = 0.0f;       // the body's yaw the belt point was turned by (room = R(yaw) * body)
 Vec3  s_belt_room{};                            // the belt magazine's point in the room, as last measured (Holster)
 float s_belt_d = 1.0f;                          // the fetch hand's distance to it then (metres)
 unsigned s_belt_tick = 0;
@@ -1777,6 +1778,7 @@ void reload_engine_mag_zone_measured(float dist_m, const Vec3& hand_body, const 
     // For the belt zone's sphere (belt_zone_tick): where it is in the room this tick, and how far the hand is.
     s_belt_room = Vec3{anchor.x + belt_body.x * yaw_cos + belt_body.z * yaw_sin, anchor.y + belt_body.y,
                        anchor.z + (-belt_body.x * yaw_sin + belt_body.z * yaw_cos)};
+    s_belt_yc = yaw_cos; s_belt_ys = yaw_sin;
     s_belt_d = dist_m;
     s_belt_tick = s_engine_tick;
     s_belt_seen = true;
@@ -2043,6 +2045,7 @@ int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { retu
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
 #include "core/reload/Engine_eject_cal.inl"   // the round eject, calibrated by hand (mode 11)
 #include "core/reload/Engine_prompt.inl"  // the reload prompts: when PULL / MAG / SHELL shows
+#include "core/reload/Engine_hint_cal.inl"   // the reload hints placed by hand (mode 12)
 
 // ---- THE HELD MAGAZINE, RE-PLACED ON THE DRAWN HAND EVERY FRAME (reloadheldrender, default on). The tick places the
 // magazine from the drawn wrist as the TICK read it, and the render registry re-anchors that against the camera, so

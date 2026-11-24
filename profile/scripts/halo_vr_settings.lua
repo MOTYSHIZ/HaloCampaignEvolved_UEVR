@@ -1135,7 +1135,7 @@ local function draw_reload_calibration()
     imgui.push_id("calreload")
     -- One of the calibrations that take a target, with its X to clear what it set.
     local function ma(cmd, mode, tgt, label, armed_label, clear, tip, clear_tip)
-        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9 and mode ~= 2) or reload_cal_tgt == tgt)
+        local armed = (reload_cal == mode) and ((mode ~= 7 and mode ~= 10 and mode ~= 9 and mode ~= 2 and mode ~= 12) or reload_cal_tgt == tgt)
         if armed then imgui.push_style_color(21, 0xFF2288DD) end
         if imgui.button(armed and armed_label or label) then fire(armed and "reloadcal:off" or cmd) end
         if armed then imgui.pop_style_color(1) end
@@ -1361,6 +1361,21 @@ local function draw_reload_calibration()
         ma("reloadcal:sound:5", 9, 5, "Choose cover close sound", "Cancel cover close sound choice", "coverclosesound",
            "The sound as the cover reaches shut.\n" .. pick,
            "Clear the cover close sound of the weapon in your hand.")
+    end)
+    step("7. Reload hints: where PULL, MAG and SHELL show", function()
+        local hint_tip = "Press it, close this menu: the hint stays up. Grip it with your left hand to carry it, and let go\n" ..
+                         "to see how it rides " .. "(PULL rides the gun, MAG and SHELL your belt). Left stick up/down: bigger/smaller.\n" ..
+                         "The RIGHT trigger saves it for this weapon (it does not fire); X saves it as the base for every\n" ..
+                         "weapon; Y puts it back on the base (again: on the built-in place). Saved in halo_vr_reloads.json."
+        ma("reloadcal:hint:0", 12, 0, "Place the PULL hint", "Cancel PULL hint placement", "pullhint",
+           "Where PULL shows over the charging handle.\n" .. hint_tip,
+           "Clear this weapon's own PULL hint place (the base stays).")
+        ma("reloadcal:hint:1", 12, 1, "Place the MAG hint", "Cancel MAG hint placement", "maghint",
+           "Where MAG shows over the magazine on your belt.\n" .. hint_tip,
+           "Clear this weapon's own MAG hint place (the base stays).")
+        ma("reloadcal:hint:2", 12, 2, "Place the SHELL hint", "Cancel SHELL hint placement", "shellhint",
+           "Where SHELL shows over the shell on your belt (shell-fed weapons).\n" .. hint_tip,
+           "Clear this weapon's own SHELL hint place (the base stays).")
     end)
     step("Hand poses (for editing halo_vr_reloads.json)", function()
         one(5, "Capture a hand pose", "Cancel hand pose capture",
