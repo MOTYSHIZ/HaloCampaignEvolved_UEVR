@@ -282,8 +282,10 @@ void cal_panel_soon() {
 
 const char* cal_ma_name(int mode);
 std::string s_cal_saved_md;   // the magazine-by-animation calibrations' closing panel
+void ej_cal_hide();            // Engine_eject_cal.inl: the arrow goes with the calibration
 void cal_end(bool saved, const char* why) {
     const int was = s_cal_mode;
+    ej_cal_hide();
     if (was == 7 && s_ma == Ma::None) ma_release("calibration ended");   // the gun back to the game
     s_cal_mode = 0;
     s_cal_mode_pub.store(0, std::memory_order_relaxed);
@@ -374,6 +376,7 @@ bool rw_write(rw::Table& t, const char* what) {
 }
 int s_cz_tgt_name = 0;
 const char* cal_ma_name(int mode) {
+    if (mode == 11) return "round eject";
     if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone" : "magazine grab zone";
     return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 9)] : mode == 8 ? "magazine pull-out end"
          : kCalSndName[std::clamp(s_cal_snd_tgt, 0, 5)];
@@ -568,8 +571,10 @@ bool cal_save_ma(F&& put, const std::string& what, const std::string& closing) {
 }
 
 void cal_panel_zone();
+void cal_panel_eject();   // Engine_eject_cal.inl
 void cal_panel_ma() {
     if (s_cal_mode == 10) { cal_panel_zone(); return; }
+    if (s_cal_mode == 11) { cal_panel_eject(); return; }
     const std::string side = off_side();
     const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
     const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
@@ -621,8 +626,11 @@ void cal_panel_ma() {
 }
 
 void cal_tick_zone();
+void cal_tick_eject();   // Engine_eject_cal.inl
+bool cal_arm_eject();
 void cal_tick_ma(bool tpress) {
     if (s_cal_mode == 10) { cal_tick_zone(); return; }
+    if (s_cal_mode == 11) { cal_tick_eject(); return; }
     { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
     bool bx = false, by = false;
     cal_face_buttons(&bx, &by);
@@ -1605,6 +1613,7 @@ void rw_menu_clear(const std::string& field) {
     else if (field == "sound") { m.unlock_sound.clear(); label = "Magazine unlock sound"; }
     else if (field == "grabsound") { e.grab_sound.clear(); label = "Magazine grab sound"; }
     else if (field == "insertsound") { e.insert_sound.clear(); label = "Magazine insert sound"; }
+    else if (field == "ejectcal") { e.rack.have_eject = false; label = "Round eject"; }
     else if (field == "covergrabsound") { e.rack.cover_grab_sound.clear(); label = "Cover grab sound"; }
     else if (field == "coveropensound") { e.rack.cover_open_sound.clear(); label = "Cover open sound"; }
     else if (field == "coverclosesound") { e.rack.cover_close_sound.clear(); label = "Cover close sound"; }
@@ -1657,6 +1666,10 @@ bool reload_engine_menu_command(const std::string& line) {
         rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
         e.seat_radius = -1.0f;
         if (rw_write(t, "receiver reset")) cal_panel("# Receiver zone reset\n## " + cal_weapon_name(key) + "\n*Back to the global reach (reloadseat).*\n", true);
+        return true;
+    }
+    if (line == "reloadcal:eject") {
+        if (s_cal_mode != 11) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_eject(); }
         return true;
     }
     if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2" || line == "reloadcal:zone:3") {

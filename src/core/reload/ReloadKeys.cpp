@@ -29,6 +29,7 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadholdfire") == 0) { g_cfg.reload_hold_fire = (v != 0.0); return true; }
     if (_stricmp(key, "rackeject") == 0) { g_cfg.rack_eject = (v != 0.0); return true; }
     if (_stricmp(key, "rackejectlose") == 0) { g_cfg.rack_eject_lose = (v != 0.0); return true; }
+    if (_stricmp(key, "rackejectgravity") == 0) { g_cfg.rack_eject_gravity = clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "coverbuttonhand") == 0) { g_cfg.cover_button_hand = (v != 0.0); return true; }
     if (_stricmp(key, "reloadprompts") == 0) { g_cfg.reload_prompts = (v != 0.0); return true; }
     if (_stricmp(key, "reloadpromptdelay") == 0) { g_cfg.reload_prompt_delay_ms = (int)clampf((float)v, 0.0f, 20000.0f); return true; }

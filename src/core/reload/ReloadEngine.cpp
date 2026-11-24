@@ -2041,6 +2041,7 @@ static void quat_to_basis(const float q[4], float b[9]) {
 int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l) { return ma_held(grip, have_left, hand_l); }
 
 #include "core/reload/Engine_calib.inl"   // the magazine-hold and belt-spot calibrations
+#include "core/reload/Engine_eject_cal.inl"   // the round eject, calibrated by hand (mode 11)
 #include "core/reload/Engine_prompt.inl"  // the reload prompts: when PULL / MAG / SHELL shows
 
 // ---- THE HELD MAGAZINE, RE-PLACED ON THE DRAWN HAND EVERY FRAME (reloadheldrender, default on). The tick places the
