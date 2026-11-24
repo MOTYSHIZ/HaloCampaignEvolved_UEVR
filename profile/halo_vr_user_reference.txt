@@ -469,6 +469,14 @@
 #rackejectlose=0
 # How fast a round the charging handle throws out falls, times normal gravity.
 #rackejectgravity=1.5
+# Throwing a magazine: one you let go of leaves your hand the way your hand was moving, so a flick
+# throws it. 1 is true to your hand, higher throws harder, 0 lets it fall straight down.
+#reloadmagthrow=1
+# The fastest your hand alone can throw a magazine, in metres a second.
+#reloadmagthrowmax=15
+# A magazine or round that leaves the gun keeps the gun's motion: yours as you run, jump or fall,
+# plus the swing of your gun hand. 1 is true to life; 0 starts it at rest, as in older versions.
+#reloadejectinherit=1
 # A cover (the rocket launcher's) opened by the reload button: 1 sends your left hand to the cover to
 # play its opening; 0 leaves the hand where your controller is.
 #coverbuttonhand=0
