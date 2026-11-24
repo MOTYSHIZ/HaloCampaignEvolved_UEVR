@@ -1,0 +1,184 @@
+// ---- THE RELOAD HINTS, PLACED BY HAND (mode 12; user 2026-11-23: "a calibration step for moving the reload hints per
+// step and weapon ... a base, and offsets for each individual weapon. Up and down on the thumbstick could scale the hint.
+// I should be able to grab the hint and move it around ... drop it to see how it behaves relative to the charging handle
+// when I move the weapon around"). Included by ReloadEngine.cpp after Engine_prompt.inl.
+//
+// One button per hint (PULL, MAG, SHELL). While it runs that hint is shown all the time, where base + this weapon's offset
+// put it. The off grip near it carries it (it keeps its distance from the hand); let go and it rides its own frame again,
+// so moving the gun (PULL) or turning your body (MAG / SHELL) shows how it follows. The off stick up / down sizes it.
+// The AIM hand's trigger saves it for this weapon; X saves it as the base for every weapon; Y puts it back on the base
+// (again: on the built-in place). Saved in halo_vr_reloads.json: "prompts" at the top (the base) and in the weapon's entry.
+//
+// Frames, as the hints ride them (Engine_prompt.inl): PULL in the aim controller's frame (cm right, up, back), so it moves
+// with the gun in the hand; MAG / SHELL in the body's frame at the belt (cm right, up, back).
+
+namespace {   // with the declarations in ReloadEngine.cpp
+
+int   s_hc_kind = 0;              // 0 PULL, 1 MAG, 2 SHELL
+bool  s_hc_held = false;          // the off hand is carrying it
+Vec3  s_hc_grab_d{};              // the hint's spot minus the hand at the grab (room metres)
+bool  s_hc_aim_prev = false;
+long long s_hc_stick_at = 0;
+int   s_hc_reset = 0;             // Y presses in a row: 1 = on the base, 2 = on the built-in place
+
+int s_hc_kind_shown() { return s_hc_kind; }
+const char* hc_name(int k) { return k == 0 ? "PULL" : k == 1 ? "MAG" : "SHELL"; }
+
+// The spot the hint marks with no offset at all, in the room, and the frame its offset is in. False = not there now.
+bool hc_frame(Vec3* spot0, Quat* frame_q) {
+    if (s_hc_kind == 0) {
+        if (s_pr_rack_dev < 0 || s_engine_tick - s_pr_rack_tick > 2u) return false;
+        const Vec3 l = quat_rotate(s_pr_aim_q, s_pr_rack_local);
+        *spot0 = Vec3{s_pr_aim_room.x + l.x, s_pr_aim_room.y + l.y, s_pr_aim_room.z + l.z};
+        *frame_q = s_pr_aim_q;
+        return true;
+    }
+    if (!s_belt_seen || s_engine_tick - s_belt_tick > 2u) return false;
+    *spot0 = prompt_belt_spot();
+    // The body's yaw about room up (the belt's frame): room = R(yaw) * body.
+    const float half = 0.5f * std::atan2(s_belt_ys, s_belt_yc);
+    *frame_q = Quat{0.0f, std::sin(half), 0.0f, std::cos(half)};
+    return true;
+}
+
+bool cal_arm_hint(int kind) {
+    if (!reload_manual_available()) { cal_panel("# Calibration needs manual reload\n*Switch on Manual reload first.*\n", true); return false; }
+    if (s_reload != ReloadState::Idle) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
+    const std::string key = weapon_key();
+    if (key.empty()) { cal_panel("# Hold a weapon first\n*The hint is placed for the weapon in your hand.*\n", true); return false; }
+    s_hc_kind = std::clamp(kind, 0, 2);
+    Vec3 s0{}; Quat fq{};
+    if (!hc_frame(&s0, &fq)) {
+        cal_panel(s_hc_kind == 0 ? "# No charging handle here\n*This weapon has no charging handle zone (or the rack is off).*\n"
+                                 : "# No belt item in sight\n*Look down at your belt so its magazine or shell is drawn, then arm it again.*\n", true);
+        return false;
+    }
+    const rw::PromptAdj& b = s_rw_table.prompt_base[s_hc_kind];
+    const rw::PromptAdj& w = rw_held_entry().prompt[s_hc_kind];
+    for (int i = 0; i < 3; ++i) s_pr_cal.off[i] = b.off[i] + w.off[i];
+    s_pr_cal.scale = b.scale * w.scale;
+    s_pr_cal_on = true;
+    s_cal_weapon = key;
+    if (two_hand_latched()) two_hand_reset("reload calibration");
+    cal_face_buttons(&s_cal_bx_prev, &s_cal_by_prev);
+    s_cal_grip_prev = cal_off_grip();
+    s_hc_aim_prev = s_cal_trig_aim.load(std::memory_order_relaxed);
+    s_hc_held = false; s_hc_stick_at = 0; s_hc_reset = 0;
+    s_cal_moved = false;
+    s_cal_mode = 12;
+    s_cal_mode_pub.store(12, std::memory_order_relaxed);
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s hint for %s", hc_name(s_hc_kind), key.c_str());
+    cal_panel_now();
+    return true;
+}
+
+void hc_end() { s_pr_cal_on = false; s_hc_held = false; }
+
+void cal_tick_hint() {
+    { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
+    bool bx = false, by = false;
+    cal_face_buttons(&bx, &by);
+    const bool xpress = bx && !s_cal_bx_prev, ypress = by && !s_cal_by_prev;
+    s_cal_bx_prev = bx; s_cal_by_prev = by;
+    const bool grip = cal_off_grip();
+    const bool gpress = grip && !s_cal_grip_prev;
+    s_cal_grip_prev = grip;
+    Vec3 s0{}; Quat fq{};
+    const bool have = hc_frame(&s0, &fq) && s_snap.poses_ok;
+    if (have) {
+        const Vec3 off_r = quat_rotate(fq, Vec3{s_pr_cal.off[0] * 0.01f, s_pr_cal.off[1] * 0.01f, s_pr_cal.off[2] * 0.01f});
+        const Vec3 spot{s0.x + off_r.x, s0.y + off_r.y, s0.z + off_r.z};
+        // TAKE IT: the grip within 10 cm of the spot or of the hint just above it.
+        if (gpress) {
+            const float lift = std::clamp(g_cfg.reload_prompt_lift_cm, 0.0f, 30.0f) * 0.01f + 0.02f * s_pr_cal.scale;
+            auto d2 = [&](float up) { const float x = s_snap.off.x - spot.x, y = s_snap.off.y - (spot.y + up), z = s_snap.off.z - spot.z; return x * x + y * y + z * z; };
+            if ((std::min)(d2(0.0f), d2(lift)) <= 0.10f * 0.10f) {
+                s_hc_grab_d = Vec3{spot.x - s_snap.off.x, spot.y - s_snap.off.y, spot.z - s_snap.off.z};
+                s_hc_held = true;
+                cal_panel_now();
+            }
+        }
+        if (s_hc_held && !grip) { s_hc_held = false; s_cal_moved = true; cal_panel_now(); }
+        if (s_hc_held) {
+            // The new spot, back into the hint's own frame: the offset that puts it there.
+            const Vec3 want{s_snap.off.x + s_hc_grab_d.x, s_snap.off.y + s_hc_grab_d.y, s_snap.off.z + s_hc_grab_d.z};
+            const Vec3 l = quat_rotate(quat_conj(fq), Vec3{want.x - s0.x, want.y - s0.y, want.z - s0.z});
+            s_pr_cal.off[0] = std::clamp(l.x * 100.0f, -60.0f, 60.0f);
+            s_pr_cal.off[1] = std::clamp(l.y * 100.0f, -60.0f, 60.0f);
+            s_pr_cal.off[2] = std::clamp(l.z * 100.0f, -60.0f, 60.0f);
+            s_hc_reset = 0;
+            cal_panel_soon();
+        }
+    }
+    // THE SIZE ON THE STICK: up bigger, down smaller, a factor of e a second at full tilt; a quarter to four times.
+    {
+        const float sy = s_cal_stick_y.load(std::memory_order_relaxed);
+        const long long nowt = now_ticks();
+        if (std::fabs(sy) > 0.2f) {
+            if (s_hc_stick_at != 0) {
+                float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_hc_stick_at)).count();
+                if (dt > 0.1f) dt = 0.1f;
+                s_pr_cal.scale = std::clamp(s_pr_cal.scale * std::exp(sy * dt), 0.25f, 4.0f);
+                s_cal_moved = true; s_hc_reset = 0;
+                cal_panel_soon();
+            }
+            s_hc_stick_at = nowt;
+        } else s_hc_stick_at = 0;
+    }
+    const rw::PromptAdj base = s_rw_table.prompt_base[s_hc_kind];
+    const rw::PromptAdj wpn = rw_held_entry().prompt[s_hc_kind];
+    if (ypress) {
+        s_hc_reset = s_hc_reset == 1 ? 2 : 1;
+        if (s_hc_reset == 1) { for (int i = 0; i < 3; ++i) s_pr_cal.off[i] = base.off[i]; s_pr_cal.scale = base.scale; }
+        else { for (float& v : s_pr_cal.off) v = 0.0f; s_pr_cal.scale = 1.0f; }
+        s_hc_held = false; s_cal_moved = true;
+        cal_panel_now();
+    }
+    const int k = s_hc_kind;
+    char b[200];
+    sprintf_s(b, sizeof(b), "## Right %.1f, up %.1f, back %.1f cm; size x%.2f\n", s_pr_cal.off[0], s_pr_cal.off[1], s_pr_cal.off[2], s_pr_cal.scale);
+    // X: THE BASE, for every weapon (what this weapon adds stays on top of it).
+    if (xpress && !s_hc_held) {
+        rw::Table t = s_rw_table;
+        rw::PromptAdj& nb = t.prompt_base[k];
+        for (int i = 0; i < 3; ++i) nb.off[i] = s_pr_cal.off[i] - wpn.off[i];
+        nb.scale = std::clamp(s_pr_cal.scale / (wpn.scale > 1e-3f ? wpn.scale : 1.0f), 0.25f, 4.0f);
+        if (!rw_write(t, "hint base")) return;
+        API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s hint base saved: (%.1f %.1f %.1f) cm x%.2f", hc_name(k), nb.off[0], nb.off[1], nb.off[2], nb.scale);
+        s_cal_saved_md = std::string("# ") + hc_name(k) + " hint saved for every weapon\n" + b;
+        cal_end(true, "X");
+        return;
+    }
+    // THE AIM TRIGGER: this weapon's own offset, on top of the base.
+    const bool aim = s_cal_trig_aim.load(std::memory_order_relaxed);
+    const bool save = aim && !s_hc_aim_prev;
+    s_hc_aim_prev = aim;
+    if (!save || s_hc_held) return;
+    rw::PromptAdj nw{};
+    for (int i = 0; i < 3; ++i) nw.off[i] = s_pr_cal.off[i] - base.off[i];
+    nw.scale = std::clamp(s_pr_cal.scale / (base.scale > 1e-3f ? base.scale : 1.0f), 0.25f, 4.0f);
+    cal_save_ma([&](rw::Weapon& e) { e.prompt[k] = nw; }, std::string("prompts.") + (k == 0 ? "pull" : k == 1 ? "mag" : "shell"),
+                std::string("# ") + hc_name(k) + " hint saved for this weapon\n" + b);
+}
+
+void cal_panel_hint() {
+    const std::string Side = g_cfg.aim_left_hand ? "Right" : "Left";
+    const std::string Aim = g_cfg.aim_left_hand ? "Left" : "Right";
+    const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
+    std::string md = std::string("# ") + hc_name(s_hc_kind) + " hint: " + cal_weapon_name(s_cal_weapon) + "\n";
+    md += s_hc_held ? "## Carrying it: let go to see it ride\n"
+        : s_hc_reset == 1 ? "## Back on the base\n" : s_hc_reset == 2 ? "## Back on the built-in place\n"
+        : s_cal_moved ? "## Moved. Again, or save\n" : "## Grab the hint and move it\n";
+    char b[200];
+    sprintf_s(b, sizeof(b), "- *Now: right %.1f, up %.1f, back %.1f cm; size x%.2f*\n", s_pr_cal.off[0], s_pr_cal.off[1], s_pr_cal.off[2], s_pr_cal.scale);
+    md += b;
+    md += "- **" + Side + " grip on the hint**: carry it; let go and it rides " + (s_hc_kind == 0 ? "the gun" : "your belt") + " again\n";
+    md += "- **" + Side + " stick up / down**: bigger / smaller\n";
+    md += "- **" + Aim + " trigger**: save for this weapon (it does not fire)\n";
+    md += "- **" + fx + "**: save as the base for every weapon\n";
+    md += "- **" + fy + "**: back to the base; again: back to the built-in place\n";
+    md += "\n*Cancel from the settings menu. Saved in halo_vr_reloads.json.*\n";
+    cal_panel(md, false);
+}
+
+}  // namespace

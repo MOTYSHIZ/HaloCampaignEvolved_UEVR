@@ -26,6 +26,13 @@ bool      s_pr_rack_now = false;    // the trigger was pulled while it was due: 
 bool      s_pr_mag = false;         // latched by a trigger pull with the magazine out
 bool      s_pr_shell = false;       // latched by a trigger pull on an empty shell-fed gun
 bool      s_pr_warm = false;        // the words drawn (reload_prompt_prewarm) for this session
+Vec3      s_pr_aim_room{};          // the aim controller as the handle spot was noted (room metres), and its turn
+Quat      s_pr_aim_q{0.0f, 0.0f, 0.0f, 1.0f};
+// THE HINT CALIBRATION'S LIVE PLACE (Engine_hint_cal.inl): while it runs, its hint is shown here, base and weapon together.
+struct PromptCalLive { float off[3] = {0.0f, 0.0f, 0.0f}; float scale = 1.0f; };
+PromptCalLive s_pr_cal;
+bool      s_pr_cal_on = false;
+int       s_hc_kind_shown();       // Engine_hint_cal.inl
 bool      s_pr_trig_prev = false;   // the trigger was held last tick (a press is its rising edge)
 bool      s_pr_rack_prev = false;   // last tick: a rack was due / the magazine was out / shells were wanted
 bool      s_pr_mag_prev = false;
@@ -70,7 +77,29 @@ void prompt_note_rack(bool due, bool held, const Vec3& zone_room, const Vec3& ai
     // The zone and the hand come from the same snapshot, so their difference is the zone in the hand's frame exactly.
     s_pr_rack_local = quat_rotate(quat_conj(aim_q), Vec3{zone_room.x - aim_room.x, zone_room.y - aim_room.y, zone_room.z - aim_room.z});
     s_pr_rack_dev = aim_index;
+    s_pr_aim_room = aim_room; s_pr_aim_q = aim_q;
     s_pr_rack_tick = s_engine_tick;
+}
+
+// The belt spot the MAG / SHELL hint marks with no offset: the top of the drawn belt item, else the belt point.
+Vec3 prompt_belt_spot() {
+    Vec3 spot = s_belt_room;
+    Vec3 top{};
+    if (auto* bm = s_pr_belt_mesh.get(); bm != nullptr && s_engine_tick - s_pr_belt_mesh_tick <= 30u && prompt_mesh_top(bm, &top))
+        spot = reload_world_room(top, s_snap.head);
+    return spot;
+}
+// Where a hint goes for the weapon in hand: the base plus this weapon's own, or the calibration's live values.
+void prompt_adj(int kind, float off_m[3], float* scale) {
+    if (s_pr_cal_on && s_cal_mode == 12 && s_hc_kind_shown() == kind) {
+        for (int i = 0; i < 3; ++i) off_m[i] = s_pr_cal.off[i] * 0.01f;
+        *scale = s_pr_cal.scale;
+        return;
+    }
+    const rw::PromptAdj& b = s_rw_table.prompt_base[kind];
+    const rw::PromptAdj& w = rw_held().prompt[kind];
+    for (int i = 0; i < 3; ++i) off_m[i] = (b.off[i] + w.off[i]) * 0.01f;
+    *scale = b.scale * w.scale;
 }
 
 void prompt_tick() {
@@ -87,6 +116,9 @@ void prompt_tick() {
     const bool trig = held_now && !s_pr_trig_prev;                      // ...pressed just now
     s_pr_trig_prev = held_now;
     const bool on = g_cfg.reload_prompts && reload_manual_available() && !rw_manual_off() && s_cal_mode == 0 && s_snap.poses_ok;
+    // CALIBRATING A HINT: that one is shown all the time, wherever it is being put.
+    const bool cal = s_pr_cal_on && s_cal_mode == 12 && s_snap.poses_ok;
+    const int cal_kind = cal ? s_hc_kind_shown() : -1;
 
     // MAG: latched by the trigger with the magazine out; gone once a magazine is in the hand (the state moves on).
     if (s_reload != ReloadState::MagOut) s_pr_mag = false;
@@ -110,21 +142,26 @@ void prompt_tick() {
 
     ReloadPromptKind want = ReloadPromptKind::None;
     ReloadPromptSpot at;
-    if (on && pull && s_pr_rack_dev >= 0) {
+    float adj[3] = {0.0f, 0.0f, 0.0f}, scale = 1.0f;
+    if (((on && pull) || (cal_kind == 0 && rack_fresh)) && s_pr_rack_dev >= 0) {
         want = ReloadPromptKind::Pull;
+        prompt_adj(0, adj, &scale);
         at.device = true;
         at.device_index = s_pr_rack_dev;
         at.use_aim = true;   // as slide_update reads the aim hand
-        at.local_m = s_pr_rack_local;
+        // The offset is in the controller's own frame, as the spot is: both ride the hand at render rate.
+        at.local_m = Vec3{s_pr_rack_local.x + adj[0], s_pr_rack_local.y + adj[1], s_pr_rack_local.z + adj[2]};
         at.world = s_pr_rack_w;
-    } else if (on && (s_pr_mag || s_pr_shell) && belt_fresh) {
-        want = s_pr_shell ? ReloadPromptKind::Shell : ReloadPromptKind::Mag;
+        at.scale = scale;
+    } else if (((on && (s_pr_mag || s_pr_shell)) || cal_kind == 1 || cal_kind == 2) && belt_fresh) {
+        want = cal_kind == 2 || (cal_kind < 0 && s_pr_shell) ? ReloadPromptKind::Shell : ReloadPromptKind::Mag;
+        prompt_adj(want == ReloadPromptKind::Shell ? 2 : 1, adj, &scale);
+        at.scale = scale;
         // The pouch belongs to the body: the room offset from the head, both from the room the poses report. The spot is
         // the top of the magazine (or shell) drawn there, read this tick and taken into the same room.
-        Vec3 spot = s_belt_room;
-        Vec3 top{};
-        if (auto* bm = s_pr_belt_mesh.get(); bm != nullptr && s_engine_tick - s_pr_belt_mesh_tick <= 30u && prompt_mesh_top(bm, &top))
-            spot = reload_world_room(top, s_snap.head);
+        Vec3 spot = prompt_belt_spot();
+        // The offset is in the body's frame at the belt (right, up, back), turned as the belt point is.
+        spot = Vec3{spot.x + adj[0] * s_belt_yc + adj[2] * s_belt_ys, spot.y + adj[1], spot.z - adj[0] * s_belt_ys + adj[2] * s_belt_yc};
         at.room_m = Vec3{spot.x - s_snap.head.x, spot.y - s_snap.head.y, spot.z - s_snap.head.z};
         at.world = reload_hand_world(spot, s_snap.head);
     }
