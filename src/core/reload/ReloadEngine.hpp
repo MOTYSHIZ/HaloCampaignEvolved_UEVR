@@ -76,6 +76,8 @@ void reload_engine_tick_begin(float dt, bool active);   // restore windows alway
 int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l);
 // A reload tap while a magazine is gripped on the gun but not released (magazine.gripBeforeRelease): true = it released it.
 bool reload_engine_ma_grip_release();
+// The reload button would release a locked-back slide now (any thread): its tap is kept from the game while it holds.
+bool reload_engine_bolt_release_ready();
 // The AIM hand's trigger, for the grab-zone calibration's save (the XInput hook eats it while that runs).
 void reload_engine_cal_input_aim(bool trigger);
 void reload_engine_disabled();

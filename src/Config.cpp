@@ -709,9 +709,11 @@ int menu_bridge_tick() {
     // tracked its own click would keep claiming "armed" after the gesture had already spent it.
     const int griparm   = grip_offset_armed()  ? 1 : 0;
     features_publish_if_missing(g_data_dir);   // FEATURE REGISTRY hook
+    // Asked first, not inside the chain: it also takes the "write it anyway" flag, which a write for another reason must clear.
+    const bool menu_changed = features_menu_status_changed();
     if (mode != s_last_status || barmed != s_last_bind || hready != s_last_hand ||
         scopearm != s_last_scopearm || scopebase != s_last_scopebase ||
-        griparm != s_last_griparm || features_menu_status_changed() ||
+        griparm != s_last_griparm || menu_changed ||
         strncmp(s_last_bindkey, g_bind_capture_key, sizeof(s_last_bindkey)) != 0) {
         s_last_status = mode;
         s_last_bind   = barmed;
