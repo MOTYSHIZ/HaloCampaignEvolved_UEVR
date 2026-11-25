@@ -502,11 +502,12 @@
 # charging handle, the magazine or shell on your belt, and a ghost of the magazine where it goes in), 2 both.
 # With the outline alone, the words still show for anything that has nothing to outline.
 #reloadhintstyle=0
-# The hints on the gun (PULL over the charging handle, INSERT under the magazine well) turn with the gun
-# instead of facing you: 1 on. Each keeps the way it faced you when you last placed it in its calibration.
+# The hints on the gun (PULL over the charging handle, INSERT under the magazine well or at the shotgun's
+# shell door) turn with the gun instead of facing you: 1 on. Turn one with your hand in its calibration and
+# it keeps that turn.
 #reloadhintturn=0
-# How long a magazine is in your hand, and not being pushed in, before the INSERT hint shows (ms). Drawing
-# it back off the magazine well starts the wait again. Pulling the trigger shows it at once.
+# How long a magazine (or a shotgun shell) is in your hand, and not being pushed in, before the INSERT hint
+# shows (ms). Drawing it back off the magazine well starts the wait again. Pulling the trigger shows it at once.
 #reloadinsertdelay=2500
 # The outline's material, one the game draws in its own world: 0 the UNSC holotable hologram. 1 (the Spartan
 # shield shimmer) and 2 (the overshield glow) do not show on weapon parts yet.
