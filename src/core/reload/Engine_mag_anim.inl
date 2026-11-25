@@ -703,6 +703,7 @@ long long s_ma_blend_at = 0;          // the drawn magazine eases from the hand 
 long long s_ma_unblend_at = 0;        // ... or off it into the hand (a finished pull)
 Vec3  s_ma_last_p{}; Quat s_ma_last_q{0.0f, 0.0f, 0.0f, 1.0f};   // where it last was on the gun
 bool  s_ma_grip_prev = false;
+float s_ma_disarm_umin = 2.0f;        // the shallowest the magazine has been along the insertion path since it was let go
 // THE HAND ON THE MAGAZINE, NOT YET RELEASED (magazine.gripInWell with pullNeedsRelease): the pull is begun at its first
 // frame and held there; the eject button releases it (ma_grip_release) and the pull goes on.
 bool  s_ma_grip_lock = false;
@@ -790,19 +791,24 @@ void mp_save() {
     }
     if (!rw_replace_file(path, o)) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM could not write %s", path);
 }
-// weapon/animation@from-to of the held weapon's pull-out, remade only when the weapon or the table changes (asked every tick).
-const std::string& mp_key() {
-    static std::string s_k; static API::UObject* s_actor = nullptr; static uint32_t s_rev = 0;
+// weapon/animation@from-to of a pull-out range of the held weapon, remade only when the weapon, the table or the range
+// changes (asked every tick).
+const std::string& mp_key(const rw::AnimRange& r) {
+    static std::string s_k, s_anim; static API::UObject* s_actor = nullptr; static uint32_t s_rev = 0; static float s_f = -1.0f, s_t = -1.0f;
     auto* actor = fp_weapon_actor();
-    if (actor != s_actor || s_rw_rev != s_rev) {
-        s_actor = actor; s_rev = s_rw_rev;
-        const auto& m = ma_w();
-        char b[48]; sprintf_s(b, sizeof(b), "@%.3f-%.3f", m.pull_out.from, m.pull_out.to);
-        s_k = weapon_key() + "/" + m.pull_out.anim + b;
+    if (actor != s_actor || s_rw_rev != s_rev || r.from != s_f || r.to != s_t || r.anim != s_anim) {
+        s_actor = actor; s_rev = s_rw_rev; s_f = r.from; s_t = r.to; s_anim = r.anim;
+        char b[48]; sprintf_s(b, sizeof(b), "@%.3f-%.3f", r.from, r.to);
+        s_k = weapon_key() + "/" + r.anim + b;
         for (char& c : s_k) if (c == ' ' || c == '\t') c = '_';
     }
     return s_k;
 }
+// THE PULL-OUT FOR THE GUN AS IT IS (pullOutAnim empty, pullOutAnimFull with a round in it), and the one a pull now under
+// way began with (kept from the grab until the reload ends, so a round fired meanwhile cannot change the line).
+rw::AnimRange s_ma_pull_rng;
+const rw::AnimRange& ma_pull_out_now() { return ma_w().pull_out_for(weapon_empty_now()); }
+const rw::AnimRange& ma_pull_out_used() { return (s_reload != ReloadState::Idle && s_ma_pull_rng.set()) ? s_ma_pull_rng : ma_pull_out_now(); }
 const float* mp_find(const std::string& k) {
     mp_load();
     for (int i = 0; i < s_mp_n; ++i) if (s_mp_seen[i].key == k) return s_mp_seen[i].v;
@@ -845,8 +851,9 @@ void ma_pull_local(float v[3]) {
     const auto& m = ma_w();
     v[0] = 0.0f; v[1] = 0.0f; v[2] = 15.0f;
     if (m.have_pull) for (int i = 0; i < 3; ++i) v[i] = m.pull[i];
-    if (!m.pull_out.set()) return;
-    const float* p = mp_find(mp_key());
+    const rw::AnimRange& po = ma_pull_out_used();
+    if (!po.set()) return;
+    const float* p = mp_find(mp_key(po));
     if (p == nullptr) return;
     const float pl = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
     if (pl < 0.5f) return;
@@ -925,20 +932,24 @@ bool ma_grab_point(Vec3* p, float* radius) {
 // THE PULL BEGINS: the hand has the magazine. It is out as far as the reload is concerned (MagHeld, the count's magazine
 // out); the drawn magazine rides the animation until the pull is done.
 // locked: the hand only grips it (magazine.gripInWell with pullNeedsRelease). The magazine stays where the pull's first frame has it, and
-// what makes it the one that came out -- the press, "spent" -- waits for the button (ma_grip_release).
+// what makes it the one that came out -- the press, "spent" -- waits for the button (ma_grip_release). from < 0: the start
+// of the pull-out range for the gun as it is.
 bool ma_pull_begin(const Vec3& hand_w, float from, const char* why, bool locked = false) {
     const auto& m = ma_w();
-    if (!m.pull_out.set()) return false;
+    const rw::AnimRange po = ma_pull_out_now();
+    if (!po.set()) return false;
+    if (from < 0.0f) from = po.from;
     if (s_ma == Ma::None && !ma_capture_rest()) return false;
+    s_ma_pull_rng = po;
     // The line starts where the magazine is (unlocked, it has already dropped out a little) and runs the pull from there.
     double s[3] = {s_ma_rest_p[0], s_ma_rest_p[1], s_ma_rest_p[2]};
     { Vec3 mp{}; double l[3]; if (s_ma != Ma::None && ma_mag_world(&mp, nullptr) && ma_world_to_gun(mp, l)) for (int i = 0; i < 3; ++i) s[i] = l[i]; }
     float v[3]; ma_pull_local(v);
     const double e[3] = {s[0] + v[0], s[1] + v[1], s[2] + v[2]};
-    if (!ma_line_begin(s, e, hand_w, from, m.pull_out.to)) return false;
-    if (!ma_pose(m.pull_out, from)) return false;
-    s_ma_range = m.pull_out; s_ma_p0 = from; s_ma_p1 = m.pull_out.to;
-    s_ma_lock_t = (s_ma == Ma::Unlocked && _stricmp(m.unlock.anim.c_str(), m.pull_out.anim.c_str()) == 0) ? m.unlock.from : m.pull_out.from;
+    if (!ma_line_begin(s, e, hand_w, from, po.to)) return false;
+    if (!ma_pose(po, from)) return false;
+    s_ma_range = po; s_ma_p0 = from; s_ma_p1 = po.to;
+    s_ma_lock_t = (s_ma == Ma::Unlocked && _stricmp(m.unlock.anim.c_str(), po.anim.c_str()) == 0) ? m.unlock.from : po.from;
     s_ma_weapon = weapon_key();
     if (two_hand_latched()) two_hand_reset("magazine pulled");
     slide_drop_hold("the hand took the magazine");
@@ -1157,11 +1168,11 @@ bool ma_press() {
         return true;
     }
     // THE SUPPORT HAND IS ON IT (the Spike Rifle): two-handing and the button = the hand takes the magazine at once.
-    if (two_hand_latched() && m.pull_out.set() && m.pull_needs_release) {
+    if (two_hand_latched() && m.pull_any() && m.pull_needs_release) {
         Vec3 h{};
-        if (ma_off_hand_world(&h) && ma_pull_begin(h, m.pull_out.from, "eject pressed with the support hand on the magazine")) return true;
+        if (ma_off_hand_world(&h) && ma_pull_begin(h, -1.0f, "eject pressed with the support hand on the magazine")) return true;
     }
-    if (m.eject_button == rw::EjectButton::Unlock && (m.unlock.set() || m.pull_out.set())) {
+    if (m.eject_button == rw::EjectButton::Unlock && (m.unlock.set() || m.pull_any())) {
         s_cov_button = rw_held().rack.cover_close.set();
         if (s_cov_button) cover_rest_note();   // opened by the button: shut until now
         if (!ma_capture_rest()) return false;
@@ -1217,9 +1228,11 @@ bool ma_eject_on_drop() {
         if (!ma_capture_rest()) return false;
         return ma_play(m.eject, m.eject.from, m.eject.to, MaWhy::Eject);
     }
-    if (m.pull_out.set()) {
+    if (m.pull_any()) {
         if (!ma_capture_rest()) return false;
-        return ma_play(m.pull_out, m.pull_out.from, m.pull_out.to, MaWhy::AutoPull);
+        const rw::AnimRange po = ma_pull_out_now();
+        s_ma_pull_rng = po;
+        return ma_play(po, po.from, po.to, MaWhy::AutoPull);
     }
     return false;
 }
@@ -1344,12 +1357,13 @@ void ma_log_progress(const char* what) {
 void ma_check_pull_end(const char* when) {
     if (!s_ma_rest_ok) return;
     const auto& m = ma_w();
-    if (!m.pull_out.set() || s_ma_range.anim != m.pull_out.anim || std::fabs(s_ma_p1 - m.pull_out.to) > 1e-3f) return;
+    const rw::AnimRange& po = s_ma_pull_rng;
+    if (!po.set() || s_ma_range.anim != po.anim || std::fabs(s_ma_p1 - po.to) > 1e-3f) return;
     Vec3 mp{}; double ml[3];
     if (!ma_mag_world(&mp, nullptr) || !ma_world_to_gun(mp, ml)) return;
     const float v[3] = {(float)(ml[0] - s_ma_rest_p[0]), (float)(ml[1] - s_ma_rest_p[1]), (float)(ml[2] - s_ma_rest_p[2])};
     const float an = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (an >= 0.5f) mp_keep(mp_key(), v);
+    if (an >= 0.5f) mp_keep(mp_key(po), v);
     if (!g_cfg.reload_vr_log) return;
     float deg = -1.0f;
     if (m.have_pull && an > 1e-3f) {
@@ -1371,7 +1385,7 @@ void ma_seat_now(const char* why) {
 // grip is the machine's as always but the seat is ours (a weapon pushed in along its animation).
 int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const auto& m = ma_w();
-    const bool push_path = m.pull_out.set() || m.push_in.set() || m.push_in_full.set();
+    const bool push_path = m.pull_any() || m.push_in.set() || m.push_in_full.set();
     if (!push_path && s_ma != Ma::Pull && s_ma != Ma::Push && !(s_ma == Ma::Play && s_ma_why == MaWhy::Finish)) return 0;
     Vec3 hw{};
     const bool hand = have_left && s_snap.poses_ok;
@@ -1406,7 +1420,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                 ma_pose(s_ma_range, s_ma_p1);
                 s_ma_check_what = "pulled out by hand"; s_ma_check_tick = s_engine_tick + 2u;
                 s_ma_unblend_at = now_ticks();
-                s_ma_mouth_armed = false; s_ma_rearm_soft = false;
+                s_ma_mouth_armed = false; s_ma_rearm_soft = false; s_ma_disarm_umin = 2.0f;
                 ma_set(Ma::Open, "pulled out");
                 reload_haptic_step("pulled", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
                 ak_step_sound("drop");
@@ -1444,7 +1458,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                                          away ? "left the line" : "drew back off the mouth", d * 100.0f, off);
                 s_ma_unblend_at = now_ticks(); s_ma_blend_at = 0;
                 ma_pose(s_ma_range, s_ma_p0);
-                s_ma_mouth_armed = false; s_ma_rearm_soft = true; s_ma_disarm_at = now_ticks();
+                s_ma_mouth_armed = false; s_ma_rearm_soft = true; s_ma_disarm_at = now_ticks(); s_ma_disarm_umin = 2.0f;
                 ma_set(Ma::Open, "taken back off the mouth");
                 return 2;
             }
@@ -1479,13 +1493,20 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const bool at_mouth = off2 <= (double)radius * radius;
     if (!s_ma_mouth_armed) {
         const bool soon = s_ma_rearm_soft && (now_ticks() - s_ma_disarm_at >= ms_to_ticks(700) || (at_mouth && u0 >= 0.25f));
-        if (!at_mouth || soon) {
+        // PUSHED BACK IN ON PURPOSE (user 2026-11-24: pulled just past the end, "I can't reinsert it until I leave ... the
+        // zone"): 3 cm along the path toward the well from the shallowest point it has reached since it was let go. Holding
+        // it still near the gun never re-arms it, so a magazine just pulled out is not taken again by itself.
+        const double plen = std::sqrt(L2);
+        if (at_mouth) s_ma_disarm_umin = std::fmin(s_ma_disarm_umin, u0);
+        const bool pushed_in = at_mouth && plen > 1.0 && u0 >= s_ma_disarm_umin + (float)(3.0 / plen);
+        if (!at_mouth || soon || pushed_in) {
             s_ma_mouth_armed = true; s_ma_rearm_soft = false;
             if (g_cfg.reload_vr_log)
                 API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the magazine %s: it goes back on when brought back",
-                                     !at_mouth ? "has left the mouth" : u0 >= 0.25f ? "is offered deep in the path" : "waited after the let-go");
-        }
-        return 2;
+                                     !at_mouth ? "has left the mouth" : pushed_in ? "was pushed back toward the well" :
+                                     u0 >= 0.25f ? "is offered deep in the path" : "waited after the let-go");
+            // The push begins this tick from where it is: falling through to the test below.
+        } else return 2;
     }
     if (!at_mouth) {
         if (g_cfg.reload_vr_log) {
@@ -1499,7 +1520,8 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
         return 2;
     }
     const rw::AnimRange& pin = m.push_in_for(s_sl_empty_at_drop);   // the empty gun's push, or the full one's
-    const rw::AnimRange r = pin.set() ? pin : rw::AnimRange{m.pull_out.anim, m.pull_out.to, m.pull_out.from, m.pull_out.rate};
+    const rw::AnimRange& pob = m.pull_out_for(s_sl_empty_at_drop);   // no push of its own: that gun's pull-out backwards
+    const rw::AnimRange r = pin.set() ? pin : rw::AnimRange{pob.anim, pob.to, pob.from, pob.rate};
     if (g_cfg.reload_vr_log)
         API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the %s gun's push: '%s' %.2f -> %.2f s", s_sl_empty_at_drop ? "empty" : "full",
                              r.anim.c_str(), r.from, r.to);
@@ -1529,7 +1551,14 @@ void ma_markers_tick();
 // ONCE A GAME TICK (reload_engine_ticks): plays advance, a grab on the magazine in the gun starts a pull.
 void ma_tick_body();
 void ma_tick() { ma_tick_body(); ma_markers_tick(); }
+bool ma_pulling() { return s_ma == Ma::Pull; }
 void ma_tick_body() {
+    // The gun's own magazine goes once the drawn one has been placed on a later tick (reload_engine_state_set), or after
+    // three ticks whatever happens; left MagHeld first, the state change already showed it again.
+    if (s_ma_hide_at != 0) {
+        if (s_reload != ReloadState::MagHeld) s_ma_hide_at = 0;
+        else if ((s_held_draw_ok && s_held_draw_tick > s_ma_hide_at) || s_engine_tick - s_ma_hide_at > 3u) { mag_hide_apply(true); s_ma_hide_at = 0; }
+    }
     const bool grip = reload_engine_grip_held();
     const bool gpress = grip && !s_ma_grip_prev;
     s_ma_grip_prev = grip;
@@ -1590,7 +1619,7 @@ void ma_tick_body() {
     if (s_reload != ReloadState::Idle || s_cal_mode != 0) return;
     // A GRAB ON THE MAGAZINE IN THE GUN: unlocked, or a weapon whose magazine is pulled without the button (the Fuel Rod).
     const auto& m = ma_w();
-    const bool may = s_ma == Ma::Unlocked || (s_ma == Ma::None && m.pull_out.set() && m.grip_in_well);
+    const bool may = s_ma == Ma::Unlocked || (s_ma == Ma::None && m.pull_any() && m.grip_in_well);
     // Two-handed already: a grip held there is never a magazine grab, and the zone gates only a NEW two-handed grip.
     // Skipping it here also spares the per-tick component reads for as long as the gun is held in both hands.
     if (!may || two_hand_latched()) return;
@@ -1621,10 +1650,11 @@ void ma_tick_body() {
         return;
     }
     s_ma_gpress_at = 0;
-    if (m.pull_out.set()) {
-        float from = m.pull_out.from;
-        if (s_ma == Ma::Unlocked && _stricmp(m.unlock.anim.c_str(), m.pull_out.anim.c_str()) == 0 && m.unlock.set()) {
-            const float lo = (std::min)(m.pull_out.from, m.pull_out.to), hi = (std::max)(m.pull_out.from, m.pull_out.to);
+    if (m.pull_any()) {
+        const rw::AnimRange& po = ma_pull_out_now();
+        float from = -1.0f;
+        if (s_ma == Ma::Unlocked && _stricmp(m.unlock.anim.c_str(), po.anim.c_str()) == 0 && m.unlock.set()) {
+            const float lo = (std::min)(po.from, po.to), hi = (std::max)(po.from, po.to);
             if (m.unlock.to >= lo && m.unlock.to <= hi) from = m.unlock.to;   // on from where the unlock left it
         }
         const bool lock = s_ma == Ma::None && m.pull_needs_release;
@@ -1639,7 +1669,7 @@ void ma_tick_body() {
     // IT MUST LEAVE THE MOUTH BEFORE IT GOES BACK ON (user 2026-11-22: clearing the rocket launcher's pull "didn't solve
     // it"): taken off right at the mouth, the push saw it there on the same tick and seated it again -- every grab was a
     // take-off and a re-seat in one frame (17 of them in one session). The pull's end re-arms this; the grab must too.
-    s_ma_mouth_armed = false; s_ma_rearm_soft = false;
+    s_ma_mouth_armed = false; s_ma_rearm_soft = false; s_ma_disarm_umin = 2.0f;
     ma_set(Ma::Open, "taken straight off");
     s_ma_spent = true;
     set_state(ReloadState::MagHeld, "magazine taken off the gun");
@@ -1654,11 +1684,11 @@ void ma_markers_tick() {
     const auto& m = ma_w();
     float czo[3] = {0.0f, 0.0f, 0.0f}, czr = 0.0f;
     const bool cal_mag = cal_zone_mag(czo, &czr);
-    const bool on = (g_cfg.slide_marker && s_snap.poses_ok && (m.pull_out.set() || m.push_in.set() || m.push_in_full.set())) || (cal_mag && s_snap.poses_ok);
+    const bool on = (g_cfg.slide_marker && s_snap.poses_ok && (m.pull_any() || m.push_in.set() || m.push_in_full.set())) || (cal_mag && s_snap.poses_ok);
     // The grab zone: the magazine is in the gun and the hand may take it (always, while it is being calibrated).
     bool grab_shown = false;
     // Unlocked, the magazine is taken by a grab whether or not it has a pull (taken straight off without one).
-    if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && (m.pull_out.set() || cal_mag || s_ma == Ma::Unlocked)) {
+    if (on && s_reload == ReloadState::Idle && (s_ma == Ma::None || s_ma == Ma::Unlocked) && (m.pull_any() || cal_mag || s_ma == Ma::Unlocked)) {
         Vec3 gp{}, hw{}; float r = 0.0f;
         if (ma_grab_point(&gp, &r)) {
             bool hot = false;
@@ -1723,7 +1753,7 @@ void ma_weapon_arrived() {
     s_cov_button = false;     // the last weapon's button-opened cover is not this one's
     s_am_eject_said = false;  // nor is its rack eject's evidence line
     const auto& m = ma_w();
-    for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.push_in, &m.insert_full, &m.push_in_full, &rw_held().rack.anim})
+    for (const rw::AnimRange* r : {&m.eject, &m.unlock, &m.insert, &m.pull_out, &m.pull_out_full, &m.push_in, &m.insert_full, &m.push_in_full, &rw_held().rack.anim})
         if (r->set()) ma_seq(r->anim, nullptr);
     // The grab and insert sounds too: a first post walks the object array, which belongs here and not at the instant the
     // hand takes a magazine.

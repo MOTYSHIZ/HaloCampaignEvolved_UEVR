@@ -1378,9 +1378,14 @@ local function draw_reload_calibration()
            "What plays when the eject button unlocks the magazine (ejectButton \"unlock\"): it pops out a little\n" ..
            "and waits for your hand. On a weapon with a cover (the rocket launcher) this is the cover's LIFT, by\n" ..
            "hand or by the button: START shut, END open.\n" .. scrub, "Clear the unlock animation of the weapon in your hand.")
-        ma("reloadcal:anim:3", 7, 3, "Calibrate pull-out animation", "Cancel pull-out animation calibration", "pullout",
-           "What your hand scrubs as it pulls the magazine out (the Fuel Rod's rods, the Spike Rifle's magazine).\n" .. scrub,
-           "Clear the pull-out animation of the weapon in your hand.")
+        ma("reloadcal:anim:3", 7, 3, "Calibrate pull-out animation, empty gun", "Cancel pull-out (empty) calibration", "pullout",
+           "What your hand scrubs as it pulls the magazine out of an empty gun (the Fuel Rod's rods, the Spike Rifle's\n" ..
+           "magazine; the Magnum's with its slide locked back)." .. either .. scrub,
+           "Clear the empty gun's pull-out animation of the weapon in your hand.")
+        ma("reloadcal:anim:10", 7, 10, "Calibrate pull-out animation, full gun", "Cancel pull-out (full) calibration", "pulloutfull",
+           "What your hand scrubs as it pulls the magazine out of a gun that still has a round in it (the slide stays\n" ..
+           "forward)." .. either .. scrub,
+           "Clear the full gun's pull-out animation of the weapon in your hand.")
         ma("reloadcal:pullend", 8, 0, "Calibrate pull-out end", "Cancel pull-out end calibration", "pullend",
            "Where the magazine is fully out: press it, close this menu, put your left hand there and pull the left\n" ..
            "trigger. It sets how far you pull. The direction is the one the pull-out animation moves the magazine\n" ..

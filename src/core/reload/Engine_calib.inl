@@ -334,13 +334,14 @@ bool cal_off_grip() {
 //
 // THE UNLOCK SOUND (mode 9): stick up / down chooses where the sounds come from (this weapon, every weapon, the player,
 // everything), left / right flips through them, each playing as it comes up; X plays it again, the trigger saves it.
-const char* const kCalRangeName[10] = {"Eject animation", "Unlock animation", "Insert animation (empty gun)", "Magazine pull-out animation",
+const char* const kCalRangeName[11] = {"Eject animation", "Unlock animation", "Insert animation (empty gun)", "Magazine pull-out animation (empty gun)",
                                       "Magazine push-in animation (empty gun)", "Charge handle animation", "Insert animation (full gun)",
                                       "Magazine push-in animation (full gun)", "Ammunition parts' return",
-                                      "Cover close animation"};
-const char* const kCalRangeKey[10]  = {"ejectAnim", "unlockAnim", "insertAnimEmpty", "pullOutAnim", "pushInAnimEmpty", "chargeHandle.anim",
+                                      "Cover close animation", "Magazine pull-out animation (full gun)"};
+const char* const kCalRangeKey[11]  = {"ejectAnim", "unlockAnim", "insertAnimEmpty", "pullOutAnim", "pushInAnimEmpty", "chargeHandle.anim",
                                       "insertAnimFull", "pushInAnimFull", "ammoShowAt",
-                                      "chargeHandle.coverCloseAnim"};   // 9: the cover's shut (its lift is the unlock, 1)
+                                      "chargeHandle.coverCloseAnim",   // 9: the cover's shut (its lift is the unlock, 1)
+                                      "pullOutAnimFull"};
 // Range 8 is one MOMENT, not a range: where in the insert the parts that show the rounds come back (ammoShowAt).
 constexpr int kCalAmmoShow = 8;
 int   s_cal_rng = 0;                  // mode 7: which range (the order of kCalRangeName)
@@ -387,12 +388,12 @@ const char* cal_ma_name(int mode) {
     if (mode == 13) return "chambered round";
     if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone"
                          : s_cz_tgt_name == 4 ? "magazine stow zone" : s_cz_tgt_name == 5 ? "locked-back position" : "magazine grab zone";
-    return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 9)] : mode == 8 ? "magazine pull-out end"
+    return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 10)] : mode == 8 ? "magazine pull-out end"
          : kCalSndName[std::clamp(s_cal_snd_tgt, 0, 5)];
 }
 rw::AnimRange* cal_range_of(rw::Weapon& w, int which) {
     rw::MagAnim& m = w.mag;
-    switch (which) { case 0: return &m.eject; case 1: return &m.unlock; case 2: return &m.insert; case 3: return &m.pull_out;
+    switch (which) { case 0: return &m.eject; case 1: return &m.unlock; case 2: return &m.insert; case 3: return &m.pull_out; case 10: return &m.pull_out_full;
                      case 5: return &w.rack.anim; case 6: return &m.insert_full; case 7: return &m.push_in_full;
                      case 9: return &w.rack.cover_close;
                      case kCalAmmoShow: return m.insert.set() ? &m.insert : &m.insert_full;   // only to start on the insert
@@ -423,7 +424,7 @@ void cal_list_seqs(const rw::Weapon& w) {
     };
     add(weapon_stem_lc_for(s_cal_weapon)); add(w.name);
     for (const std::string& m : w.match) add(m);
-    for (const rw::AnimRange* r : {&w.mag.eject, &w.mag.unlock, &w.mag.insert, &w.mag.pull_out, &w.mag.push_in, &w.mag.insert_full, &w.mag.push_in_full, &w.rack.anim}) {
+    for (const rw::AnimRange* r : {&w.mag.eject, &w.mag.unlock, &w.mag.insert, &w.mag.pull_out, &w.mag.pull_out_full, &w.mag.push_in, &w.mag.insert_full, &w.mag.push_in_full, &w.rack.anim}) {
         if (!r->set()) continue;
         std::string a = r->anim; const size_t fp = a.find("_first_person");
         if (fp != std::string::npos) a = a.substr(0, fp);
@@ -520,7 +521,7 @@ bool cal_arm_ma(int mode, int which) {
     if (key.empty()) { cal_panel("# Hold a weapon first\n*This is set for the weapon in your hand.*\n", true); return false; }
     s_cal_weapon = key;
     const rw::Weapon& w = rw_held_entry();
-    s_cal_rng = std::clamp(which, 0, 9);
+    s_cal_rng = std::clamp(which, 0, 10);
     if (mode == 7) {
         cal_list_seqs(w);
         if (s_cal_seqs.empty()) { cal_panel("# No animations found\n*None of this weapon's animations is loaded.*\n", true); return false; }
@@ -1712,7 +1713,8 @@ void rw_menu_clear(const std::string& field) {
     else if (field == "insert") { m.insert = rw::AnimRange{}; label = "Insert animation (empty gun)"; }
     else if (field == "insertfull") { m.insert_full = rw::AnimRange{}; label = "Insert animation (full gun)"; }
     else if (field == "ammoshow") { m.ammo_show_at = -1.0f; label = "Ammunition parts' return"; }
-    else if (field == "pullout") { m.pull_out = rw::AnimRange{}; label = "Pull-out animation"; }
+    else if (field == "pullout") { m.pull_out = rw::AnimRange{}; label = "Pull-out animation (empty gun)"; }
+    else if (field == "pulloutfull") { m.pull_out_full = rw::AnimRange{}; label = "Pull-out animation (full gun)"; }
     else if (field == "pushin") { m.push_in = rw::AnimRange{}; label = "Push-in animation (empty gun)"; }
     else if (field == "pushinfull") { m.push_in_full = rw::AnimRange{}; label = "Push-in animation (full gun)"; }
     else if (field == "chargeanim") { e.rack.anim = rw::AnimRange{}; label = "Charge handle animation"; }
@@ -1891,7 +1893,7 @@ std::string reload_engine_menu_status_line() {
     // magazine the hand takes out of the gun -- pulled along an animation (the Fuel Rod's rods, the Spike Rifle's) or
     // lifted off once unlocked (the rockets, which have no pull-out animation): either way the magazine grab zone decides.
     if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadchamber=" + (e.rack.have_chamber_round ? "1" : "0") + " reloadmaggrip=" + (e.mag.grip_in_well ? "1" : "0") + " reloadmagbutton=" + (e.mag.pull_needs_release ? "1" : "0") + " reloadpullmag=" +
-                         (e.mag.pull_out.set() || e.mag.eject_button == rw::EjectButton::Unlock ? "1" : "0");
+                         (e.mag.pull_any() || e.mag.eject_button == rw::EjectButton::Unlock ? "1" : "0");
     if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
     return s;
 }
