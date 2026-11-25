@@ -789,7 +789,8 @@ bool cal_arm_zone(int tgt) {
     if (!reload_manual_available()) { cal_panel("# Calibration needs manual reload\n*Switch on Manual reload first.*\n", true); return false; }
     if (s_reload != ReloadState::Idle || s_ma != Ma::None) { cal_panel("# Finish the reload first\n*Then arm the calibration again.*\n", true); return false; }
     const std::string key = weapon_key();
-    if (key.empty()) { cal_panel("# Hold a weapon first\n*The grab zone is set for the weapon in your hand.*\n", true); return false; }
+    // The stow zone is the same for every weapon: it needs none in hand, and a swap does not end it (cal_tick_zone).
+    if (key.empty() && tgt != 4) { cal_panel("# Hold a weapon first\n*The grab zone is set for the weapon in your hand.*\n", true); return false; }
     s_cal_weapon = key;
     s_cz_tgt = tgt;
     const rw::Weapon& w = rw_held_entry();
@@ -901,7 +902,7 @@ bool cal_zone_axis(int axis, Vec3* v, float* per_unit) {
 }
 
 void cal_tick_zone() {
-    { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
+    if (s_cz_tgt != 4) { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }
     bool bx = false, by = false;
     cal_face_buttons(&bx, &by);
     s_cal_bx_prev = bx; s_cal_by_prev = by;

@@ -496,6 +496,7 @@ int  features_reload_ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     return reload_manual_available() ? reload_engine_ma_held(grip, have_left, hand_l) : 0;
 }
 bool features_reload_ma_grip_release() { return reload_manual_available() && reload_engine_ma_grip_release(); }
+bool features_reload_bolt_release_ready() { return reload_manual_available() && reload_engine_bolt_release_ready(); }
 bool features_two_hand_support_blocked() {
     return reload_engine_active() && ((g_slide_zone_hot.load(std::memory_order_relaxed) && reload_engine_rack_has_work()) ||
                                       reload_engine_support_hand_busy());

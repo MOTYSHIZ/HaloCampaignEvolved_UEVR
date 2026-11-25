@@ -808,26 +808,37 @@ const std::string& mp_key(const rw::AnimRange& r) {
 // way began with (kept from the grab until the reload ends, so a round fired meanwhile cannot change the line).
 rw::AnimRange s_ma_pull_rng;
 const rw::AnimRange& ma_pull_out_now() { return ma_w().pull_out_for(weapon_empty_now()); }
-const rw::AnimRange& ma_pull_out_used() { return (s_reload != ReloadState::Idle && s_ma_pull_rng.set()) ? s_ma_pull_rng : ma_pull_out_now(); }
+// In a reload, the range its pull began with; a reload begun some other way (the button's drop) has none
+// (ma_on_state clears it), and takes the pull-out for the gun as it was when its magazine left.
+const rw::AnimRange& ma_pull_out_used() {
+    if (s_reload == ReloadState::Idle) return ma_pull_out_now();
+    if (s_ma_pull_rng.set()) return s_ma_pull_rng;
+    return ma_w().pull_out_for(s_sl_empty_at_drop);
+}
 const float* mp_find(const std::string& k) {
     mp_load();
     for (int i = 0; i < s_mp_n; ++i) if (s_mp_seen[i].key == k) return s_mp_seen[i].v;
     return nullptr;
 }
-// Kept, and written, only when new or 0.3 cm from what is kept: the animation is the same every time, so once per range.
+// Kept when new or 0.3 cm from what is kept; WRITTEN (on the game thread, at a pull's end) only when new or 2 cm off, so
+// a range whose end measures a little differently each time is not a file write on every pull.
 void mp_keep(const std::string& k, const float v[3]) {
     mp_load();
     MpSeen* e = nullptr;
+    bool write = false;
     for (int i = 0; i < s_mp_n; ++i) if (s_mp_seen[i].key == k) e = &s_mp_seen[i];
     if (e != nullptr) {
         const float dx = e->v[0] - v[0], dy = e->v[1] - v[1], dz = e->v[2] - v[2];
-        if (dx * dx + dy * dy + dz * dz < 0.09f) return;
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 0.09f) return;
+        write = d2 > 4.0f;
     } else {
         e = &s_mp_seen[s_mp_n < 24 ? s_mp_n++ : 23];
         e->key = k;
+        write = true;
     }
     for (int i = 0; i < 3; ++i) e->v[i] = v[i];
-    mp_save();
+    if (write) mp_save();
 }
 void ma_pull_local(float v[3]);
 bool ma_pull_dir(Vec3* dir, float* len) {
@@ -1210,11 +1221,11 @@ bool ma_grip_release() {
                                  d2 <= reach * reach ? "the pull runs from the hand" : "the magazine catches up to the hand");
     }
     reload_engine_press_accepted();
+    am_on_drop();   // only now is it out of the gun as far as the count (and the trigger) is concerned
     s_ma_spent = true;
     const auto& m = ma_w();
     if (!m.unlock_sound.empty()) ak_post_event_named(m.unlock_sound, "unlock");
     reload_haptic_step("unlock", reload_gun_hand() ? 2 : 1, 0.04f, 0.5f);
-    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM released from the grip: the pull goes on from the hand");
     return true;
 }
 
@@ -1259,6 +1270,11 @@ bool mag_stow_try() {
     if (!g_cfg.reload_stow) return false;
     bool fresh = false;
     const bool in = stow_hand_in(&fresh);
+    if (!fresh) {   // the hand is measured with the belt magazine (Holster): without it there is nothing to test
+        static bool s_said = false;
+        if (!s_said) { s_said = true; API::get()->log_info("[Halo-CampE-UEVR] RELOAD stow zone not measured: it needs the belt magazine shown (reloadmag) and the holster on"); }
+        return false;
+    }
     const int rounds = s_am_have ? s_am.dropped() : -1;
     if (!in || rounds <= 0) {
         if (g_cfg.reload_vr_log && in)
@@ -1275,6 +1291,9 @@ bool mag_stow_try() {
 
 // THE MACHINE CHANGED STATE (reload_engine_state_set).
 void ma_on_state(ReloadState prev, ReloadState next) {
+    // A reload that did not begin with a pull (or the pull-out played by the button) keeps no earlier one's range.
+    if (prev == ReloadState::Idle && next != ReloadState::Idle && !(s_ma == Ma::Pull || (s_ma == Ma::Play && s_ma_why == MaWhy::AutoPull)))
+        s_ma_pull_rng = rw::AnimRange{};
     // A spent magazine let go of falls from the hand.
     if (prev == ReloadState::MagHeld && next == ReloadState::MagOut && s_ma_spent) {
         s_ma_spent = false;
@@ -1402,7 +1421,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             else { ma_reset("let go part way"); set_state(ReloadState::Idle, "magazine let go part way: back in"); }
             return 1;
         }
-        if (s_ma_grip_lock) return 1;   // held at the pull's first frame until the button releases it
+        if (s_ma_grip_lock) return 1;   // held at the pull's first frame until the button releases it (the gun still fires)
         float d = 0.0f;
         if (hand && ma_line_progress(hw, &d)) {
             float u = std::clamp(d, 0.0f, 1.0f);
@@ -1420,7 +1439,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                 ma_pose(s_ma_range, s_ma_p1);
                 s_ma_check_what = "pulled out by hand"; s_ma_check_tick = s_engine_tick + 2u;
                 s_ma_unblend_at = now_ticks();
-                s_ma_mouth_armed = false; s_ma_rearm_soft = false; s_ma_disarm_umin = 2.0f;
+                s_ma_mouth_armed = false; s_ma_rearm_soft = false; s_ma_disarm_umin = 2.0f; s_ma_disarm_at = now_ticks();
                 ma_set(Ma::Open, "pulled out");
                 reload_haptic_step("pulled", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
                 ak_step_sound("drop");
@@ -1498,15 +1517,17 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
         // it still near the gun never re-arms it, so a magazine just pulled out is not taken again by itself.
         const double plen = std::sqrt(L2);
         if (at_mouth) s_ma_disarm_umin = std::fmin(s_ma_disarm_umin, u0);
-        const bool pushed_in = at_mouth && plen > 1.0 && u0 >= s_ma_disarm_umin + (float)(3.0 / plen);
+        // Not in the first 400 ms after the let-go: a backswing as the magazine is tossed is not a push.
+        const bool pushed_in = at_mouth && plen > 1.0 && u0 >= s_ma_disarm_umin + (float)(3.0 / plen) &&
+                               now_ticks() - s_ma_disarm_at >= ms_to_ticks(400);
         if (!at_mouth || soon || pushed_in) {
             s_ma_mouth_armed = true; s_ma_rearm_soft = false;
             if (g_cfg.reload_vr_log)
                 API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the magazine %s: it goes back on when brought back",
                                      !at_mouth ? "has left the mouth" : pushed_in ? "was pushed back toward the well" :
                                      u0 >= 0.25f ? "is offered deep in the path" : "waited after the let-go");
-            // The push begins this tick from where it is: falling through to the test below.
-        } else return 2;
+        }
+        return 2;   // armed or not, the push begins on a later tick: never on the one that re-armed it
     }
     if (!at_mouth) {
         if (g_cfg.reload_vr_log) {
@@ -1552,6 +1573,7 @@ void ma_markers_tick();
 void ma_tick_body();
 void ma_tick() { ma_tick_body(); ma_markers_tick(); }
 bool ma_pulling() { return s_ma == Ma::Pull; }
+bool ma_grip_locked() { return s_ma == Ma::Pull && s_ma_grip_lock; }
 void ma_tick_body() {
     // The gun's own magazine goes once the drawn one has been placed on a later tick (reload_engine_state_set), or after
     // three ticks whatever happens; left MagHeld first, the state change already showed it again.
@@ -1669,7 +1691,7 @@ void ma_tick_body() {
     // IT MUST LEAVE THE MOUTH BEFORE IT GOES BACK ON (user 2026-11-22: clearing the rocket launcher's pull "didn't solve
     // it"): taken off right at the mouth, the push saw it there on the same tick and seated it again -- every grab was a
     // take-off and a re-seat in one frame (17 of them in one session). The pull's end re-arms this; the grab must too.
-    s_ma_mouth_armed = false; s_ma_rearm_soft = false; s_ma_disarm_umin = 2.0f;
+    s_ma_mouth_armed = false; s_ma_rearm_soft = false; s_ma_disarm_umin = 2.0f; s_ma_disarm_at = now_ticks();
     ma_set(Ma::Open, "taken straight off");
     s_ma_spent = true;
     set_state(ReloadState::MagHeld, "magazine taken off the gun");
@@ -1718,7 +1740,7 @@ void ma_markers_tick() {
 }
 
 bool ma_fire_blocked() {
-    return s_ma == Ma::Unlocked || s_ma == Ma::Pull || s_ma == Ma::Push || s_ma == Ma::Cover ||
+    return s_ma == Ma::Unlocked || (s_ma == Ma::Pull && !s_ma_grip_lock) || s_ma == Ma::Push || s_ma == Ma::Cover ||
            (s_ma == Ma::Play && (s_ma_why == MaWhy::Unlock || s_ma_why == MaWhy::Return || s_ma_why == MaWhy::Finish ||
                                  s_ma_why == MaWhy::CoverClose || s_ma_why == MaWhy::CoverBack));
 }
