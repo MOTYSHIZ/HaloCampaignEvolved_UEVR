@@ -287,6 +287,7 @@ void hc_end();                 // Engine_hint_cal.inl: the hint calibration's li
 void ch_cal_end();             // Engine_chamber_round.inl: the chambered round's live place goes with it
 int  s_hc_kind_shown();        // Engine_hint_cal.inl: which hint it places
 void cal_end(bool saved, const char* why) {
+    features_menu_status_dirty();   // the menu shows it ended, even when it ended with the menu closed
     const int was = s_cal_mode;
     ej_cal_hide();
     hc_end();
@@ -1771,17 +1772,25 @@ bool reload_engine_menu_command(const std::string& line) {
         if (rw_write(t, "stow zone reset")) cal_panel("# Magazine stow zone reset\n## " + cal_weapon_name(key) + "\n*Back to 1.5 times the belt grab reach.*\n", true);
         return true;
     }
-    if (line == "reloadweapon:maggrip:on" || line == "reloadweapon:maggrip:off") {
+    // THE TWO MAGAZINE SWITCHES (user 2026-11-24): whether the hand may take it while it is in the gun, and whether it
+    // comes out only on the reload button. Together: grip it, the button releases it. The first alone: pull it straight out.
+    if (line == "reloadweapon:magwell:on" || line == "reloadweapon:magwell:off" ||
+        line == "reloadweapon:magbutton:on" || line == "reloadweapon:magbutton:off") {
         const std::string key = weapon_key();
         if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
         const bool on = line.back() == 'n';
+        const bool well = line.find(":magwell:") != std::string::npos;
         rw::Table t = s_rw_table;
         rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
-        e.mag.grip_first = on;
-        if (rw_write(t, "grip before release")) {
-            API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: %s -> magazine.gripBeforeRelease %s", key.c_str(), on ? "on" : "off");
-            cal_panel(std::string(on ? "# Grip, then release: on\n" : "# Grip, then release: off\n") + "## " + cal_weapon_name(key) + "\n" +
-                      (on ? "*Grip the magazine in its grab zone to hold it; the reload button releases it.*\n" : "*As before.*\n"), true);
+        if (well) e.mag.grip_in_well = on; else e.mag.pull_needs_release = on;
+        const bool w2 = e.mag.grip_in_well, b2 = e.mag.pull_needs_release;
+        if (rw_write(t, well ? "grip in the well" : "needs the button")) {
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: %s -> magazine.gripInWell %s, pullNeedsRelease %s", key.c_str(), w2 ? "on" : "off", b2 ? "on" : "off");
+            const char* how = w2 && b2 ? "*Grip the magazine in its grab zone to hold it; the reload button releases it.*\n"
+                            : w2       ? "*Grab the magazine in its grab zone and pull it straight out; no button needed.*\n"
+                            : b2       ? "*The magazine is not taken from the gun by hand. Two-handed, the reload button hands it to you.*\n"
+                                       : "*The magazine is not taken from the gun by hand; the reload button drops it.*\n";
+            cal_panel("# Magazine in the gun\n## " + cal_weapon_name(key) + "\n" + how, true);
         }
         return true;
     }
@@ -1852,7 +1861,7 @@ std::string reload_engine_menu_status_line() {
     // What the weapon in hand has, so the menu offers only what applies to it: a cover (the rocket launcher), and a
     // magazine the hand takes out of the gun -- pulled along an animation (the Fuel Rod's rods, the Spike Rifle's) or
     // lifted off once unlocked (the rockets, which have no pull-out animation): either way the magazine grab zone decides.
-    if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadchamber=" + (e.rack.have_chamber_round ? "1" : "0") + " reloadmaggrip=" + (e.mag.grip_first ? "1" : "0") + " reloadpullmag=" +
+    if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadchamber=" + (e.rack.have_chamber_round ? "1" : "0") + " reloadmaggrip=" + (e.mag.grip_in_well ? "1" : "0") + " reloadmagbutton=" + (e.mag.pull_needs_release ? "1" : "0") + " reloadpullmag=" +
                          (e.mag.pull_out.set() || e.mag.eject_button == rw::EjectButton::Unlock ? "1" : "0");
     if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
     return s;

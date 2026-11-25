@@ -1,4 +1,5 @@
 #include "core/reload/ReloadEngine.hpp"
+#include "core/registry/Features.hpp"   // features_menu_status_dirty: a calibration's end reaches the menu at once
 #include "core/reload/Magazine.hpp"   // the game's own round count (GetMagazine)
 #include "core/reload/AmmoModel.hpp"  // the player's own count (Engine_ammo_model.inl)
 #include "core/reload/ReloadWeapons.hpp"   // how each weapon reloads by hand (Engine_weapons.inl)
