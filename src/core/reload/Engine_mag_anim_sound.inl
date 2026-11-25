@@ -278,8 +278,10 @@ long long s_slide_start = 0;
 float s_slide_dmax_cm = -1e9f;   // the deepest the hand has taken the magazine along the well's axis in this slide
 // TAKEN BACK OFF: after a slide is let go of, it may begin again only once the magazine has left the mouth's reach
 // altogether. Let go of 5 cm past the mouth it was still inside that reach, and went straight back in (user 2026-11-24:
-// "I cancel sometimes and it gets immediately re-accepted"). Cleared by leaving the reach, or by a new grab.
+// "I cancel sometimes and it gets immediately re-accepted"). Cleared by leaving the reach, 700 ms on, the magazine offered
+// inside the well, or a new grab.
 bool s_slide_rearm_wait = false;
+long long s_slide_rearm_at = 0;   // when the slide was let go of: 700 ms on, or the magazine offered inside the well, re-arms too
 void reload_slide_reset() {
     s_slide_start = 0;
     s_slide_dmax_cm = -1e9f;
