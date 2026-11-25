@@ -2268,8 +2268,9 @@ local function draw_reload_calibration()
            "Clear the pull-out animation of the weapon in your hand.")
         ma("reloadcal:pullend", 8, 0, "Calibrate pull-out end", "Cancel pull-out end calibration", "pullend",
            "Where the magazine is fully out: press it, close this menu, put your left hand there and pull the left\n" ..
-           "trigger. Your pull is measured along the line from the magazine to that point, so it can be rough.\n" ..
-           "A magazine brought back to that point is pushed in along the same line. Y cancels.",
+           "trigger. It sets how far you pull. The direction is the one the pull-out animation moves the magazine\n" ..
+           "(measured on the first pull); until then, the line from the magazine to that point.\n" ..
+           "A magazine brought back to the end is pushed in along the same line. Y cancels.",
            "Clear the pull-out end of the weapon in your hand (it pulls straight up until set).")
         imgui.text("Into the gun:")
         ma("reloadcal:anim:4", 7, 4, "Calibrate push-in animation, empty gun", "Cancel push-in (empty) calibration", "pushin",
