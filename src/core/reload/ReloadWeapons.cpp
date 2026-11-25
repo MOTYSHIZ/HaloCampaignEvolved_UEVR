@@ -104,6 +104,7 @@ std::string mag_json(const MagAnim& m) {
     o += std::string("        \"pullNeedsRelease\": ") + (m.pull_needs_release ? "true" : "false") + ",\n";
     o += std::string("        \"gripInWell\": ") + (m.grip_in_well ? "true" : "false") + ",\n";
     o += "        \"pullOutAnim\": " + range_json(m.pull_out) + ",\n";
+    o += "        \"pullOutAnimFull\": " + range_json(m.pull_out_full) + ",\n";
     o += "        \"pullOut\": " + vec3_json(m.have_pull, m.pull) + ",\n";
     o += "        \"pushInAnimEmpty\": " + range_json(m.push_in) + ",\n";
     o += "        \"pushInAnimFull\": " + range_json(m.push_in_full) + ",\n";
@@ -502,7 +503,8 @@ bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
         else if (k == "unlockAnim") { if (!read_range(c, e, w, m.unlock)) return false; }
         else if (k == "insertAnim" || k == "insertAnimEmpty") { if (!read_range(c, e, w, m.insert)) return false; }   // insertAnim: before 2026-11-15
         else if (k == "insertAnimFull") { if (!read_range(c, e, w, m.insert_full)) return false; }
-        else if (k == "pullOutAnim") { if (!read_range(c, e, w, m.pull_out)) return false; }
+        else if (k == "pullOutAnim" || k == "pullOutAnimEmpty") { if (!read_range(c, e, w, m.pull_out)) return false; }
+        else if (k == "pullOutAnimFull") { if (!read_range(c, e, w, m.pull_out_full)) return false; }
         else if (k == "pushInAnim" || k == "pushInAnimEmpty") { if (!read_range(c, e, w, m.push_in)) return false; }   // pushInAnim: before 2026-11-15
         else if (k == "pushInAnimFull") { if (!read_range(c, e, w, m.push_in_full)) return false; }
         else if (k == "ejectButton") {
@@ -999,7 +1001,8 @@ std::string table_to_json(const Table& t, bool stamp) {
          "it, held where it is until the eject button releases it (let go first and it stays in); without, the grab pulls it "
          "out; false = the zone takes nothing (two-handed, the eject button still hands it over when pullNeedsRelease). pullOutAnim: "
          "scrubbed by the hand pulling the magazine out, along pullOut ([forward, right, up] cm in the gun's frame, set by "
-         "Calibrate magazine pull-out end); once a pull has measured the way the animation moves the magazine, the hand pulls "
+         "Calibrate magazine pull-out end); pullOutAnimFull: the same for a gun that still had a round in it (unset takes "
+         "pullOutAnim, and the other way round); once a pull has measured the way the animation moves the magazine, the hand pulls "
          "along that instead and pullOut only sets how far (kept in halo_vr_magpaths.txt). pushInAnimEmpty / pushInAnimFull: scrubbed by the hand pushing one in from the end of "
          "the pull, into a gun that was empty / still had a round in it when its magazine came out (one unset takes the other; "
          "both null = pullOutAnim backwards; pushInAnim in older files is the empty one). insertAnimEmpty / insertAnimFull: plays "
@@ -1032,7 +1035,7 @@ static void fix_stale_anim_names(Weapon& w) {
         {"A_RocketLauncher_first_person_reload_empty", "A_RocketLauncher_first_person_reload_empty2"},
     };
     AnimRange* ranges[] = {&w.rack.anim, &w.rack.cover_close, &w.mag.eject, &w.mag.unlock, &w.mag.insert, &w.mag.pull_out,
-                           &w.mag.push_in, &w.mag.insert_full, &w.mag.push_in_full};
+                           &w.mag.pull_out_full, &w.mag.push_in, &w.mag.insert_full, &w.mag.push_in_full};
     for (AnimRange* r : ranges)
         for (const auto& s : kStale)
             if (r->anim == s[0]) r->anim = s[1];
