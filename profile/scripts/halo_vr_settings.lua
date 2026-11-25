@@ -2169,6 +2169,14 @@ local function draw_reload_calibration()
             "ones like the rocket launcher's rockets, which hang better upright. Grip it, carry it, let go; left stick\n" ..
             "up/down sizes the reach; the trigger saves. Every other weapon keeps the global spot.",
             "Forget this weapon's own belt spot: its spare goes back to the global one.")
+        ma("reloadcal:zone:4", 10, 4, "Calibrate stow zone (every weapon)", "Cancel stow zone calibration", "stowzone",
+           "Where a magazine you pulled out is put away when you let go of it: it vanishes with a sound instead\n" ..
+           "of falling. Only one that still has rounds; an empty one always falls. An upright cylinder at your\n" ..
+           "chest that moves with your body like the belt magazine.\n" ..
+           "Press it, close this menu: hold X and move your hand to slide it forward/back, hold Y for right/left,\n" ..
+           "hold the left trigger for up/down. Left stick up/down: wider/narrower; left/right: taller/shorter.\n" ..
+           "The RIGHT trigger saves (it does not fire). Saved in halo_vr_user.cfg (reloadstowpos, reloadstowsize).",
+           "Put the stow zone back to its built-in place at your chest.")
     end)
     step("2. The magazine in your hand", function()
         one(1, "Calibrate magazine hold", "Cancel magazine hold calibration",
@@ -2248,13 +2256,6 @@ local function draw_reload_calibration()
                                       "(magazine.pullNeedsRelease).")
                 end
             end
-            ma("reloadcal:zone:4", 10, 4, "Calibrate magazine stow zone (at the belt)", "Cancel stow zone calibration", "stowzone",
-               "How near your belt magazine a magazine you pulled out is put away when you let go of it: it vanishes\n" ..
-               "with a sound instead of falling. Only one that still has rounds; an empty one always falls.\n" ..
-               "Press it, close this menu: the zone is drawn around the belt magazine. Left stick up/down grows or\n" ..
-               "shrinks it; it does not move. The RIGHT trigger saves (it does not fire). Saved for that weapon only,\n" ..
-               "in halo_vr_reloads.json.",
-               "Put the stow zone of the weapon in your hand back to 1.5 times the belt grab reach.")
         end
         ma("reloadcal:zone:2", 10, 2, "Calibrate support grip zone (two-handed hold)", "Cancel support grip zone calibration", "gripzone",
            "Where your support hand grabs the weapon to hold it two-handed: a see-through tube along\n" ..

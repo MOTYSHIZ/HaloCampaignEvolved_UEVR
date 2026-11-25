@@ -592,6 +592,15 @@
 # still turning with your body. The belt-spot calibration sets it: the magazine turns with your hand while
 # you carry it, and stays as you left it.
 #reloadmagbeltrot=0,0,0
+# Stow a magazine. 1: a magazine you pulled out of the gun that still has rounds, let go inside the stow
+# zone at your chest, is put away with a sound instead of falling. An empty one always falls. 0: they
+# always fall. The zone is the same for every weapon.
+#reloadstow=1
+# Stow zone place. Its centre, in metres from your body (right, up, back), moving with your body as the
+# belt magazine does. The menu's Calibrate stow zone button places and sizes it in the headset.
+#reloadstowpos=0.00,-0.35,-0.12
+# Stow zone size. Its radius and height in metres: an upright cylinder around your chest.
+#reloadstowsize=0.20,0.40
 # Pump waits for the recoil. 1: the shotgun's pump can only be worked once its shot's recoil has played
 # (how much of the shot plays is shotAnimTrimMs in halo_vr_reloads.json, per weapon). 0: it can be worked
 # straight away.

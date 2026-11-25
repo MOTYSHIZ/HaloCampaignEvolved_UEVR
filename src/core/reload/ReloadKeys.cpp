@@ -25,6 +25,14 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadseat")     == 0) { g_cfg.reload_seat_dist = clampf((float)v, 0.05f, 1.0f); return true; }
     if (_stricmp(key, "reloadalign")    == 0) { g_cfg.reload_align_deg = clampf((float)v, 0.0f, 180.0f); return true; }
     if (_stricmp(key, "reloadmagbeltrot") == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt_rot[0], &g_cfg.reload_mag_belt_rot[1], &g_cfg.reload_mag_belt_rot[2]); return true; }
+    if (_stricmp(key, "reloadstow")     == 0) { g_cfg.reload_stow = (v != 0.0); return true; }
+    if (_stricmp(key, "reloadstowpos")  == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_stow_pos[0], &g_cfg.reload_stow_pos[1], &g_cfg.reload_stow_pos[2]); return true; }
+    if (_stricmp(key, "reloadstowsize") == 0) {
+        float r = g_cfg.reload_stow_size[0], h = g_cfg.reload_stow_size[1];
+        sscanf_s(val, "%f,%f", &r, &h);
+        g_cfg.reload_stow_size[0] = clampf(r, 0.03f, 0.6f); g_cfg.reload_stow_size[1] = clampf(h, 0.05f, 1.5f);
+        return true;
+    }
     if (_stricmp(key, "reloadmagbelt")  == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt[0], &g_cfg.reload_mag_belt[1], &g_cfg.reload_mag_belt[2]); return true; }
     if (_stricmp(key, "reloadholdfire") == 0) { g_cfg.reload_hold_fire = (v != 0.0); return true; }
     if (_stricmp(key, "rackeject") == 0) { g_cfg.rack_eject = (v != 0.0); return true; }
