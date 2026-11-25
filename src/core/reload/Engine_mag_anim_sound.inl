@@ -275,6 +275,10 @@ void reload_well_marker_update(bool show, const Vec3& world) {
 // The slide's clock: 0 = not sliding. Reset whenever the reload leaves MagHeld by any route.
 long long s_slide_start = 0;
 float s_slide_dmax_cm = -1e9f;   // the deepest the hand has taken the magazine along the well's axis in this slide
+// TAKEN BACK OFF: after a slide is let go of, it may begin again only once the magazine has left the mouth's reach
+// altogether. Let go of 5 cm past the mouth it was still inside that reach, and went straight back in (user 2026-11-24:
+// "I cancel sometimes and it gets immediately re-accepted"). Cleared by leaving the reach, or by a new grab.
+bool s_slide_rearm_wait = false;
 void reload_slide_reset() {
     s_slide_start = 0;
     s_slide_dmax_cm = -1e9f;
