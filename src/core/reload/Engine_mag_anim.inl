@@ -1253,10 +1253,10 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             float off = 0.0f;
             const float reach = ma_w().grab_radius > 0.0f ? ma_w().grab_radius : 12.0f;
             const bool away = ma_line_offset(hw, std::clamp(d, 0.0f, 1.0f), &off) && off > reach;
-            s_ma_push_dmax = std::max(s_ma_push_dmax, d);
+            s_ma_push_dmax = std::fmax(s_ma_push_dmax, d);
             const float len = ma_line_len_cm();
             const float back = len > 1.0f ? 4.0f / len : 0.1f;
-            if (d < std::min(s_ma_push_dmax, 0.0f) - back || away) {
+            if (d < std::fmin(s_ma_push_dmax, 0.0f) - back || away) {
                 if (g_cfg.reload_vr_log)
                     API::get()->log_info("[Halo-CampE-UEVR] MAGANIM push let go of: the hand %s (%.0f%% along, %.1f cm off the line)",
                                          away ? "left the line" : "drew back off the mouth", d * 100.0f, off);
