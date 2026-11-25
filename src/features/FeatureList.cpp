@@ -495,6 +495,7 @@ void features_reload_ticks(bool poses_ok, const Vec3& hpos) { if (reload_engine_
 int  features_reload_ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     return reload_manual_available() ? reload_engine_ma_held(grip, have_left, hand_l) : 0;
 }
+bool features_reload_ma_grip_release() { return reload_manual_available() && reload_engine_ma_grip_release(); }
 bool features_two_hand_support_blocked() {
     return reload_engine_active() && ((g_slide_zone_hot.load(std::memory_order_relaxed) && reload_engine_rack_has_work()) ||
                                       reload_engine_support_hand_busy());
@@ -516,6 +517,9 @@ bool features_holster_mag_cands_stale(int rank) { return reload_manual_available
 void features_holster_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                         const Vec3& anchor, float yaw_cos, float yaw_sin) {
     if (reload_manual_available()) reload_engine_mag_zone_measured(dist_m, hand_body, belt_body, anchor, yaw_cos, yaw_sin);
+}
+void features_holster_mag_stow_measured(float dist_m, const Vec3& belt_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
+    if (reload_manual_available()) reload_engine_mag_stow_measured(dist_m, belt_body, anchor, yaw_cos, yaw_sin);
 }
 bool features_holster_mag_repick(const char* wk, const char* stored) {
     if (!reload_manual_available()) return wk != nullptr && wk[0] != 0 && (stored == nullptr || strcmp(wk, stored) != 0);

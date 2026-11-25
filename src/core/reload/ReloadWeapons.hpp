@@ -93,6 +93,9 @@ struct Rack {
     // Metres the part may still be pulled once it shows locked back (a pistol's slide after the last round): the
     // slide release, a short pull and let go. < 0 = the whole travel, as for a part that never shows locked back.
     float locked_pull = -1.0f;
+    // THE BOLT RELEASE ON THE RELOAD BUTTON (user 2026-11-24): with a magazine that has rounds seated and the part locked
+    // back waiting for its rack, the reload button releases it as a rack would; any other time it is the reload as always.
+    bool  release_button = true;
     // Metres from the grip point the hand may be to grab the part. < 0 = the setting chargehandleradius. The file says
     // chargeHandle.grabRadius in cm (zoneRadius, metres, before 2026-11-13); zone_back/up/right are its grabOffset.
     float zone_radius = -1.0f;
@@ -185,6 +188,10 @@ struct MagAnim {
     // The hand can take the magazine out only after the eject button (the Spike Rifle: the support grip is ON it, so
     // gripping it is two-handing until the button says otherwise). False = a grab on it pulls it whenever (the Fuel Rod).
     bool  pull_needs_release = true;
+    // GRIPPED, THEN RELEASED (user 2026-11-24, as in Contractors VR): a grip in the grab zone puts the hand on the magazine,
+    // posed at the pull's first frame, and holds it there locked; the eject button releases it and the pull goes on from
+    // where the hand is. Let go before the button, it stays in as it was. Needs pullOutAnim. False = as pullNeedsRelease says.
+    bool  grip_first = false;
     // THE PULL: cm in the gun mesh's frame (forward, right, up) the hand travels from the grab to fully out. The hand's
     // motion is projected onto it, so a vaguely-right motion still works. Set by "Calibrate magazine pull-out end".
     bool  have_pull = false;
@@ -289,6 +296,10 @@ struct Weapon {
     // held magazine must come to the well, or a shell to the load port, to go in -- cm. < 0 = the setting reloadseat.
     // Set by the menu's Calibrate receiver zone; "Show grab zones" draws it.
     float seat_radius = -1.0f;
+    // THE STOW REACH (user 2026-11-24): a spent magazine that still has rounds, let go this near the belt magazine, is put
+    // away (it vanishes with a sound) instead of falling; an empty one falls as always. cm; < 0 = 1.5 times the belt grab
+    // reach; 0 = never stowed. Set by the menu's Calibrate magazine stow zone; "Show grab zones" draws it.
+    float stow_radius = -1.0f;
     // THE GUN'S BODY, HELD IN THE HAND while one of the weapon's own animations poses it (the magazine or charge handle by
     // animation): a bone the gun's mesh is moved to keep where the game's animation had it. Posed from a raw animation the
     // gun loses what its animation blueprint does to it, and the Magnum sank ~7 cm in the hand (user 2026-11-15) -- its

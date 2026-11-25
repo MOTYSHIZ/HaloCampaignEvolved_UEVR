@@ -384,7 +384,8 @@ const char* cal_ma_name(int mode) {
     if (mode == 11) return "round eject";
     if (mode == 12) return "reload hint";
     if (mode == 13) return "chambered round";
-    if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone" : "magazine grab zone";
+    if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone"
+                         : s_cz_tgt_name == 4 ? "magazine stow zone" : "magazine grab zone";
     return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 9)] : mode == 8 ? "magazine pull-out end"
          : kCalSndName[std::clamp(s_cal_snd_tgt, 0, 5)];
 }
@@ -809,6 +810,14 @@ bool cal_arm_zone(int tgt) {
         Vec3 p{};
         if (!receiver_world(&p)) { cal_panel("# No receiver found on this weapon\n*Neither a load port nor a magazine part.*\n", true); return false; }
         s_cz[3] = seat_reach(w);
+    } else if (tgt == 4) {
+        // THE STOW ZONE (user 2026-11-24): around the belt magazine, which it shares; only its reach is sized.
+        if (g_cfg.reload_mag == 0 || !g_cfg.holster_enabled) {
+            cal_panel("# No belt magazine to stow at\n*The stow zone sits around the magazine drawn on your belt (reloadmag).*\n", true);
+            return false;
+        }
+        const float r = stow_reach(w);
+        s_cz[3] = r > 0.0f ? r : mag_belt_radius() * 1.5f;
     } else {
         if (ma_mag_comp() == nullptr) { cal_panel("# No magazine found on this weapon\n", true); return false; }
         for (int i = 0; i < 3; ++i) s_cz[i] = w.mag.grab_off[i];
@@ -823,7 +832,8 @@ bool cal_arm_zone(int tgt) {
     s_cal_moved = false;
     s_cal_mode = 10;
     s_cal_mode_pub.store(10, std::memory_order_relaxed);
-    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s for %s", tgt == 0 ? "charge handle grab zone" : tgt == 2 ? "support grip zone" : tgt == 3 ? "receiver zone" : "magazine grab zone", key.c_str());
+    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s for %s", tgt == 0 ? "charge handle grab zone" : tgt == 2 ? "support grip zone" : tgt == 3 ? "receiver zone"
+                                                                        : tgt == 4 ? "magazine stow zone" : "magazine grab zone", key.c_str());
     cal_panel_now();
     return true;
 }
@@ -871,7 +881,7 @@ void cal_tick_zone() {
     cal_face_buttons(&bx, &by);
     s_cal_bx_prev = bx; s_cal_by_prev = by;
     const bool bz = s_cal_trig.load(std::memory_order_relaxed);
-    const int want = s_cz_tgt == 3 ? -1 : bx ? 0 : by ? 1 : bz ? 2 : -1;   // the first held wins: X, then Y, then the trigger
+    const int want = (s_cz_tgt == 3 || s_cz_tgt == 4) ? -1 : bx ? 0 : by ? 1 : bz ? 2 : -1;   // the first held wins: X, then Y, then the trigger
                                                                            // (the receiver is where the game has it: size only)
     Vec3 hand{};
     const bool have_hand = cal_zone_hand(&hand);
@@ -897,8 +907,8 @@ void cal_tick_zone() {
         if (s_cz_stick_at != 0) {
             float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_cz_stick_at)).count();
             if (dt > 0.1f) dt = 0.1f;
-            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : s_cz_tgt == 3 ? 0.03f : 2.0f,
-                        hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : s_cz_tgt == 3 ? 0.40f : 50.0f;
+            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.03f : 2.0f,
+                        hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.40f : 50.0f;
             s_cz[3] = std::clamp(s_cz[3] + sy * dt * (hi - lo) * 0.5f, lo, hi);
             s_cal_moved = true;
             cal_panel_soon();
@@ -940,6 +950,13 @@ void cal_tick_zone() {
         cal_end(true, "trigger");
         return;
     }
+    if (s_cz_tgt == 4) {
+        const float cm = s_cz[3] * 100.0f;
+        char rb[96];
+        sprintf_s(rb, sizeof(rb), "## stowRadius %.1f cm\n", cm);
+        cal_save_ma([&](rw::Weapon& e) { e.stow_radius = cm; }, "stowRadius", std::string("# Magazine stow zone saved\n") + rb);
+        return;
+    }
     if (s_cz_tgt == 3) {
         const float cm = s_cz[3] * 100.0f;
         char rb[96];
@@ -966,6 +983,19 @@ void cal_panel_zone() {
     const std::string Aim = g_cfg.aim_left_hand ? "Left" : "Right";
     const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
     const char* ax[3] = {"forward / back", "right / left", "up / down"};
+    if (s_cz_tgt == 4) {
+        std::string md = "# Magazine stow zone: " + cal_weapon_name(s_cal_weapon) + "\n";
+        md += s_cal_moved ? "## Sized. Again, or save\n" : "## How near the belt a spent magazine is put away\n";
+        char rb[120];
+        sprintf_s(rb, sizeof(rb), "- *Now: reach %.1f cm (the sphere around the belt magazine)*\n", s_cz[3] * 100.0f);
+        md += rb;
+        md += "- **" + Side + " stick up / down**: grow / shrink it\n";
+        md += "- **" + Aim + " trigger**: save (it does not fire)\n";
+        md += "\n*A magazine you pulled out that still has rounds, let go inside it, is put away with a sound; an empty one "
+              "always falls. Saved for this weapon only, in halo_vr_reloads.json.*\n";
+        cal_panel(md, false);
+        return;
+    }
     if (s_cz_tgt == 3) {
         std::string md = "# Receiver zone: " + cal_weapon_name(s_cal_weapon) + "\n";
         md += s_cal_moved ? "## Sized. Again, or save\n" : "## How near a magazine or shell must come to go in\n";
@@ -1691,6 +1721,29 @@ bool reload_engine_menu_command(const std::string& line) {
         else cal_panel("# Nothing to reset\n*You have not calibrated this weapon's support grip zone.*\n", true);
         return true;
     }
+    if (line == "reloadcal:clear:stowzone") {
+        const std::string key = weapon_key();
+        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
+        rw::Table t = s_rw_table;
+        rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
+        e.stow_radius = -1.0f;
+        if (rw_write(t, "stow zone reset")) cal_panel("# Magazine stow zone reset\n## " + cal_weapon_name(key) + "\n*Back to 1.5 times the belt grab reach.*\n", true);
+        return true;
+    }
+    if (line == "reloadweapon:maggrip:on" || line == "reloadweapon:maggrip:off") {
+        const std::string key = weapon_key();
+        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
+        const bool on = line.back() == 'n';
+        rw::Table t = s_rw_table;
+        rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
+        e.mag.grip_first = on;
+        if (rw_write(t, "grip before release")) {
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: %s -> magazine.gripBeforeRelease %s", key.c_str(), on ? "on" : "off");
+            cal_panel(std::string(on ? "# Grip, then release: on\n" : "# Grip, then release: off\n") + "## " + cal_weapon_name(key) + "\n" +
+                      (on ? "*Grip the magazine in its grab zone to hold it; the reload button releases it.*\n" : "*As before.*\n"), true);
+        }
+        return true;
+    }
     if (line == "reloadcal:clear:receiver") {
         const std::string key = weapon_key();
         if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
@@ -1714,7 +1767,7 @@ bool reload_engine_menu_command(const std::string& line) {
         if (s_cal_mode != 11) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_eject(); }
         return true;
     }
-    if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2" || line == "reloadcal:zone:3") {
+    if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2" || line == "reloadcal:zone:3" || line == "reloadcal:zone:4") {
         const int t = line.back() - '0';
         if (!(s_cal_mode == 10 && s_cz_tgt == t)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); s_cz_tgt_name = t; cal_arm_zone(t); }
         return true;
@@ -1758,7 +1811,7 @@ std::string reload_engine_menu_status_line() {
     // What the weapon in hand has, so the menu offers only what applies to it: a cover (the rocket launcher), and a
     // magazine the hand takes out of the gun -- pulled along an animation (the Fuel Rod's rods, the Spike Rifle's) or
     // lifted off once unlocked (the rockets, which have no pull-out animation): either way the magazine grab zone decides.
-    if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadchamber=" + (e.rack.have_chamber_round ? "1" : "0") + " reloadpullmag=" +
+    if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadchamber=" + (e.rack.have_chamber_round ? "1" : "0") + " reloadmaggrip=" + (e.mag.grip_first ? "1" : "0") + " reloadpullmag=" +
                          (e.mag.pull_out.set() || e.mag.eject_button == rw::EjectButton::Unlock ? "1" : "0");
     if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
     return s;
@@ -1862,6 +1915,19 @@ void belt_zone_tick() {
     const float r = mag_belt_radius();
     zone_sphere_show(s_belt, s_belt_room, reload_hand_world(s_belt_room, s_snap.head), 2.0f * r * uevr_world_scale(),
                      s_belt_d <= r, "RELOAD belt magazine zone");
+}
+// THE STOW ZONE, drawn (user 2026-11-24): around the belt magazine, the reach inside which a spent magazine with rounds is put
+// away when let go -- with "Show grab zones" while one is in the hand, and always while it is being sized. Green while the
+// hand is inside.
+void stow_zone_tick() {
+    static ZoneSphere s_stow;
+    const bool cal = s_cal_mode == 10 && s_cz_tgt == 4;
+    const bool shown = cal || (g_cfg.slide_marker && s_reload == ReloadState::MagHeld && s_ma_spent);
+    const bool fresh = s_stow_seen && (s_engine_tick - s_stow_tick) <= 2u;
+    const float r = cal ? s_cz[3] : stow_reach(rw_held());
+    if (!shown || !fresh || !s_snap.poses_ok || !(r > 0.0f)) { zone_sphere_hide(s_stow); return; }
+    zone_sphere_show(s_stow, s_stow_room, reload_hand_world(s_stow_room, s_snap.head), 2.0f * r * uevr_world_scale(),
+                     s_stow_d <= r, "RELOAD magazine stow zone");
 }
 // THE RECEIVER'S ZONE, drawn (user 2026-11-16): at the port or well, the reach a held magazine or shell must come within
 // to go in -- with "Show grab zones" while one is in the hand, and always while it is being sized (Calibrate receiver
