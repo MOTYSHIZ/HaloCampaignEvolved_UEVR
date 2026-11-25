@@ -518,8 +518,8 @@ void features_holster_mag_zone_measured(float dist_m, const Vec3& hand_body, con
                                         const Vec3& anchor, float yaw_cos, float yaw_sin) {
     if (reload_manual_available()) reload_engine_mag_zone_measured(dist_m, hand_body, belt_body, anchor, yaw_cos, yaw_sin);
 }
-void features_holster_mag_stow_measured(float dist_m, const Vec3& belt_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
-    if (reload_manual_available()) reload_engine_mag_stow_measured(dist_m, belt_body, anchor, yaw_cos, yaw_sin);
+void features_holster_mag_stow_measured(const Vec3& hand_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
+    if (reload_manual_available()) reload_engine_mag_stow_measured(hand_body, anchor, yaw_cos, yaw_sin);
 }
 bool features_holster_mag_repick(const char* wk, const char* stored) {
     if (!reload_manual_available()) return wk != nullptr && wk[0] != 0 && (stored == nullptr || strcmp(wk, stored) != 0);

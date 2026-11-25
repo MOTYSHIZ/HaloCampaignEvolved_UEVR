@@ -753,12 +753,9 @@ void holster_update(float dt) {
                                          d * 100.0f, mr * 100.0f);
             }
         }
-        // THE STOW ZONE (a spent magazine let go near the belt magazine is put away): the same point and distance, while a
-        // magazine is in the hand and while a zone is being calibrated. It never takes a magazine.
-        if ((rs == ReloadState::MagHeld || calm == 10) && ghand_ok) {
-            const float ddx = ghand.x - mo.x, ddy = ghand.y - mo.y, ddz = ghand.z - mo.z;
-            features_holster_mag_stow_measured(std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz), mo, anchor, c, s);
-        }
+        // THE STOW ZONE (a spent magazine let go at the chest is put away): the fetch hand in the same body frame as the
+        // belt magazine, while a magazine is in the hand and while a zone is being calibrated. It never takes a magazine.
+        if ((rs == ReloadState::MagHeld || calm == 10) && ghand_ok) features_holster_mag_stow_measured(ghand, anchor, c, s);
         s_mag_hand_in.store(in, std::memory_order_relaxed);
         // Entering the mag's zone buzzes the fetch hand -- same cue the pouches give, and the only
         // feedback that survives the mag mesh failing to resolve. Not while that hand is OCCUPIED (user

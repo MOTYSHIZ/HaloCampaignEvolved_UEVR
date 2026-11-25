@@ -2024,6 +2024,14 @@
     // own frame, so it still turns with the body. The belt-spot calibration sets it (user 2026-11-12: "can the
     // mag be rotated while held in calibration, and the calibration save the rotation too?").
     float reload_mag_belt_rot[3] = {0.0f, 0.0f, 0.0f};
+    // reloadstow: a spent magazine that still has rounds, let go inside the stow zone, is put away (it vanishes with a
+    // sound) instead of falling; an empty one falls (user 2026-11-24). 0 = they always fall.
+    bool  reload_stow = true;
+    // reloadstowpos: the stow zone's centre in the belt magazine's body frame (right, up, back, metres): the chest. One
+    // zone for every weapon.
+    float reload_stow_pos[3] = {0.00f, -0.35f, -0.12f};
+    // reloadstowsize: its radius and height (metres): an upright cylinder.
+    float reload_stow_size[2] = {0.20f, 0.40f};
 
     // ---- MORE OF THE SAME SPLIT. The author's reloadnofire, reloadlog, meleelog, holsterlog,
     // twohandmin / twohandmax / twohandagreemin / twohandagreefull, twohandlog, mapbtnlog and

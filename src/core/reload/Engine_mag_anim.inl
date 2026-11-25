@@ -1239,24 +1239,24 @@ void ma_on_seat(bool spent) {
     s_ma_rest_ok = false;
 }
 
-// STOWED AT THE BELT (user 2026-11-24): a spent magazine with rounds still in it, let go within the stow reach of the belt
-// magazine, is put away -- it vanishes with a sound -- instead of falling. An empty one falls as always. Presentation only:
-// its rounds went back to the shown reserve as it came out (ammo::Model::drop_mag), stowed or dropped.
+// STOWED (user 2026-11-24): a spent magazine with rounds still in it, let go inside the stow zone at the chest (reloadstow*,
+// one for every weapon), is put away -- it vanishes with a sound -- instead of falling. An empty one falls as always.
+// Presentation only: its rounds went back to the shown reserve as it came out (ammo::Model::drop_mag), stowed or dropped.
 bool mag_stow_try() {
-    const float r = stow_reach(rw_held());
-    if (!(r > 0.0f)) return false;
-    const bool fresh = s_stow_seen && (s_engine_tick - s_stow_tick) <= 2u;
+    if (!g_cfg.reload_stow) return false;
+    bool fresh = false;
+    const bool in = stow_hand_in(&fresh);
     const int rounds = s_am_have ? s_am.dropped() : -1;
-    if (!fresh || s_stow_d > r || rounds <= 0) {
-        if (g_cfg.reload_vr_log && fresh && s_stow_d <= r)
-            API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine let go at the belt but %s: it falls", rounds == 0 ? "empty" : "its rounds are unknown");
+    if (!in || rounds <= 0) {
+        if (g_cfg.reload_vr_log && in)
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine let go in the stow zone but %s: it falls", rounds == 0 ? "empty" : "its rounds are unknown");
         return false;
     }
     if (!rw_held().grab_sound.empty()) ak_post_event_named(rw_held().grab_sound, "stow");
     else ak_step_sound("seat");
     reload_haptic_step("stow", reload_gun_hand() ? 1 : 2, 0.05f, 0.6f);
     if (g_cfg.reload_vr_log)
-        API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine stowed at the belt (%d rounds, %.0f cm from it, reach %.0f)", rounds, s_stow_d * 100.0f, r * 100.0f);
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine stowed (%d rounds)", rounds);
     return true;
 }
 
