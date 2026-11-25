@@ -385,7 +385,7 @@ const char* cal_ma_name(int mode) {
     if (mode == 12) return "reload hint";
     if (mode == 13) return "chambered round";
     if (mode == 10) return s_cz_tgt_name == 0 ? "charge handle grab zone" : s_cz_tgt_name == 2 ? "support grip zone" : s_cz_tgt_name == 3 ? "receiver zone"
-                         : s_cz_tgt_name == 4 ? "magazine stow zone" : "magazine grab zone";
+                         : s_cz_tgt_name == 4 ? "magazine stow zone" : s_cz_tgt_name == 5 ? "locked-back position" : "magazine grab zone";
     return mode == 7 ? kCalRangeName[std::clamp(s_cal_rng, 0, 9)] : mode == 8 ? "magazine pull-out end"
          : kCalSndName[std::clamp(s_cal_snd_tgt, 0, 5)];
 }
@@ -756,6 +756,11 @@ bool cal_zone_rack(float* back, float* up, float* right, float* radius) {
     return true;
 }
 void cal_zone_rack_axes(const Vec3& f, const Vec3& r, const Vec3& u) { s_cz_rf = f; s_cz_rr = r; s_cz_ru = u; s_cz_rtick = s_engine_tick; }
+bool cal_lock_back(float* cm) {
+    if (s_cal_mode != 10 || s_cz_tgt != 5) return false;
+    *cm = s_cz[3];
+    return true;
+}
 bool cal_zone_mag(float off[3], float* radius) {
     if (s_cal_mode != 10 || s_cz_tgt != 1) return false;
     for (int i = 0; i < 3; ++i) off[i] = s_cz[i];
@@ -810,6 +815,13 @@ bool cal_arm_zone(int tgt) {
         Vec3 p{};
         if (!receiver_world(&p)) { cal_panel("# No receiver found on this weapon\n*Neither a load port nor a magazine part.*\n", true); return false; }
         s_cz[3] = seat_reach(w);
+    } else if (tgt == 5) {
+        // THE LOCKED-BACK POSITION (user 2026-11-24): how far back the charge handle shows while the gun is empty. The part
+        // is held there for as long as this runs; only the distance is the player's.
+        const char* why = w.rack.parts.empty() || !w.use_charge_handle ? "This weapon has no charge handle."
+                        : !reload_rack_available() ? "Switch on the rack first." : nullptr;
+        if (why != nullptr) { cal_panel(std::string("# No charge handle to lock back\n*") + why + "*\n", true); return false; }
+        s_cz[3] = w.rack.lock_back > 0.0f ? w.rack.lock_back : g_cfg.slide_travel * 304.8f;
     } else if (tgt == 4) {
         // THE STOW ZONE (user 2026-11-24): around the belt magazine, which it shares; only its reach is sized.
         if (g_cfg.reload_mag == 0 || !g_cfg.holster_enabled) {
@@ -833,7 +845,7 @@ bool cal_arm_zone(int tgt) {
     s_cal_mode = 10;
     s_cal_mode_pub.store(10, std::memory_order_relaxed);
     API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL armed: %s for %s", tgt == 0 ? "charge handle grab zone" : tgt == 2 ? "support grip zone" : tgt == 3 ? "receiver zone"
-                                                                        : tgt == 4 ? "magazine stow zone" : "magazine grab zone", key.c_str());
+                                                                        : tgt == 4 ? "magazine stow zone" : tgt == 5 ? "locked-back position" : "magazine grab zone", key.c_str());
     cal_panel_now();
     return true;
 }
@@ -881,7 +893,7 @@ void cal_tick_zone() {
     cal_face_buttons(&bx, &by);
     s_cal_bx_prev = bx; s_cal_by_prev = by;
     const bool bz = s_cal_trig.load(std::memory_order_relaxed);
-    const int want = (s_cz_tgt == 3 || s_cz_tgt == 4) ? -1 : bx ? 0 : by ? 1 : bz ? 2 : -1;   // the first held wins: X, then Y, then the trigger
+    const int want = (s_cz_tgt == 3 || s_cz_tgt == 4 || s_cz_tgt == 5) ? -1 : bx ? 0 : by ? 1 : bz ? 2 : -1;   // the first held wins: X, then Y, then the trigger
                                                                            // (the receiver is where the game has it: size only)
     Vec3 hand{};
     const bool have_hand = cal_zone_hand(&hand);
@@ -907,8 +919,8 @@ void cal_tick_zone() {
         if (s_cz_stick_at != 0) {
             float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_cz_stick_at)).count();
             if (dt > 0.1f) dt = 0.1f;
-            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.03f : 2.0f,
-                        hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.40f : 50.0f;
+            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.03f : s_cz_tgt == 5 ? 0.5f : 2.0f,
+                        hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.40f : s_cz_tgt == 5 ? 15.0f : 50.0f;
             s_cz[3] = std::clamp(s_cz[3] + sy * dt * (hi - lo) * 0.5f, lo, hi);
             s_cal_moved = true;
             cal_panel_soon();
@@ -950,6 +962,13 @@ void cal_tick_zone() {
         cal_end(true, "trigger");
         return;
     }
+    if (s_cz_tgt == 5) {
+        const float cm = s_cz[3];
+        char rb[96];
+        sprintf_s(rb, sizeof(rb), "## chargeHandle.lockBack %.1f cm\n", cm);
+        cal_save_ma([&](rw::Weapon& e) { e.rack.lock_back = cm; }, "chargeHandle.lockBack", std::string("# Locked-back position saved\n") + rb);
+        return;
+    }
     if (s_cz_tgt == 4) {
         const float cm = s_cz[3] * 100.0f;
         char rb[96];
@@ -983,6 +1002,19 @@ void cal_panel_zone() {
     const std::string Aim = g_cfg.aim_left_hand ? "Left" : "Right";
     const std::string fx = g_cfg.aim_left_hand ? "A" : "X", fy = g_cfg.aim_left_hand ? "B" : "Y";
     const char* ax[3] = {"forward / back", "right / left", "up / down"};
+    if (s_cz_tgt == 5) {
+        std::string md = "# Locked-back position: " + cal_weapon_name(s_cal_weapon) + "\n";
+        md += s_cal_moved ? "## Moved. Again, or save\n" : "## How far back the charge handle shows when the gun is empty\n";
+        char rb[120];
+        sprintf_s(rb, sizeof(rb), "- *Now: %.1f cm back (shown on the gun)*\n", s_cz[3]);
+        md += rb;
+        md += "- **" + Side + " stick up / down**: further back / forward\n";
+        md += "- **" + Aim + " trigger**: save (it does not fire)\n";
+        md += "\n*It stays back from the shot that empties the gun until you rack it, or release it with the reload button. "
+              "Clear it from the menu to turn it off. Saved for this weapon only, in halo_vr_reloads.json.*\n";
+        cal_panel(md, false);
+        return;
+    }
     if (s_cz_tgt == 4) {
         std::string md = "# Magazine stow zone: " + cal_weapon_name(s_cal_weapon) + "\n";
         md += s_cal_moved ? "## Sized. Again, or save\n" : "## How near the belt a spent magazine is put away\n";
@@ -1721,6 +1753,15 @@ bool reload_engine_menu_command(const std::string& line) {
         else cal_panel("# Nothing to reset\n*You have not calibrated this weapon's support grip zone.*\n", true);
         return true;
     }
+    if (line == "reloadcal:clear:lockback") {
+        const std::string key = weapon_key();
+        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
+        rw::Table t = s_rw_table;
+        rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
+        e.rack.lock_back = -1.0f;
+        if (rw_write(t, "locked-back position cleared")) cal_panel("# Locked-back position off\n## " + cal_weapon_name(key) + "\n*Its charge handle no longer stays back when empty.*\n", true);
+        return true;
+    }
     if (line == "reloadcal:clear:stowzone") {
         const std::string key = weapon_key();
         if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
@@ -1767,7 +1808,7 @@ bool reload_engine_menu_command(const std::string& line) {
         if (s_cal_mode != 11) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); cal_arm_eject(); }
         return true;
     }
-    if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2" || line == "reloadcal:zone:3" || line == "reloadcal:zone:4") {
+    if (line == "reloadcal:zone:0" || line == "reloadcal:zone:1" || line == "reloadcal:zone:2" || line == "reloadcal:zone:3" || line == "reloadcal:zone:4" || line == "reloadcal:zone:5") {
         const int t = line.back() - '0';
         if (!(s_cal_mode == 10 && s_cz_tgt == t)) { if (s_cal_mode != 0) cal_end(false, "another calibration armed"); s_cz_tgt_name = t; cal_arm_zone(t); }
         return true;

@@ -169,6 +169,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "        \"grabOffset\": [" + num(-r.zone_back * 100.0f) + ", " + num(r.zone_right * 100.0f) + ", " + num(r.zone_up * 100.0f) + "],\n";
     o += "        \"lockedPull\": " + (r.locked_pull < 0.0f ? std::string("null") : num(r.locked_pull)) + ",\n";
     o += std::string("        \"releaseButton\": ") + (r.release_button ? "true" : "false") + ",\n";
+    o += "        \"lockBack\": " + (r.lock_back < 0.0f ? std::string("null") : num(r.lock_back)) + ",\n";
     o += "        \"grabRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius * 100.0f)) + ",\n";
     o += "        \"ejectRound\": " + (r.eject_round.empty() ? std::string("null") : "\"" + esc(r.eject_round) + "\"") + ",\n";
     o += "        \"ejectRoundScale\": " + num(r.eject_round_scale) + ",\n";
@@ -351,6 +352,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "zoneRight") { if (!read_num(c, e, w, r.zone_right, true, 0.0f)) return false; }
         else if (k == "lockedPull") { if (!read_num(c, e, w, r.locked_pull, true, -1.0f)) return false; }
         else if (k == "releaseButton") { if (!read_bool(c, e, w, r.release_button)) return false; }
+        else if (k == "lockBack") { if (!read_num(c, e, w, r.lock_back, true, -1.0f)) return false; if (r.lock_back > 20.0f) r.lock_back = 20.0f; }
         else if (k == "zoneRadius") { if (!read_num(c, e, w, r.zone_radius, true, -1.0f)) return false; }
         // chargeHandle's own names (2026-11-13): cm, Unreal's axes. zoneBack/Up/Right and zoneRadius (metres) still read.
         else if (k == "grabRadius") {
@@ -924,7 +926,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "port after it is home (null = 250, 0 = let go at once). chargeHandle.lockedPull: metres the part may still be pulled once it "
          "shows locked back (the Magnum's slide release); null = the whole travel. chargeHandle.releaseButton: with a "
          "magazine that has rounds seated and the part locked back waiting for its rack, the reload button releases it "
-         "(the bolt release); any other time the button reloads as always; false = it always reloads. shotAnimTrimMs: milliseconds of "
+         "(the bolt release); any other time the button reloads as always; false = it always reloads. chargeHandle.lockBack: "
+         "cm the part is held back while the gun is empty (from the last shot, or an empty gun's magazine coming out, until "
+         "the rack), as an out-of-ammo sign; the menu's Calibrate locked-back position; null = never. shotAnimTrimMs: milliseconds of "
          "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
          "does now (the shotgun's pump); null = the whole animation. shotAnimReturnMs: milliseconds the gun takes to ease back to rest "
          "once the trimmed shot stops (null = 60). chargeHandle.grabRadius: cm your hand may be from "

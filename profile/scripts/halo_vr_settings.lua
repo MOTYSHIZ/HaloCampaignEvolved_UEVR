@@ -2276,6 +2276,13 @@ local function draw_reload_calibration()
            "moves too, and your hand rides the part. Let go and it plays back to the start. Pick a stretch where the\n" ..
            "gun's body holds still (a shot animation's slide often does).\n" .. scrub,
            "Clear the charge handle animation of the weapon in your hand (the part then moves by your pull, as before).")
+        ma("reloadcal:zone:5", 10, 5, "Calibrate locked-back position (empty gun)", "Cancel locked-back calibration", "lockback",
+           "Shows the gun is empty: its slide, bolt or charging handle stays back from the shot that empties it until\n" ..
+           "you rack it (or release it with the reload button once a loaded magazine is in).\n" ..
+           "Press it, close this menu: the part is held back on the gun. Left stick up/down moves it further back or\n" ..
+           "forward. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.\n" ..
+           "Not needed on the Magnum: its slide locks back by itself.",
+           "Turn off the locked-back position of the weapon in your hand.")
         ma("reloadcal:anim:9", 7, 9, "Calibrate cover close animation (rocket launcher)", "Cancel cover close calibration", "coverclose",
            "For a weapon whose charge handle is a COVER (the rocket launcher): the stretch of its animation your hand\n" ..
            "scrubs as it pushes the cover shut -- START the cover open, END shut. Its lift is the UNLOCK animation\n" ..
