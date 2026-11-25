@@ -96,6 +96,11 @@ struct Rack {
     // THE BOLT RELEASE ON THE RELOAD BUTTON (user 2026-11-24): with a magazine that has rounds seated and the part locked
     // back waiting for its rack, the reload button releases it as a rack would; any other time it is the reload as always.
     bool  release_button = true;
+    // LOCKED BACK WHILE EMPTY (user 2026-11-24: "an extra out of ammo indicator"): cm the part is held back, along the
+    // rack's own axis, from the shot that empties the gun (or an empty gun's magazine coming out) until the rack. The
+    // Magnum's slide does this by the game's own animation; the rifles' handles do not. < 0 = never. Set by the menu's
+    // Calibrate locked-back position.
+    float lock_back = -1.0f;
     // Metres from the grip point the hand may be to grab the part. < 0 = the setting chargehandleradius. The file says
     // chargeHandle.grabRadius in cm (zoneRadius, metres, before 2026-11-13); zone_back/up/right are its grabOffset.
     float zone_radius = -1.0f;
