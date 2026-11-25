@@ -118,6 +118,7 @@ bool cal_arm_hint(int kind) {
 }
 
 void hc_end() { s_pr_cal_on = false; s_hc_held = false; }
+bool hc_belt_hint_placing() { return s_pr_cal_on && s_cal_mode == 12 && (s_hc_kind == 1 || s_hc_kind == 2); }
 
 void cal_tick_hint() {
     { const std::string k = weapon_key(); if (!k.empty() && k != s_cal_weapon) { cal_end(false, "the weapon in your hand changed"); return; } }

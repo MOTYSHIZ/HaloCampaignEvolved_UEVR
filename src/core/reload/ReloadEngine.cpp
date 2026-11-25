@@ -258,6 +258,7 @@ bool ma_eject_on_drop();
 void ma_on_seat(bool spent);
 void ma_on_state(ReloadState prev, ReloadState next);
 int  ma_held(bool grip, bool have_left, const Vec3& hand_l);
+bool hc_belt_hint_placing();   // Engine_hint_cal.inl: the MAG or SHELL hint is being placed
 bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q);
 bool ma_hand_follows();
 bool ma_hand_busy();
@@ -706,6 +707,9 @@ void reload_engine_press_accepted() {
 }
 
 bool reload_engine_belt_grab_ok(bool belt) {
+    // PLACING THE MAG / SHELL HINT: the off hand's grip carries the hint, not a magazine out of the pouch (log 2026-11-24:
+    // the grip took the magazine, the hint rode the item now in the hand, and it could not be moved off it).
+    if (hc_belt_hint_placing()) return false;
     // The grab. With the visible magazine on (and the holster tick alive to run its body
     // frame), the hand must take the MAG -- the point the mesh is drawn at, published by
     // Holster. Otherwise the legacy belt ring: below the head, near the body's vertical axis.
@@ -1871,7 +1875,8 @@ bool reload_engine_mag_resurvey(int rank) { return g_cfg.reload_mag_pick != 0 ? 
 TrackedObject s_pr_belt_mesh;           // the belt magazine (or shell) last drawn, for the MAG / SHELL prompt's spot
 uint32_t      s_pr_belt_mesh_tick = 0;
 void reload_engine_mag_drawn(API::UObject* m, bool wanted) {
-    if (m != nullptr && wanted) { s_pr_belt_mesh.set(m); s_pr_belt_mesh_tick = s_engine_tick; }
+    // The MAG / SHELL hint's item: only while it is on the belt, never the same mesh drawn in the hand.
+    if (m != nullptr && wanted && s_reload != ReloadState::MagHeld) { s_pr_belt_mesh.set(m); s_pr_belt_mesh_tick = s_engine_tick; }
     if (g_cfg.reload_mag_pick == 0 || m == nullptr || !wanted) return;
     const std::string wk = weapon_key();
     if (!wk.empty() && wk == s_mag_show_key) return;
