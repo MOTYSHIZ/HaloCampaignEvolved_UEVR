@@ -703,9 +703,11 @@ long long s_ma_blend_at = 0;          // the drawn magazine eases from the hand 
 long long s_ma_unblend_at = 0;        // ... or off it into the hand (a finished pull)
 Vec3  s_ma_last_p{}; Quat s_ma_last_q{0.0f, 0.0f, 0.0f, 1.0f};   // where it last was on the gun
 bool  s_ma_grip_prev = false;
-// THE HAND ON THE MAGAZINE, NOT YET RELEASED (magazine.gripBeforeRelease): the pull is begun at its first frame and held
-// there; the eject button releases it (ma_grip_release) and the pull goes on from where the hand is then.
+// THE HAND ON THE MAGAZINE, NOT YET RELEASED (magazine.gripInWell with pullNeedsRelease): the pull is begun at its first
+// frame and held there; the eject button releases it (ma_grip_release) and the pull goes on.
 bool  s_ma_grip_lock = false;
+// Released with the hand already well off the magazine: the pull catches up to the hand from here, quickly (ma_held).
+long long s_ma_catch_at = 0;
 
 const rw::MagAnim& ma_w() { return rw_held().mag; }
 
@@ -720,7 +722,7 @@ void ma_reset(const char* why) {
     ma_unhide_parts();
     ma_release(why);
     if (s_ma != Ma::None && g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM reset from %s (%s)", ma_name(s_ma), why);
-    s_ma = Ma::None; s_ma_spent = false; s_ma_blend_at = 0; s_ma_unblend_at = 0; s_ma_grip_lock = false;
+    s_ma = Ma::None; s_ma_spent = false; s_ma_blend_at = 0; s_ma_unblend_at = 0; s_ma_grip_lock = false; s_ma_catch_at = 0;
     s_ma_rest_ok = false; s_ma_weapon.clear(); s_ma_zone_hot = false; s_ma_check_what = nullptr; s_ma_mouth_armed = true;
     s_rk_on = false;   // the release above handed back a rack's posing too: rk_posed() must not keep zeroing the hand's pull
 }
@@ -827,7 +829,7 @@ bool ma_grab_point(Vec3* p, float* radius) {
 
 // THE PULL BEGINS: the hand has the magazine. It is out as far as the reload is concerned (MagHeld, the count's magazine
 // out); the drawn magazine rides the animation until the pull is done.
-// locked: the hand only grips it (magazine.gripBeforeRelease). The magazine stays where the pull's first frame has it, and
+// locked: the hand only grips it (magazine.gripInWell with pullNeedsRelease). The magazine stays where the pull's first frame has it, and
 // what makes it the one that came out -- the press, "spent" -- waits for the button (ma_grip_release).
 bool ma_pull_begin(const Vec3& hand_w, float from, const char* why, bool locked = false) {
     const auto& m = ma_w();
@@ -848,7 +850,7 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why, bool locked 
     if (!locked) reload_engine_press_accepted();   // whose magazine, and whether the gun was empty as it left
     s_grab_pos = s_snap.off; s_grab_live = true;
     s_ma_spent = !locked; s_ma_blend_at = 0; s_ma_unblend_at = 0;
-    s_ma_grip_lock = locked;
+    s_ma_grip_lock = locked; s_ma_catch_at = 0;
     if (!rw_held().grab_sound.empty()) ak_post_event_named(rw_held().grab_sound, "grab");   // as one taken from the belt
     ma_set(Ma::Pull, why);
     set_state(ReloadState::MagHeld, why);
@@ -1060,7 +1062,7 @@ bool ma_press() {
         return true;
     }
     // THE SUPPORT HAND IS ON IT (the Spike Rifle): two-handing and the button = the hand takes the magazine at once.
-    if (two_hand_latched() && m.pull_out.set() && (m.pull_needs_release || m.grip_first)) {
+    if (two_hand_latched() && m.pull_out.set() && m.pull_needs_release) {
         Vec3 h{};
         if (ma_off_hand_world(&h) && ma_pull_begin(h, m.pull_out.from, "eject pressed with the support hand on the magazine")) return true;
     }
@@ -1078,15 +1080,28 @@ bool ma_press() {
     return false;   // a drop: the machine's own path (the state hook plays the eject)
 }
 
-// THE BUTTON RELEASES A GRIPPED MAGAZINE (magazine.gripBeforeRelease; a reload tap while MagHeld): it is the one coming out
-// now -- pressed, spent -- and the pull runs on from where the hand is, along the same line.
+// THE BUTTON RELEASES A GRIPPED MAGAZINE (a reload tap while MagHeld): it is the one coming out now -- pressed, spent.
+// The controller still near where it gripped: the pull runs on from the hand, so a hand that drifted a little does not
+// jerk the magazine. Already well away (user 2026-11-24: "my left controller is actually out here before I press the
+// button ... I have to pull it out even more"): the hand is measured from where it gripped, as the pull always is, and
+// the magazine catches up to it at once, eased (s_ma_catch_at). Near = within the grab zone's reach.
 bool ma_grip_release() {
     if (s_ma != Ma::Pull || !s_ma_grip_lock) return false;
     s_ma_grip_lock = false;
-    Vec3 h{};
-    if (ma_off_hand_world(&h)) {
-        const double s[3] = {s_ma_ls[0], s_ma_ls[1], s_ma_ls[2]}, e[3] = {s_ma_le[0], s_ma_le[1], s_ma_le[2]};
-        ma_line_begin(s, e, h, s_ma_t0, s_ma_t1);
+    Vec3 h{}; double hl[3];
+    if (ma_off_hand_world(&h) && ma_world_to_gun(h, hl)) {
+        double d2 = 0.0;
+        for (int i = 0; i < 3; ++i) d2 += (hl[i] - s_ma_h0[i]) * (hl[i] - s_ma_h0[i]);
+        const double reach = ma_w().grab_radius > 0.0f ? ma_w().grab_radius : 12.0f;   // gun-frame cm, as the line
+        if (d2 <= reach * reach) {
+            const double s[3] = {s_ma_ls[0], s_ma_ls[1], s_ma_ls[2]}, e[3] = {s_ma_le[0], s_ma_le[1], s_ma_le[2]};
+            ma_line_begin(s, e, h, s_ma_t0, s_ma_t1);
+        } else {
+            s_ma_catch_at = now_ticks();
+        }
+        if (g_cfg.reload_vr_log)
+            API::get()->log_info("[Halo-CampE-UEVR] MAGANIM released %.1f cm from where it was gripped (reach %.1f): %s", std::sqrt(d2), reach,
+                                 d2 <= reach * reach ? "the pull runs from the hand" : "the magazine catches up to the hand");
     }
     reload_engine_press_accepted();
     s_ma_spent = true;
@@ -1273,7 +1288,14 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
         if (s_ma_grip_lock) return 1;   // held at the pull's first frame until the button releases it
         float d = 0.0f;
         if (hand && ma_line_progress(hw, &d)) {
-            s_ma_u = std::clamp(d, 0.0f, 1.0f);
+            float u = std::clamp(d, 0.0f, 1.0f);
+            // CATCHING UP to a hand already out (ma_grip_release): the whole pull in at most 150 ms, then the hand's own.
+            if (s_ma_catch_at != 0) {
+                const float el = (float)std::chrono::duration<double>(clock_t_::duration(now_ticks() - s_ma_catch_at)).count();
+                const float lim = el / 0.15f;
+                if (u > lim) u = lim; else s_ma_catch_at = 0;
+            }
+            s_ma_u = u;
             ma_pose(s_ma_range, s_ma_p0 + (s_ma_p1 - s_ma_p0) * s_ma_u);
             ma_log_progress("pull");
             if (s_ma_u >= kMaDone) {
@@ -1465,7 +1487,7 @@ void ma_tick_body() {
     if (s_reload != ReloadState::Idle || s_cal_mode != 0) return;
     // A GRAB ON THE MAGAZINE IN THE GUN: unlocked, or a weapon whose magazine is pulled without the button (the Fuel Rod).
     const auto& m = ma_w();
-    const bool may = s_ma == Ma::Unlocked || (s_ma == Ma::None && m.pull_out.set() && (!m.pull_needs_release || m.grip_first));
+    const bool may = s_ma == Ma::Unlocked || (s_ma == Ma::None && m.pull_out.set() && m.grip_in_well);
     // Two-handed already: a grip held there is never a magazine grab, and the zone gates only a NEW two-handed grip.
     // Skipping it here also spares the per-tick component reads for as long as the gun is held in both hands.
     if (!may || two_hand_latched()) return;
@@ -1502,7 +1524,7 @@ void ma_tick_body() {
             const float lo = (std::min)(m.pull_out.from, m.pull_out.to), hi = (std::max)(m.pull_out.from, m.pull_out.to);
             if (m.unlock.to >= lo && m.unlock.to <= hi) from = m.unlock.to;   // on from where the unlock left it
         }
-        const bool lock = s_ma == Ma::None && m.grip_first;
+        const bool lock = s_ma == Ma::None && m.pull_needs_release;
         ma_pull_begin(hw, from, lock ? "the hand gripped the magazine (it comes out on the button)" : "the hand took the magazine", lock);
         return;
     }

@@ -102,7 +102,7 @@ std::string mag_json(const MagAnim& m) {
     o += "        \"unlockAnim\": " + range_json(m.unlock) + ",\n";
     o += "        \"unlockSound\": " + (m.unlock_sound.empty() ? std::string("null") : "\"" + esc(m.unlock_sound) + "\"") + ",\n";
     o += std::string("        \"pullNeedsRelease\": ") + (m.pull_needs_release ? "true" : "false") + ",\n";
-    o += std::string("        \"gripBeforeRelease\": ") + (m.grip_first ? "true" : "false") + ",\n";
+    o += std::string("        \"gripInWell\": ") + (m.grip_in_well ? "true" : "false") + ",\n";
     o += "        \"pullOutAnim\": " + range_json(m.pull_out) + ",\n";
     o += "        \"pullOut\": " + vec3_json(m.have_pull, m.pull) + ",\n";
     o += "        \"pushInAnimEmpty\": " + range_json(m.push_in) + ",\n";
@@ -493,6 +493,7 @@ bool read_vec3(Ctx& c, const Value& e, const std::string& where, bool& have, flo
 bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
     if (v.is_null()) { m = MagAnim{}; return true; }
     if (!v.is_obj()) return c.fail(v, where + " must be an object");
+    bool seen_well = false, grip_before = false;   // gripBeforeRelease: this key's name for one day (2026-11-24)
     for (std::size_t i = 0; i < v.keys.size(); ++i) {
         const std::string& k = v.keys[i];
         const Value& e = v.items[i];
@@ -513,7 +514,8 @@ bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
             else return c.fail(e, w + " must be \"drop\" or \"unlock\"");
         }
         else if (k == "pullNeedsRelease") { if (!read_bool(c, e, w, m.pull_needs_release)) return false; }
-        else if (k == "gripBeforeRelease") { if (!read_bool(c, e, w, m.grip_first)) return false; }
+        else if (k == "gripInWell") { if (!read_bool(c, e, w, m.grip_in_well)) return false; seen_well = true; }
+        else if (k == "gripBeforeRelease") { if (!read_bool(c, e, w, grip_before)) return false; }
         else if (k == "pullOut") { if (!read_vec3(c, e, w, m.have_pull, m.pull, "forward, right, up (cm)")) return false; }
         else if (k == "grabOffset") {
             bool have = false;
@@ -530,6 +532,8 @@ bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
         }
         else c.ignored.push_back(w);
     }
+    // No gripInWell: a magazine pulled without the button was always taken by a grab in the gun.
+    if (!seen_well) m.grip_in_well = grip_before || !m.pull_needs_release;
     return true;
 }
 
@@ -776,6 +780,7 @@ Table default_table() {
     // A headless reading of 12.9 cm had been taken in the same tick as the pose, which lands a tick later.
     { const float p[3] = {-2.3f, -10.5f, 18.0f}; for (int i = 0; i < 3; ++i) fuel.mag.pull[i] = p[i]; }
     fuel.mag.pull_needs_release = false;
+    fuel.mag.grip_in_well = true;
     fuel.mag.grab_radius = 14.0f;
     fuel.chamber = false;
     t.weapons.push_back(fuel);
@@ -992,9 +997,10 @@ std::string table_to_json(const Table& t, bool stamp) {
          "and put back at ammoShowAt (seconds into the insert animation, where its effects show them coming out; null = when "
          "the gun goes back to its own animation), set by Calibrate needles' return; a file without the keys takes the built-in "
          "entry's. pullNeedsRelease: the "
-         "hand can pull the magazine only after the eject button (false = a grab on it pulls it any time). gripBeforeRelease: "
-         "a grip in the grab zone holds the magazine where it is, the hand posed at the pull's first frame, until the eject "
-         "button releases it and the pull goes on; let go first and it stays in (needs pullOutAnim). pullOutAnim: "
+         "magazine comes out only on the eject button (false = a grab on it pulls it straight out). gripInWell: your hand may "
+         "take the magazine while it is in the gun, in its grab zone (needs pullOutAnim): with pullNeedsRelease it only grips "
+         "it, held where it is until the eject button releases it (let go first and it stays in); without, the grab pulls it "
+         "out; false = the zone takes nothing (two-handed, the eject button still hands it over when pullNeedsRelease). pullOutAnim: "
          "scrubbed by the hand pulling the magazine out, along pullOut ([forward, right, up] cm in the gun's frame, set by "
          "Calibrate magazine pull-out end). pushInAnimEmpty / pushInAnimFull: scrubbed by the hand pushing one in from the end of "
          "the pull, into a gun that was empty / still had a round in it when its magazine came out (one unset takes the other; "
