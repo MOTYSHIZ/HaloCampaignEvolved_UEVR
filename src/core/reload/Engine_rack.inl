@@ -2692,6 +2692,39 @@ bool sp_spawn(API::UObject* actor, API::UObject* src) {
     }
     return true;
 }
+// THE MESH'S OWN BOX, from its asset: local, so it is right the moment the component exists. The centre goes to the world
+// through the component's transform; the half-size stays in the component's frame (the drop box turns with the mesh),
+// scaled. A just-spawned magazine's K2_GetComponentBounds read (0,0,0) with no size at every drop (log 2026-11-24), so
+// its physics box was a 2 cm cube on the mesh's pivot and the magazine tumbled about a point off its body ("they flop
+// through the air a bit oddly"). False when the asset has no usable box: the caller keeps the component's bounds.
+bool sp_mesh_box(API::UObject* m, const XformD& cw, double centre[3], double half[3]) {
+    if (m == nullptr) return false;
+    auto** pm = m->get_property_data<API::UObject*>(L"StaticMesh");
+    if (pm == nullptr || IsBadReadPtr(pm, sizeof(void*)) || *pm == nullptr || IsBadReadPtr(*pm, sizeof(void*))) return false;
+    auto* fn = (*pm)->get_class() != nullptr ? (*pm)->get_class()->find_function(L"GetBoundingBox") : nullptr;
+    if (fn == nullptr) return false;
+    alignas(16) uint8_t q[128] = {0};
+    if ((size_t)fn->get_properties_size() > sizeof(q)) return false;
+    (*pm)->process_event(fn, q);
+    auto* rp = fn->find_property(L"ReturnValue");
+    if (rp == nullptr) return false;
+    const double* mn = reinterpret_cast<const double*>(q + rp->get_offset());   // FBox: Min, Max, IsValid
+    const double* mx = mn + 3;
+    double mid[3], h[3];
+    for (int i = 0; i < 3; ++i) {
+        h[i] = 0.5 * (mx[i] - mn[i]);
+        mid[i] = 0.5 * (mx[i] + mn[i]);
+        if (!std::isfinite(h[i]) || !std::isfinite(mid[i]) || h[i] < 0.05 || h[i] > 200.0) return false;
+    }
+    const double sl[3] = {mid[0] * cw.sx, mid[1] * cw.sy, mid[2] * cw.sz};
+    double r[3]; qd_rot(QD{cw.qx, cw.qy, cw.qz, cw.qw}, sl, r);
+    centre[0] = cw.tx + r[0]; centre[1] = cw.ty + r[1]; centre[2] = cw.tz + r[2];
+    half[0] = h[0] * std::fabs(cw.sx); half[1] = h[1] * std::fabs(cw.sy); half[2] = h[2] * std::fabs(cw.sz);
+    if (g_cfg.reload_vr_log)
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop box from the mesh asset: centre (%.1f %.1f %.1f) cm from the pivot (mesh frame), half-size (%.1f %.1f %.1f) cm",
+                             mid[0], mid[1], mid[2], half[0], half[1], half[2]);
+    return true;
+}
 // A DROP'S BOX PLACE: the mesh's rotation, at the centre of its bounds when that centre is near the mesh. A mesh just
 // spawned can report bounds still at the world origin (log 2026-11-24: every box began at (0,0,0) while its magazine was
 // hundreds of metres away, so the magazine rode it on that lever arm and vanished); farther than a metre, the mesh's place.
@@ -2742,6 +2775,9 @@ API::UObject* sp_drop_proxy_for(API::UObject* m, bool attach, XformD* bw_out) {
         auto* po = fn->find_property(L"Origin"); auto* pe = fn->find_property(L"BoxExtent");
         if (po && pe) { fn->call(m, p); memcpy(origin, p + po->get_offset(), 24); memcpy(extent, p + pe->get_offset(), 24); }
     }
+    XformD cw{};
+    if (!sc_component_world(m, &cw)) return nullptr;
+    sp_mesh_box(m, cw, origin, extent);
     auto* bcls = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.BoxComponent");
     auto* actor = fp_weapon_actor();
     auto* box = (bcls && actor) ? API::get()->add_component_by_class(actor, bcls, false) : nullptr;
@@ -2751,8 +2787,6 @@ API::UObject* sp_drop_proxy_for(API::UObject* m, bool attach, XformD* bw_out) {
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; box->call_function(L"SetAbsolute", p); }
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0; box->call_function(L"K2_DetachFromComponent", p); }
     { alignas(16) uint8_t p[64] = {0}; auto* d = reinterpret_cast<double*>(p); d[0] = std::fmax(1.0, extent[0]); d[1] = std::fmax(1.0, extent[1]); d[2] = std::fmax(1.0, extent[2]); p[24] = 1; box->call_function(L"SetBoxExtent", p); }
-    XformD cw{};
-    if (!sc_component_world(m, &cw)) { ue_destroy_component(box); return nullptr; }
     XformD bw = sp_box_world(cw, origin);
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; box->call_function(L"SetHiddenInGame", p); }
     // Collision first, then the place: the body exists before it is put, so the teleport moves it.
@@ -3138,6 +3172,8 @@ bool slide_parts_mag_drop() {
                 auto* po = fn->find_property(L"Origin"); auto* pe = fn->find_property(L"BoxExtent");
                 if (po && pe) { fn->call(m, p); memcpy(origin, p + po->get_offset(), 24); memcpy(extent, p + pe->get_offset(), 24); }
             }
+            const bool have_cw = sc_component_world(m, &cw);
+            if (have_cw) sp_mesh_box(m, cw, origin, extent);
             auto* bcls = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.BoxComponent");
             auto* actor = fp_weapon_actor();
             auto* box = (bcls && actor) ? API::get()->add_component_by_class(actor, bcls, false) : nullptr;
@@ -3146,7 +3182,7 @@ bool slide_parts_mag_drop() {
                 { alignas(16) uint8_t p[64] = {0}; p[0] = 1; p[1] = 1; p[2] = 1; p[3] = 0; box->call_function(L"K2_DetachFromComponent", p); }
                 { alignas(16) uint8_t p[64] = {0}; auto* d = reinterpret_cast<double*>(p); d[0] = std::fmax(1.0, extent[0]); d[1] = std::fmax(1.0, extent[1]); d[2] = std::fmax(1.0, extent[2]); p[24] = 1; box->call_function(L"SetBoxExtent", p); }
                 bool placed = false;
-                if (sc_component_world(m, &cw)) {
+                if (have_cw) {
                     XformD bw = sp_box_world(cw, origin);
                     placed = sp_box_place(box, bw, "under the part");
                 }
