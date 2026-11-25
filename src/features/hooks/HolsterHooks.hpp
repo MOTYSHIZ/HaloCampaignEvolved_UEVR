@@ -50,8 +50,8 @@ bool features_holster_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, con
 // his body yaw's cos/sin in).
 void features_holster_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                         const Vec3& anchor, float yaw_cos, float yaw_sin);
-// The same distance, for the stow test: while a magazine is in the hand, and while the stow zone is being sized.
-void features_holster_mag_stow_measured(float dist_m, const Vec3& belt_body, const Vec3& anchor, float yaw_cos, float yaw_sin);
+// The fetch hand in the belt's body frame, for the stow test: while a magazine is in the hand, and while a zone is calibrated.
+void features_holster_mag_stow_measured(const Vec3& hand_body, const Vec3& anchor, float yaw_cos, float yaw_sin);
 // holster_update, the magazine mesh pick, after the resurvey guard: true = re-arm it (every candidate is dead).
 bool features_holster_mag_cands_stale(int rank);
 // mag_mesh_for_weapon's caller, in place of the author's key comparison: whether to pick again this

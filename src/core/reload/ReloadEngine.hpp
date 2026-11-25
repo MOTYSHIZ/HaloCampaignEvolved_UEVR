@@ -211,8 +211,8 @@ bool reload_engine_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const 
 // re-deriving the drawn point's body-frame image, so the invariance is a number in the log.
 void reload_engine_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                      const Vec3& anchor, float yaw_cos, float yaw_sin);
-// The same distance for the stow test (a spent magazine let go near the belt is put away).
-void reload_engine_mag_stow_measured(float dist_m, const Vec3& belt_body, const Vec3& anchor, float yaw_cos, float yaw_sin);
+// The fetch hand in the belt's body frame, for the stow test (a spent magazine let go at the chest is put away).
+void reload_engine_mag_stow_measured(const Vec3& hand_body, const Vec3& anchor, float yaw_cos, float yaw_sin);
 bool reload_engine_mag_cands_stale(int rank);
 // reloadmagpick: the rank scale, when to ask again, what may be drawn, what may latch, and the
 // tick's last word on the marker. The rank passed in is the AUTHOR'S survey rank.

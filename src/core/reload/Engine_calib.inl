@@ -824,13 +824,14 @@ bool cal_arm_zone(int tgt) {
         if (why != nullptr) { cal_panel(std::string("# No charge handle to lock back\n*") + why + "*\n", true); return false; }
         s_cz[3] = w.rack.lock_back > 0.0f ? w.rack.lock_back : g_cfg.slide_travel * 304.8f;
     } else if (tgt == 4) {
-        // THE STOW ZONE (user 2026-11-24): around the belt magazine, which it shares; only its reach is sized.
+        // THE STOW ZONE (user 2026-11-24): an upright cylinder at the chest, in the belt magazine's body frame, the same for
+        // every weapon. Moved one axis at a time like the grab zones, sized like the support grip's tube.
         if (g_cfg.reload_mag == 0 || !g_cfg.holster_enabled) {
-            cal_panel("# No belt magazine to stow at\n*The stow zone sits around the magazine drawn on your belt (reloadmag).*\n", true);
+            cal_panel("# The stow zone needs the belt magazine\n*It moves with your body as the belt magazine does (reloadmag).*\n", true);
             return false;
         }
-        const float r = stow_reach(w);
-        s_cz[3] = r > 0.0f ? r : mag_belt_radius() * 1.5f;
+        s_cz[0] = -g_cfg.reload_stow_pos[2]; s_cz[1] = g_cfg.reload_stow_pos[0]; s_cz[2] = g_cfg.reload_stow_pos[1];   // forward, right, up
+        s_cz[3] = g_cfg.reload_stow_size[0]; s_cz[4] = g_cfg.reload_stow_size[1];
     } else {
         if (ma_mag_comp() == nullptr) { cal_panel("# No magazine found on this weapon\n", true); return false; }
         for (int i = 0; i < 3; ++i) s_cz[i] = w.mag.grab_off[i];
@@ -853,6 +854,11 @@ bool cal_arm_zone(int tgt) {
 
 // The hand now, in the zone's own space, and the axis the drag runs along there.
 bool cal_zone_hand(Vec3* hand) {
+    if (s_cz_tgt == 4) {   // the stow zone's own space: the belt's body frame (right, up, back), as Holster measured the hand
+        if (!s_stow_seen || s_engine_tick - s_stow_tick > 2u) return false;
+        *hand = s_stow_hand;
+        return true;
+    }
     if (!s_snap.poses_ok) return false;
     *hand = s_cz_tgt == 1 ? reload_hand_world(s_snap.off, s_snap.head) : s_snap.off;
     return true;
@@ -862,6 +868,11 @@ bool cal_zone_axis(int axis, Vec3* v, float* per_unit) {
         if (s_engine_tick - s_cz_rtick > 3u) return false;   // the rack is not placing its zone this tick
         *v = axis == 0 ? s_cz_rf : axis == 1 ? s_cz_rr : s_cz_ru;
         *per_unit = 1.0f;                                    // room metres in, metres out
+        return true;
+    }
+    if (s_cz_tgt == 4) {   // body frame: forward is -back, right, up; metres in, metres out
+        *v = axis == 0 ? Vec3{0.0f, 0.0f, -1.0f} : axis == 1 ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f};
+        *per_unit = 1.0f;
         return true;
     }
     if (s_cz_tgt == 2) {
@@ -894,7 +905,7 @@ void cal_tick_zone() {
     cal_face_buttons(&bx, &by);
     s_cal_bx_prev = bx; s_cal_by_prev = by;
     const bool bz = s_cal_trig.load(std::memory_order_relaxed);
-    const int want = (s_cz_tgt == 3 || s_cz_tgt == 4 || s_cz_tgt == 5) ? -1 : bx ? 0 : by ? 1 : bz ? 2 : -1;   // the first held wins: X, then Y, then the trigger
+    const int want = (s_cz_tgt == 3 || s_cz_tgt == 5) ? -1 : bx ? 0 : by ? 1 : bz ? 2 : -1;   // the first held wins: X, then Y, then the trigger
                                                                            // (the receiver is where the game has it: size only)
     Vec3 hand{};
     const bool have_hand = cal_zone_hand(&hand);
@@ -920,23 +931,24 @@ void cal_tick_zone() {
         if (s_cz_stick_at != 0) {
             float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_cz_stick_at)).count();
             if (dt > 0.1f) dt = 0.1f;
-            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.03f : s_cz_tgt == 5 ? 0.5f : 2.0f,
-                        hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : (s_cz_tgt == 3 || s_cz_tgt == 4) ? 0.40f : s_cz_tgt == 5 ? 15.0f : 50.0f;
+            const float lo = s_cz_tgt == 0 ? 0.02f : s_cz_tgt == 2 ? 0.02f : s_cz_tgt == 3 ? 0.03f : s_cz_tgt == 4 ? 0.05f : s_cz_tgt == 5 ? 0.5f : 2.0f,
+                        hi = s_cz_tgt == 0 ? 0.5f : s_cz_tgt == 2 ? 0.3f : s_cz_tgt == 3 ? 0.40f : s_cz_tgt == 4 ? 0.6f : s_cz_tgt == 5 ? 15.0f : 50.0f;
             s_cz[3] = std::clamp(s_cz[3] + sy * dt * (hi - lo) * 0.5f, lo, hi);
             s_cal_moved = true;
             cal_panel_soon();
         }
         s_cz_stick_at = nowt;
     } else s_cz_stick_at = 0;
-    // The support grip's tube is long as well as round: the stick left / right makes it longer or shorter about its middle.
-    if (s_cz_tgt == 2) {
+    // The support grip's tube and the stow cylinder are long as well as round: the stick left / right makes them longer or
+    // shorter about their middle.
+    if (s_cz_tgt == 2 || s_cz_tgt == 4) {
         static long long s_len_at = 0;
         const float sx = s_cal_stick.load(std::memory_order_relaxed);
         if (std::fabs(sx) > 0.2f) {
             if (s_len_at != 0) {
                 float dt = (float)std::chrono::duration<double>(clock_t_::duration(nowt - s_len_at)).count();
                 if (dt > 0.1f) dt = 0.1f;
-                s_cz[4] = std::clamp(s_cz[4] + sx * dt * 0.6f, 0.05f, 1.5f);
+                s_cz[4] = std::clamp(s_cz[4] + sx * dt * 0.6f, s_cz_tgt == 4 ? 0.1f : 0.05f, 1.5f);
                 s_cal_moved = true;
                 cal_panel_soon();
             }
@@ -971,10 +983,21 @@ void cal_tick_zone() {
         return;
     }
     if (s_cz_tgt == 4) {
-        const float cm = s_cz[3] * 100.0f;
-        char rb[96];
-        sprintf_s(rb, sizeof(rb), "## stowRadius %.1f cm\n", cm);
-        cal_save_ma([&](rw::Weapon& e) { e.stow_radius = cm; }, "stowRadius", std::string("# Magazine stow zone saved\n") + rb);
+        char pl[96], sl[64];
+        sprintf_s(pl, sizeof(pl), "reloadstowpos=%.3f,%.3f,%.3f", s_cz[1], s_cz[2], -s_cz[0]);
+        sprintf_s(sl, sizeof(sl), "reloadstowsize=%.3f,%.3f", s_cz[3], s_cz[4]);
+        if (!user_cfg_set_line("reloadstowpos", pl) || !user_cfg_set_line("reloadstowsize", sl)) {
+            cal_panel("# Could not save\n*halo_vr_user.cfg could not be written. Still calibrating.*\n", false);
+            return;
+        }
+        g_cfg.reload_stow_pos[0] = s_cz[1]; g_cfg.reload_stow_pos[1] = s_cz[2]; g_cfg.reload_stow_pos[2] = -s_cz[0];
+        g_cfg.reload_stow_size[0] = s_cz[3]; g_cfg.reload_stow_size[1] = s_cz[4];
+        API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL stow zone saved: %s %s (body frame: right, up, back; radius, height; metres)", pl, sl);
+        char b[200];
+        sprintf_s(b, sizeof(b), "## %.0f cm right, %.0f cm up, %.0f cm forward; radius %.0f cm, height %.0f cm\n",
+                  s_cz[1] * 100.0f, s_cz[2] * 100.0f, s_cz[0] * 100.0f, s_cz[3] * 100.0f, s_cz[4] * 100.0f);
+        s_cal_saved_md = std::string("# Stow zone saved (every weapon)\n") + b;
+        cal_end(true, "trigger");
         return;
     }
     if (s_cz_tgt == 3) {
@@ -1017,15 +1040,19 @@ void cal_panel_zone() {
         return;
     }
     if (s_cz_tgt == 4) {
-        std::string md = "# Magazine stow zone: " + cal_weapon_name(s_cal_weapon) + "\n";
-        md += s_cal_moved ? "## Sized. Again, or save\n" : "## How near the belt a spent magazine is put away\n";
-        char rb[120];
-        sprintf_s(rb, sizeof(rb), "- *Now: reach %.1f cm (the sphere around the belt magazine)*\n", s_cz[3] * 100.0f);
+        const char* sax[3] = {"forward / back", "right / left", "up / down"};
+        std::string md = "# Stow zone (every weapon)\n";
+        md += s_cz_axis >= 0 ? std::string("## Moving it ") + sax[s_cz_axis] + " only\n" : (s_cal_moved ? "## Moved. Again, or save\n" : "## Where a spent magazine is put away\n");
+        char rb[200];
+        sprintf_s(rb, sizeof(rb), "- *Now: %.0f cm right, %.0f cm up, %.0f cm forward of your body; radius %.0f cm, height %.0f cm*\n",
+                  s_cz[1] * 100.0f, s_cz[2] * 100.0f, s_cz[0] * 100.0f, s_cz[3] * 100.0f, s_cz[4] * 100.0f);
         md += rb;
-        md += "- **" + Side + " stick up / down**: grow / shrink it\n";
+        md += "- **Hold " + std::string(g_cfg.aim_left_hand ? "A" : "X") + "**: forward / back; **hold " + std::string(g_cfg.aim_left_hand ? "B" : "Y") +
+              "**: right / left; **hold " + Side + " trigger**: up / down\n";
+        md += "- **" + Side + " stick up / down**: wider / narrower; **left / right**: taller / shorter\n";
         md += "- **" + Aim + " trigger**: save (it does not fire)\n";
         md += "\n*A magazine you pulled out that still has rounds, let go inside it, is put away with a sound; an empty one "
-              "always falls. Saved for this weapon only, in halo_vr_reloads.json.*\n";
+              "always falls. It moves with your body like the belt magazine. Saved in halo_vr_user.cfg.*\n";
         cal_panel(md, false);
         return;
     }
@@ -1764,12 +1791,15 @@ bool reload_engine_menu_command(const std::string& line) {
         return true;
     }
     if (line == "reloadcal:clear:stowzone") {
-        const std::string key = weapon_key();
-        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
-        rw::Table t = s_rw_table;
-        rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
-        e.stow_radius = -1.0f;
-        if (rw_write(t, "stow zone reset")) cal_panel("# Magazine stow zone reset\n## " + cal_weapon_name(key) + "\n*Back to 1.5 times the belt grab reach.*\n", true);
+        const Config d{};
+        char pl[96], sl[64];
+        sprintf_s(pl, sizeof(pl), "reloadstowpos=%.3f,%.3f,%.3f", d.reload_stow_pos[0], d.reload_stow_pos[1], d.reload_stow_pos[2]);
+        sprintf_s(sl, sizeof(sl), "reloadstowsize=%.3f,%.3f", d.reload_stow_size[0], d.reload_stow_size[1]);
+        if (user_cfg_set_line("reloadstowpos", pl) && user_cfg_set_line("reloadstowsize", sl)) {
+            for (int i = 0; i < 3; ++i) g_cfg.reload_stow_pos[i] = d.reload_stow_pos[i];
+            for (int i = 0; i < 2; ++i) g_cfg.reload_stow_size[i] = d.reload_stow_size[i];
+            cal_panel("# Stow zone reset\n*Back to the built-in place at your chest.*\n", true);
+        } else cal_panel("# Could not save\n*halo_vr_user.cfg could not be written.*\n", true);
         return true;
     }
     // THE TWO MAGAZINE SWITCHES (user 2026-11-24): whether the hand may take it while it is in the gun, and whether it
@@ -1969,15 +1999,34 @@ void belt_zone_tick() {
 // THE STOW ZONE, drawn (user 2026-11-24): around the belt magazine, the reach inside which a spent magazine with rounds is put
 // away when let go -- with "Show grab zones" while one is in the hand, and always while it is being sized. Green while the
 // hand is inside.
+// The stow cylinder now (right, up, back, radius, height; body frame, metres): the one being placed while calibrated.
+void stow_zone_now(float z[5]) {
+    if (s_cal_mode == 10 && s_cz_tgt == 4) { z[0] = s_cz[1]; z[1] = s_cz[2]; z[2] = -s_cz[0]; z[3] = s_cz[3]; z[4] = s_cz[4]; return; }
+    for (int i = 0; i < 3; ++i) z[i] = g_cfg.reload_stow_pos[i];
+    z[3] = g_cfg.reload_stow_size[0]; z[4] = g_cfg.reload_stow_size[1];
+}
+// The fetch hand inside it, by Holster's measurement of this tick (fresh: there is one).
+bool stow_hand_in(bool* fresh) {
+    *fresh = s_stow_seen && (s_engine_tick - s_stow_tick) <= 2u;
+    if (!*fresh) return false;
+    float z[5]; stow_zone_now(z);
+    const float dx = s_stow_hand.x - z[0], dz = s_stow_hand.z - z[2];
+    return dx * dx + dz * dz <= z[3] * z[3] && std::fabs(s_stow_hand.y - z[1]) <= 0.5f * z[4];
+}
 void stow_zone_tick() {
     static ZoneSphere s_stow;
     const bool cal = s_cal_mode == 10 && s_cz_tgt == 4;
-    const bool shown = cal || (g_cfg.slide_marker && s_reload == ReloadState::MagHeld && s_ma_spent);
-    const bool fresh = s_stow_seen && (s_engine_tick - s_stow_tick) <= 2u;
-    const float r = cal ? s_cz[3] : stow_reach(rw_held());
-    if (!shown || !fresh || !s_snap.poses_ok || !(r > 0.0f)) { zone_sphere_hide(s_stow); return; }
-    zone_sphere_show(s_stow, s_stow_room, reload_hand_world(s_stow_room, s_snap.head), 2.0f * r * uevr_world_scale(),
-                     s_stow_d <= r, "RELOAD magazine stow zone");
+    const bool shown = cal || (g_cfg.slide_marker && g_cfg.reload_stow && s_reload == ReloadState::MagHeld && s_ma_spent);
+    bool fresh = false;
+    const bool hot = stow_hand_in(&fresh);
+    if (!shown || !fresh || !s_snap.poses_ok) { zone_sphere_hide(s_stow); return; }
+    float z[5]; stow_zone_now(z);
+    // Body frame to the room: room = anchor + R(yaw) * body, as the belt magazine (reload_engine_mag_zone_measured).
+    const Vec3 room{s_stow_anchor.x + z[0] * s_stow_yc + z[2] * s_stow_ys, s_stow_anchor.y + z[1],
+                    s_stow_anchor.z + (-z[0] * s_stow_ys + z[2] * s_stow_yc)};
+    const float ws = uevr_world_scale();
+    zone_tube_show(s_stow, room, reload_hand_world(room, s_snap.head), Quat{0.0f, 0.0f, 0.0f, 1.0f}, 2.0f * z[3] * ws, z[4] * ws,
+                   hot ? 1 : 0, "RELOAD magazine stow zone");
 }
 // THE RECEIVER'S ZONE, drawn (user 2026-11-16): at the port or well, the reach a held magazine or shell must come within
 // to go in -- with "Show grab zones" while one is in the hand, and always while it is being sized (Calibrate receiver

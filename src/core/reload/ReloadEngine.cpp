@@ -296,6 +296,8 @@ bool cal_running();   // a reload calibration runs (below the calibration state)
 bool cal_zone_rack(float* back, float* up, float* right, float* radius);
 void cal_zone_rack_axes(const Vec3& f, const Vec3& r, const Vec3& u);
 bool cal_zone_mag(float off[3], float* radius);
+void stow_zone_now(float z[5]);   // Engine_calib.inl: the stow cylinder (right, up, back, radius, height; body frame, m)
+bool stow_hand_in(bool* fresh);   // Engine_calib.inl: the fetch hand inside it this tick
 bool cal_lock_back(float* cm);   // Engine_calib.inl: the locked-back calibration's distance while it runs
 
 #include "core/reload/Engine_weapons.inl"   // halo_vr_reloads.json: how each weapon reloads by hand
@@ -326,8 +328,9 @@ Vec3  s_belt_room{};                            // the belt magazine's point in 
 float s_belt_d = 1.0f;                          // the fetch hand's distance to it then (metres)
 unsigned s_belt_tick = 0;
 bool  s_belt_seen = false;
-Vec3  s_stow_room{};                            // the belt magazine's point in the room, measured for the stow test (Holster)
-float s_stow_d = 1.0f;                          // the fetch hand's distance to it then (metres)
+Vec3  s_stow_hand{};                            // the fetch hand in the belt's body frame (right, up, back; metres), from Holster
+Vec3  s_stow_anchor{};                          // that frame's anchor in the room, and its yaw
+float s_stow_yc = 1.0f, s_stow_ys = 0.0f;
 unsigned s_stow_tick = 0;
 bool  s_stow_seen = false;
 rw::HandShape s_cal_shape = rw::HandShape::Auto;   // mode 1: how the fingers hold the calibration magazine
@@ -868,8 +871,6 @@ static int   port_hold_ms(const reloadweapons::Weapon& w) { return w.load_hold_m
 // THE RECEIVER'S REACH (halo_vr_reloads.json seatRadius, cm; else reloadseat): how near a held magazine must come to the
 // well, or a shell to the load port, to go in. Metres.
 static float seat_reach(const reloadweapons::Weapon& w) { return w.seat_radius > 0.0f ? w.seat_radius / 100.0f : g_cfg.reload_seat_dist; }
-// THE STOW REACH (stowRadius, cm; else 1.5 times the belt grab reach; 0 = never). Real metres, as the belt's.
-static float stow_reach(const reloadweapons::Weapon& w) { return w.stow_radius >= 0.0f ? w.stow_radius / 100.0f : mag_belt_radius() * 1.5f; }
 
 // THE PAWN'S MOVE THIS TICK (reloadpawnlead), world cm. The held item is placed from the drawn wrist, which has moved
 // with the pawn this frame, and is anchored to the room against the camera of the last rendered view: that anchor puts it
@@ -1935,10 +1936,8 @@ void reload_engine_mag_drawn(API::UObject* m, bool wanted) {
 // THE STOW TEST'S MEASUREMENT (Holster, while a magazine is in the hand or the stow zone is sized): the same point and the
 // same body-frame distance as the grab zone below, kept apart from it so the grab, the MAG hint and the belt zone's sphere
 // see nothing new while a magazine is held.
-void reload_engine_mag_stow_measured(float dist_m, const Vec3& belt_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
-    s_stow_room = Vec3{anchor.x + belt_body.x * yaw_cos + belt_body.z * yaw_sin, anchor.y + belt_body.y,
-                       anchor.z + (-belt_body.x * yaw_sin + belt_body.z * yaw_cos)};
-    s_stow_d = dist_m;
+void reload_engine_mag_stow_measured(const Vec3& hand_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
+    s_stow_hand = hand_body; s_stow_anchor = anchor; s_stow_yc = yaw_cos; s_stow_ys = yaw_sin;
     s_stow_tick = s_engine_tick;
     s_stow_seen = true;
 }
