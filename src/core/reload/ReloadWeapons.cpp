@@ -168,6 +168,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     // Unreal's axes and units: cm forward, right, up (the gun's frame), from the part to where it is gripped.
     o += "        \"grabOffset\": [" + num(-r.zone_back * 100.0f) + ", " + num(r.zone_right * 100.0f) + ", " + num(r.zone_up * 100.0f) + "],\n";
     o += "        \"lockedPull\": " + (r.locked_pull < 0.0f ? std::string("null") : num(r.locked_pull)) + ",\n";
+    o += std::string("        \"releaseButton\": ") + (r.release_button ? "true" : "false") + ",\n";
     o += "        \"grabRadius\": " + (r.zone_radius < 0.0f ? std::string("null") : num(r.zone_radius * 100.0f)) + ",\n";
     o += "        \"ejectRound\": " + (r.eject_round.empty() ? std::string("null") : "\"" + esc(r.eject_round) + "\"") + ",\n";
     o += "        \"ejectRoundScale\": " + num(r.eject_round_scale) + ",\n";
@@ -349,6 +350,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "zoneUp") { if (!read_num(c, e, w, r.zone_up, true, 0.0f)) return false; }
         else if (k == "zoneRight") { if (!read_num(c, e, w, r.zone_right, true, 0.0f)) return false; }
         else if (k == "lockedPull") { if (!read_num(c, e, w, r.locked_pull, true, -1.0f)) return false; }
+        else if (k == "releaseButton") { if (!read_bool(c, e, w, r.release_button)) return false; }
         else if (k == "zoneRadius") { if (!read_num(c, e, w, r.zone_radius, true, -1.0f)) return false; }
         // chargeHandle's own names (2026-11-13): cm, Unreal's axes. zoneBack/Up/Right and zoneRadius (metres) still read.
         else if (k == "grabRadius") {
@@ -920,7 +922,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "rotation at the mouth; null = the well. loadPushMs: milliseconds the shell takes from the port's mouth to home "
          "once it is there (lower is faster; null = 170, the game's own); loadHoldMs: milliseconds your hand stays on the "
          "port after it is home (null = 250, 0 = let go at once). chargeHandle.lockedPull: metres the part may still be pulled once it "
-         "shows locked back (the Magnum's slide release); null = the whole travel. shotAnimTrimMs: milliseconds of "
+         "shows locked back (the Magnum's slide release); null = the whole travel. chargeHandle.releaseButton: with a "
+         "magazine that has rounds seated and the part locked back waiting for its rack, the reload button releases it "
+         "(the bolt release); any other time the button reloads as always; false = it always reloads. shotAnimTrimMs: milliseconds of "
          "the game's shot animation that play before it stops, for a weapon whose shot carries an action your hand "
          "does now (the shotgun's pump); null = the whole animation. shotAnimReturnMs: milliseconds the gun takes to ease back to rest "
          "once the trimmed shot stops (null = 60). chargeHandle.grabRadius: cm your hand may be from "

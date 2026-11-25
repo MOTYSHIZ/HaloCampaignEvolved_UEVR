@@ -93,6 +93,9 @@ struct Rack {
     // Metres the part may still be pulled once it shows locked back (a pistol's slide after the last round): the
     // slide release, a short pull and let go. < 0 = the whole travel, as for a part that never shows locked back.
     float locked_pull = -1.0f;
+    // THE BOLT RELEASE ON THE RELOAD BUTTON (user 2026-11-24): with a magazine that has rounds seated and the part locked
+    // back waiting for its rack, the reload button releases it as a rack would; any other time it is the reload as always.
+    bool  release_button = true;
     // Metres from the grip point the hand may be to grab the part. < 0 = the setting chargehandleradius. The file says
     // chargeHandle.grabRadius in cm (zoneRadius, metres, before 2026-11-13); zone_back/up/right are its grabOffset.
     float zone_radius = -1.0f;

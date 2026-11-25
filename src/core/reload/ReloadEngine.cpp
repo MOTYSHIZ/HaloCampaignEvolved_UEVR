@@ -685,6 +685,18 @@ bool reload_engine_press_ignored() {
     // MANUAL RELOAD IS OFF FOR THIS WEAPON (no entry of its own, or "enabled": false): the button went to the game as it
     // was pressed (Gesture.cpp lets it through), so there is nothing for the machine to do.
     if (rw_manual_off()) return true;
+    // THE BOLT RELEASE (user 2026-11-24): a magazine with rounds seated and the slide or bolt locked back waiting for its
+    // rack -- the reload button releases it, as the rack would, instead of dropping the magazine just seated. Any other
+    // time the button is the reload as always (chargeHandle.releaseButton false = always).
+    if (!weapon_in_list(g_cfg.reload_skip_weapons) && rw_held().rack.release_button && reload_rack_available() &&
+        s_sl_lock_pending && !s_sl_rack_done && !s_sl_held && s_am_have && s_am.mag_in() && s_am.mag() > 0) {
+        pump_haptic(0.06f, 0.9f);
+        s_sl_rack_done = true;
+        ak_step_sound("rack");
+        am_on_rack(false);
+        if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD button released the locked-back slide (%d in the magazine)", s_am.mag());
+        return true;
+    }
     // THE MAGAZINE BY ANIMATION takes the press for itself: an unlock, a lock back in, a pull begun by the support hand.
     if (!weapon_in_list(g_cfg.reload_skip_weapons) && ma_press()) return true;
     // NO MAGAZINE TO DROP (halo_vr_reloads.json "reloadButton": false -- the shotgun, user 2026-11-12): the
