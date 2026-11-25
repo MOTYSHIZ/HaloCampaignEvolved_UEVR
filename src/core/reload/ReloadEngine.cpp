@@ -295,6 +295,7 @@ bool cal_running();   // a reload calibration runs (below the calibration state)
 bool cal_zone_rack(float* back, float* up, float* right, float* radius);
 void cal_zone_rack_axes(const Vec3& f, const Vec3& r, const Vec3& u);
 bool cal_zone_mag(float off[3], float* radius);
+bool cal_lock_back(float* cm);   // Engine_calib.inl: the locked-back calibration's distance while it runs
 
 #include "core/reload/Engine_weapons.inl"   // halo_vr_reloads.json: how each weapon reloads by hand
 

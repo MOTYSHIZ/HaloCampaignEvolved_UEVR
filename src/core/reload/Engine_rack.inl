@@ -2943,13 +2943,28 @@ void np_teardown() {
     g_slide_rack_found = false;
     g_sl_part_valid.store(false, std::memory_order_relaxed);
 }
+bool am_dry();                   // Engine_ammo_model.inl
+// THE PART HELD BACK WHILE THE GUN IS EMPTY (chargeHandle.lockBack, cm; user 2026-11-24: "an extra out of ammo
+// indicator"). The Magnum's slide locks back by the game's own animation; the rifles' handles do not, so this holds the
+// rack part that far back from the shot that empties the gun (or an empty gun's magazine coming out) until the rack.
+// The hand pulling it further takes it further; the rack's release sends it home. False = not held back now.
+bool rack_lock_back_cm(float* cm) {
+    if (cal_lock_back(cm)) return true;
+    const float lb = rw_held().rack.lock_back;
+    if (!(lb > 0.0f)) return false;
+    if (!(s_sl_lock_pending || s_sl_locked_back || s_true_empty || am_dry())) return false;
+    *cm = lb;
+    return true;
+}
 void np_tick() {
     auto* c = s_np_slide.get();
     if (c == nullptr) return;
     // THE PART BY ANIMATION (chargeHandle.anim): the gun's own animation moves it on its socket, so none of the offsets
     // below are put on it, and a part held still lets go of its rest while the animation has the gun.
     const bool by_anim = rw_held().rack.anim.set();
-    const float pull_cm = by_anim ? 0.0f : g_slide_pull.load(std::memory_order_relaxed) * 304.8f;
+    float pull_cm = by_anim ? 0.0f : g_slide_pull.load(std::memory_order_relaxed) * 304.8f;
+    // Locked back: at least that far back, unless the gun's own animation has the part (a rack by animation under way).
+    { float lb = 0.0f; if (rack_lock_back_cm(&lb) && !rk_posed()) pull_cm = std::fmax(pull_cm, lb); }
     const double along = -(double)(pull_cm * g_cfg.slide_part_sign) - (double)g_cfg.slide_part_test;
     double gun_axis[3] = {0, 0, 0}; gun_axis[g_cfg.slide_part_axis] = along;   // in the gun mesh's frame
     // HELD STILL (halo_vr_reloads.json "holdStill", the shotgun): the game's shot animates the pump's socket

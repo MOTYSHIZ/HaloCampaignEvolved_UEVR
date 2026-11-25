@@ -491,6 +491,8 @@ void am_on_seat() {
     s_am_game_fresh = false;
 }
 void am_on_reseat() { if (s_am_have && s_am.reseat_dropped()) am_log_state("the same magazine went back in"); }
+// Nothing left to fire by the player's count: no round chambered and none in the magazine (or no magazine).
+bool am_dry() { return s_am_have && s_am.has_held() && s_am.chamber() == 0 && s_am.mag() == 0; }
 // A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject, user 2026-11-22: "pulling the slide ejects a bullet and
 // decrements our internal counter ... required awareness"): the round is gone, the next comes up from the magazine, and
 // a copy of the gun's own cartridge part falls where it is. Off: a full chamber's rack does nothing, as before.
