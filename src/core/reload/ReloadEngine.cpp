@@ -253,6 +253,8 @@ bool hand_motion_at(bool aim_hand, const Vec3& p, float carry_k, float hand_k, d
 }
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
+bool ma_pulling();           // Engine_mag_anim.inl: the hand has a magazine on the gun, pulling or gripping it
+unsigned s_ma_hide_at = 0;   // the tick a magazine was taken on the gun; its own is hidden once the drawn one is placed
 void shot_kick_fire();   // below, with the belt lists: the gun hand's kick for a shot
 bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up, bool grip, bool pressed);   // Engine_mag_anim.inl
 bool ma_eject_on_drop();
@@ -1320,7 +1322,11 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
     const bool ma_eject = prev == ReloadState::Idle && next == ReloadState::MagOut && !s_restoring_mag_out && ma_eject_on_drop();
     // The weapon's own mag leaves with the state and returns with it -- Idle is the only state
     // where the gun should be showing a magazine.
-    if (!ma_eject) mag_hide_apply(next != ReloadState::Idle);
+    // A MAGAZINE TAKEN ON THE GUN (a grip, or a pull along its animation): the gun's own magazine stays until the one in the
+    // hand has been placed, a tick on (ma_tick_body). Hidden at once, neither showed for a tick: the well seen empty for two
+    // frames as the hand closed (user 2026-11-24: "the moment I grabbed it, there's this little flash").
+    if (prev == ReloadState::Idle && next == ReloadState::MagHeld && ma_pulling()) s_ma_hide_at = s_engine_tick;
+    else if (!ma_eject) { s_ma_hide_at = 0; mag_hide_apply(next != ReloadState::Idle); }
     // ...and on the way out it FALLS: the drop is spawned from the component just hidden.
     // The player's count follows the magazine: out with the gesture (a restore included), and back in
     // as it was when the gesture ends any way but a seat (a cancel, the watchdog, a reset).

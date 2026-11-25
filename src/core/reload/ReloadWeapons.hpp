@@ -230,7 +230,13 @@ struct MagAnim {
     AnimRange push_in_full;
     const AnimRange& insert_for(bool empty) const { const AnimRange& a = empty ? insert : insert_full; return a.set() ? a : (empty ? insert_full : insert); }
     const AnimRange& push_in_for(bool empty) const { const AnimRange& a = empty ? push_in : push_in_full; return a.set() ? a : (empty ? push_in_full : push_in); }
-    bool any() const { return eject.set() || unlock.set() || insert.set() || pull_out.set() || push_in.set() || insert_full.set() || push_in_full.set(); }
+    // THE FULL GUN'S PULL-OUT (user 2026-11-24: an empty reload's pull-out "locks the slide back when it's not actually
+    // locked back"): `pull_out` is the empty gun's (the file's pullOutAnim), this the gun with a round still in it
+    // (pullOutAnimFull). Either one unset takes the other.
+    AnimRange pull_out_full;
+    const AnimRange& pull_out_for(bool empty) const { const AnimRange& a = empty ? pull_out : pull_out_full; return a.set() ? a : (empty ? pull_out_full : pull_out); }
+    bool pull_any() const { return pull_out.set() || pull_out_full.set(); }
+    bool any() const { return eject.set() || unlock.set() || insert.set() || pull_any() || push_in.set() || insert_full.set() || push_in_full.set(); }
 };
 
 struct Weapon {
