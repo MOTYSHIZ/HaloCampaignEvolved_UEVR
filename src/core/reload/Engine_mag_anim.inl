@@ -689,6 +689,11 @@ bool  s_ma_zone_hot = false;          // the off hand is in the grab zone of a m
 // it ~7 cm further, often twice, to get it free ("hard to reach the end of the slide out path"). The push waits until
 // the magazine has left the mouth once.
 bool  s_ma_mouth_armed = true;
+// A PUSH LET GO OF re-arms sooner: also 700 ms after, or as soon as the magazine is offered a quarter of the way in. Waiting
+// for it to leave the whole reach left it ignored for seconds while the hand stayed near the gun (log 2026-11-24, 5.6 s;
+// user: "circling around the mag zone ... it's not accepting it"). A magazine pulled or taken off keeps the strict rule.
+bool      s_ma_rearm_soft = false;
+long long s_ma_disarm_at = 0;
 long long s_ma_gpress_at = 0;         // the off hand's grip last closed (a grab may land just after it, see ma_tick_body)
 const char* s_ma_check_what = nullptr;   // the pull's end, measured two ticks on (the pose lands a tick after it is set)
 unsigned s_ma_check_tick = 0;
@@ -1226,7 +1231,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                 ma_pose(s_ma_range, s_ma_p1);
                 s_ma_check_what = "pulled out by hand"; s_ma_check_tick = s_engine_tick + 2u;
                 s_ma_unblend_at = now_ticks();
-                s_ma_mouth_armed = false;
+                s_ma_mouth_armed = false; s_ma_rearm_soft = false;
                 ma_set(Ma::Open, "pulled out");
                 reload_haptic_step("pulled", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
                 ak_step_sound("drop");
@@ -1246,12 +1251,14 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             // TAKEN BACK OFF THE MOUTH: drawn back behind it, or pulled away from the line in any direction. The progress
             // is a projection onto the line, so a hand taken sideways or out kept the magazine in the well however far it
             // went (user 2026-11-24: "once you start a mag pushing, it's hard to cancel ... my hand is stuck"). Leaving
-            // sideways takes the reach that put it on (it goes back on only after leaving that reach, so no flicker);
+            // sideways takes half again the reach that put it on (the line moves with the gun, so the gun hand nudging the
+            // gun onto the magazine counts as the off hand leaving it: at the reach itself that broke pushes, log
+            // 2026-11-24, "I can break the slide by moving the right hand a little");
             // drawing back takes 4 cm past the mouth, or past the deepest point reached if that was behind the mouth.
             // It was a fifth of the path past the mouth, 8.5 cm on the Magnum (user 2026-11-24: "still quite difficult
             // to pull a mag away when the push-in has started").
             float off = 0.0f;
-            const float reach = ma_w().grab_radius > 0.0f ? ma_w().grab_radius : 12.0f;
+            const float reach = (ma_w().grab_radius > 0.0f ? ma_w().grab_radius : 12.0f) * 1.5f;
             const bool away = ma_line_offset(hw, std::clamp(d, 0.0f, 1.0f), &off) && off > reach;
             s_ma_push_dmax = std::fmax(s_ma_push_dmax, d);
             const float len = ma_line_len_cm();
@@ -1262,7 +1269,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                                          away ? "left the line" : "drew back off the mouth", d * 100.0f, off);
                 s_ma_unblend_at = now_ticks(); s_ma_blend_at = 0;
                 ma_pose(s_ma_range, s_ma_p0);
-                s_ma_mouth_armed = false;
+                s_ma_mouth_armed = false; s_ma_rearm_soft = true; s_ma_disarm_at = now_ticks();
                 ma_set(Ma::Open, "taken back off the mouth");
                 return 2;
             }
@@ -1296,9 +1303,12 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const float radius = m.grab_radius > 0.0f ? m.grab_radius : 12.0f;   // gun-frame cm, as the line
     const bool at_mouth = off2 <= (double)radius * radius;
     if (!s_ma_mouth_armed) {
-        if (!at_mouth) {
-            s_ma_mouth_armed = true;
-            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the magazine has left the mouth: it goes back on when brought back");
+        const bool soon = s_ma_rearm_soft && (now_ticks() - s_ma_disarm_at >= ms_to_ticks(700) || (at_mouth && u0 >= 0.25f));
+        if (!at_mouth || soon) {
+            s_ma_mouth_armed = true; s_ma_rearm_soft = false;
+            if (g_cfg.reload_vr_log)
+                API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the magazine %s: it goes back on when brought back",
+                                     !at_mouth ? "has left the mouth" : u0 >= 0.25f ? "is offered deep in the path" : "waited after the let-go");
         }
         return 2;
     }
@@ -1453,7 +1463,7 @@ void ma_tick_body() {
     // IT MUST LEAVE THE MOUTH BEFORE IT GOES BACK ON (user 2026-11-22: clearing the rocket launcher's pull "didn't solve
     // it"): taken off right at the mouth, the push saw it there on the same tick and seated it again -- every grab was a
     // take-off and a re-seat in one frame (17 of them in one session). The pull's end re-arms this; the grab must too.
-    s_ma_mouth_armed = false;
+    s_ma_mouth_armed = false; s_ma_rearm_soft = false;
     ma_set(Ma::Open, "taken straight off");
     s_ma_spent = true;
     set_state(ReloadState::MagHeld, "magazine taken off the gun");
