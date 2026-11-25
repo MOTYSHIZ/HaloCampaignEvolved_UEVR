@@ -74,6 +74,8 @@ void gesture_render_tick();
 void reload_engine_tick_begin(float dt, bool active);   // restore windows always, the ticks while active
 // The MagHeld hook (the magazine by animation): 0 = not ours, 1 = handled this tick, 2 = the seat is ours.
 int  reload_engine_ma_held(bool grip, bool have_left, const Vec3& hand_l);
+// A reload tap while a magazine is gripped on the gun but not released (magazine.gripBeforeRelease): true = it released it.
+bool reload_engine_ma_grip_release();
 // The AIM hand's trigger, for the grab-zone calibration's save (the XInput hook eats it while that runs).
 void reload_engine_cal_input_aim(bool trigger);
 void reload_engine_disabled();
@@ -209,6 +211,8 @@ bool reload_engine_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const 
 // re-deriving the drawn point's body-frame image, so the invariance is a number in the log.
 void reload_engine_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                      const Vec3& anchor, float yaw_cos, float yaw_sin);
+// The same distance for the stow test (a spent magazine let go near the belt is put away).
+void reload_engine_mag_stow_measured(float dist_m, const Vec3& belt_body, const Vec3& anchor, float yaw_cos, float yaw_sin);
 bool reload_engine_mag_cands_stale(int rank);
 // reloadmagpick: the rank scale, when to ask again, what may be drawn, what may latch, and the
 // tick's last word on the marker. The rank passed in is the AUTHOR'S survey rank.
