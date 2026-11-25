@@ -1510,27 +1510,35 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     for (int i = 0; i < 3; ++i) { const double c = is[i] + (ie[i] - is[i]) * u0 - ml[i]; off2 += c * c; }
     const float radius = m.grab_radius > 0.0f ? m.grab_radius : 12.0f;   // gun-frame cm, as the line
     const bool at_mouth = off2 <= (double)radius * radius;
+    const double plen = std::sqrt(L2);
+    // BEHIND THE MOUTH it does not go on. The reach is a capsule, so its end at the mouth is a ball that takes in a
+    // magazine held behind the mouth, while the push lets go 4 cm behind it: held there, the magazine went on and came
+    // off about once a second, the hand jumping with it (user 2026-11-25, the Spike Rifle: "the hand jitters a bit and
+    // maybe gets a little out of sync with the magazine"). Within 2 cm behind it, so the two never overlap.
+    const bool in_front = plen <= 1.0 || d / L2 >= -2.0 / plen;
     if (!s_ma_mouth_armed) {
         const bool soon = s_ma_rearm_soft && (now_ticks() - s_ma_disarm_at >= ms_to_ticks(700) || (at_mouth && u0 >= 0.25f));
         // PUSHED BACK IN ON PURPOSE (user 2026-11-24: pulled just past the end, "I can't reinsert it until I leave ... the
         // zone"): 3 cm along the path toward the well from the shallowest point it has reached since it was let go. Holding
         // it still near the gun never re-arms it, so a magazine just pulled out is not taken again by itself.
-        const double plen = std::sqrt(L2);
         if (at_mouth) s_ma_disarm_umin = std::fmin(s_ma_disarm_umin, u0);
         // Not in the first 400 ms after the let-go: a backswing as the magazine is tossed is not a push.
         const bool pushed_in = at_mouth && plen > 1.0 && u0 >= s_ma_disarm_umin + (float)(3.0 / plen) &&
                                now_ticks() - s_ma_disarm_at >= ms_to_ticks(400);
-        if (!at_mouth || soon || pushed_in) {
+        // Leaving counts after the same 400 ms: the drawn magazine jumps for a tick as the hand blends back to the
+        // controller at the let-go, which read as leaving and put it straight back on (log 2026-11-25, 30 ms later).
+        const bool left = !at_mouth && now_ticks() - s_ma_disarm_at >= ms_to_ticks(400);
+        if (left || soon || pushed_in) {
             s_ma_mouth_armed = true; s_ma_rearm_soft = false;
             if (g_cfg.reload_vr_log)
                 API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the magazine %s: it goes back on when brought back",
-                                     !at_mouth ? "has left the mouth" : pushed_in ? "was pushed back toward the well" :
+                                     left ? "has left the mouth" : pushed_in ? "was pushed back toward the well" :
                                      u0 >= 0.25f ? "is offered deep in the path" : "waited after the let-go");
         }
         return 2;   // armed or not, the push begins on a later tick: never on the one that re-armed it
     }
-    if (!at_mouth) {
-        if (g_cfg.reload_vr_log) {
+    if (!at_mouth || !in_front) {
+        if (g_cfg.reload_vr_log && !at_mouth) {
             static long long s_at = 0;
             if (now_ticks() - s_at > ms_to_ticks(1000)) {
                 s_at = now_ticks();
