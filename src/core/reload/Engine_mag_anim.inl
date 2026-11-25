@@ -737,12 +737,97 @@ bool ma_play(const rw::AnimRange& r, float from, float to, MaWhy why) {
 }
 
 // The motion the hand makes: the weapon's pull, in the world, now.
+// THE MAGAZINE'S OWN PATH (user 2026-11-24: "follow the path"). The drawn magazine rides the pull-out animation, but the
+// hand was measured along the calibrated pullOut, and the two were far apart (the SMG's 35-40 deg, the Sniper's 28-137 deg
+// over five calibrations): the hand went one way and the magazine, with the drawn hand on it, another -- which read as a
+// pull that ignored the gun's roll. The animation's own travel, rest to the range's end in the gun's frame, is measured
+// two ticks after a pull reaches the end (ma_check_pull_end) and is the pull's direction from then on; the calibrated end
+// only sets how far the hand goes. Kept by weapon, animation and range in halo_vr_magpaths.txt beside the reload table, a
+// cache the mod writes (safe to delete: the next pull measures it again), so only a weapon's first pull ever uses pullOut's
+// own direction.
+struct MpSeen { std::string key; float v[3]; };
+MpSeen s_mp_seen[24];
+int    s_mp_n = 0;
+bool   s_mp_loaded = false;
+void mp_path(char* out, size_t n) {
+    out[0] = 0;
+    if (s_rw_path[0] == 0) return;
+    strncpy_s(out, n, s_rw_path, _TRUNCATE);
+    char* slash = strrchr(out, '\\');
+    if (slash == nullptr) { out[0] = 0; return; }
+    *(slash + 1) = 0;
+    strncat_s(out, n, "halo_vr_magpaths.txt", _TRUNCATE);
+}
+void mp_load() {
+    if (s_mp_loaded) return;
+    s_mp_loaded = true;
+    char path[MAX_PATH]; mp_path(path, sizeof(path));
+    std::string text;
+    if (path[0] == 0 || !rw_read_file(path, text)) return;
+    std::size_t at = 0;
+    while (at < text.size() && s_mp_n < 24) {
+        std::size_t nl = text.find('\n', at); if (nl == std::string::npos) nl = text.size();
+        const std::string line = text.substr(at, nl - at);
+        at = nl + 1;
+        if (line.empty() || line[0] == '#') continue;
+        char key[256] = {0};
+        float v[3];
+        if (sscanf_s(line.c_str(), "%255s %f %f %f", key, (unsigned)sizeof(key), &v[0], &v[1], &v[2]) != 4) continue;
+        if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) continue;
+        MpSeen& e = s_mp_seen[s_mp_n++];
+        e.key = key; for (int i = 0; i < 3; ++i) e.v[i] = v[i];
+    }
+}
+void mp_save() {
+    char path[MAX_PATH]; mp_path(path, sizeof(path));
+    if (path[0] == 0) return;
+    std::string o = "# halo_vr_magpaths.txt -- written by the mod, NOT a setting: the way each gun's pull-out animation moves its\r\n"
+                    "# magazine (cm in the gun's frame), which a magazine pulled by hand follows. Safe to delete; measured again.\r\n";
+    char b[400];
+    for (int i = 0; i < s_mp_n; ++i) {
+        sprintf_s(b, sizeof(b), "%s %.3f %.3f %.3f\r\n", s_mp_seen[i].key.c_str(), s_mp_seen[i].v[0], s_mp_seen[i].v[1], s_mp_seen[i].v[2]);
+        o += b;
+    }
+    if (!rw_replace_file(path, o)) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM could not write %s", path);
+}
+// weapon/animation@from-to of the held weapon's pull-out, remade only when the weapon or the table changes (asked every tick).
+const std::string& mp_key() {
+    static std::string s_k; static API::UObject* s_actor = nullptr; static uint32_t s_rev = 0;
+    auto* actor = fp_weapon_actor();
+    if (actor != s_actor || s_rw_rev != s_rev) {
+        s_actor = actor; s_rev = s_rw_rev;
+        const auto& m = ma_w();
+        char b[48]; sprintf_s(b, sizeof(b), "@%.3f-%.3f", m.pull_out.from, m.pull_out.to);
+        s_k = weapon_key() + "/" + m.pull_out.anim + b;
+        for (char& c : s_k) if (c == ' ' || c == '\t') c = '_';
+    }
+    return s_k;
+}
+const float* mp_find(const std::string& k) {
+    mp_load();
+    for (int i = 0; i < s_mp_n; ++i) if (s_mp_seen[i].key == k) return s_mp_seen[i].v;
+    return nullptr;
+}
+// Kept, and written, only when new or 0.3 cm from what is kept: the animation is the same every time, so once per range.
+void mp_keep(const std::string& k, const float v[3]) {
+    mp_load();
+    MpSeen* e = nullptr;
+    for (int i = 0; i < s_mp_n; ++i) if (s_mp_seen[i].key == k) e = &s_mp_seen[i];
+    if (e != nullptr) {
+        const float dx = e->v[0] - v[0], dy = e->v[1] - v[1], dz = e->v[2] - v[2];
+        if (dx * dx + dy * dy + dz * dz < 0.09f) return;
+    } else {
+        e = &s_mp_seen[s_mp_n < 24 ? s_mp_n++ : 23];
+        e->key = k;
+    }
+    for (int i = 0; i < 3; ++i) e->v[i] = v[i];
+    mp_save();
+}
+void ma_pull_local(float v[3]);
 bool ma_pull_dir(Vec3* dir, float* len) {
-    const auto& m = ma_w();
     XformD gx{};
     if (!ma_gun_world(&gx)) return false;
-    float v[3] = {0.0f, 0.0f, 15.0f};   // no pullOut yet: straight up out of the gun, 15 cm
-    if (m.have_pull) for (int i = 0; i < 3; ++i) v[i] = m.pull[i];
+    float v[3]; ma_pull_local(v);
     const Vec3 w = ma_gun_vec(gx, v);
     const float n = std::sqrt(w.x * w.x + w.y * w.y + w.z * w.z);
     if (!(n > 1.0f)) return false;
@@ -754,11 +839,21 @@ bool ma_off_hand_world(Vec3* out) {
     *out = reload_hand_world(s_snap.off, s_snap.head);
     return true;
 }
-// The weapon's pull, gun frame cm (pullOut; straight up 15 cm when it has none).
+// The weapon's pull, gun frame cm: the direction the pull-out animation moves the magazine once measured (mp_*), as far
+// as pullOut reaches (else the animation's own travel, at least 3 cm); before that pullOut; straight up 15 cm with neither.
 void ma_pull_local(float v[3]) {
     const auto& m = ma_w();
     v[0] = 0.0f; v[1] = 0.0f; v[2] = 15.0f;
     if (m.have_pull) for (int i = 0; i < 3; ++i) v[i] = m.pull[i];
+    if (!m.pull_out.set()) return;
+    const float* p = mp_find(mp_key());
+    if (p == nullptr) return;
+    const float pl = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    if (pl < 0.5f) return;
+    float len = pl;
+    if (m.have_pull) { const float cl = std::sqrt(m.pull[0] * m.pull[0] + m.pull[1] * m.pull[1] + m.pull[2] * m.pull[2]); if (cl > 1.0f) len = cl; }
+    if (len < 3.0f) len = 3.0f;
+    for (int i = 0; i < 3; ++i) v[i] = p[i] / pl * len;
 }
 // THE MOUTH: the magazine's rest plus the pull -- the end of the line a magazine is pulled along, and so where one is put
 // back on. The animation's own end can lie elsewhere (the Spike Rifle's moves 21 cm); the line is what the hand was given.
@@ -1243,19 +1338,27 @@ void ma_log_progress(const char* what) {
     API::get()->log_info("[Halo-CampE-UEVR] MAGANIM %s %.0f%% (%.2f s of '%s')", what, s_ma_u * 100.0f, s_ma_t, s_ma_range.anim.c_str());
 }
 
-// The pull's end, checked (reloadvrlog): where the animation has the magazine against where the rest and pullOut put it.
-// A large gap means pullOut points the wrong way for this gun's frame (or the range ends elsewhere).
+// THE PULL'S END, MEASURED (two ticks after the pull-out range is posed at its end: the pose lands a tick late): where the
+// animation has taken the magazine from its rest, in the gun's frame, is kept as the pull's path (mp_keep). Logged against
+// the calibrated pullOut, the direction the hand was given before.
 void ma_check_pull_end(const char* when) {
-    if (!g_cfg.reload_vr_log || !s_ma_rest_ok) return;
-    Vec3 mp{}, rp{}, dir{}; float len = 0.0f;
-    if (!ma_mag_world(&mp, nullptr) || !ma_rest_world(&rp, nullptr) || !ma_pull_dir(&dir, &len)) return;
-    const float ex = rp.x + dir.x * len - mp.x, ey = rp.y + dir.y * len - mp.y, ez = rp.z + dir.z * len - mp.z;
-    const float ax = mp.x - rp.x, ay = mp.y - rp.y, az = mp.z - rp.z;
-    const float an = std::sqrt(ax * ax + ay * ay + az * az);
-    const float cosang = an > 1e-3f ? (ax * dir.x + ay * dir.y + az * dir.z) / an : 0.0f;
-    API::get()->log_info("[Halo-CampE-UEVR] MAGANIM %s: the animation moved the magazine %.1f cm; pullOut is %.1f cm long, "
-                         "%.0f deg off that line, its end %.1f cm from the magazine", when, an, len,
-                         std::acos(std::clamp(cosang, -1.0f, 1.0f)) * 57.29578f, std::sqrt(ex * ex + ey * ey + ez * ez));
+    if (!s_ma_rest_ok) return;
+    const auto& m = ma_w();
+    if (!m.pull_out.set() || s_ma_range.anim != m.pull_out.anim || std::fabs(s_ma_p1 - m.pull_out.to) > 1e-3f) return;
+    Vec3 mp{}; double ml[3];
+    if (!ma_mag_world(&mp, nullptr) || !ma_world_to_gun(mp, ml)) return;
+    const float v[3] = {(float)(ml[0] - s_ma_rest_p[0]), (float)(ml[1] - s_ma_rest_p[1]), (float)(ml[2] - s_ma_rest_p[2])};
+    const float an = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (an >= 0.5f) mp_keep(mp_key(), v);
+    if (!g_cfg.reload_vr_log) return;
+    float deg = -1.0f;
+    if (m.have_pull && an > 1e-3f) {
+        const float cl = std::sqrt(m.pull[0] * m.pull[0] + m.pull[1] * m.pull[1] + m.pull[2] * m.pull[2]);
+        if (cl > 1e-3f) deg = std::acos(std::clamp((v[0] * m.pull[0] + v[1] * m.pull[1] + v[2] * m.pull[2]) / (an * cl), -1.0f, 1.0f)) * 57.29578f;
+    }
+    API::get()->log_info("[Halo-CampE-UEVR] MAGANIM %s: the animation moved the magazine %.1f cm (%.1f %.1f %.1f in the gun's frame); "
+                         "the pull follows that path%s, the calibrated pullOut %.0f deg off it", when, an, v[0], v[1], v[2],
+                         an >= 0.5f ? "" : " NOT (too short to trust)", deg);
 }
 
 void ma_seat_now(const char* why) {
