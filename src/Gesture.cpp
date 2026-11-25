@@ -169,7 +169,8 @@ bool reload_swallow_reload_button() {
     // By default the press goes straight to the game (reload_withhold, Config.hpp): its own reload
     // runs hidden, and its own hold time is the only one. Withheld only when asked, and then only
     // while the press is still short enough to be a tap.
-    if (!g_cfg.reload_withhold) return false;
+    // ...and while the tap would release a locked-back slide (the bolt release): the game's own reload would start under it.
+    if (!g_cfg.reload_withhold && !features_reload_bolt_release_ready()) return false;
     return s_reload_down_at.load(std::memory_order_relaxed) != 0 &&
            !s_reload_passing.load(std::memory_order_relaxed);
 }

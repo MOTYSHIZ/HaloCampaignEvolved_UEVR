@@ -254,6 +254,7 @@ bool hand_motion_at(bool aim_hand, const Vec3& p, float carry_k, float hand_k, d
 // THE MAGAZINE BY ANIMATION (Engine_mag_anim.inl, included further down): what the code before it calls.
 bool ma_press();
 bool ma_pulling();           // Engine_mag_anim.inl: the hand has a magazine on the gun, pulling or gripping it
+bool ma_grip_locked();       // Engine_mag_anim.inl: ...only gripping it, not yet released
 unsigned s_ma_hide_at = 0;   // the tick a magazine was taken on the gun; its own is hidden once the drawn one is placed
 void shot_kick_fire();   // below, with the belt lists: the gun hand's kick for a shot
 bool cover_tick(const Vec3& hand, const Vec3& zone, float zone_r, const Vec3& up, bool grip, bool pressed);   // Engine_mag_anim.inl
@@ -281,7 +282,7 @@ void rk_tick();
 bool rk_posed();
 void grip_zone_tube_tick();   // Engine_calib.inl
 void belt_zone_tick();        // Engine_calib.inl: the belt magazine's grab zone, drawn
-void stow_zone_tick();        // Engine_calib.inl: the belt's stow zone, drawn
+void stow_zone_tick();        // Engine_calib.inl: the chest stow zone, drawn
 void prompt_note_rack(bool due, bool held, const Vec3& zone_room, const Vec3& aim_room, const Quat& aim_q, int aim_index,
                       const Vec3& world);   // Engine_prompt.inl: the rack's prompt state, each tick
 void prompt_tick();                                               // Engine_prompt.inl: the prompt wanted now
@@ -664,6 +665,16 @@ void reload_engine_weapon_before_press() {
     s_tap_weapon_key = weapon_key();
 }
 
+// THE BOLT RELEASE IS DUE (user 2026-11-24): a magazine with rounds seated and the slide or bolt locked back waiting for its
+// rack, nothing holding it. The reload button then releases it instead of dropping the magazine just seated.
+static bool bolt_release_ready() {
+    return !weapon_in_list(g_cfg.reload_skip_weapons) && rw_held().rack.release_button && reload_rack_available() &&
+           s_sl_lock_pending && !s_sl_rack_done && !s_sl_held && s_am_have && s_am.mag_in() && s_am.mag() > 0;
+}
+// Published once a tick for the input thread: while it holds, the reload tap is kept from the game (Gesture.cpp), whose
+// own reload would otherwise start under the release.
+static std::atomic<bool> s_bolt_ready_pub{false};
+bool reload_engine_bolt_release_ready() { return s_bolt_ready_pub.load(std::memory_order_relaxed); }
 bool reload_engine_press_ignored() {
     ++s_rt_taps;   // reloadshotgunlog: every tap the engine saw, ignored or not
     // THE GAME TOOK THE PRESS AS A SWAP: the gun in hand is not the one the press began on (or none is up yet).
@@ -695,8 +706,7 @@ bool reload_engine_press_ignored() {
     // THE BOLT RELEASE (user 2026-11-24): a magazine with rounds seated and the slide or bolt locked back waiting for its
     // rack -- the reload button releases it, as the rack would, instead of dropping the magazine just seated. Any other
     // time the button is the reload as always (chargeHandle.releaseButton false = always).
-    if (!weapon_in_list(g_cfg.reload_skip_weapons) && rw_held().rack.release_button && reload_rack_available() &&
-        s_sl_lock_pending && !s_sl_rack_done && !s_sl_held && s_am_have && s_am.mag_in() && s_am.mag() > 0) {
+    if (bolt_release_ready()) {
         pump_haptic(0.06f, 0.9f);
         s_sl_rack_done = true;
         ak_step_sound("rack");
@@ -1330,7 +1340,8 @@ void reload_engine_state_set(ReloadState prev, ReloadState next) {
     // ...and on the way out it FALLS: the drop is spawned from the component just hidden.
     // The player's count follows the magazine: out with the gesture (a restore included), and back in
     // as it was when the gesture ends any way but a seat (a cancel, the watchdog, a reset).
-    if (prev == ReloadState::Idle && next != ReloadState::Idle) am_on_drop();
+    // ...except a magazine only gripped on the gun (gripInWell): it is still in until the button releases it (ma_grip_release).
+    if (prev == ReloadState::Idle && next != ReloadState::Idle && !ma_grip_locked()) am_on_drop();
     if (prev != ReloadState::Idle && next == ReloadState::Idle) am_on_reseat();
     ma_on_state(prev, next);
     if (prev == ReloadState::Idle && next == ReloadState::MagOut && !s_restoring_mag_out) {
@@ -1354,7 +1365,7 @@ int reload_engine_fire_suppressed() {
     // out. Everything else keeps the original suppression.
     // A shell in the hand is not a magazine out: the gun still fires what is chambered (the count's gate
     // below decides), so loading one shell at a time never takes the trigger away.
-    if (g_cfg.reload_hold_fire && s_reload != ReloadState::Idle && !g_rw_shell_now.load(std::memory_order_relaxed)) {
+    if (g_cfg.reload_hold_fire && s_reload != ReloadState::Idle && !g_rw_shell_now.load(std::memory_order_relaxed) && !ma_grip_locked()) {
         if (!(rack && slide_weapon_ok() && slide_chamber_ok())) return 1;
         if (s_sl_chamber_left <= 0) return 1;   // the one chambered round is spent (or never was)
     }
@@ -1763,9 +1774,10 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     if (g_sl_two_hand_handover_until.load(std::memory_order_relaxed) != 0 && !holster_grip_held(g_cfg.aim_left_hand))
         g_sl_two_hand_handover_until.store(0, std::memory_order_relaxed);
     reload_engine_owns_hands_publish();
+    s_bolt_ready_pub.store(bolt_release_ready(), std::memory_order_relaxed);
     grip_zone_tube_tick();   // the support grip's two-handed zone, drawn (Show grab zones, and its calibration)
     belt_zone_tick();        // the belt magazine's grab zone, drawn (Show grab zones, and the belt calibration)
-    stow_zone_tick();        // the belt's stow zone, drawn (Show grab zones with a spent magazine in hand, and its calibration)
+    stow_zone_tick();        // the chest stow zone, drawn (Show grab zones with a spent magazine in hand, and its calibration)
     receiver_zone_tick();    // the receiver's zone, drawn (Show grab zones with one in hand, and its calibration)
     prompt_tick();           // the reload prompts (reloadprompts): PULL / MAG / SHELL over what the reload waits on
     reload_hand_publish();
@@ -1939,14 +1951,6 @@ void reload_engine_mag_drawn(API::UObject* m, bool wanted) {
 //
 // The log prints both sides with their frames named, and re-derotates the drawn point so the
 // identity above is a measured number in the owner's log rather than a claim in a comment.
-// THE STOW TEST'S MEASUREMENT (Holster, while a magazine is in the hand or the stow zone is sized): the same point and the
-// same body-frame distance as the grab zone below, kept apart from it so the grab, the MAG hint and the belt zone's sphere
-// see nothing new while a magazine is held.
-void reload_engine_mag_stow_measured(const Vec3& hand_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
-    s_stow_hand = hand_body; s_stow_anchor = anchor; s_stow_yc = yaw_cos; s_stow_ys = yaw_sin;
-    s_stow_tick = s_engine_tick;
-    s_stow_seen = true;
-}
 void reload_engine_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                      const Vec3& anchor, float yaw_cos, float yaw_sin) {
     cal_note_hand_body(hand_body, dist_m);   // the belt calibration's grab and carry
@@ -1975,6 +1979,16 @@ void reload_engine_mag_zone_measured(float dist_m, const Vec3& hand_body, const 
                          hand_body.x, hand_body.y, hand_body.z, belt_body.x, belt_body.y, belt_body.z,
                          room.x, room.y, room.z, back.x, back.y, back.z, err * 100.0f,
                          anchor.x, anchor.y, anchor.z);
+}
+
+// THE STOW TEST'S MEASUREMENT (Holster, while a magazine is in the hand or a zone is calibrated): the fetch hand in the
+// same body frame as the belt magazine (right, up, back), with that frame's anchor and yaw. The chest stow cylinder
+// (reloadstowpos / reloadstowsize) is tested and drawn in it. Kept apart from the belt grab's measurement above, so the
+// grab, the MAG hint and the belt zone's sphere see nothing new while a magazine is held.
+void reload_engine_mag_stow_measured(const Vec3& hand_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
+    s_stow_hand = hand_body; s_stow_anchor = anchor; s_stow_yc = yaw_cos; s_stow_ys = yaw_sin;
+    s_stow_tick = s_engine_tick;
+    s_stow_seen = true;
 }
 
 bool reload_engine_mag_cands_stale(int rank) {
