@@ -2258,6 +2258,7 @@ struct HeldRender {
     float h[7] = {0, 0, 0, 0, 0, 0, 1};
     Vec3 tick_wrist{};
     unsigned long long at_ms = 0;
+    unsigned long long follow_from_ms = 0;   // the frame follows from here: a new frame object settles first
 };
 HeldRender s_hr;
 std::atomic<uint32_t> s_hr_seq{0};   // odd while the tick writes s_hr
@@ -2267,7 +2268,13 @@ int                   s_hr_kind_for = -1;
 }
 // kind 0: the hold h is in the frame of `frame`'s Wrist_L socket; kind 1: in `frame`'s own component frame.
 static void held_render_set(API::UObject* m, API::UObject* frame, int kind, const float h[7], const Vec3& tick_pos) {
+    // A FOLLOW THAT HAS JUST STARTED, or moved to another frame (a grab on the gun, the hand to the gun and back): the
+    // frame's render-time read and the tick's disagree for the first frames while the gun is posed onto its reload
+    // animation (47-79 cm on the grab, log 2026-11-25), which drew the magazine somewhere else for a frame (user
+    // 2026-11-25: "the brief flash of the pistol mag when I grab it"). The tick's own place shows for 100 ms first.
+    const bool fresh = !s_hr_on.load(std::memory_order_acquire) || s_hr.kind != kind || s_hr.arms.ptr != frame;
     s_hr_seq.fetch_add(1, std::memory_order_acq_rel);
+    if (fresh) s_hr.follow_from_ms = GetTickCount64() + 100ull;
     if (s_hr.mag.ptr != m) s_hr.mag.set(m);
     if (s_hr.arms.ptr != frame || s_hr_fn_for != frame || s_hr_kind_for != kind) {
         s_hr.arms.set(frame);
@@ -2334,8 +2341,10 @@ void reload_engine_render_held() {
     float h[7]; for (int i = 0; i < 7; ++i) h[i] = s_hr.h[i];
     const Vec3 tw = s_hr.tick_wrist;
     const unsigned long long at = s_hr.at_ms;
+    const unsigned long long follow_from = s_hr.follow_from_ms;
     if (s_hr_seq.load(std::memory_order_acquire) != s0) return;   // the tick got in: this frame keeps the registry's place
     if (fn == nullptr || GetTickCount64() - at > 100ull) return;   // no fresh hold: the hand let go or the ticks stopped
+    if (GetTickCount64() < follow_from) return;                     // just started: the tick's place until it settles
     auto* m = mag.get();
     auto* a = arms.get();
     if (m == nullptr || a == nullptr) return;
@@ -2345,10 +2354,12 @@ void reload_engine_render_held() {
     const double qn = std::sqrt(wx.qx * wx.qx + wx.qy * wx.qy + wx.qz * wx.qz + wx.qw * wx.qw);
     if (!(qn > 0.5) || !std::isfinite(wx.tx) || !std::isfinite(wx.ty) || !std::isfinite(wx.tz)) return;
     const Vec3 wp{(float)wx.tx, (float)wx.ty, (float)wx.tz};
-    // A frame read far from the tick's (a respawn, a swap mid-frame) is not the hand or the gun: keep the registry's place.
+    // A frame read far from the tick's (a respawn, a swap mid-frame, the gun posed onto an animation) is not the hand or
+    // the gun the tick placed it from: keep the registry's place. A real move between the two is ~1 cm, ~12 cm at worst
+    // (log 2026-11-25); it was 150 cm, which let a 79 cm read through on a grab.
     const float jx = wp.x - tw.x, jy = wp.y - tw.y, jz = wp.z - tw.z;
     const float jump = std::sqrt(jx * jx + jy * jy + jz * jz);
-    if (jump > 150.0f) return;
+    if (jump > 30.0f) return;
     Vec3 place{}; QD q{};
     hold_to_world(wp, QD{wx.qx / qn, wx.qy / qn, wx.qz / qn, wx.qw / qn}, wx.sx > 1e-6 ? wx.sx : 1.0, h, &place, &q);
     float pd = 0.0f, yd = 0.0f, rd = 0.0f;

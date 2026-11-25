@@ -265,8 +265,10 @@ void prompt_tick() {
     // takes it away, and a magazine drawn back off the mouth starts the wait again (user 2026-11-24).
     // A shell held for a gun with a load door counts as a magazine here (user 2026-11-24: "make INSERT hint show for
     // shotgun when a shell is held"); a shell-fed gun with no door has nowhere to point.
+    // Not for the magazine that came OUT of the gun (s_ma_spent; user 2026-11-25: "we don't really want players
+    // reinserting those"): it can still go back in, it just is not asked for.
     const bool ins_wait = s_reload == ReloadState::MagHeld && (!rw_shell_feed() || rw_held().have_port) && !ma_on_gun() &&
-                          s_slide_start == 0 && !s_port_active;
+                          s_slide_start == 0 && !s_port_active && !s_ma_spent;
     if (!ins_wait) { s_pr_ins_since = 0; s_pr_ins_now = false; }
     else { if (s_pr_ins_since == 0) s_pr_ins_since = now; if (trig) s_pr_ins_now = true; }
     const bool ins = on && ins_wait && (s_pr_ins_now || now - s_pr_ins_since >= ms_to_ticks(std::clamp(g_cfg.reload_insert_delay_ms, 0, 20000)));
