@@ -720,6 +720,7 @@ bool reload_engine_belt_grab_ok(bool belt) {
 
 void reload_engine_grabbed(const Vec3& hand) {
     s_grab_pos = hand; s_grab_live = true;   // where the item left the belt: the travel gate measures from here
+    s_slide_rearm_wait = false;
     // THE HAND KNOWS IT HAS IT (user 2026-11-15): a pulse on the hand that took it, and the weapon's grab sound if it has one.
     reload_haptic_step("grab", reload_gun_hand() ? 1 : 2, 0.05f, 0.7f);
     if (!rw_held().grab_sound.empty()) ak_post_event_named(rw_held().grab_sound, "grab");
@@ -1143,7 +1144,13 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
             aligned = turned_deg <= g_cfg.reload_align_deg;
         }
 
-        if (s_slide_start == 0) {
+        if (s_slide_start == 0 && s_slide_rearm_wait) {
+            s_seat_progress = 0.0f;
+            if (!in_mouth) {
+                s_slide_rearm_wait = false;
+                if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine clear of the well: it goes in again when brought back");
+            }
+        } else if (s_slide_start == 0) {
             s_seat_progress = 0.0f;
             if (in_mouth && lifted && !aligned && g_cfg.reload_vr_log) {
                 static long long s_al_at = 0;
@@ -1166,6 +1173,7 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
                 API::get()->log_info("[Halo-CampE-UEVR] RELOAD slide aborted, hand pulled clear (%.0fcm between hands, %.0fcm off the axis, %.0fcm along it, keep %.0fcm)",
                                      join * 100.0f, lateral_m * 100.0f, d_axis_cm, keep * 100.0f);
             reload_slide_reset();
+            s_slide_rearm_wait = true;
         } else {
             const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(
                 clock_t_::duration(nowt - s_slide_start)).count();
