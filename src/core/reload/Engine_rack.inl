@@ -2690,6 +2690,18 @@ bool sp_spawn(API::UObject* actor, API::UObject* src) {
     }
     return true;
 }
+// A DROP'S BOX PLACE: the mesh's rotation, at the centre of its bounds when that centre is near the mesh. A mesh just
+// spawned can report bounds still at the world origin (log 2026-11-24: every box began at (0,0,0) while its magazine was
+// hundreds of metres away, so the magazine rode it on that lever arm and vanished); farther than a metre, the mesh's place.
+XformD sp_box_world(const XformD& cw, const double origin[3]) {
+    XformD bw = cw; bw.sx = bw.sy = bw.sz = 1.0;
+    const double dx = origin[0] - cw.tx, dy = origin[1] - cw.ty, dz = origin[2] - cw.tz;
+    if (dx * dx + dy * dy + dz * dz <= 100.0 * 100.0) { bw.tx = origin[0]; bw.ty = origin[1]; bw.tz = origin[2]; }
+    else if (g_cfg.reload_vr_log)
+        API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop box: bounds centre (%.0f %.0f %.0f) is %.0f cm from the mesh; placed on the mesh",
+                             origin[0], origin[1], origin[2], std::sqrt(dx * dx + dy * dy + dz * dz));
+    return bw;
+}
 // PUT A DROP'S PHYSICS BOX WHERE IT BELONGS, AND MAKE SURE IT IS THERE. Placed by a world transform and read back; the
 // readback found the box simulating from the WORLD ORIGIN, hundreds of metres from the magazine riding it (log
 // 2026-11-24). Falling straight that looked right, the magazine keeping its huge offset; any turn of the box swung the
@@ -2739,7 +2751,7 @@ API::UObject* sp_drop_proxy_for(API::UObject* m, bool attach, XformD* bw_out) {
     { alignas(16) uint8_t p[64] = {0}; auto* d = reinterpret_cast<double*>(p); d[0] = std::fmax(1.0, extent[0]); d[1] = std::fmax(1.0, extent[1]); d[2] = std::fmax(1.0, extent[2]); p[24] = 1; box->call_function(L"SetBoxExtent", p); }
     XformD cw{};
     if (!sc_component_world(m, &cw)) { ue_destroy_component(box); return nullptr; }
-    XformD bw = cw; bw.tx = origin[0]; bw.ty = origin[1]; bw.tz = origin[2]; bw.sx = bw.sy = bw.sz = 1.0;
+    XformD bw = sp_box_world(cw, origin);
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; box->call_function(L"SetHiddenInGame", p); }
     // Collision first, then the place: the body exists before it is put, so the teleport moves it.
     { alignas(16) uint8_t p[64] = {0}; API::FName nm = make_fname(L"PhysicsActor"); memcpy(p, &nm, sizeof(int32_t) * 2); p[8] = 1; box->call_function(L"SetCollisionProfileName", p); }
@@ -3133,7 +3145,7 @@ bool slide_parts_mag_drop() {
                 { alignas(16) uint8_t p[64] = {0}; auto* d = reinterpret_cast<double*>(p); d[0] = std::fmax(1.0, extent[0]); d[1] = std::fmax(1.0, extent[1]); d[2] = std::fmax(1.0, extent[2]); p[24] = 1; box->call_function(L"SetBoxExtent", p); }
                 bool placed = false;
                 if (sc_component_world(m, &cw)) {
-                    XformD bw = cw; bw.tx = origin[0]; bw.ty = origin[1]; bw.tz = origin[2]; bw.sx = bw.sy = bw.sz = 1.0;
+                    XformD bw = sp_box_world(cw, origin);
                     placed = sp_box_place(box, bw, "under the part");
                 }
                 // Not where the part is: no box. The part falls on its own (mode 0) rather than ride a box elsewhere.

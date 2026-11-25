@@ -135,6 +135,13 @@ void mag_drop_spawn_at(const Vec3* at, const Quat* at_q) {
                 s_md_follow = true;
                 for (int i = 0; i < 3; ++i) { s_md_v[i] = 0.0; s_md_w[i] = 0.0; }
             }
+            // A magazine more than a metre from its box would swing on that arm as the box turns: it falls on its own.
+            const float rl = std::sqrt(s_md_rel_p.x * s_md_rel_p.x + s_md_rel_p.y * s_md_rel_p.y + s_md_rel_p.z * s_md_rel_p.z);
+            if (!s_md_follow || rl > 100.0f) {
+                if (g_cfg.reload_vr_log)
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop box %.0f cm from the magazine: not used, it falls on its own", rl);
+                ue_destroy_component(box); s_magdrop_proxy = TrackedObject{}; s_md_follow = false; body = nullptr;
+            }
         }
     }
     if (body == nullptr) {   // no proxy asked for, or none could be put where the magazine is: it falls on its own

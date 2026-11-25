@@ -274,8 +274,10 @@ void reload_well_marker_update(bool show, const Vec3& world) {
 
 // The slide's clock: 0 = not sliding. Reset whenever the reload leaves MagHeld by any route.
 long long s_slide_start = 0;
+float s_slide_dmax_cm = -1e9f;   // the deepest the hand has taken the magazine along the well's axis in this slide
 void reload_slide_reset() {
     s_slide_start = 0;
+    s_slide_dmax_cm = -1e9f;
     g_reload_slide_t.store(-1.0f, std::memory_order_relaxed);
 }
 

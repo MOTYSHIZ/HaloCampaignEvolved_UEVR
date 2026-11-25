@@ -779,6 +779,14 @@ bool ma_line_progress(const Vec3& hand_w, float* u) {
     *u = (float)(d / L2);
     return true;
 }
+// The line's length (gun-frame cm).
+float ma_line_len_cm() {
+    double L2 = 0.0;
+    for (int i = 0; i < 3; ++i) { const double a = s_ma_le[i] - s_ma_ls[i]; L2 += a * a; }
+    return (float)std::sqrt(L2);
+}
+// The deepest the hand has taken the magazine in this push (fraction of the line).
+float s_ma_push_dmax = 0.0f;
 // How far the hand is from the line at the point it has reached (gun-frame cm): what the projection above throws away.
 bool ma_line_offset(const Vec3& hand_w, float u, float* off_cm) {
     double h[3];
@@ -1238,11 +1246,17 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             // TAKEN BACK OFF THE MOUTH: drawn back behind it, or pulled away from the line in any direction. The progress
             // is a projection onto the line, so a hand taken sideways or out kept the magazine in the well however far it
             // went (user 2026-11-24: "once you start a mag pushing, it's hard to cancel ... my hand is stuck"). Leaving
-            // takes half again the reach that put it on (no flicker at the edge), and drawing back a fifth of the path.
+            // sideways takes the reach that put it on (it goes back on only after leaving that reach, so no flicker);
+            // drawing back takes 4 cm past the mouth, or past the deepest point reached if that was behind the mouth.
+            // It was a fifth of the path past the mouth, 8.5 cm on the Magnum (user 2026-11-24: "still quite difficult
+            // to pull a mag away when the push-in has started").
             float off = 0.0f;
-            const float reach = (ma_w().grab_radius > 0.0f ? ma_w().grab_radius : 12.0f) * 1.5f;
+            const float reach = ma_w().grab_radius > 0.0f ? ma_w().grab_radius : 12.0f;
             const bool away = ma_line_offset(hw, std::clamp(d, 0.0f, 1.0f), &off) && off > reach;
-            if (d < -0.2f || away) {
+            s_ma_push_dmax = std::max(s_ma_push_dmax, d);
+            const float len = ma_line_len_cm();
+            const float back = len > 1.0f ? 4.0f / len : 0.1f;
+            if (d < std::min(s_ma_push_dmax, 0.0f) - back || away) {
                 if (g_cfg.reload_vr_log)
                     API::get()->log_info("[Halo-CampE-UEVR] MAGANIM push let go of: the hand %s (%.0f%% along, %.1f cm off the line)",
                                          away ? "left the line" : "drew back off the mouth", d * 100.0f, off);
@@ -1319,6 +1333,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     s_ma_range = r; s_ma_p0 = r.from; s_ma_p1 = r.to;
     s_ma_blend_at = now_ticks(); s_ma_unblend_at = 0;
     s_ma_weapon = weapon_key();
+    s_ma_push_dmax = u0;
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM push entered %.0f%% along the insertion path", u0 * 100.0f);
     ma_set(Ma::Push, s_ma_spent ? "the spent magazine at the mouth" : "a magazine at the mouth");
     reload_haptic_step("mouth", reload_gun_hand() ? 2 : 1, 0.03f, 0.4f);
