@@ -1115,7 +1115,14 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
         // controllers meet on the way up and the fetch hand is pushed off the axis, so the slide
         // aborted mid-insert. 0 = the old 2.5 x capture.
         const float keep = g_cfg.reload_slide_keep_m > 0.0f ? g_cfg.reload_slide_keep_m + reload_gate_pad_m() : jd * 2.5f;
-        const bool pulled_clear = axis_ok ? (lateral_m > keep || d_axis_cm < -(reload_insert_for_weapon() + keep) * 100.0f)
+        // DRAWN BACK OUT: past the mouth, 5 cm from the deepest the hand took it (user 2026-11-24: "near-impossible with a
+        // battle rifle" to pull a magazine away once it started going in; the hand had to get the whole keep, 30 cm,
+        // below the mouth while the magazine stayed on it). Sideways keeps the wide keep: the hands meet on the way up.
+        if (s_slide_start != 0 && axis_ok) s_slide_dmax_cm = std::max(s_slide_dmax_cm, d_axis_cm);
+        const float mouth_cm = -reload_insert_for_weapon() * 100.0f;
+        const float back_cm = 5.0f + reload_gate_pad_m() * 100.0f;
+        const bool drawn_back = axis_ok && s_slide_start != 0 && d_axis_cm < std::min(s_slide_dmax_cm, mouth_cm) - back_cm;
+        const bool pulled_clear = axis_ok ? (lateral_m > keep || drawn_back || d_axis_cm < -(reload_insert_for_weapon() + keep) * 100.0f)
                                          : (join > keep);
         // LINED UP (reloadalign): the magazine as drawn, turned no further than that from the way it sits in the gun.
         // The drawn hand follows it in, so one taken in badly turned swung the hand round with it. Only where both
@@ -1144,6 +1151,7 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
             }
             if (in_mouth && lifted && aligned) {
                 s_slide_start = nowt;
+                s_slide_dmax_cm = axis_ok ? d_axis_cm : -1e9f;
                 g_reload_slide_t.store(0.0f, std::memory_order_relaxed);
                 ak_step_sound("seat");
                 if (g_cfg.reload_vr_log)
