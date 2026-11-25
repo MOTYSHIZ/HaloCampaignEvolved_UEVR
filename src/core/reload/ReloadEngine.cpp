@@ -1146,9 +1146,13 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
 
         if (s_slide_start == 0 && s_slide_rearm_wait) {
             s_seat_progress = 0.0f;
-            if (!in_mouth) {
+            const bool waited = nowt - s_slide_rearm_at >= ms_to_ticks(700);
+            const bool inside = axis_ok && d_axis_cm > -reload_insert_for_weapon() * 100.0f && lateral_m <= jd;
+            if (!in_mouth || waited || inside) {
                 s_slide_rearm_wait = false;
-                if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine clear of the well: it goes in again when brought back");
+                if (g_cfg.reload_vr_log)
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOAD magazine %s: it goes in again when brought back",
+                                         !in_mouth ? "clear of the well" : inside ? "offered inside the well" : "waited after the let-go");
             }
         } else if (s_slide_start == 0) {
             s_seat_progress = 0.0f;
@@ -1173,7 +1177,7 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
                 API::get()->log_info("[Halo-CampE-UEVR] RELOAD slide aborted, hand pulled clear (%.0fcm between hands, %.0fcm off the axis, %.0fcm along it, keep %.0fcm)",
                                      join * 100.0f, lateral_m * 100.0f, d_axis_cm, keep * 100.0f);
             reload_slide_reset();
-            s_slide_rearm_wait = true;
+            s_slide_rearm_wait = true; s_slide_rearm_at = nowt;
         } else {
             const float ms = (float)std::chrono::duration_cast<std::chrono::milliseconds>(
                 clock_t_::duration(nowt - s_slide_start)).count();
