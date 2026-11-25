@@ -2348,7 +2348,7 @@ local function draw_reload_calibration()
            "Where SHELL shows over the shell on your belt (shell-fed weapons).\n" .. hint_tip,
            "Clear this weapon's own SHELL hint place (the base stays).")
         ma("reloadcal:hint:3", 12, 3, "Place the INSERT hint", "Cancel INSERT hint placement", "inserthint",
-           "Where INSERT shows under the magazine well while you hold a magazine. Drop the magazine first.\n" .. hint_tip,
+           "Where INSERT shows while you hold a magazine (under the well) or a shotgun shell (at the shell door). Drop the magazine first.\n" .. hint_tip,
            "Clear this weapon's own INSERT hint place (the base stays).")
     end)
     step("Hand poses (for editing halo_vr_reloads.json)", function()

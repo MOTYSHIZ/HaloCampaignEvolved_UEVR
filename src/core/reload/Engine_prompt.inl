@@ -90,7 +90,8 @@ Vec3 prompt_belt_spot() {
     return spot;
 }
 // The chevron a hint has with nothing set: INSERT's points up into the well, the rest down onto what they mark.
-int prompt_default_dir(int kind) { return kind == 3 ? 2 : 0; }
+// A gun loaded through a door on top (the shotgun) points INSERT down into it.
+int prompt_default_dir(int kind) { return kind == 3 && !rw_held().have_port ? 2 : 0; }
 // Where a hint goes for the weapon in hand: the base plus this weapon's own, or the calibration's live values. The
 // chevron and the turned rotation are the weapon's own when it has them, else the base's.
 void prompt_adj(int kind, float off_m[3], float* scale, int* dir = nullptr, bool* has_rot = nullptr, float rot[3] = nullptr) {
@@ -117,7 +118,8 @@ void prompt_default_rot(float rot[3]) { rot[0] = 0.0f; rot[1] = g_cfg.aim_left_h
 
 // THE DRAWN PART a hint rides, and its rotation, read now. kind 0 (PULL): the gun's rack part, its world centre the one
 // the rack zone tests use (sl_part_world_now), the rotation that component's own. kind 3 (INSERT): the gun's magazine
-// (hidden while out), where a magazine seats (mag_well_world_now). kinds 1 / 2 (MAG / SHELL): the magazine or shell
+// (hidden while out), where a magazine seats (mag_well_world_now); on a gun loaded through a door (the shotgun's
+// loadPort) that door's mouth, in the gun mesh's frame. kinds 1 / 2 (MAG / SHELL): the magazine or shell
 // drawn on the belt, at its top, in its own frame.
 bool prompt_part_frame(int kind, Vec3* centre, Quat* q) {
     Vec3 rot{};
@@ -125,6 +127,11 @@ bool prompt_part_frame(int kind, Vec3* centre, Quat* q) {
         auto* bm = s_pr_belt_mesh.get();
         if (bm == nullptr || s_engine_tick - s_pr_belt_mesh_tick > 30u || !prompt_mesh_top(bm, centre)) return false;
         if (!call_ret_vec3(bm, L"K2_GetComponentRotation", &rot)) return false;
+    } else if (kind == 3 && rw_held().have_port) {
+        Vec3 home{}; QD qm{}, qh{};
+        if (!port_world(rw_held(), centre, &home, &qm, &qh)) return false;
+        *q = Quat{(float)qh.x, (float)qh.y, (float)qh.z, (float)qh.w};
+        return std::isfinite(centre->x) && std::isfinite(centre->y) && std::isfinite(centre->z) && std::isfinite(q->w);
     } else if (kind == 3) {
         bool rot_ok = false;
         if (!mag_well_world_now(centre, &rot, &rot_ok) || !rot_ok) return false;
@@ -256,7 +263,10 @@ void prompt_tick() {
     // Its own wait (reloadinsertdelay) from the moment a magazine is in the hand and NOT being pushed in (the push by the
     // weapon's animation, ma_on_gun; the slide onto the well's axis, s_slide_start; a port's): the push starting
     // takes it away, and a magazine drawn back off the mouth starts the wait again (user 2026-11-24).
-    const bool ins_wait = s_reload == ReloadState::MagHeld && !rw_shell_feed() && !ma_on_gun() && s_slide_start == 0 && !s_port_active;
+    // A shell held for a gun with a load door counts as a magazine here (user 2026-11-24: "make INSERT hint show for
+    // shotgun when a shell is held"); a shell-fed gun with no door has nowhere to point.
+    const bool ins_wait = s_reload == ReloadState::MagHeld && (!rw_shell_feed() || rw_held().have_port) && !ma_on_gun() &&
+                          s_slide_start == 0 && !s_port_active;
     if (!ins_wait) { s_pr_ins_since = 0; s_pr_ins_now = false; }
     else { if (s_pr_ins_since == 0) s_pr_ins_since = now; if (trig) s_pr_ins_now = true; }
     const bool ins = on && ins_wait && (s_pr_ins_now || now - s_pr_ins_since >= ms_to_ticks(std::clamp(g_cfg.reload_insert_delay_ms, 0, 20000)));
