@@ -193,10 +193,11 @@ struct MagAnim {
     // The hand can take the magazine out only after the eject button (the Spike Rifle: the support grip is ON it, so
     // gripping it is two-handing until the button says otherwise). False = a grab on it pulls it whenever (the Fuel Rod).
     bool  pull_needs_release = true;
-    // GRIPPED, THEN RELEASED (user 2026-11-24, as in Contractors VR): a grip in the grab zone puts the hand on the magazine,
-    // posed at the pull's first frame, and holds it there locked; the eject button releases it and the pull goes on from
-    // where the hand is. Let go before the button, it stays in as it was. Needs pullOutAnim. False = as pullNeedsRelease says.
-    bool  grip_first = false;
+    // THE HAND MAY TAKE THE MAGAZINE WHILE IT IS IN THE GUN (user 2026-11-24): a grip in the grab zone. With
+    // pull_needs_release it only GRIPS it -- the hand posed at the pull's first frame, the magazine held where it is (as in
+    // Contractors VR) -- until the eject button releases it; without, the grab pulls it straight out (the Fuel Rod). Off,
+    // the zone takes nothing. Needs pullOutAnim. A file without the key: on when pullNeedsRelease is false, as before.
+    bool  grip_in_well = false;
     // THE PULL: cm in the gun mesh's frame (forward, right, up) the hand travels from the grab to fully out. The hand's
     // motion is projected onto it, so a vaguely-right motion still works. Set by "Calibrate magazine pull-out end".
     bool  have_pull = false;
