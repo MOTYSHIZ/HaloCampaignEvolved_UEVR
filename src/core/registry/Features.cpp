@@ -1,4 +1,5 @@
 #include "core/registry/Features.hpp"
+#include <atomic>
 #include "core/registry/ArmHideDerive.hpp"
 #include "core/registry/OwnedKeyDerive.hpp"
 
@@ -681,7 +682,13 @@ void publish_feature_list(const char* data_dir);
 // around (game-thread file I/O here has measured 143.9 ms under disk contention). Only the settings
 // menu reads that line, so while UEVR's overlay is closed a new height waits; the first poll after it
 // opens brings it up to date, and any other change still writes it along with everything else.
+// A CALIBRATION THAT ENDS WITH THE MENU CLOSED (user 2026-11-24: "it'll still look like it's active until I hover over
+// it"): the line below counts as changed only while the menu is open, so the armed state stayed in the file until then.
+// One write when asked is not the per-poll churn that rule is there to stop.
+static std::atomic<bool> s_status_dirty{false};
+void features_menu_status_dirty() { s_status_dirty.store(true, std::memory_order_relaxed); }
 bool features_menu_status_changed() {
+    if (s_status_dirty.exchange(false, std::memory_order_relaxed)) return true;
     const int ref_missing = (GetFileAttributesA(g_user_ref_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     const int dev_missing = (GetFileAttributesA(g_dev_cfg_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     if (ref_missing != s_last_ref || dev_missing != s_last_dev) return true;

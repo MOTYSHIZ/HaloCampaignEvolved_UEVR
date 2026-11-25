@@ -287,6 +287,7 @@ void hc_end();                 // Engine_hint_cal.inl: the hint calibration's li
 void ch_cal_end();             // Engine_chamber_round.inl: the chambered round's live place goes with it
 int  s_hc_kind_shown();        // Engine_hint_cal.inl: which hint it places
 void cal_end(bool saved, const char* why) {
+    features_menu_status_dirty();   // the menu shows it ended, even when it ended with the menu closed
     const int was = s_cal_mode;
     ej_cal_hide();
     hc_end();
