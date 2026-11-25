@@ -466,7 +466,7 @@ local reload_wpn = 0       -- the weapon in hand: 0 none, 1 no entry, 2 entry of
 local reload_wpn_name = ""
 -- What the weapon in hand has (one table: the main chunk is near Lua's 200-local limit): a cover (the rocket launcher),
 -- and a magazine the hand pulls out of the gun.
-local reload_has = { cover = false, pullmag = false, chamber = false }
+local reload_has = { cover = false, pullmag = false, chamber = false, maggrip = false }
 local reload_engine = 0    -- 1: manual reload runs, so the support grip zone has its live calibration
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
 local tier_state   = {}    -- tier name -> { on, source }
@@ -657,6 +657,7 @@ local function refresh()
     reload_has.cover   = status:match("reloadcover=1") ~= nil
     reload_has.pullmag = status:match("reloadpullmag=1") ~= nil
     reload_has.chamber = status:match("reloadchamber=1") ~= nil
+    reload_has.maggrip = status:match("reloadmaggrip=1") ~= nil
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FEAT_FILE)
     if ftext ~= nil and ftext ~= "" then
@@ -1296,6 +1297,23 @@ local function draw_reload_calibration()
                "Where your hand takes a magazine you pull out of the gun (the rockets, the Fuel Rod's rods, the Spike\n" ..
                "Rifle's magazine), and how near it must be.\n" .. zone_tip,
                "Put the magazine grab zone of the weapon in your hand back to its built-in place.")
+            if not reload_has.cover then
+                local changed, v = imgui.checkbox("Grip the magazine first, release it with the reload button", reload_has.maggrip)
+                if changed then fire(v and "reloadweapon:maggrip:on" or "reloadweapon:maggrip:off") end
+                if imgui.is_item_hovered() then
+                    imgui.set_tooltip("For the weapon in your hand. On: a grip in the magazine grab zone holds the magazine in the gun,\n" ..
+                                      "your hand on it; the reload button then releases it and you pull it the rest of the way.\n" ..
+                                      "Let go before the button and it stays in. Two-handed, the button still hands you the\n" ..
+                                      "magazine at once. Saved in halo_vr_reloads.json (magazine.gripBeforeRelease).")
+                end
+            end
+            ma("reloadcal:zone:4", 10, 4, "Calibrate magazine stow zone (at the belt)", "Cancel stow zone calibration", "stowzone",
+               "How near your belt magazine a magazine you pulled out is put away when you let go of it: it vanishes\n" ..
+               "with a sound instead of falling. Only one that still has rounds; an empty one always falls.\n" ..
+               "Press it, close this menu: the zone is drawn around the belt magazine. Left stick up/down grows or\n" ..
+               "shrinks it; it does not move. The RIGHT trigger saves (it does not fire). Saved for that weapon only,\n" ..
+               "in halo_vr_reloads.json.",
+               "Put the stow zone of the weapon in your hand back to 1.5 times the belt grab reach.")
         end
         ma("reloadcal:zone:2", 10, 2, "Calibrate support grip zone (two-handed hold)", "Cancel support grip zone calibration", "gripzone",
            "Where your support hand grabs the weapon to hold it two-handed: a see-through tube along\n" ..

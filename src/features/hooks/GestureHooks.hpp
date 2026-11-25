@@ -60,6 +60,8 @@ bool features_reload_shell_grab(bool grip);
 bool features_reload_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r, const Vec3* head);
 // MagHeld: the magazine on the gun under the hand. 0 = not the engine's, 1 = handled this tick, 2 = the seat is the engine's.
 int  features_reload_ma_held(bool grip, bool have_left, const Vec3& hand_l);
+// MagHeld, a reload tap: a magazine gripped on the gun but not yet released lets go of the gun. True = the tap was that.
+bool features_reload_ma_grip_release();
 // gesture_reset, first statement: the engine's reset, the two-handed hold (stabilityfixes), feature slots.
 void features_gesture_reset();
 // gesture_update, right after reload_update: the engine's ticks.

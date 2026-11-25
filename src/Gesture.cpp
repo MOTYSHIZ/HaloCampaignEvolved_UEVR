@@ -288,6 +288,8 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
     case ReloadState::MagHeld: {
         // A magazine on the gun under the hand (pulled out or pushed in along the weapon's own animation) is the
         // engine's: 1 = it handled this tick, 2 = the grip is ours as always but the seat is the engine's.
+        // A magazine gripped on the gun but not yet released (magazine.gripBeforeRelease): the reload button releases it.
+        if (reload_pressed && features_reload_ma_grip_release()) break;
         const int ma = features_reload_ma_held(grip_held, have_left, hand_l);
         if (ma == 1) break;
         if (!grip_held) {

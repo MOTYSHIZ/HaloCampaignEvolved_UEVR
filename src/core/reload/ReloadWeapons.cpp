@@ -102,6 +102,7 @@ std::string mag_json(const MagAnim& m) {
     o += "        \"unlockAnim\": " + range_json(m.unlock) + ",\n";
     o += "        \"unlockSound\": " + (m.unlock_sound.empty() ? std::string("null") : "\"" + esc(m.unlock_sound) + "\"") + ",\n";
     o += std::string("        \"pullNeedsRelease\": ") + (m.pull_needs_release ? "true" : "false") + ",\n";
+    o += std::string("        \"gripBeforeRelease\": ") + (m.grip_first ? "true" : "false") + ",\n";
     o += "        \"pullOutAnim\": " + range_json(m.pull_out) + ",\n";
     o += "        \"pullOut\": " + vec3_json(m.have_pull, m.pull) + ",\n";
     o += "        \"pushInAnimEmpty\": " + range_json(m.push_in) + ",\n";
@@ -141,6 +142,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += "      \"handPoseOverride\": " + (w.hand_pose_override.empty() ? std::string("null") : "\"" + esc(w.hand_pose_override) + "\"") + ",\n";
     o += "      \"grabSound\": " + (w.grab_sound.empty() ? std::string("null") : "\"" + esc(w.grab_sound) + "\"") + ",\n";
     o += "      \"seatRadius\": " + (w.seat_radius < 0.0f ? std::string("null") : num(w.seat_radius)) + ",\n";
+    o += "      \"stowRadius\": " + (w.stow_radius < 0.0f ? std::string("null") : num(w.stow_radius)) + ",\n";
     o += "      \"insertSound\": " + (w.insert_sound.empty() ? std::string("null") : "\"" + esc(w.insert_sound) + "\"") + ",\n";
     o += "      \"prompts\": " + prompts_json(w.prompt) + ",\n";
     o += "      \"bodyBone\": " + (w.body_bone.empty() ? std::string("null") : "\"" + esc(w.body_bone) + "\"") + ",\n";
@@ -507,6 +509,7 @@ bool read_mag(Ctx& c, const Value& v, const std::string& where, MagAnim& m) {
             else return c.fail(e, w + " must be \"drop\" or \"unlock\"");
         }
         else if (k == "pullNeedsRelease") { if (!read_bool(c, e, w, m.pull_needs_release)) return false; }
+        else if (k == "gripBeforeRelease") { if (!read_bool(c, e, w, m.grip_first)) return false; }
         else if (k == "pullOut") { if (!read_vec3(c, e, w, m.have_pull, m.pull, "forward, right, up (cm)")) return false; }
         else if (k == "grabOffset") {
             bool have = false;
@@ -605,6 +608,7 @@ bool read_weapon(Ctx& c, const Value& v, const std::string& name, Weapon& w) {
             if (!e.is_str()) return c.fail(e, where + " must be null or a sound's name");
             w.insert_sound = e.s;
         }
+        else if (k == "stowRadius") { if (!read_num(c, e, where + ".stowRadius", w.stow_radius, true, -1.0f)) return false; if (w.stow_radius > 60.0f) w.stow_radius = 60.0f; }
         else if (k == "seatRadius") { if (!read_num(c, e, where + ".seatRadius", w.seat_radius, true, -1.0f)) return false; if (w.seat_radius > 60.0f) w.seat_radius = 60.0f; }
         else if (k == "grabSound") {
             if (e.is_null()) { w.grab_sound.clear(); continue; }
@@ -933,7 +937,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "pose by name from halo_vr_handposes.json (one of yours, e.g. made by Capture a hand pose, or a tuned one such as "
          "'fist') over the fingers holding the magazine or shell / working the part; where the hand sits is unchanged; "
          "null = none. seatRadius: cm a held magazine must come to the well, or a shell to the load port, to go in (the menu's "
-         "Calibrate receiver zone); null = the setting reloadseat. "
+         "Calibrate receiver zone); null = the setting reloadseat. stowRadius: cm from the belt magazine within which a spent "
+         "magazine that still has rounds is put away when you let go of it, with a sound, instead of falling (an empty one "
+         "always falls); the menu's Calibrate magazine stow zone; null = 1.5 times the belt grab reach, 0 = never. "
          "grabSound: a sound (a Wwise event's name) as a magazine or shell is taken from your belt, chosen with "
          "the menu's Choose magazine grab sound; null = none (the grab still pulses your hand). insertSound: a sound as a "
          "magazine or shell goes home, chosen with Choose magazine insert sound; it replaces the automatic seat sound; null = "
@@ -978,7 +984,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "and put back at ammoShowAt (seconds into the insert animation, where its effects show them coming out; null = when "
          "the gun goes back to its own animation), set by Calibrate needles' return; a file without the keys takes the built-in "
          "entry's. pullNeedsRelease: the "
-         "hand can pull the magazine only after the eject button (false = a grab on it pulls it any time). pullOutAnim: "
+         "hand can pull the magazine only after the eject button (false = a grab on it pulls it any time). gripBeforeRelease: "
+         "a grip in the grab zone holds the magazine where it is, the hand posed at the pull's first frame, until the eject "
+         "button releases it and the pull goes on; let go first and it stays in (needs pullOutAnim). pullOutAnim: "
          "scrubbed by the hand pulling the magazine out, along pullOut ([forward, right, up] cm in the gun's frame, set by "
          "Calibrate magazine pull-out end). pushInAnimEmpty / pushInAnimFull: scrubbed by the hand pushing one in from the end of "
          "the pull, into a gun that was empty / still had a round in it when its magazine came out (one unset takes the other; "

@@ -130,6 +130,7 @@ public:
     bool trigger_ok() const;      // a round to fire (chambered, or in the magazine of a weapon without a chamber), and the game has every round we count
     bool mag_in() const { return held_ != nullptr && held_->mag_in; }
     int  mag() const { return held_ != nullptr ? held_->mag : 0; }
+    int  dropped() const { return held_ != nullptr ? held_->dropped : 0; }   // rounds in the magazine that last came out
     int  chamber() const { return held_ != nullptr ? held_->chamber : 0; }
     // The game would reload if asked: it is short of its capacity and has reserve to load from.
     bool game_can_reload() const;
