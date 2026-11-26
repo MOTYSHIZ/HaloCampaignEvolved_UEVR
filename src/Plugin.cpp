@@ -6795,6 +6795,8 @@ void update() {
         // The culling fix (shipping code): re-applies the cull distance on value/level change
         // and a slow insurance timer. Poll cadence is exactly right for all three triggers.
         cull_fix_tick();
+        // The muzzle flash fix (shipping code): the same aim-camera culling, in Niagara.
+        fx_cull_fix_tick();
         // Dev builds only (inline no-ops otherwise): the on-change console-command harness, the
         // audio-object survey, and the navpoint/CHUD recon dump. Config-poll rate on purpose --
         // all are edge-triggered on their keys changing, never per-tick work.

@@ -808,6 +808,7 @@ static bool parse_viewfix_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "audiodump")  == 0) { g_cfg.audio_dump  = (int)v; return true; }
     if (_stricmp(key, "cullfix")    == 0) { g_cfg.cull_fix    = (v != 0.0); return true; }
     if (_stricmp(key, "cullhead")   == 0) { g_cfg.cull_head   = (v != 0.0); return true; }
+    if (_stricmp(key, "fxcullfix")  == 0) { g_cfg.fx_cull_fix = (v != 0.0); return true; }
     if (_stricmp(key, "culldist")   == 0) { g_cfg.cull_dist   = clampf((float)v, 10000.0f, 100000000.0f); return true; }
     if (_stricmp(key, "navdump")    == 0) { g_cfg.nav_dump    = (int)v; return true; }
     if (_stricmp(key, "navfix")     == 0) { g_cfg.nav_fix     = (v != 0.0); return true; }

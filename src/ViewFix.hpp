@@ -63,6 +63,14 @@ void audio_comp_tick(bool engaged, uint32_t tick,
 // turning the key off stops re-applying, a restart restores stock. Call at config-poll cadence.
 void cull_fix_tick();
 
+// THE MUZZLE FLASH FIX (fxcullfix, default on) -- shipping code, NOT dev-gated. Same mechanism as
+// the culling fix above, on the engine side: Niagara's view-frustum culling uses the game camera,
+// so a muzzle flash is culled while the gun points away from where that camera looks (gun turned
+// ~60-90 deg sideways), although the headset sees it. Clears view-frustum culling on the weapon
+// flash effect type and makes the loaded Niagara systems re-read it. Checked on key change and per
+// level (plus one re-check ~20 s later); key 0 restores what it cleared. Call at config-poll cadence.
+void fx_cull_fix_tick();
+
 #if HALO_VR_DEV
 
 // NAVDUMP (navdump=<n>, edge-triggered): the waypoint lever-1 recon. Sweeps the object array
