@@ -198,6 +198,7 @@ bool reload_engine_shell_grab(bool grip_held);
 // components on the skeleton's sockets, and one of them is the magazine. nullptr when the
 // weapon has none (plasma weapons) or nothing is held. Exact per weapon, no survey.
 uevr::API::UObject* reload_engine_mag_mesh(int* out_rank);   // rank 4
+uevr::API::UObject* reload_engine_dev_held_mag();            // dev: the magazine copy drawn in the hand, or null
 Vec3 reload_engine_mag_belt_point();
 float reload_engine_mag_belt_radius();   // metres (real): the weapon's own belt reach, else reloadmagrad
 // The belt magazine's turn from its plain hang (reloadmagbeltrot), as a rotation applied after the body's yaw.

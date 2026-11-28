@@ -526,6 +526,182 @@ void display_set(int value, int mode) {
     say("digits: %d written through %s on %s", value, nw(fn_name).c_str(), obj_name(target).c_str());
 }
 
+// ================================================================================================ material probe
+// ammoprobemat="<nonce>:op;op;..." acts on one mesh component of the held first-person weapon, in order:
+//   comp=mag            the weapon's component that draws the magazine mesh (the default)
+//   comp=<substring>    the first component of the weapon actor whose name or static mesh name contains it
+//   comp=held           the magazine copy the reload draws in the hand
+//   mat=masked|base|cur|<object path>   CreateDynamicMaterialInstance on slot 0 from that material
+//   s:<Name>=<v>        SetScalarParameterValue on the instance
+//   v:<Name>=x,y,z,w    SetVectorParameterValue
+//   g:<Name> / gv:<Name>  log the instance's current scalar / vector value
+//   cpd:<i>=<v>         SetCustomPrimitiveDataFloat on the component
+//   loc                 log the component's world location, rotation and its slot-0 material chain
+//   restore             put back the material the first mat= replaced
+TrackedObject s_mp_comp, s_mp_mid, s_mp_orig;
+std::string s_mp_last;
+API::UObject* mp_actor_comp(API::UObject* actor, const std::wstring& sub) {
+    if (actor == nullptr) return nullptr;
+    const std::wstring want = wlower(sub);
+    for (const wchar_t* prop : {L"BlueprintCreatedComponents", L"InstanceComponents"}) {
+        struct TArr { API::UObject** data; int32_t num; int32_t max; };
+        auto* a = actor->get_property_data<TArr>(prop);
+        if (a == nullptr || IsBadReadPtr(a, sizeof(TArr)) || a->data == nullptr || a->num <= 0 || a->num > 256) continue;
+        for (int32_t i = 0; i < a->num; ++i) {
+            auto* c = a->data[i];
+            if (c == nullptr || !uobject_slot_valid(c) || c->get_fname() == nullptr) continue;
+            // By the component's own name, or by its static mesh's (the parts are BPC_FP_StaticMesh_C_<n>).
+            std::wstring nm = wlower(c->get_fname()->to_string());
+            if (auto** sm = c->get_property_data<API::UObject*>(L"StaticMesh"))
+                if (*sm != nullptr && uobject_slot_valid(*sm) && (*sm)->get_fname() != nullptr) nm += L"|" + wlower((*sm)->get_fname()->to_string());
+            if (nm.find(want) != std::wstring::npos && mat_count(c) > 0) return c;
+        }
+    }
+    return nullptr;
+}
+std::wstring mp_widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+bool mp_floats(const std::string& s, float* out, int n) {
+    const char* p = s.c_str();
+    for (int i = 0; i < n; ++i) {
+        char* end = nullptr; out[i] = strtof(p, &end);
+        if (end == p) return i > 0;
+        p = end; while (*p == ',' || *p == ' ') ++p;
+    }
+    return true;
+}
+// Calls fn on target with an FName in its ParameterName/ParameterIndex slot and floats in its value slot.
+bool mp_call_named(API::UObject* target, const wchar_t* fn_name, const wchar_t* name_prop, const std::wstring& name,
+                   const wchar_t* value_prop, const float* vals, int nvals, float* ret, int nret) {
+    auto* fn = target && target->get_class() ? target->get_class()->find_function(fn_name) : nullptr;
+    if (fn == nullptr) { say("mat: %s not found on %s", nw(fn_name).c_str(), obj_name(target).c_str()); return false; }
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    if (auto* pn = fn->find_property(name_prop)) { const API::FName nm = make_fname(name.c_str()); memcpy(p + pn->get_offset(), &nm, sizeof(API::FName)); }
+    else { say("mat: %s has no %s:%s", nw(fn_name).c_str(), nw(name_prop).c_str(), layout_of(fn).c_str()); return false; }
+    if (value_prop != nullptr && nvals > 0) {
+        auto* pv = fn->find_property(value_prop);
+        if (pv == nullptr) { say("mat: %s has no %s:%s", nw(fn_name).c_str(), nw(value_prop).c_str(), layout_of(fn).c_str()); return false; }
+        memcpy(p + pv->get_offset(), vals, sizeof(float) * nvals);
+    }
+    target->process_event(fn, p);
+    if (ret != nullptr && nret > 0) {
+        auto* pr = fn->find_property(L"ReturnValue");
+        if (pr == nullptr) { say("mat: %s has no ReturnValue", nw(fn_name).c_str()); return false; }
+        memcpy(ret, p + pr->get_offset(), sizeof(float) * nret);
+    }
+    return true;
+}
+void mp_loc(API::UObject* c) {
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    c->call_function(L"K2_GetComponentLocation", p);
+    const double* l = reinterpret_cast<const double*>(p);
+    alignas(16) uint8_t q[RIG_PARAM_BUF] = {0};
+    c->call_function(L"K2_GetComponentRotation", q);
+    const double* r = reinterpret_cast<const double*>(q);
+    auto* m = mat_at(c, 0);
+    say("mat: %s at (%.2f %.2f %.2f) rot (p %.1f y %.1f r %.1f), slot 0 %s | CPD %s", obj_name(c).c_str(), l[0], l[1], l[2], r[0], r[1], r[2],
+        m ? mat_describe(m).c_str() : "null", cpd_of(c).c_str());
+}
+void mat_probe_tick(API::UObject* actor) {
+    if (s_mp_last == g_cfg.ammo_probe_mat) return;
+    s_mp_last = g_cfg.ammo_probe_mat;
+    if (s_mp_last.empty()) return;
+    const size_t colon = s_mp_last.find(':');
+    std::string body = colon == std::string::npos ? s_mp_last : s_mp_last.substr(colon + 1);
+    while (!body.empty() && (body.back() == '\r' || body.back() == '\n' || body.back() == ' ')) body.pop_back();
+    say("mat sequence '%s'", body.c_str());
+    size_t pos = 0;
+    while (pos < body.size()) {
+        size_t semi = body.find(';', pos); if (semi == std::string::npos) semi = body.size();
+        std::string tok = body.substr(pos, semi - pos); pos = semi + 1;
+        while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
+        if (tok.empty()) continue;
+        const size_t eq = tok.find('=');
+        const std::string key = tok.substr(0, eq), val = eq == std::string::npos ? "" : tok.substr(eq + 1);
+        if (key == "comp") {
+            API::UObject* c = nullptr;
+            c = val == "held" ? reload_engine_dev_held_mag()
+                              : mp_actor_comp(actor, (val == "mag" || val.empty()) ? std::wstring(L"magazine") : mp_widen(val));
+            if (c != s_mp_comp.get()) { s_mp_mid.set(nullptr); s_mp_orig.set(nullptr); }
+            s_mp_comp.set(c);
+            say("mat: comp=%s -> %s", val.c_str(), obj_name(c).c_str());
+            continue;
+        }
+        if (s_mp_comp.get() == nullptr) s_mp_comp.set(mp_actor_comp(actor, L"magazine"));
+        auto* c = s_mp_comp.get();
+        if (c == nullptr) { say("mat: no component for '%s'", tok.c_str()); continue; }
+        if (key == "loc") { mp_loc(c); continue; }
+        if (key == "mat") {
+            API::UObject* src = nullptr;
+            if (val == "cur") src = mat_at(c, 0);
+            else {
+                const std::wstring path = val == "masked" ? L"MaterialInstanceConstant /Game/Weapons/Pistol/magnum/Default/Materials/MIP_Pistol_Magnum_Default_Masked.MIP_Pistol_Magnum_Default_Masked"
+                                        : val == "base"   ? L"MaterialInstanceConstant /Game/Weapons/Pistol/magnum/Default/Materials/MIP_Pistol_Magnum_Default.MIP_Pistol_Magnum_Default"
+                                        : mp_widen(val);
+                src = API::get()->find_uobject<API::UObject>(path.c_str());
+            }
+            if (src == nullptr) { say("mat: source '%s' not loaded", val.c_str()); continue; }
+            if (s_mp_orig.get() == nullptr) s_mp_orig.set(mat_at(c, 0));
+            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+            *reinterpret_cast<int32_t*>(p) = 0;
+            *reinterpret_cast<void**>(p + 8) = src;
+            c->call_function(L"CreateDynamicMaterialInstance", p);
+            auto* mid = *reinterpret_cast<API::UObject**>(p + 24);
+            s_mp_mid.set(mid);
+            say("mat: %s from %s -> %s", obj_name(c).c_str(), obj_name(src).c_str(), mid ? mat_describe(mid).c_str() : "FAILED");
+            continue;
+        }
+        if (key == "restore") {
+            if (auto* o = s_mp_orig.get()) {
+                alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+                *reinterpret_cast<int32_t*>(p) = 0; *reinterpret_cast<void**>(p + 8) = o;
+                c->call_function(L"SetMaterial", p);
+                say("mat: restored %s on %s", obj_name(o).c_str(), obj_name(c).c_str());
+            }
+            s_mp_mid.set(nullptr); s_mp_orig.set(nullptr);
+            continue;
+        }
+        if (key.rfind("cpd:", 0) == 0) {
+            float v = 0.0f; mp_floats(val, &v, 1);
+            auto* fn = c->get_class()->find_function(L"SetCustomPrimitiveDataFloat");
+            auto* pi = fn ? fn->find_property(L"DataIndex") : nullptr; auto* pv = fn ? fn->find_property(L"Value") : nullptr;
+            if (pi == nullptr || pv == nullptr) { say("mat: SetCustomPrimitiveDataFloat unavailable"); continue; }
+            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+            *reinterpret_cast<int32_t*>(p + pi->get_offset()) = atoi(key.c_str() + 4);
+            *reinterpret_cast<float*>(p + pv->get_offset()) = v;
+            c->process_event(fn, p);
+            say("mat: CPD[%d] = %.3f -> %s", atoi(key.c_str() + 4), v, cpd_of(c).c_str());
+            continue;
+        }
+        auto* mid = s_mp_mid.get();
+        if (mid == nullptr) { say("mat: '%s' needs mat= first", tok.c_str()); continue; }
+        if (key.rfind("s:", 0) == 0) {
+            float v = 0.0f; mp_floats(val, &v, 1);
+            const std::wstring nm = mp_widen(key.substr(2));
+            float back = 0.0f;
+            if (mp_call_named(mid, L"SetScalarParameterValue", L"ParameterName", nm, L"Value", &v, 1, nullptr, 0))
+                mp_call_named(mid, L"K2_GetScalarParameterValue", L"ParameterName", nm, nullptr, nullptr, 0, &back, 1);
+            say("mat: scalar '%s' = %.4f (reads back %.4f)", key.substr(2).c_str(), v, back);
+        } else if (key.rfind("v:", 0) == 0) {
+            float v[4] = {0, 0, 0, 1}; mp_floats(val, v, 4);
+            const std::wstring nm = mp_widen(key.substr(2));
+            float back[4] = {0, 0, 0, 0};
+            if (mp_call_named(mid, L"SetVectorParameterValue", L"ParameterName", nm, L"Value", v, 4, nullptr, 0))
+                mp_call_named(mid, L"K2_GetVectorParameterValue", L"ParameterName", nm, nullptr, nullptr, 0, back, 4);
+            say("mat: vector '%s' = (%.3f %.3f %.3f %.3f) (reads back %.3f %.3f %.3f %.3f)", key.substr(2).c_str(), v[0], v[1], v[2], v[3], back[0], back[1], back[2], back[3]);
+        } else if (key.rfind("g:", 0) == 0) {
+            float back = 0.0f;
+            mp_call_named(mid, L"K2_GetScalarParameterValue", L"ParameterName", mp_widen(key.substr(2)), nullptr, nullptr, 0, &back, 1);
+            say("mat: scalar '%s' reads %.4f", key.substr(2).c_str(), back);
+        } else if (key.rfind("gv:", 0) == 0) {
+            float back[4] = {0, 0, 0, 0};
+            mp_call_named(mid, L"K2_GetVectorParameterValue", L"ParameterName", mp_widen(key.substr(3)), nullptr, nullptr, 0, back, 4);
+            say("mat: vector '%s' reads (%.3f %.3f %.3f %.3f)", key.substr(3).c_str(), back[0], back[1], back[2], back[3]);
+        } else {
+            say("mat: unknown op '%s'", tok.c_str());
+        }
+    }
+}
+
 // ================================================================================================ input
 std::atomic<long long> s_rt_until{0}, s_x_until{0}, s_y_until{0};
 std::atomic<uint32_t> s_xi_tid{0};
@@ -830,6 +1006,7 @@ void ammo_probe_tick() {
 
     hook_report();
     do_tick(m);
+    mat_probe_tick(actor);
 
     if (s_call_n > 0 && now - s_cost_said > ms_to_counts(10000)) {
         s_cost_said = now;
