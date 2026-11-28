@@ -91,7 +91,7 @@ std::string s_reload_weapon;
 // A MAGAZINE THAT IS OUT STAYS OUT ACROSS A WEAPON SWAP (from the headset, 2026-09-04): drop gun A's mag,
 // swap to B, fire, swap back -- A still needs the whole reload. What the machine knew about A
 // when it left the hand, by weapon key, restored when A returns.
-struct WpnMem { std::string key; bool mag_out; int chamber_left; bool empty; bool lock_pending; bool true_empty; };
+struct WpnMem { std::string key; bool mag_out; int chamber_left; bool empty; bool lock_pending; bool true_empty; bool fwd_empty; };
 WpnMem s_wpn_mem[8];
 WpnMem* wpn_mem_find(const std::string& key) { for (auto& m : s_wpn_mem) if (!m.key.empty() && m.key == key) return &m; return nullptr; }
 WpnMem* wpn_mem_slot(const std::string& key) { if (auto* m = wpn_mem_find(key)) return m; for (auto& m : s_wpn_mem) if (m.key.empty()) return &m; return &s_wpn_mem[0]; }
@@ -541,6 +541,7 @@ void reload_engine_timed_out() {
     // The slide bookkeeping goes the way the weapon-swap cancel below clears it, so a timed-out
     // reload does not leave a lock pending on a gun the sim never emptied.
     s_sl_lock_pending = false; s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_locked_back = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
+    s_sl_fwd_empty = false;
 }
 
 void reload_engine_swap_cancel() {
@@ -560,9 +561,10 @@ void reload_engine_swap_cancel() {
             // Remember the gun that left with its mag out, then cancel for the gun in hand.
             WpnMem* m = wpn_mem_slot(s_reload_weapon);
             m->key = s_reload_weapon; m->mag_out = true; m->chamber_left = s_sl_chamber_left;
-            m->empty = s_sl_empty_at_drop; m->lock_pending = s_sl_lock_pending; m->true_empty = s_true_empty;
+            m->empty = s_sl_empty_at_drop; m->lock_pending = s_sl_lock_pending; m->true_empty = s_true_empty; m->fwd_empty = s_sl_fwd_empty;
             if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD remembered %s: mag out, %d chambered", s_reload_weapon.c_str(), s_sl_chamber_left);
             s_sl_lock_pending = false; s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_locked_back = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
+            s_sl_fwd_empty = false;
             set_state(ReloadState::Idle, "weapon changed, reload cancelled");
         }
     }
@@ -577,7 +579,7 @@ void reload_engine_swap_cancel() {
                     if (m->mag_out) {
                         s_reload_weapon = wk;
                         s_sl_chamber_left = m->chamber_left; s_sl_empty_at_drop = m->empty;
-                        s_sl_lock_pending = m->lock_pending; s_true_empty = m->true_empty;
+                        s_sl_lock_pending = m->lock_pending; s_true_empty = m->true_empty; s_sl_fwd_empty = m->fwd_empty;
                         s_restoring_mag_out = true;
                         set_state(ReloadState::MagOut, "weapon returned with its mag out");
                         s_restoring_mag_out = false;
@@ -669,7 +671,7 @@ void reload_engine_weapon_before_press() {
 // rack, nothing holding it. The reload button then releases it instead of dropping the magazine just seated.
 static bool bolt_release_ready() {
     return !weapon_in_list(g_cfg.reload_skip_weapons) && rw_held().rack.release_button && reload_rack_available() &&
-           s_sl_lock_pending && !s_sl_rack_done && !s_sl_held && s_am_have && s_am.mag_in() && s_am.mag() > 0;
+           s_sl_lock_pending && !s_sl_fwd_empty && !s_sl_rack_done && !s_sl_held && s_am_have && s_am.mag_in() && s_am.mag() > 0;
 }
 // Published once a tick for the input thread: while it holds, the reload tap is kept from the game (Gesture.cpp), whose
 // own reload would otherwise start under the release.
@@ -736,7 +738,9 @@ void reload_engine_press_accepted() {
     // No chamber (halo_vr_reloads.json "chamber": false): nothing stays to be fired with the magazine out, and nothing
     // locks back for a rack.
     const bool chamber = rw_held().chamber;
-    s_sl_locked_back = chamber && s_sl_empty_at_drop;
+    // A slide that closed on an empty chamber (s_sl_fwd_empty) stays forward: the magazine coming out again moves nothing.
+    if (!s_sl_empty_at_drop || !chamber) s_sl_fwd_empty = false;
+    s_sl_locked_back = chamber && s_sl_empty_at_drop && !s_sl_fwd_empty;
     s_sl_chamber_left  = (chamber && !s_sl_empty_at_drop) ? 1 : 0;   // the one round already chambered
 }
 
@@ -821,6 +825,7 @@ void reload_seat_complete(long long nowt) {
         s_sl_lock_pending = true; s_sl_lock_frame = 0; s_sl_rack_done = false;
     } else {
         s_sl_locked_back = false;   // no rack will clear it: a stale flag kept the record alive and the rack zone live
+        s_sl_fwd_empty = false;
     }
     if (rack_first && g_cfg.slide_chamber) {
         // SLIDECHAMBER: the mag is in, the chamber is not. The rack ends the reload.
@@ -1479,7 +1484,7 @@ void reload_engine_gesture_reset() {
     ma_reset("gesture reset");
     s_port_active = false; s_port_u = 0.0f; s_port_home_at = 0;
     s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_locked_back = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
-    s_true_empty = false;
+    s_true_empty = false; s_sl_fwd_empty = false;
     sc_teardown("reset");
     sp_teardown("reset");
     // sp_teardown clears the rack flag for the rebuild mode, but the NATIVE part is not torn down

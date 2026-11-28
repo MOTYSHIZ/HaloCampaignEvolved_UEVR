@@ -178,7 +178,7 @@ void ma_ammo_frame_restore() {
     // A SLIDE LOCKED BACK waiting for its rack owns this value (0 = back, slide_update writes it every tick). Taken for a count
     // -- the empty Magnum read frame 0 at 0 rounds -- the seated count closed the slide for a tick and the lock threw it
     // back open (user 2026-11-15: "after the Insert on Empty anim plays, the slide blips closed for a frame or so").
-    if (s_sl_lock_pending && !s_sl_rack_done) return;
+    if (s_sl_lock_pending && !s_sl_rack_done && !s_sl_fwd_empty) return;
     const bool counts = s_ma_frame_before == s_ma_rounds_before;
     const int now = ma_shown_rounds();
     const int32_t f = counts ? (int32_t)now : s_ma_frame_before;
@@ -813,7 +813,7 @@ const rw::AnimRange& ma_pull_out_now() { return ma_w().pull_out_for(weapon_empty
 const rw::AnimRange& ma_pull_out_used() {
     if (s_reload == ReloadState::Idle) return ma_pull_out_now();
     if (s_ma_pull_rng.set()) return s_ma_pull_rng;
-    return ma_w().pull_out_for(s_sl_empty_at_drop);
+    return ma_w().pull_out_for(slide_back_for_anim());
 }
 const float* mp_find(const std::string& k) {
     mp_load();
@@ -1256,7 +1256,7 @@ void ma_on_seat(bool spent) {
     s_ma_frz_fresh = !spent;   // the spent magazine back in keeps its count until the gun is handed back
     s_ma_blend_at = 0; s_ma_unblend_at = 0;
     const auto& m = ma_w();
-    const rw::AnimRange& ins = m.insert_for(s_sl_empty_at_drop);   // the empty gun's insert, or the full one's
+    const rw::AnimRange& ins = m.insert_for(slide_back_for_anim());   // the empty gun's insert, or the full one's
     if (ins.set() && ma_play(ins, ins.from, ins.to, MaWhy::Insert)) return;
     ma_release("seated");
     ma_set(Ma::None, "seated");
@@ -1548,11 +1548,11 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
         }
         return 2;
     }
-    const rw::AnimRange& pin = m.push_in_for(s_sl_empty_at_drop);   // the empty gun's push, or the full one's
-    const rw::AnimRange& pob = m.pull_out_for(s_sl_empty_at_drop);   // no push of its own: that gun's pull-out backwards
+    const rw::AnimRange& pin = m.push_in_for(slide_back_for_anim());   // the empty gun's push, or the full one's
+    const rw::AnimRange& pob = m.pull_out_for(slide_back_for_anim());   // no push of its own: that gun's pull-out backwards
     const rw::AnimRange r = pin.set() ? pin : rw::AnimRange{pob.anim, pob.to, pob.from, pob.rate};
     if (g_cfg.reload_vr_log)
-        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the %s gun's push: '%s' %.2f -> %.2f s", s_sl_empty_at_drop ? "empty" : "full",
+        API::get()->log_info("[Halo-CampE-UEVR] MAGANIM the %s gun's push: '%s' %.2f -> %.2f s", slide_back_for_anim() ? "empty" : "full",
                              r.anim.c_str(), r.from, r.to);
     // THE PUSH'S ANIMATION IS NOT IN MEMORY (a wrong name in the table, or one the game has not loaded): the magazine at the
     // mouth goes home at once rather than being refused every tick for as long as the player tries (user 2026-11-22, the
@@ -1670,6 +1670,10 @@ void ma_tick_body() {
         const float dm2 = (dx * dx + dy * dy + dz * dz) / (cmpm * cmpm);
         if (dc2 <= s_cov_zone_r * s_cov_zone_r && dc2 < dm2) s_ma_zone_hot = false;
     }
+    // A GRIP THAT TOOK THE RACK IS THE RACK'S until it opens (user 2026-11-27, the SMG: a quick charging handle pull swapped to
+    // the magazine with the grip still closed). The rack already refuses a hand on a magazine (ma_hand_busy); this is the
+    // other way round. The press is spent: letting go of the handle and re-gripping is a new one.
+    if (s_sl_held) { s_ma_gpress_at = 0; return; }
     // A grip closed just before the hand got there still takes it: a hand closes as it arrives, not after.
     const bool fresh = grip && s_ma_gpress_at != 0 && now_ticks() - s_ma_gpress_at < ms_to_ticks(300);
     if (!fresh) return;
@@ -1849,7 +1853,7 @@ void rk_tick() {
     const float travel = g_cfg.slide_travel;
     const float frac = travel > 0.0f ? std::clamp(g_slide_pull.load(std::memory_order_relaxed) / travel, 0.0f, 1.0f) : 0.0f;
     // A slide already locked back shows the end of the range: the hand only releases it.
-    const bool locked = s_sl_lock_pending && !s_sl_rack_done;
+    const bool locked = s_sl_lock_pending && !s_sl_rack_done && !s_sl_fwd_empty;
     float t;
     if (s_sl_held) {
         s_rk_rel_at = 0;

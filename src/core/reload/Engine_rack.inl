@@ -62,9 +62,19 @@ int32_t   s_sl_fwd_frame = 1;
 int       s_sl_fwd_zeroed = 0;  // ticks it was found back at 0 in that window (the evidence line)
 API::UObject* s_sl_fwd_inst = nullptr;   // the gun it was racked on (compared, never dereferenced)
 bool    s_sl_rack_done = false;
-bool    s_sl_empty_at_drop = false;   // the pistol was empty (slide locked back) when the mag left
+bool    s_sl_empty_at_drop = false;   // the chamber is empty: the seat wants a rack (the slide locked back, or see below)
+// THE SLIDE CLOSED ON AN EMPTY CHAMBER (user 2026-11-27): the round in the chamber fired with the magazine out. A slide
+// locks back on the magazine's follower, so with no magazine it goes home: the chamber is empty and the slide forward.
+// The seat then wants a rack from forward -- the full stroke, never a slide release -- and the magazine goes in by the
+// loaded gun's animation, which leaves the slide where it is. Ends when a round is chambered (the rack) or on a reset.
+bool    s_sl_fwd_empty = false;
 bool    s_sl_reload_due = false;      // SLIDECHAMBER: a seated mag waiting for the rack to fire the reload
 bool    s_true_empty = false;         // the hidden reload's lock: the last round went out, the trigger stays dead until our reload
+// The slide (bolt, charging handle) is held back now: the gun ran dry with a magazine in it, or a seat is waiting for the
+// release. Not when it closed on an empty chamber.
+bool slide_held_back() { return !s_sl_fwd_empty && (s_sl_lock_pending || s_sl_locked_back || s_true_empty); }
+// Which of a weapon's animations shows the magazine going in or out: the empty gun's (its slide back) or the loaded one's.
+bool slide_back_for_anim() { return s_sl_empty_at_drop && !s_sl_fwd_empty; }
 // ONE CHAMBERED ROUND. With the magazine out a pistol fires exactly once (the round already in
 // the chamber), then nothing until a fresh magazine is seated. Counted on trigger press edges
 // while the reload is in flight; the press itself is seen through the ForceTube's fire stamp.
@@ -89,10 +99,10 @@ void slide_chamber_spent(const char* why, int press_delay_ms) {
     if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chambered round fired (%s), trigger now dead until the seat", why);
     if (s_sl_press_pending) { s_sl_press_pending = false; s_sl_press_due_at = now_ticks() + ms_to_ticks(press_delay_ms); }
     if (s_sl_chamber_left <= 0) {
-        // The gun is empty NOW: the slide locks back and stays there until the rack after
-        // the seat (from the headset, 2026-09-06: the chambered shot did not lock the slide).
-        s_sl_empty_at_drop = true; s_sl_locked_back = true;
-        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chamber empty after the shot: locked back, the seat will want a rack");
+        // The gun is empty NOW, and its slide went home: nothing holds it back with the magazine out (s_sl_fwd_empty).
+        // The seat will want a rack from forward.
+        s_sl_empty_at_drop = true; s_sl_locked_back = false; s_sl_fwd_empty = true;
+        if (g_cfg.slide_log || g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE chamber empty after the shot: the slide closed on it (no magazine to hold it back), the seat will want a rack");
     }
 }
 // The weapon AnimBP's ammunition frame: 0 = empty / slide locked back, else loaded. -1 = none.
@@ -491,6 +501,8 @@ void slide_update(const Vec3& head) {
             slide_chamber_spent("the trigger", 150);
         s_sl_trig_prev = trig;
     }
+    // A round in the chamber again (the rack, or the game's reload with no rack to wait for): the slide is a loaded gun's.
+    if (s_sl_fwd_empty && am_chamber() > 0) s_sl_fwd_empty = false;
     // The lock-back after a reload: hold the ammunition pose at frame 0 until a rack completes.
     // The game's own loaded frame is captured the first time it reads non-zero after the seat
     // (the reload's ammo landing), so the restore is the weapon's value, not a guess.
@@ -517,7 +529,7 @@ void slide_update(const Vec3& head) {
                 if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame")) {
                     // An empty gun shows the slide back (0); a gun with a round chambered keeps the
                     // pose it had before the drop (the frame is the slide, not the counter).
-                    if (!IsBadWritePtr(p, sizeof(int32_t))) { if (*p != 0 && s_sl_lock_frame == 0) s_sl_lock_frame = *p; *p = s_sl_empty_at_drop ? 0 : slide_forward_frame(); s_ep_held = true; }
+                    if (!IsBadWritePtr(p, sizeof(int32_t))) { if (*p != 0 && s_sl_lock_frame == 0) s_sl_lock_frame = *p; *p = slide_back_for_anim() ? 0 : slide_forward_frame(); s_ep_held = true; }
                 }
             }
         } else if (s_ep_held) {
@@ -534,7 +546,7 @@ void slide_update(const Vec3& head) {
     // out instead of s_sl_reload_due waiting forever behind a frozen slide.
     if (!reload_rack_available() && s_sl_lock_pending) {
         s_sl_rack_done = true;
-        if (reload_weapon_anim_instance() == nullptr) { s_sl_lock_pending = false; s_sl_rack_done = false; s_sl_locked_back = false; }
+        if (reload_weapon_anim_instance() == nullptr) { s_sl_lock_pending = false; s_sl_rack_done = false; s_sl_locked_back = false; s_sl_fwd_empty = false; }
     }
     if (s_sl_lock_pending) {
         if (auto* animbp = reload_weapon_anim_instance()) {
@@ -543,11 +555,11 @@ void slide_update(const Vec3& head) {
                     if (s_sl_rack_done) {
                         *p = slide_forward_frame();
                         s_sl_fwd_frame = *p; s_sl_fwd_until = now_ticks() + ms_to_ticks(400); s_sl_fwd_zeroed = 0; s_sl_fwd_inst = animbp;
-                        s_sl_lock_pending = false; s_sl_rack_done = false; s_sl_locked_back = false;
+                        s_sl_lock_pending = false; s_sl_rack_done = false; s_sl_locked_back = false; s_sl_fwd_empty = false;
                         if (g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] SLIDE rack complete, pose restored to frame %d, fire unblocked", s_sl_lock_frame);
                     } else {
                         if (*p != 0 && s_sl_lock_frame == 0) s_sl_lock_frame = *p;
-                        *p = 0;
+                        *p = s_sl_fwd_empty ? slide_forward_frame() : 0;   // closed on an empty chamber: forward until the rack
                     }
                 }
             }
@@ -825,12 +837,13 @@ void slide_update(const Vec3& head) {
     // back, so it only goes a short way further -- the whole travel on top took it twice as far back as a slide
     // goes (user 2026-11-12) -- and reaching most of that short way is the release.
     const float locked_cm = rw_held().rack.locked_pull * 100.0f;
-    const bool short_release = s_sl_lock_pending && locked_cm > 0.0f;
+    const bool short_release = slide_held_back() && s_sl_lock_pending && locked_cm > 0.0f;
     if (short_release && locked_cm < travel_cm) travel_cm = locked_cm;
     if (pull_cm > travel_cm) pull_cm = travel_cm;
     g_slide_pull.store(pull_cm / 304.8f, std::memory_order_relaxed);
-    // A locked-back slide only needs the slide RELEASE: a quarter of the travel and let go.
-    const bool at_end = pull_cm >= travel_cm * (short_release ? 0.8f : (s_sl_lock_pending ? 0.25f : 0.92f));
+    // A locked-back slide only needs the slide RELEASE: a quarter of the travel and let go. One that closed on an empty
+    // chamber is a whole rack.
+    const bool at_end = pull_cm >= travel_cm * (short_release ? 0.8f : (s_sl_lock_pending && !s_sl_fwd_empty ? 0.25f : 0.92f));
     if (at_end && !s_sl_racked) {
         s_sl_racked = true;
         pump_haptic(0.08f, 1.0f);
@@ -1429,7 +1442,7 @@ void hidden_reload_tick() {
         && s_reload == ReloadState::Idle && !s_sl_reload_due && !s_sl_pressed_early && !weapon_in_list(g_cfg.reload_skip_weapons) && !rw_manual_off()) {
         // The last round went out and the game reloads underneath: freeze the pose, mute it, show
         // empty, dead trigger. Nothing clears this but our own reload (reload_press_now) or a swap.
-        s_true_empty = true; s_hide_display = true;
+        s_true_empty = true; s_hide_display = true; s_sl_fwd_empty = false;   // ran dry with the magazine in: held back
         s_dry_tail = true; s_dry_tail_at = nowt; s_dry_tail_seen = nowt;
         ak_mute_begin();
         reload_state_hold_begin();
@@ -2009,7 +2022,7 @@ void slide_copy_tick() {
         if (s_sc_seq.get() != nullptr && s_sc_len > 0.0f) {
             const float pull = g_slide_pull.load(std::memory_order_relaxed);
             float frac = (g_cfg.slide_travel > 0.0f) ? std::fmin(1.0f, std::fmax(0.0f, pull / g_cfg.slide_travel)) : 0.0f;
-            if (s_true_empty || s_sl_lock_pending || s_sl_locked_back) frac = 1.0f;   // locked back
+            if (slide_held_back()) frac = 1.0f;   // locked back
             float t = s_sc_len - frac * g_cfg.slide_copy_rel;
             if (g_cfg.slide_copy_sweep) {
                 static long long s_t0 = 0;
@@ -2954,7 +2967,7 @@ bool rack_lock_back_cm(float* cm) {
     if (cal_lock_back(cm)) return true;
     const float lb = rw_held().rack.lock_back;
     if (!(lb > 0.0f)) return false;
-    if (!(s_sl_lock_pending || s_sl_locked_back || s_true_empty || am_dry())) return false;
+    if (s_sl_fwd_empty || !(s_sl_lock_pending || s_sl_locked_back || s_true_empty || am_dry())) return false;
     *cm = lb;
     return true;
 }
