@@ -215,6 +215,9 @@ double s_mb_r0_loc[3] = {0.0, 0.0, 0.0}, s_mb_r0_rot[3] = {0.0, 0.0, 0.0};
 QD     s_mb_dq{0.0, 0.0, 0.0, 1.0};
 double s_mb_dt[3] = {0.0, 0.0, 0.0};
 int    s_mb_stale = 0;              // ticks left before the bones show the animation just set (they lag; 2 to be sure)
+int    s_mb_settle = 0;             // ticks left after a hand-back for the bones to return before the mesh goes back
+TrackedObject s_mb_settle_comp;     // the mesh handed back, while it settles
+uint64_t s_mb_ticked = ~0ull;       // s_engine_tick of the lock's last tick: once an engine tick
 int    s_mb_logged = 0;             // dev: the first measurements of a posing, logged
 std::string s_mb_key;               // weapon/animation the lock is measured for now
 struct MbSeen { std::string key; QD dq; double dt[3]; };
@@ -308,7 +311,7 @@ void mb_seen_keep(const std::string& k, const QD& dq, const double dt[3]) {
 // reload ~2.5 cm away from the start's (mostly back), applied for the two stale ticks of the next push: the "back for a
 // frame" jitter.
 bool s_mb_kept = false;
-void ma_body_new_anim(const std::string& anim) { s_mb_stale = 2; s_mb_kept = false; s_mb_key = weapon_key() + "/" + anim; }
+void ma_body_new_anim(const std::string& anim) { s_mb_stale = 2; s_mb_kept = false; s_mb_key = weapon_key() + "/" + anim; s_mb_ticked = ~0ull; }
 // The mesh's relative transform R0 * D (its relative scale is 1 on these guns).
 void ma_body_apply_d(API::UObject* comp, const QD& dq, const double dt[3]) {
     // Unchanged (a still pull, a held frame): the mesh already sits there, so no engine call. 0.005 cm / ~0.01 deg.
@@ -326,7 +329,33 @@ void ma_body_apply_d(API::UObject* comp, const QD& dq, const double dt[3]) {
     s_mb_dq = dq; for (int i = 0; i < 3; ++i) s_mb_dt[i] = dt[i];
     s_mb_d_ok = true;
 }
+// The body bone's correction for the bones as they are now: D = rest * inverse(now).
+bool mb_measure(API::UObject* comp, QD* dq, double dt[3], XformD* bone) {
+    XformD p{};
+    if (!sp_socket_component(comp, s_mb_bone, &p)) return false;
+    const QD qr{s_mb_rest.qx, s_mb_rest.qy, s_mb_rest.qz, s_mb_rest.qw}, qp{p.qx, p.qy, p.qz, p.qw};
+    *dq = qd_mul(qr, qd_conj(qp));
+    const double tp[3] = {p.tx, p.ty, p.tz};
+    double rt[3]; qd_rot(*dq, tp, rt);
+    const double rest_t[3] = {s_mb_rest.tx, s_mb_rest.ty, s_mb_rest.tz};
+    for (int i = 0; i < 3; ++i) { dt[i] = rest_t[i] - rt[i]; if (!std::isfinite(dt[i])) return false; }
+    if (bone != nullptr) *bone = p;
+    return true;
+}
+// The bone where the game's own animation had it when the posing began: the bones have not taken the new animation yet
+// (or have already gone back to the game's), so the drawn gun needs no correction this frame. 0.2 cm / ~0.5 deg.
+bool mb_at_rest(const XformD& p) {
+    const double dx = p.tx - s_mb_rest.tx, dy = p.ty - s_mb_rest.ty, dz = p.tz - s_mb_rest.tz;
+    const double dot = std::fabs(p.qx * s_mb_rest.qx + p.qy * s_mb_rest.qy + p.qz * s_mb_rest.qz + p.qw * s_mb_rest.qw);
+    return dx * dx + dy * dy + dz * dz < 0.04 && dot > 0.99999;
+}
+// The mesh back where it sat, now: the end of a settle, or a new posing that must read its rest from the mesh unmoved.
+void mb_settle_finish() {
+    if (auto* c = s_mb_settle_comp.get()) np_set_rel(c, s_mb_r0_loc, s_mb_r0_rot);
+    s_mb_settle = 0; s_mb_settle_comp = TrackedObject{}; s_mb_d_ok = false;
+}
 void ma_body_begin(API::UObject* comp) {
+    mb_settle_finish();
     s_mb_on = false; s_mb_d_ok = false; s_mb_said = false; s_mb_logged = 0;
     for (int i = 0; i < 3; ++i) s_mb_dt[i] = 0.0;
     const std::string& b = rw_held().body_bone;
@@ -343,21 +372,29 @@ void ma_body_begin(API::UObject* comp) {
     for (int i = 0; i < 3; ++i) { s_mb_r0_loc[i] = pl[i]; s_mb_r0_rot[i] = pr[i]; }
     s_mb_on = true;
 }
+// ONCE AN ENGINE TICK while the gun is posed (ma_tick), not only when a pose time is set: the bones take a new animation a
+// tick or two after it is set, and a magazine gripped and held still sets no time, so the lock has to follow them anyway.
 void ma_body_tick(API::UObject* comp) {
     if (!s_mb_on || comp == nullptr) return;
+    if (s_mb_ticked == (uint64_t)s_engine_tick) return;
+    s_mb_ticked = (uint64_t)s_engine_tick;
     if (s_mb_stale > 0) {
         --s_mb_stale;
+        // THE BONES STILL SHOW THE GAME'S POSE on the tick the animation is set: the known correction applied then moved
+        // the whole gun ~7 cm for a frame (the Magnum: its magazine drawn off the well as it was grabbed, and the copy in
+        // the hand placed from there the frame after; user 2026-11-28, "a magazine flashing visible ... 1 frame, probably
+        // 2"). No correction until the bone has left where the game had it.
+        XformD now{}; QD mdq{}; double mdt[3];
+        if (mb_measure(comp, &mdq, mdt, &now) && mb_at_rest(now)) {
+            const QD id{0.0, 0.0, 0.0, 1.0}; const double zero[3] = {0.0, 0.0, 0.0};
+            ma_body_apply_d(comp, id, zero);
+            return;
+        }
         if (const MbSeen* e = mb_seen_find(s_mb_key)) ma_body_apply_d(comp, e->dq, e->dt);
         return;   // nothing known: the D it has (identity on a first pose) stands for these ticks
     }
-    XformD p{};
-    if (!sp_socket_component(comp, s_mb_bone, &p)) return;
-    const QD qr{s_mb_rest.qx, s_mb_rest.qy, s_mb_rest.qz, s_mb_rest.qw}, qp{p.qx, p.qy, p.qz, p.qw};
-    const QD dq = qd_mul(qr, qd_conj(qp));
-    const double tp[3] = {p.tx, p.ty, p.tz};
-    double rt[3]; qd_rot(dq, tp, rt);
-    const double dt[3] = {s_mb_rest.tx - rt[0], s_mb_rest.ty - rt[1], s_mb_rest.tz - rt[2]};
-    for (int i = 0; i < 3; ++i) if (!std::isfinite(dt[i])) return;
+    QD dq{}; double dt[3];
+    if (!mb_measure(comp, &dq, dt, nullptr)) return;
 #if HALO_VR_DEV
     // The first measurements of a posing against what was applied before them: a correction that jumps here is the jitter.
     if (g_cfg.reload_vr_log && s_mb_logged < 4) {
@@ -376,10 +413,29 @@ void ma_body_tick(API::UObject* comp) {
                              cm, deg, rw_held().body_bone.c_str());
     }
 }
+// HANDED BACK: the bones keep the posed pose for a tick or two, so putting the mesh back at once drew the gun ~7 cm off
+// for a frame, the other way (and with the hand's magazine copy still drawn in the well: two magazines, one off it). The
+// correction follows the bones until the body bone is back where the game had it, three ticks at most (ma_body_settle_tick).
 void ma_body_end(API::UObject* comp) {
-    if (s_mb_on && comp != nullptr) np_set_rel(comp, s_mb_r0_loc, s_mb_r0_rot);
-    s_mb_on = false; s_mb_d_ok = false;
+    if (s_mb_on && comp != nullptr) {
+        if (s_mb_d_ok) { s_mb_settle = 3; s_mb_settle_comp.set(comp); }
+        else np_set_rel(comp, s_mb_r0_loc, s_mb_r0_rot);
+    }
+    s_mb_on = false;
+    if (s_mb_settle == 0) s_mb_d_ok = false;
     mb_seen_save();   // once a posing, and only if a measurement changed
+}
+void ma_body_settle_tick() {
+    if (s_mb_settle <= 0) return;
+    auto* comp = s_mb_settle_comp.get();
+    --s_mb_settle;
+    XformD now{}; QD dq{}; double dt[3];
+    // Out of ticks, another weapon in the hand, or the bone back where the game had it: the mesh goes back now.
+    if (comp == nullptr || comp != reload_weapon_default_comp() || s_mb_settle == 0 || !mb_measure(comp, &dq, dt, &now) || mb_at_rest(now)) {
+        mb_settle_finish();
+        return;
+    }
+    ma_body_apply_d(comp, dq, dt);
 }
 // The gun's world frame as it was before the lock moved it: gx * inverse(D).
 void ma_body_uncomp(XformD* gx) {
@@ -1579,7 +1635,12 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
 void ma_markers_tick();
 // ONCE A GAME TICK (reload_engine_ticks): plays advance, a grab on the magazine in the gun starts a pull.
 void ma_tick_body();
-void ma_tick() { ma_tick_body(); ma_markers_tick(); }
+void ma_tick() {
+    ma_body_settle_tick();
+    ma_tick_body();
+    if (s_ma_posed) if (auto* c = s_ma_comp.get()) ma_body_tick(c);   // a tick that set no pose time still follows the bones
+    ma_markers_tick();
+}
 bool ma_pulling() { return s_ma == Ma::Pull; }
 bool ma_grip_locked() { return s_ma == Ma::Pull && s_ma_grip_lock; }
 void ma_tick_body() {
