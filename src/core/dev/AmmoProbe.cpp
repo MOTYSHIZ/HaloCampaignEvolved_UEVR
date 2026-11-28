@@ -747,6 +747,54 @@ void mp_cpu(API::UObject* c) {
     if (f != nullptr) { fclose(f); say("cpu: dumped to %s", path); }
 }
 
+// plist=cur|base|masked|mid: walks the material's instance chain and logs, per instance, its texture parameter
+// overrides and static switch overrides (name, association, layer index, value) and its material layers. Textures and
+// switches set inside a material LAYER carry association 0 and the layer's index, and the global-name setters and
+// getters do not reach them: tl:/gl: below do.
+int mp_prop_off(API::UObject* o, const wchar_t* name) {
+    for (API::UStruct* c = o->get_class(); c != nullptr; c = c->get_super_struct())
+        if (auto* p = c->find_property(name)) return p->get_offset();
+    return -1;
+}
+void mp_plist(API::UObject* m) {
+    for (int depth = 0; m != nullptr && uobject_slot_valid(m) && depth < 6; ++depth) {
+        auto* base = reinterpret_cast<uint8_t*>(m);
+        say("plist: [%d] %s (%s)", depth, obj_name(m).c_str(), nw(class_name_of(m)).c_str());
+        const int tp = mp_prop_off(m, L"TextureParameterValues");
+        if (tp >= 0) {
+            auto* a = reinterpret_cast<MpArr*>(base + tp);
+            for (int i = 0; a->data != nullptr && i < a->num && i < 64; ++i) {
+                auto* e = static_cast<uint8_t*>(a->data) + (size_t)i * 40;
+                say("plist:   texture '%s' assoc %d layer %d = %s", nw(reinterpret_cast<API::FName*>(e)->to_string()).c_str(), e[8],
+                    *reinterpret_cast<int32_t*>(e + 12), obj_name(*reinterpret_cast<API::UObject**>(e + 16)).c_str());
+            }
+        }
+        const int sp = mp_prop_off(m, L"StaticParametersRuntime");
+        if (sp >= 0) {
+            auto* a = reinterpret_cast<MpArr*>(base + sp);
+            for (int i = 0; a->data != nullptr && i < a->num && i < 128; ++i) {
+                auto* e = static_cast<uint8_t*>(a->data) + (size_t)i * 40;
+                say("plist:   switch '%s' assoc %d layer %d override %d = %d", nw(reinterpret_cast<API::FName*>(e)->to_string()).c_str(), e[8],
+                    *reinterpret_cast<int32_t*>(e + 12), e[16] != 0, e[36] != 0);
+            }
+            for (int k = 0; k < 2; ++k) {   // MaterialLayers: the layer and blend function arrays
+                auto* la = reinterpret_cast<MpArr*>(base + sp + 16 + k * 16);
+                for (int i = 0; la->data != nullptr && i < la->num && i < 16; ++i)
+                    say("plist:   %s[%d] = %s", k == 0 ? "layer" : "blend", i, obj_name(static_cast<API::UObject**>(la->data)[i]).c_str());
+            }
+        }
+        const int pp = mp_prop_off(m, L"Parent");
+        m = pp >= 0 ? *reinterpret_cast<API::UObject**>(base + pp) : nullptr;
+    }
+}
+// FMaterialParameterInfo { FName Name; uint8 Association; int32 Index; } -- association 0 = a layer's parameter.
+void mp_put_info(MpCall& k, const wchar_t* prop, const std::wstring& name, uint8_t assoc, int32_t index) {
+    alignas(8) uint8_t info[16] = {0};
+    const API::FName nm = make_fname(name.c_str());
+    memcpy(info, &nm, sizeof(nm)); info[8] = assoc; memcpy(info + 12, &index, 4);
+    k.put(prop, info, sizeof(info));
+}
+
 void mat_probe_tick(API::UObject* actor) {
     if (s_mp_last == g_cfg.ammo_probe_mat) return;
     s_mp_last = g_cfg.ammo_probe_mat;
@@ -819,6 +867,14 @@ void mat_probe_tick(API::UObject* actor) {
             continue;
         }
         if (key == "cpu") { mp_cpu(c); continue; }
+        if (key == "plist") {
+            API::UObject* m = val == "mid" ? s_mp_mid.get() : val == "cur" || val.empty() ? mat_at(c, 0)
+                            : API::get()->find_uobject<API::UObject>(val == "masked" ? L"MaterialInstanceConstant /Game/Weapons/Pistol/magnum/Default/Materials/MIP_Pistol_Magnum_Default_Masked.MIP_Pistol_Magnum_Default_Masked"
+                                                                    : val == "base" ? L"MaterialInstanceConstant /Game/Weapons/Pistol/magnum/Default/Materials/MIP_Pistol_Magnum_Default.MIP_Pistol_Magnum_Default"
+                                                                    : mp_widen(val).c_str());
+            if (m == nullptr) say("plist: '%s' not found", val.c_str()); else mp_plist(m);
+            continue;
+        }
         if (key == "rt")     { float f[7] = {512, 512, 2, 0, 0, 0, 0}; mp_floats(val, f, 7); mp_rt_create(actor, f); continue; }
         if (key == "rtfill") { float f[4] = {0, 0, 0, 0}; mp_floats(val, f, 4); mp_rt_fill(actor, f); continue; }
         if (key == "rtbox")  { float f[8] = {0, 0, 1, 1, 0, 0, 0, 0}; mp_floats(val, f, 8); mp_rt_tile(actor, nullptr, f[0], f[1], f[2], f[3], f + 4); continue; }
@@ -840,6 +896,19 @@ void mat_probe_tick(API::UObject* actor) {
             MpCall g(mid, L"K2_GetTextureParameterValue"); g.set_name(L"ParameterName", mp_widen(key.substr(2)));
             auto* back = g.run(mid) ? g.get<API::UObject*>(L"ReturnValue") : nullptr;
             say("mat: texture '%s' = %s %s (reads back %s)", key.substr(2).c_str(), obj_name(tex).c_str(), ran ? "set" : "FAILED", obj_name(back).c_str());
+            continue;
+        }
+        if (key.rfind("tl:", 0) == 0 || key.rfind("gl:", 0) == 0) {   // layer 0's texture parameter: set (tl:) / read (gl:)
+            const std::wstring nm = mp_widen(key.substr(3));
+            if (key[0] == 't') {
+                API::UObject* tex = val == "rt" ? s_mp_rt.get() : API::get()->find_uobject<API::UObject>(mp_widen(val).c_str());
+                if (tex == nullptr) { say("mat: texture '%s' not available", val.c_str()); continue; }
+                MpCall s(mid, L"SetTextureParameterValueByInfo"); mp_put_info(s, L"ParameterInfo", nm, 0, 0); s.set(L"Value", tex);
+                say("mat: layer texture '%s' = %s %s", key.substr(3).c_str(), obj_name(tex).c_str(), s.run(mid) ? "set" : "FAILED");
+            }
+            MpCall g(mid, L"K2_GetTextureParameterValueByInfo"); mp_put_info(g, L"ParameterInfo", nm, 0, 0);
+            auto* back = g.run(mid) ? g.get<API::UObject*>(L"ReturnValue") : nullptr;
+            say("mat: layer texture '%s' reads %s", key.substr(3).c_str(), obj_name(back).c_str());
             continue;
         }
         if (key.rfind("gt:", 0) == 0) {
