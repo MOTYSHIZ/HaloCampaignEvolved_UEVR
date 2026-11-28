@@ -601,6 +601,152 @@ void mp_loc(API::UObject* c) {
     say("mat: %s at (%.2f %.2f %.2f) rot (p %.1f y %.1f r %.1f), slot 0 %s | CPD %s", obj_name(c).c_str(), l[0], l[1], l[2], r[0], r[1], r[2],
         m ? mat_describe(m).c_str() : "null", cpd_of(c).c_str());
 }
+// ------------------------------------------------------------------ textures, render targets, mesh data
+//   rt=<w>,<h>,<fmt>,r,g,b,a   CreateRenderTarget2D (fmt: 2 = RGBA8, 3 = RGBA8 sRGB) cleared to that colour
+//   rtfill=r,g,b,a             ClearRenderTarget2D on it
+//   rtbox=u0,v0,u1,v1,r,g,b,a  one opaque canvas tile of that colour over a UV rectangle (0..1), alpha included
+//   rtcopy=<Name>              the instance's texture parameter Name drawn over the whole target (opaque)
+//   t:<Name>=rt|<object path>  SetTextureParameterValue on the instance
+//   gt:<Name>                  log the instance's texture parameter
+//   cpu                        the component's mesh: bAllowCPUAccess, LOD/section counts, and ONLY when CPU access
+//                              is on, GetSectionFromStaticMesh for each LOD 0 section, dumped to %TEMP%. Without CPU
+//                              access the vertex data was freed after upload, and reading it would crash.
+TrackedObject s_mp_rt;
+int s_mp_rt_w = 0, s_mp_rt_h = 0;
+struct MpCall {
+    API::UFunction* fn = nullptr;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    bool ok = true;
+    MpCall(API::UObject* on, const wchar_t* name) {
+        fn = on != nullptr && on->get_class() != nullptr ? on->get_class()->find_function(name) : nullptr;
+        if (fn == nullptr) { ok = false; say("mat: no function %s on %s", nw(name).c_str(), obj_name(on).c_str()); }
+    }
+    API::FProperty* prop(const wchar_t* name) {
+        if (!ok) return nullptr;
+        auto* pr = fn->find_property(name);
+        if (pr == nullptr || pr->get_offset() < 0 || pr->get_offset() + 32 > (int)sizeof(p)) { ok = false; say("mat: %s has no usable %s", nw(fn->get_fname()->to_string()).c_str(), nw(name).c_str()); return nullptr; }
+        return pr;
+    }
+    void put(const wchar_t* name, const void* v, size_t n) { if (auto* pr = prop(name)) memcpy(p + pr->get_offset(), v, n); }
+    template <class T> void set(const wchar_t* name, const T& v) { put(name, &v, sizeof(T)); }
+    void set_name(const wchar_t* name, const std::wstring& v) { const API::FName nm = make_fname(v.c_str()); put(name, &nm, sizeof(nm)); }
+    void set_bool(const wchar_t* name, bool v) {
+        auto* pr = prop(name); if (pr == nullptr) return;
+        auto* b = static_cast<API::FBoolProperty*>(pr);
+        uint8_t& byte = p[pr->get_offset() + b->get_byte_offset()];
+        byte = v ? (uint8_t)(byte | b->get_byte_mask()) : (uint8_t)(byte & ~b->get_byte_mask());
+    }
+    void set_vec2(const wchar_t* name, double x, double y) { const double v[2] = {x, y}; put(name, v, sizeof(v)); }   // FVector2D is doubles on UE5
+    template <class T> T get(const wchar_t* name) { T v{}; if (auto* pr = prop(name)) memcpy(&v, p + pr->get_offset(), sizeof(T)); return v; }
+    void* at(const wchar_t* name) { auto* pr = prop(name); return pr ? p + pr->get_offset() : nullptr; }
+    bool run(API::UObject* on) { if (ok) on->process_event(fn, p); return ok; }
+};
+API::UObject* mp_cdo(const wchar_t* cls_path) {
+    auto* cls = API::get()->find_uobject<API::UClass>(cls_path);
+    return cls != nullptr ? cls->get_class_default_object() : nullptr;
+}
+API::UObject* mp_krl() { return mp_cdo(L"Class /Script/Engine.KismetRenderingLibrary"); }
+bool mp_obj_bool(API::UObject* o, const wchar_t* name, bool* out) {
+    for (API::UStruct* c = o->get_class(); c != nullptr; c = c->get_super_struct()) {
+        auto* pr = c->find_property(name);
+        if (pr == nullptr) continue;
+        auto* b = static_cast<API::FBoolProperty*>(pr);
+        *out = (reinterpret_cast<uint8_t*>(o)[pr->get_offset() + b->get_byte_offset()] & b->get_byte_mask()) != 0;
+        return true;
+    }
+    return false;
+}
+void mp_rt_create(API::UObject* wc, const float* f) {
+    auto* lib = mp_krl(); if (lib == nullptr) { say("mat: no KismetRenderingLibrary"); return; }
+    MpCall k(lib, L"CreateRenderTarget2D");
+    k.set(L"WorldContextObject", wc);
+    k.set(L"Width", (int32_t)f[0]); k.set(L"Height", (int32_t)f[1]);
+    k.set(L"Format", (uint8_t)f[2]);
+    k.put(L"ClearColor", f + 3, sizeof(float) * 4);
+    k.set_bool(L"bAutoGenerateMipMaps", false);
+    API::UObject* rt = k.run(lib) ? k.get<API::UObject*>(L"ReturnValue") : nullptr;
+    s_mp_rt.set(rt); s_mp_rt_w = (int)f[0]; s_mp_rt_h = (int)f[1];
+    say("mat: render target %dx%d fmt %d clear (%.2f %.2f %.2f %.2f) -> %s", (int)f[0], (int)f[1], (int)f[2], f[3], f[4], f[5], f[6], obj_name(rt).c_str());
+}
+void mp_rt_fill(API::UObject* wc, const float* rgba) {
+    auto* lib = mp_krl(); auto* rt = s_mp_rt.get();
+    if (lib == nullptr || rt == nullptr) { say("mat: rtfill needs rt= first"); return; }
+    MpCall k(lib, L"ClearRenderTarget2D");
+    k.set(L"WorldContextObject", wc); k.set(L"TextureRenderTarget", rt); k.put(L"ClearColor", rgba, sizeof(float) * 4);
+    say("mat: rtfill (%.2f %.2f %.2f %.2f) %s", rgba[0], rgba[1], rgba[2], rgba[3], k.run(lib) ? "ok" : "FAILED");
+}
+// One opaque tile into the render target: tex == nullptr draws the canvas's white texture tinted by rgba.
+void mp_rt_tile(API::UObject* wc, API::UObject* tex, double u0, double v0, double u1, double v1, const float* rgba) {
+    auto* lib = mp_krl(); auto* rt = s_mp_rt.get();
+    if (lib == nullptr || rt == nullptr) { say("mat: drawing needs rt= first"); return; }
+    MpCall b(lib, L"BeginDrawCanvasToRenderTarget");
+    b.set(L"WorldContextObject", wc); b.set(L"TextureRenderTarget", rt);
+    auto* pctx = b.prop(L"Context");
+    if (!b.run(lib)) return;
+    auto* canvas = b.get<API::UObject*>(L"Canvas");
+    alignas(16) uint8_t ctx[64] = {0};
+    int32_t ctx_n = 0;
+    if (pctx != nullptr) {
+        auto* st = static_cast<API::FStructProperty*>(pctx)->get_struct();
+        ctx_n = st != nullptr ? st->get_struct_size() : 0;
+        if (ctx_n > 0 && ctx_n <= (int32_t)sizeof(ctx)) memcpy(ctx, b.p + pctx->get_offset(), (size_t)ctx_n); else ctx_n = 0;
+    }
+    if (canvas == nullptr || ctx_n == 0) { say("mat: no canvas (%s, context %d bytes)", obj_name(canvas).c_str(), ctx_n); return; }
+    MpCall d(canvas, L"K2_DrawTexture");
+    d.set(L"RenderTexture", tex);
+    d.set_vec2(L"ScreenPosition", u0 * s_mp_rt_w, v0 * s_mp_rt_h);
+    d.set_vec2(L"ScreenSize", (u1 - u0) * s_mp_rt_w, (v1 - v0) * s_mp_rt_h);
+    d.set_vec2(L"CoordinatePosition", tex ? u0 : 0.0, tex ? v0 : 0.0);
+    d.set_vec2(L"CoordinateSize", tex ? (u1 - u0) : 1.0, tex ? (v1 - v0) : 1.0);
+    d.put(L"RenderColor", rgba, sizeof(float) * 4);
+    d.set(L"BlendMode", (uint8_t)0);   // BLEND_Opaque: the tile's alpha is written, not blended
+    d.set(L"Rotation", 0.0f);
+    d.set_vec2(L"PivotPoint", 0.5, 0.5);
+    const bool drawn = d.run(canvas);
+    MpCall e(lib, L"EndDrawCanvasToRenderTarget");
+    e.set(L"WorldContextObject", wc); e.put(L"Context", ctx, (size_t)ctx_n);
+    e.run(lib);
+    say("mat: tile %s uv (%.3f %.3f)-(%.3f %.3f) colour (%.2f %.2f %.2f %.2f) %s", tex ? obj_name(tex).c_str() : "white",
+        u0, v0, u1, v1, rgba[0], rgba[1], rgba[2], rgba[3], drawn ? "drawn" : "FAILED");
+}
+struct MpArr { void* data; int32_t num; int32_t max; };
+void mp_cpu(API::UObject* c) {
+    auto** smp = c->get_property_data<API::UObject*>(L"StaticMesh");
+    auto* sm = smp != nullptr ? *smp : nullptr;
+    if (sm == nullptr || !uobject_slot_valid(sm)) { say("cpu: %s has no static mesh", obj_name(c).c_str()); return; }
+    bool cpu = false;
+    const bool have = mp_obj_bool(sm, L"bAllowCPUAccess", &cpu);
+    int lods = -1, secs = -1;
+    { MpCall k(sm, L"GetNumLODs"); if (k.run(sm)) lods = k.get<int32_t>(L"ReturnValue"); }
+    { MpCall k(sm, L"GetNumSections"); k.set(L"InLOD", (int32_t)0); if (k.run(sm)) secs = k.get<int32_t>(L"ReturnValue"); }
+    say("cpu: mesh %s bAllowCPUAccess %s, LODs %d, LOD0 sections %d", obj_name(sm).c_str(), have ? (cpu ? "TRUE" : "false") : "(no property)", lods, secs);
+    if (!cpu) { say("cpu: no CPU access -- vertex data not read (it would crash)"); return; }
+    auto* lib = mp_cdo(L"Class /Script/ProceduralMeshComponent.KismetProceduralMeshLibrary");
+    if (lib == nullptr) { say("cpu: no KismetProceduralMeshLibrary"); return; }
+    char path[MAX_PATH] = {0};
+    GetTempPathA(MAX_PATH, path);
+    strcat_s(path, "halo_meshdump.txt");
+    FILE* f = nullptr; fopen_s(&f, path, "w");
+    for (int s = 0; s < (secs > 0 ? secs : 1) && s < 16; ++s) {
+        MpCall k(lib, L"GetSectionFromStaticMesh");
+        k.set(L"InMesh", sm); k.set(L"LODIndex", (int32_t)0); k.set(L"SectionIndex", (int32_t)s);
+        auto* pv = static_cast<MpArr*>(k.at(L"Vertices")); auto* pt = static_cast<MpArr*>(k.at(L"Triangles")); auto* pu = static_cast<MpArr*>(k.at(L"UVs"));
+        if (!k.run(lib) || pv == nullptr || pt == nullptr || pu == nullptr) continue;
+        // The out arrays are the engine's allocations; a dev probe leaks them rather than free them with the wrong allocator.
+        const double* v = static_cast<const double*>(pv->data); const double* uv = static_cast<const double*>(pu->data);
+        double lo[3] = {1e30, 1e30, 1e30}, hi[3] = {-1e30, -1e30, -1e30};
+        for (int i = 0; i < pv->num && v; ++i) for (int a = 0; a < 3; ++a) { lo[a] = std::fmin(lo[a], v[i * 3 + a]); hi[a] = std::fmax(hi[a], v[i * 3 + a]); }
+        say("cpu: section %d: %d vertices, %d indices, %d UVs, bounds (%.2f %.2f %.2f)-(%.2f %.2f %.2f)", s, pv->num, pt->num, pu->num, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+        if (f != nullptr) {
+            fprintf(f, "section %d vertices %d indices %d\n", s, pv->num, pt->num);
+            for (int i = 0; i < pv->num && v; ++i) fprintf(f, "v %.4f %.4f %.4f %.5f %.5f\n", v[i * 3], v[i * 3 + 1], v[i * 3 + 2], (uv && i < pu->num) ? uv[i * 2] : 0.0, (uv && i < pu->num) ? uv[i * 2 + 1] : 0.0);
+            const int32_t* t = static_cast<const int32_t*>(pt->data);
+            for (int i = 0; i + 2 < pt->num && t; i += 3) fprintf(f, "t %d %d %d\n", t[i], t[i + 1], t[i + 2]);
+        }
+    }
+    if (f != nullptr) { fclose(f); say("cpu: dumped to %s", path); }
+}
+
 void mat_probe_tick(API::UObject* actor) {
     if (s_mp_last == g_cfg.ammo_probe_mat) return;
     s_mp_last = g_cfg.ammo_probe_mat;
@@ -672,8 +818,36 @@ void mat_probe_tick(API::UObject* actor) {
             say("mat: CPD[%d] = %.3f -> %s", atoi(key.c_str() + 4), v, cpd_of(c).c_str());
             continue;
         }
+        if (key == "cpu") { mp_cpu(c); continue; }
+        if (key == "rt")     { float f[7] = {512, 512, 2, 0, 0, 0, 0}; mp_floats(val, f, 7); mp_rt_create(actor, f); continue; }
+        if (key == "rtfill") { float f[4] = {0, 0, 0, 0}; mp_floats(val, f, 4); mp_rt_fill(actor, f); continue; }
+        if (key == "rtbox")  { float f[8] = {0, 0, 1, 1, 0, 0, 0, 0}; mp_floats(val, f, 8); mp_rt_tile(actor, nullptr, f[0], f[1], f[2], f[3], f + 4); continue; }
         auto* mid = s_mp_mid.get();
         if (mid == nullptr) { say("mat: '%s' needs mat= first", tok.c_str()); continue; }
+        if (key == "rtcopy") {
+            MpCall g(mid, L"K2_GetTextureParameterValue"); g.set_name(L"ParameterName", mp_widen(val));
+            auto* tex = g.run(mid) ? g.get<API::UObject*>(L"ReturnValue") : nullptr;
+            const float white[4] = {1, 1, 1, 1};
+            if (tex == nullptr) say("mat: rtcopy: '%s' has no texture", val.c_str());
+            else mp_rt_tile(actor, tex, 0.0, 0.0, 1.0, 1.0, white);
+            continue;
+        }
+        if (key.rfind("t:", 0) == 0) {
+            API::UObject* tex = val == "rt" ? s_mp_rt.get() : API::get()->find_uobject<API::UObject>(mp_widen(val).c_str());
+            if (tex == nullptr) { say("mat: texture '%s' not available", val.c_str()); continue; }
+            MpCall s(mid, L"SetTextureParameterValue"); s.set_name(L"ParameterName", mp_widen(key.substr(2))); s.set(L"Value", tex);
+            const bool ran = s.run(mid);
+            MpCall g(mid, L"K2_GetTextureParameterValue"); g.set_name(L"ParameterName", mp_widen(key.substr(2)));
+            auto* back = g.run(mid) ? g.get<API::UObject*>(L"ReturnValue") : nullptr;
+            say("mat: texture '%s' = %s %s (reads back %s)", key.substr(2).c_str(), obj_name(tex).c_str(), ran ? "set" : "FAILED", obj_name(back).c_str());
+            continue;
+        }
+        if (key.rfind("gt:", 0) == 0) {
+            MpCall g(mid, L"K2_GetTextureParameterValue"); g.set_name(L"ParameterName", mp_widen(key.substr(3)));
+            auto* tex = g.run(mid) ? g.get<API::UObject*>(L"ReturnValue") : nullptr;
+            say("mat: texture '%s' reads %s (%s)", key.substr(3).c_str(), obj_name(tex).c_str(), tex ? nw(class_name_of(tex)).c_str() : "-");
+            continue;
+        }
         if (key.rfind("s:", 0) == 0) {
             float v = 0.0f; mp_floats(val, &v, 1);
             const std::wstring nm = mp_widen(key.substr(2));
