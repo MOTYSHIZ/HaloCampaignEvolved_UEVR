@@ -1986,6 +1986,7 @@
     int   reload_state_death   = 1;
     int   reload_state_level   = 0;
     bool  reload_state_log     = false;
+    int   reload_flash_trace   = 0;       // dev: 1 = the magazine parts frame by frame around each magazine state change (MAGFLASH)
     // PER WEAPON (from the headset, 2026-09-10: "the magnum mag offset needs to be up higher"). One belt
     // point does not suit every magazine: the assets have their own pivots, so a pistol mag hangs
     // lower off the same point than a rifle mag does. Entries are "WeaponSubstring:x/y/z" in the
@@ -2096,6 +2097,7 @@
     int   ammo_probe_digits = -1;      // >= 0: the AR/BR display digits are set to this
     int   ammo_probe_digits_mode = 1;  // 1 custom primitive data, 2 the slot's dynamic instance, 3 SetScalarParameterValueOnMaterials
     char  ammo_probe_do[200] = "";     // "<nonce>:<step>,...": fire<ms>, shots<n>, reload, swap, wait<ms>, refresh, cradle
+    char  ammo_probe_mat[400] = "";    // "<nonce>:op;op;...": material tests on one weapon part (AmmoProbe.cpp, "material probe")
     int   ammo_probe_parts = 0;        // 1: the weapon's parts and the left hand's bones during the game's reload (and after a shot); 2 every tick
     char  reload_mag_off_w[256] = "Magnum:-0.22/-0.50/0.00";
     // THE RELOAD WHILE RUNNING (from the headset, 2026-09-11: the mag is not keeping up, reloading on the

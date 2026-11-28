@@ -52,6 +52,8 @@ bool core_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "ammoprobedigits")    == 0) { g_cfg.ammo_probe_digits = (int)v; return true; }
     if (_stricmp(key, "ammoprobedigitsmode") == 0) { g_cfg.ammo_probe_digits_mode = (int)v; return true; }
     if (_stricmp(key, "ammoprobedo")        == 0) { strncpy_s(g_cfg.ammo_probe_do, val, _TRUNCATE); return true; }
+    if (_stricmp(key, "ammoprobemat")       == 0) { strncpy_s(g_cfg.ammo_probe_mat, val, _TRUNCATE); return true; }
+    if (_stricmp(key, "reloadflashtrace")   == 0) { g_cfg.reload_flash_trace = (int)v; return true; }
     if (_stricmp(key, "ammoprobeparts")     == 0) { g_cfg.ammo_probe_parts = (int)v; return true; }
     // The palette weapon's diagnostic log switch, also read by the wrist HUD's one-shot widget log.
     if (_stricmp(key, "palettewpnlog")  == 0) { g_cfg.palette_weapon_log   = (v != 0.0); return true; }

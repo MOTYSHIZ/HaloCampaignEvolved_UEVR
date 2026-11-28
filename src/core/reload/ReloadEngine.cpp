@@ -1741,6 +1741,7 @@ ReloadHandNow reload_engine_hand_now() {
     return n;
 }
 
+void reload_flash_trace_tick();   // dev: the magazine parts frame by frame around a magazine state change
 void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     // A SHELL LET GO goes back to the pouch: the gesture's "grip released" leaves a magazine weapon
     // waiting at the belt (MagOut), but a shell weapon has no magazine out to wait for. The same for a
@@ -1786,6 +1787,7 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos) {
     receiver_zone_tick();    // the receiver's zone, drawn (Show grab zones with one in hand, and its calibration)
     prompt_tick();           // the reload prompts (reloadprompts): PULL / MAG / SHELL over what the reload waits on
     reload_hand_publish();
+    reload_flash_trace_tick();
 }
 
 void reload_engine_released() {
@@ -2668,6 +2670,57 @@ bool reload_pose_freeze_wanted() {
                                       : "releases: the published pose tracks the hand again");
     }
     return want;
+}
+
+// THE MAGAZINE PARTS FRAME BY FRAME (dev, reloadflashtrace=1): for 600 ms after the magazine's state or the reload state
+// changes, every tick logs each magazine and rounds part of the held weapon and the held copy: shown or not, and where in
+// the gun's frame. A part drawn somewhere for one or two frames shows up as a row (user 2026-11-28, the Magnum: a magazine
+// flashing visible as the one in the gun is grabbed).
+void reload_flash_trace_tick() {
+#if HALO_VR_DEV
+    if (g_cfg.reload_flash_trace == 0) return;
+    static int s_prev_ma = -1, s_prev_rs = -1; static long long s_from = 0, s_until = 0; static int s_n = 0;
+    const int ma = (int)s_ma, rs = (int)s_reload;
+    const long long nowt = now_ticks();
+    if (ma != s_prev_ma || rs != s_prev_rs) {
+        if (s_prev_ma >= 0) { s_from = nowt; s_until = nowt + ms_to_ticks(600); s_n = 0;
+            API::get()->log_info("[Halo-CampE-UEVR] MAGFLASH change: magazine %s -> %s, reload %s -> %s", ma_name((Ma)s_prev_ma), ma_name(s_ma),
+                                 state_name((ReloadState)s_prev_rs), state_name(s_reload)); }
+        s_prev_ma = ma; s_prev_rs = rs;
+    }
+    if (nowt >= s_until) return;
+    std::string row;
+    auto part = [&](API::UObject* c, const char* tag) {
+        if (c == nullptr) return;
+        alignas(16) uint8_t v[64] = {0}; c->call_function(L"IsVisible", v);
+        Vec3 w{}; double l[3] = {0, 0, 0};
+        const bool at = call_ret_vec3(c, L"K2_GetComponentLocation", &w) && ma_world_to_gun(w, l);
+        char b[260];
+        snprintf(b, sizeof(b), " | %s %s %s (%.1f %.1f %.1f) world (%.1f %.1f %.1f)", tag, v[0] ? "SHOWN" : "hid", at ? "at" : "?", l[0], l[1], l[2], w.x, w.y, w.z);
+        row += b;
+    };
+    weapon_components([&](API::UObject* c) {
+        const std::wstring mesh = comp_mesh_lname(c);
+        if (mesh.find(L"magazine") != std::wstring::npos) part(c, c == s_mag_hidden.get() ? "gunmag(ours-hidden)" : "gunmag");
+        else if (mesh.find(L"_bullet") != std::wstring::npos) part(c, "rounds");
+        return true;
+    });
+    if (auto* hm = s_hr.mag.get()) part(hm, "heldcopy");
+    // The gun component's own world place, with no body-lock correction: the gun-frame numbers above subtract the lock,
+    // so a part that moved with the gun for one frame and a lock applied a frame late look alike without this.
+    if (auto* g = reload_weapon_default_comp()) { Vec3 gw{}; if (call_ret_vec3(g, L"K2_GetComponentLocation", &gw)) { char b[96]; snprintf(b, sizeof(b), " | gun world (%.1f %.1f %.1f)", gw.x, gw.y, gw.z); row += b; } }
+    API::get()->log_info("[Halo-CampE-UEVR] MAGFLASH +%.0f ms #%d %s/%s%s", (double)(nowt - s_from) * 1000.0 / (double)ms_to_ticks(1000), s_n++,
+                         ma_name(s_ma), state_name(s_reload), row.c_str());
+#endif
+}
+
+// Dev probes (AmmoProbe's material probe): the magazine copy drawn in the hand, or null.
+API::UObject* reload_engine_dev_held_mag() {
+#if HALO_VR_DEV
+    return s_hr.mag.get();
+#else
+    return nullptr;
+#endif
 }
 
 } // namespace halo
