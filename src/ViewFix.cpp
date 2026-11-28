@@ -4,6 +4,10 @@
 #include "UeObject.hpp"
 #include "uevr/API.hpp"
 
+#include <windows.h>
+
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -220,6 +224,170 @@ void cull_fix_tick() {
     applied_dist = g_cfg.cull_dist;
     applied_head = g_cfg.cull_head;
     applied_pc = (void*)pc;
+}
+
+// ---- THE MUZZLE FLASH FIX (fxcullfix) -----------------------------------------------------------
+
+API::UObject* load_asset_by_path(const char* path);   // Reticule.cpp: LoadAsset_Blocking, a hashed find
+
+namespace {
+
+// Every weapon's muzzle flash (AR, SMG, BR, Sniper, Magnum, Shotgun, Plasma Pistol/Rifle, Needler,
+// Needle Rifle, Spike Rifle, Fuel Rod -- 1p and 3p alike) plays through this one Niagara effect
+// type. Read from the cooked assets: it is the only weapon effect type with view-frustum culling on
+// (the tracer and idle types have it off, so they need nothing).
+constexpr char kFlashEffectTypePath[] =
+    "/Game/FX/Niagara/EffectTypes/Sandbox/MuzzleFlashes/NET_Sandbox_Weapon_Flash."
+    "NET_Sandbox_Weapon_Flash";
+constexpr int kFxMaxEntries = 8;   // scalability entries per effect type (one per platform set; this asset has 1)
+
+struct FxCullBit { uint8_t* byte = nullptr; uint8_t mask = 0; };
+struct FxCullEntry { FxCullBit frustum, precull; };
+
+// The two frustum bits of every SystemScalabilitySettings entry, resolved through reflection:
+//   SystemScalabilitySettings (FNiagaraSystemScalabilitySettingsArray) .Settings (TArray of
+//   FNiagaraSystemScalabilitySettings) [i] .VisibilityCulling .bCullByViewFrustum /
+//   .bAllowPreCullingByViewFrustum.
+// Returns the entry count, or -1 when the layout does not resolve -- the caller then leaves the
+// asset alone and says so.
+int fx_cull_entries(API::UObject* et, FxCullEntry (&out)[kFxMaxEntries]) {
+    auto* cls = et->get_class();
+    auto* p_settings = cls ? reinterpret_cast<API::FStructProperty*>(cls->find_property(L"SystemScalabilitySettings")) : nullptr;
+    auto* s_settings = p_settings ? p_settings->get_struct() : nullptr;
+    auto* p_arr      = s_settings ? reinterpret_cast<API::FArrayProperty*>(s_settings->find_property(L"Settings")) : nullptr;
+    auto* p_inner    = p_arr ? reinterpret_cast<API::FStructProperty*>(p_arr->get_inner()) : nullptr;
+    auto* s_entry    = p_inner ? p_inner->get_struct() : nullptr;
+    auto* p_vis      = s_entry ? reinterpret_cast<API::FStructProperty*>(s_entry->find_property(L"VisibilityCulling")) : nullptr;
+    auto* s_vis      = p_vis ? p_vis->get_struct() : nullptr;
+    auto* b_frustum  = s_vis ? reinterpret_cast<API::FBoolProperty*>(s_vis->find_property(L"bCullByViewFrustum")) : nullptr;
+    auto* b_precull  = s_vis ? reinterpret_cast<API::FBoolProperty*>(s_vis->find_property(L"bAllowPreCullingByViewFrustum")) : nullptr;
+    if (b_frustum == nullptr || b_precull == nullptr) return -1;
+
+    // Element stride of the TArray. The struct size comes from its ops; the aligned properties
+    // size is the fallback. Either way VisibilityCulling must fit inside one element.
+    int32_t stride = s_entry->get_struct_size();
+    if (stride <= 0) {
+        const int32_t align = (std::max)(1, s_entry->get_min_alignment());
+        stride = (s_entry->get_properties_size() + align - 1) / align * align;
+    }
+    if (stride <= 0 || p_vis->get_offset() + s_vis->get_properties_size() > stride) return -1;
+
+    struct ArrHdr { uint8_t* data; int32_t num; int32_t max; };
+    auto* hdr = reinterpret_cast<ArrHdr*>(reinterpret_cast<uint8_t*>(et) + p_settings->get_offset() + p_arr->get_offset());
+    if (IsBadReadPtr(hdr, sizeof(ArrHdr))) return -1;
+    if (hdr->num < 0 || hdr->num > kFxMaxEntries || hdr->num > hdr->max) return -1;
+    if (hdr->num == 0) return 0;
+    if (hdr->data == nullptr || IsBadWritePtr(hdr->data, (UINT_PTR)stride * (UINT_PTR)hdr->num)) return -1;
+
+    for (int i = 0; i < hdr->num; ++i) {
+        uint8_t* vis = hdr->data + (size_t)i * (size_t)stride + p_vis->get_offset();
+        out[i].frustum = { vis + b_frustum->get_offset() + b_frustum->get_byte_offset(), (uint8_t)b_frustum->get_byte_mask() };
+        out[i].precull = { vis + b_precull->get_offset() + b_precull->get_byte_offset(), (uint8_t)b_precull->get_byte_mask() };
+    }
+    return hdr->num;
+}
+
+// Make every LOADED UNiagaraSystem re-read its effect type. A system copies its effect type's
+// scalability settings when it loads (UNiagaraSystem::ResolveScalabilitySettings) and keeps the
+// copy, so a patched effect type only reaches systems loaded after the patch. UpdateScalability is
+// not a UFUNCTION; the console sink of fx.Niagara.SetSystemDenyList calls it for every system, and
+// only when a name LEAVES the list. So the list alternates between two names no asset has: setting
+// B while A is listed removes A and triggers the refresh. The very first refresh sets A first.
+// Assumes the game sets no deny list of its own (none in its shipped config).
+void fx_refresh_systems() {
+    static int s_listed = 0;   // 0 nothing of ours listed yet, 1 = A, 2 = B
+    if (s_listed == 0) {
+        API::get()->execute_command(L"fx.Niagara.SetSystemDenyList HaloVRFxRefreshA");
+        s_listed = 1;
+    }
+    if (s_listed == 1) {
+        API::get()->execute_command(L"fx.Niagara.SetSystemDenyList HaloVRFxRefreshB");
+        s_listed = 2;
+    } else {
+        API::get()->execute_command(L"fx.Niagara.SetSystemDenyList HaloVRFxRefreshA");
+        s_listed = 1;
+    }
+}
+
+}  // namespace
+
+// Why the flash vanished: Niagara's view-frustum test builds its frustum from the PlayerController's
+// view point (FNiagaraWorldManager::PrepareCachedViewInfo -> GetPlayerViewPoint), i.e. the GAME
+// camera. The aim driver points that camera along the controller; the eyes are elsewhere. With the
+// gun turned ~60-90 deg sideways the muzzle, which sits in front of the head, is outside the
+// camera's frustum, so the flash is pre-culled at spawn or culled after 1 s -- while it is in plain
+// view of the headset. Clearing the two frustum bits leaves the effect type's other culling
+// (not rendered for 1 s, distance, instance count) as authored; "not rendered" uses the real
+// render times, which are correct in VR. The cost is NPC flashes outside the view living out
+// their few frames, capped by the type's 20-instance limit.
+//
+// No stick-mode disengage: with the view lock down the game camera IS the view, and an effect
+// type without frustum culling is still correct there.
+void fx_cull_fix_tick() {
+    static int      s_want       = -1;        // last applied value of the key
+    static void*    s_pc         = nullptr;   // a new controller = a new level: check again
+    static uint32_t s_recheck_in = 0;         // polls left until the post-load re-check
+    static bool     s_patched    = false;     // this session cleared bits it may have to restore
+    static bool     s_orig_frustum[kFxMaxEntries] = {};
+    static bool     s_orig_precull[kFxMaxEntries] = {};
+    static bool     s_said_fail  = false;
+
+    const int want = g_cfg.fx_cull_fix ? 1 : 0;
+    auto* pc = API::get()->get_player_controller(0);
+    bool check = false;
+    if (want != s_want) { s_want = want; check = true; }
+    if ((void*)pc != s_pc) {
+        s_pc = (void*)pc;
+        if (pc != nullptr) {
+            check = true;
+            // The level's weapons may load after the controller appears, and a GC can drop an
+            // effect type nothing referenced yet; one more look ~20 s later (2 s poll) covers both.
+            s_recheck_in = 10;
+        }
+    } else if (s_recheck_in > 0 && --s_recheck_in == 0) {
+        check = true;
+    }
+    if (!check || pc == nullptr) return;
+    if (want == 0 && !s_patched) return;   // nothing of ours to undo
+
+    API::UObject* et = load_asset_by_path(kFlashEffectTypePath);
+    FxCullEntry entries[kFxMaxEntries];
+    const int n = (et != nullptr) ? fx_cull_entries(et, entries) : -1;
+    if (n < 0) {
+        if (!s_said_fail) {
+            s_said_fail = true;
+            API::get()->log_info("[Halo-CampE-UEVR] FXCULL: weapon flash effect type %s -- flashes stay "
+                                 "culled against the aim camera (gun turned sideways = no flash)",
+                                 et == nullptr ? "not found" : "found but its scalability layout did not resolve");
+        }
+        return;
+    }
+
+    int changed = 0;
+    for (int i = 0; i < n; ++i) {
+        FxCullBit* bits[2]  = { &entries[i].frustum, &entries[i].precull };
+        bool*      orig[2]  = { &s_orig_frustum[i], &s_orig_precull[i] };
+        for (int k = 0; k < 2; ++k) {
+            uint8_t& b = *bits[k]->byte;
+            const bool on = (b & bits[k]->mask) != 0;
+            if (want != 0) {
+                if (on) { *orig[k] = true; b &= (uint8_t)~bits[k]->mask; ++changed; }
+            } else if (*orig[k] && !on) {
+                b |= bits[k]->mask; ++changed;
+            }
+        }
+    }
+    if (want != 0 && changed > 0) s_patched = true;
+    if (want == 0) s_patched = false;
+    if (changed == 0) return;   // already in the wanted state: no refresh, no log
+
+    const auto t0 = std::chrono::steady_clock::now();
+    fx_refresh_systems();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    API::get()->log_info("[Halo-CampE-UEVR] FXCULL: weapon flash view-frustum culling %s (%d entr%s, %d bits); "
+                         "loaded Niagara systems re-read it in %.1f ms",
+                         want != 0 ? "OFF -- flashes no longer culled against the aim camera" : "restored to stock",
+                         n, n == 1 ? "y" : "ies", changed, ms);
 }
 
 // ---- LANE 2: the game's own listener component -------------------------------------------------

@@ -1415,6 +1415,12 @@ struct Config {
     bool  cull_fix    = true;
     float cull_dist   = 40000.0f;
 
+    // THE MUZZLE FLASH FIX (2026-11-25). Niagara culls effects against the GAME camera's frustum,
+    // which the aim driver points along the controller, so a muzzle flash vanished whenever the gun
+    // was turned ~60-90 deg sideways although the headset saw the muzzle. 1 = clear view-frustum
+    // culling on the weapon flash effect type (ViewFix.cpp fx_cull_fix_tick); 0 = stock, restored live.
+    bool  fx_cull_fix = true;
+
     // REFUTED 2026-08-15, kept for the record: the UE-side relevancy terms (ByUEVisibility,
     // CheckUELastRenderedTime) are registered cvars and the writes land, but restart-disciplined
     // in-headset testing showed they govern NEITHER the cull (bodies still culled with
