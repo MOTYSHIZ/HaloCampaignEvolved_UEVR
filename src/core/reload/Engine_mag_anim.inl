@@ -1670,6 +1670,10 @@ void ma_tick_body() {
         const float dm2 = (dx * dx + dy * dy + dz * dz) / (cmpm * cmpm);
         if (dc2 <= s_cov_zone_r * s_cov_zone_r && dc2 < dm2) s_ma_zone_hot = false;
     }
+    // A GRIP THAT TOOK THE RACK IS THE RACK'S until it opens (user 2026-11-27, the SMG: a quick charging handle pull swapped to
+    // the magazine with the grip still closed). The rack already refuses a hand on a magazine (ma_hand_busy); this is the
+    // other way round. The press is spent: letting go of the handle and re-gripping is a new one.
+    if (s_sl_held) { s_ma_gpress_at = 0; return; }
     // A grip closed just before the hand got there still takes it: a hand closes as it arrives, not after.
     const bool fresh = grip && s_ma_gpress_at != 0 && now_ticks() - s_ma_gpress_at < ms_to_ticks(300);
     if (!fresh) return;
