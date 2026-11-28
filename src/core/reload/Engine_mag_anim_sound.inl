@@ -845,6 +845,7 @@ void audio_dump_fields(API::UObject* c) {
 }
 std::string trim_cfg(const char* v);
 extern bool s_sl_empty_at_drop;
+bool slide_back_for_anim();   // Engine_rack.inl: the empty gun's animations and sounds (its slide back)
 bool net_is_coop();
 // ---- WWISE (see Config.hpp reload_wwise_dump). ------------------------------------------------
 // THE WEAPON STEM from a skeletal mesh name (2026-09-06): "SK_" stripped, the name cut at the
@@ -1747,7 +1748,7 @@ void ak_step_sound(const char* step) {
     // A weapon with its own insert sound (insertSound) plays that as the magazine seats, instead of this one.
     if (std::strcmp(step, "seat") == 0 && !rw_held().insert_sound.empty()) return;
     std::string ev;
-    if (s_sl_empty_at_drop) ev = ak_step_event((std::string(step) + "empty").c_str());
+    if (slide_back_for_anim()) ev = ak_step_event((std::string(step) + "empty").c_str());
     if (ev.empty()) ev = ak_step_event(step);
     if (ev.empty()) return;
     ak_post_event_obj(ak_find_event(ev), ev, step);

@@ -221,6 +221,11 @@ void round_eject_prepare(API::UObject* actor) {
             s_probed = true;
             round_mesh_probe("/Game/weapons/Pistol/magnum/Default/Mesh/Nanite/SM_Magnum_Bullet_Default.SM_Magnum_Bullet_Default");
             round_mesh_probe("/Game/FX/Meshes/weapons/ShellCasings/SM_ShellCasing_Pistol.SM_ShellCasing_Pistol");
+#if HALO_VR_DEV
+            // Rounds seen in an EMPTY magazine, in the hand and on a gun fired dry, while the round part above was hidden
+            // (user 2026-11-27): whether the magazine mesh carries rounds of its own, in a section of their own.
+            round_mesh_probe("/Game/Weapons/Pistol/magnum/Default/Mesh/Nanite/SM_Magnum_Magazine_Default.SM_Magnum_Magazine_Default");
+#endif
         }
     }
     static API::UObject* s_for = nullptr;
