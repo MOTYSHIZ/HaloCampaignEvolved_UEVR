@@ -24,6 +24,7 @@ struct RsRec {
     int32_t     lock_frame = 0;
     bool        empty_at_drop = false, locked_back = false, lock_pending = false, reload_due = false;
     bool        pressed_early = false, press_pending = false, true_empty = false, hide_display = false;
+    bool        fwd_empty = false;     // the slide closed on an empty chamber (s_sl_fwd_empty)
 };
 constexpr int RS_MAX = 16;
 RsRec         s_rs_recs[RS_MAX];
@@ -63,18 +64,19 @@ void rs_capture(RsRec& r) {
     // A press scheduled 150 ms after the chambered shot belongs to THIS gun: carried as pending,
     // it goes out at the seat instead of into whichever weapon is in hand when the timer runs out.
     r.press_pending = s_sl_press_pending || s_sl_press_due_at != 0;
-    r.true_empty = s_true_empty; r.hide_display = s_hide_display;
+    r.true_empty = s_true_empty; r.hide_display = s_hide_display; r.fwd_empty = s_sl_fwd_empty;
 }
 bool rs_clean(const RsRec& r) {
     return r.state == ReloadState::Idle && !r.locked_back && !r.lock_pending && !r.reload_due && !r.pressed_early
-        && !r.press_pending && !r.true_empty && !r.hide_display;
+        && !r.press_pending && !r.true_empty && !r.hide_display && !r.fwd_empty;
 }
 bool rs_same(const RsRec& a, const RsRec& b) {
     return a.state == b.state && a.grab_pos.x == b.grab_pos.x && a.grab_pos.y == b.grab_pos.y && a.grab_pos.z == b.grab_pos.z
         && a.grab_live == b.grab_live && a.chamber_left == b.chamber_left && a.lock_frame == b.lock_frame
         && a.empty_at_drop == b.empty_at_drop && a.locked_back == b.locked_back
         && a.lock_pending == b.lock_pending && a.reload_due == b.reload_due && a.pressed_early == b.pressed_early
-        && a.press_pending == b.press_pending && a.true_empty == b.true_empty && a.hide_display == b.hide_display;
+        && a.press_pending == b.press_pending && a.true_empty == b.true_empty && a.hide_display == b.hide_display
+        && a.fwd_empty == b.fwd_empty;
 }
 void rs_log(const char* verb, const char* why, const RsRec& r) {
     if (!g_cfg.reload_state_log) return;
@@ -191,7 +193,7 @@ void rs_live_fresh(const char* why) {
     s_sl_chamber_left = 0; s_sl_empty_at_drop = false; s_sl_locked_back = false; s_sl_lock_pending = false;
     s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
     s_sl_lock_frame = 0; s_sl_rack_done = false;
-    s_true_empty = false; s_hide_display = false;
+    s_true_empty = false; s_hide_display = false; s_sl_fwd_empty = false;
     // A hand on the slide does not travel with the gun: the weapon left the hand.
     s_sl_held = false; s_sl_racked = false; s_sl_th = false; s_sl_release_at = 0;
     g_slide_pull.store(0.0f, std::memory_order_relaxed);
@@ -202,7 +204,7 @@ void rs_live_load(const RsRec& r, const char* why) {
     s_sl_chamber_left = r.chamber_left; s_sl_empty_at_drop = r.empty_at_drop; s_sl_locked_back = r.locked_back;
     s_sl_lock_pending = r.lock_pending; s_sl_reload_due = r.reload_due; s_sl_pressed_early = r.pressed_early;
     s_sl_press_pending = r.press_pending; s_sl_press_due_at = 0; s_sl_lock_frame = r.lock_frame; s_sl_rack_done = false;
-    s_true_empty = r.true_empty; s_hide_display = r.hide_display;
+    s_true_empty = r.true_empty; s_hide_display = r.hide_display; s_sl_fwd_empty = r.fwd_empty;
     s_grab_pos = r.grab_pos; s_grab_live = r.grab_live;
     if (r.state != ReloadState::Idle) {
         s_reload_weapon = s_rs_live_type;
@@ -396,7 +398,7 @@ void reload_release_all(const char* why) {
     s_sl_chamber_left = 0; s_sl_empty_at_drop = false; s_sl_locked_back = false; s_sl_lock_pending = false;
     s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
     s_sl_lock_frame = 0; s_sl_rack_done = false;
-    s_true_empty = false; s_hide_display = false;
+    s_true_empty = false; s_hide_display = false; s_sl_fwd_empty = false;
     g_wristhud_hide_cradle.store(false, std::memory_order_relaxed);
     for (auto& m : s_wpn_mem) m = WpnMem{};
     rs_forget_all(why);
