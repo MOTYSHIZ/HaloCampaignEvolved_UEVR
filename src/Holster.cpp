@@ -738,11 +738,13 @@ void holster_update(float dt) {
         // A weapon loaded by the shell keeps its pouch open on the belt while IDLE (room in the tube, a
         // shell to load): there is no magazine to drop first. It shows and tests exactly as MAG_OUT does.
         const bool pouch = (rs == ReloadState::Idle && features_holster_pouch_open()) || calm == 2;
+        // The magazine out and one waiting on the belt: out of ammunition there is none to show, measure or take.
+        const bool belt_out = rs == ReloadState::MagOut && features_holster_belt_stocked();
         const Vec3 mo = features_holster_mag_belt_point({g_cfg.reload_mag_off[0], g_cfg.reload_mag_off[1], g_cfg.reload_mag_off[2]});
         // The fetch hand's distance to the belt point, published for Gesture's grab test. Gated on
         // MAG_OUT (or an open pouch) so a hand idling at the hip between reloads publishes nothing.
         bool in = false;
-        if ((rs == ReloadState::MagOut || pouch) && ghand_ok) {
+        if ((belt_out || pouch) && ghand_ok) {
             const float ddx = ghand.x - mo.x, ddy = ghand.y - mo.y, ddz = ghand.z - mo.z;
             const float d = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
             const float mr = features_holster_mag_belt_radius(g_cfg.reload_mag_radius);   // per weapon, or reloadmagrad
@@ -816,7 +818,7 @@ void holster_update(float dt) {
                 if (l > 1e-4f) { out.x /= l; out.y /= l; out.z /= l; }
                 return out;
             };
-            if (rs == ReloadState::MagOut || pouch) {
+            if (belt_out || pouch) {
                 Vec3 room{anchor.x + mo.x * c + mo.z * s, anchor.y + mo.y, anchor.z + (-mo.x * s + mo.z * c)};
                 // The belt mag holds the BODY's yaw, so it sits on the hip the same way no matter
                 // where in the world you face, instead of pointing at map north -- then its own turn
@@ -877,7 +879,7 @@ void holster_update(float dt) {
                 holster_marker_show(m, false);
                 marker_render_drop(m);
             }
-            features_holster_mag_drawn(m, rs != ReloadState::Idle || pouch);
+            features_holster_mag_drawn(m, rs == ReloadState::MagHeld || belt_out || pouch);
         }
     }
     if (zone != s_in_zone) {

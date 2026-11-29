@@ -1577,7 +1577,8 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const double ie[3] = {s_ma_rest_p[0], s_ma_rest_p[1], s_ma_rest_p[2]};
     const double is[3] = {ie[0] + v[0], ie[1] + v[1], ie[2] + v[2]};
     double ml[3];
-    if (!ma_world_to_gun(s_held_draw, ml)) return 2;
+    const Vec3 seen = held_draw_seen();   // as this frame drew it, not as the tick read the wrist
+    if (!ma_world_to_gun(seen, ml)) return 2;
     double L2 = 0.0, d = 0.0;
     for (int i = 0; i < 3; ++i) { const double a = ie[i] - is[i]; L2 += a * a; d += (ml[i] - is[i]) * a; }
     const float u0 = L2 > 1.0 ? (float)std::clamp(d / L2, 0.0, 1.0) : 0.0f;
@@ -1617,8 +1618,9 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
             static long long s_at = 0;
             if (now_ticks() - s_at > ms_to_ticks(1000)) {
                 s_at = now_ticks();
-                API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine %.1f cm from the insertion path (it goes on within %.1f)",
-                                     std::sqrt(off2), radius);
+                const float cx = seen.x - s_held_draw.x, cy = seen.y - s_held_draw.y, cz = seen.z - s_held_draw.z;
+                API::get()->log_info("[Halo-CampE-UEVR] MAGANIM magazine %.1f cm from the insertion path (it goes on within %.1f; drawn %.1f cm from the tick's place)",
+                                     std::sqrt(off2), radius, std::sqrt(cx * cx + cy * cy + cz * cz));
             }
         }
         return 2;
@@ -1821,7 +1823,8 @@ void ma_markers_tick() {
             { XformD gx{}; if (ma_gun_world(&gx)) r = (float)((m.grab_radius > 0.0f ? m.grab_radius : 12.0f) * (gx.sx > 1e-6 ? gx.sx : 1.0)); }
             bool hot = false;
             if (s_reload == ReloadState::MagHeld && s_held_draw_ok && (s_engine_tick - s_held_draw_tick) <= 2u) {
-                const float dx = s_held_draw.x - mouth.x, dy = s_held_draw.y - mouth.y, dz = s_held_draw.z - mouth.z;
+                const Vec3 seen = held_draw_seen();
+                const float dx = seen.x - mouth.x, dy = seen.y - mouth.y, dz = seen.z - mouth.z;
                 hot = dx * dx + dy * dy + dz * dz <= r * r;
             }
             zone_sphere_show(s_mouth, reload_world_room(mouth, s_snap.head), mouth, 2.0f * r / 100.0f, hot, "MAGANIM mouth zone");

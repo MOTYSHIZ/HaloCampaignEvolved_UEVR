@@ -332,6 +332,15 @@ bool am_pouch_open() {
     return s_am.loaded() + s_shell_pending < s_am_mag.loaded_max && s_am.shown_reserve() - s_shell_pending > 0;
 }
 
+// ---- THE BELT HAS A MAGAZINE: at least one round for a fresh magazine to carry, as the player is SHOWN them (the game
+// reloads ahead of the player, so its own reserve under-reads). One round is enough: a partial magazine still comes
+// off the belt. The rounds still counted in the gun count too, for the ticks before the dropped magazine's rounds
+// move to the reserve. No count yet = stocked: an unread count is not an empty one, and refusing would strand the reload.
+bool am_belt_stocked() {
+    if (!s_am_have || rw_shell_feed()) return true;
+    return s_am.shown_reserve() + (s_am.mag_in() ? s_am.mag() : 0) > 0;
+}
+
 // An empty chamber with a shell behind it: the pump is wanted. Armed as the shot after each round arms
 // it, so the pump zone is live and the trigger waits; with no rack to work, the shell is chambered at once.
 void am_shell_chamber_check() {
