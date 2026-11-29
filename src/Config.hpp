@@ -4559,6 +4559,9 @@ struct Config {
     // "Play equip animation" writes equip mode 1 (the gun hand only, the default before) into that
     // weapon's wpnanim line in halo_vr_weapons.cfg.
     int   pa_equip_anim    = 3;       // DEV KEY paequipanim
+    // Each weapon's rest pose as learned in play, kept in halo_vr_restposes.txt and adopted from the
+    // first draw of the next session (what mode 3 holds the gun to). 0 = neither read nor written.
+    int   pa_rest_memory   = 1;       // DEV KEY parestmemory
     int   pa_sprint_anim   = 0;       // DEV KEY pasprintanim
     int   pa_sprint_mask   = 0x0040;  // DEV KEY pasprintmask: XInput LEFT_THUMB, the sprint button on the default pad map
     // THE GRENADE THROW'S TAIL (headset, same run: "a live tunable for how many seconds to trim off

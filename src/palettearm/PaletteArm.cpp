@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <new>
 #include <string>
 
@@ -951,6 +952,14 @@ constexpr BakedRest kBakedRest[] = {
     { "BP_FP_SMG_WeaponActor_C",            {0.153560f,-0.034333f,-0.062148f}, {0.007838f,-0.997391f,0.071767f}, {0.999837f,0.008984f,0.015654f}, {-0.016258f,0.071632f,0.997299f},  {-0.023792f,0.040801f,-0.005012f}, {0.868535f,-0.457680f,0.190202f}, {-0.434867f,-0.887817f,-0.150572f}, {0.237778f,0.048064f,-0.970129f},  {0.020873f,-0.037571f,-0.002026f}, {0.994146f,0.067459f,0.084396f}, {-0.083131f,0.976529f,0.198697f}, {-0.069011f,-0.204550f,0.976420f} },
     { "BP_FP_Shotgun_WeaponActor_C",        {0.100838f,-0.060300f,-0.108161f}, {0.049288f,-0.998683f,0.014269f}, {0.996443f,0.050145f,0.067730f}, {-0.068357f,0.010880f,0.997602f},  {-0.015349f,0.125291f,0.006442f}, {-0.069859f,0.155641f,0.985340f}, {-0.670998f,-0.738239f,0.069037f}, {0.738161f,-0.656338f,0.156007f},  {0.010704f,-0.032683f,0.007254f}, {0.960876f,-0.272215f,0.051141f}, {0.271173f,0.962167f,0.026455f}, {-0.056407f,-0.011552f,0.998341f} },
     { "BP_FP_SniperRifle_WeaponActor_C",    {0.089370f,-0.056139f,-0.088666f}, {-0.002500f,-0.999334f,-0.036408f}, {0.999975f,-0.002738f,0.006491f}, {-0.006586f,-0.036391f,0.999316f},  {-0.012422f,0.116214f,0.004272f}, {0.235216f,-0.235897f,0.942882f}, {-0.661722f,-0.749415f,-0.022418f}, {0.711898f,-0.618652f,-0.332372f},  {0.011897f,-0.026977f,0.011099f}, {0.990247f,-0.117272f,0.075217f}, {0.114242f,0.992504f,0.043402f}, {-0.079743f,-0.034386f,0.996222f} },
+    // Covenant weapons, from PALETTE REST BAKE lines in headset sessions up to 2026-11-29 (repeated
+    // learns of one class within ~4 mm). Two of the Spike Rifle's four learns rested the marker ~55
+    // degrees off every other weapon's (a pause in some animation, learned as rest); the row is one
+    // of the other two, which agree with each other.
+    { "BP_FP_PlasmaPistol_WeaponActor_C",   {0.179976f,-0.053274f,-0.053189f}, {0.039502f,-0.999118f,0.014233f}, {0.998956f,0.039815f,0.022391f}, {-0.022938f,0.013334f,0.999648f},  {-0.020560f,0.033422f,-0.054371f}, {0.409121f,-0.410967f,0.814694f}, {-0.612279f,-0.785635f,-0.088836f}, {0.676561f,-0.462475f,-0.573047f},  {0.005402f,-0.033817f,-0.015685f}, {0.947739f,-0.302188f,0.102338f}, {0.267773f,0.927791f,0.259810f}, {-0.173460f,-0.218829f,0.960222f} },
+    { "BP_FP_PlasmaRifle_WeaponActor_C",    {0.196119f,-0.046881f,-0.079476f}, {0.072218f,-0.996859f,0.032513f}, {0.995106f,0.074218f,0.065230f}, {-0.067439f,0.027643f,0.997340f},  {-0.017135f,0.029538f,-0.059280f}, {0.083451f,-0.121680f,0.989055f}, {-0.693939f,-0.719411f,-0.029956f}, {0.715182f,-0.683844f,-0.144474f},  {0.022181f,-0.027235f,0.001593f}, {0.983692f,0.170443f,0.057442f}, {-0.179305f,0.954414f,0.238629f}, {-0.014151f,-0.245037f,0.969410f} },
+    { "BP_FP_NeedleRifleWeaponActor_C",     {0.050952f,-0.062237f,-0.085636f}, {0.021100f,-0.999645f,-0.016290f}, {0.999665f,0.020851f,0.015322f}, {-0.014976f,-0.016608f,0.999750f},  {-0.017580f,0.135970f,-0.011737f}, {0.225944f,-0.142639f,0.963641f}, {-0.611173f,-0.791063f,0.026207f}, {0.758562f,-0.594873f,-0.265913f},  {0.015027f,-0.027150f,0.015278f}, {0.992347f,0.108859f,0.058291f}, {-0.114517f,0.987896f,0.104634f}, {-0.046195f,-0.110509f,0.992801f} },
+    { "BP_FP_SpikeRifle_WeaponActor_C",     {0.160783f,-0.076587f,-0.059045f}, {0.052693f,-0.997320f,-0.050752f}, {0.995924f,0.048758f,0.075886f}, {-0.073208f,-0.054544f,0.995824f},  {-0.021004f,0.051072f,-0.055138f}, {0.333695f,-0.246214f,0.909960f}, {-0.537542f,-0.842671f,-0.030883f}, {0.774400f,-0.478837f,-0.413545f},  {0.018676f,-0.038845f,-0.011735f}, {0.998616f,0.031890f,-0.041821f}, {-0.031546f,0.999463f,0.008841f}, {0.042080f,-0.007509f,0.999086f} },
 };
 const BakedRest* baked_rest_for(const char* cls) {
     if (cls == nullptr || cls[0] == 0) return nullptr;
@@ -964,13 +973,95 @@ void adopt_baked(const BakedRest& b) {
     s_action.hand.adopt(V(b.sup), B(b.sf, b.sl, b.su));
     s_aim_rest.adopt(V(b.aim), B(b.af, b.al, b.au));
 }
-// The class has to read the SAME, non-empty, for this many frames before a baked rest is adopted:
+// Every rest pose seen across eleven weapons rests the marker's forward axis within 5 degrees of
+// Blam -Y (the gun's long axis is the marker's LEFT). A learn far off that is a pause in some
+// animation taken for rest (the Spike Rifle has done it), and is never kept for a later session.
+bool rest_marker_plausible(const pa::Mat3& m) { return m.forward.y < -0.966f; }   // within 15 degrees
+
+// ---- REST POSES KEPT ACROSS SESSIONS (halo_vr_restposes.txt, 2026-11-29; user: "couldn't you take
+// the learned rest and save it so that it doesn't need to be learned every session? some weapons
+// the equip anim is still a bit annoying"). The baked rows above cover the weapons someone has
+// pasted in; everything else started each session from nothing, so its first draw (and every
+// pickup of it off the floor) played the equip animation: mode 3 holds the gun to its rest pose and
+// has none to hold to. What a session LEARNS for a weapon class (all three rests) is kept here and
+// adopted ahead of the baked row the next time. User-owned, written by the plugin, never shipped:
+// deleting it forgets them. The palette offers and adopts (rare: a learn, a weapon change), the
+// config poll writes the file on the game thread, so the lock is only ever held for a copy.
+struct SavedRest {
+    char     cls[96];
+    pa::Vec3 pos[3];      // 0 = the stock marker at rest; 1 = the support wrist, 2 = the aim wrist, in its frame
+    pa::Mat3 basis[3];
+};
+constexpr int kMaxSavedRest = 48;
+SavedRest* s_saved       = nullptr;   // heap, once (a static array of these is .data -- see Taught)
+int        s_saved_n     = 0;
+bool       s_saved_dirty = false;
+std::mutex s_saved_mu;
+char       s_saved_path[MAX_PATH]{};
+
+SavedRest* saved_slots() {
+    if (s_saved == nullptr) s_saved = new (std::nothrow) SavedRest[kMaxSavedRest];
+    return s_saved;
+}
+SavedRest* saved_find_locked(const char* cls) {
+    if (s_saved == nullptr) return nullptr;
+    for (int i = 0; i < s_saved_n; ++i) if (std::strcmp(s_saved[i].cls, cls) == 0) return &s_saved[i];
+    return nullptr;
+}
+// The rest a weapon class taught in an earlier session, adopted like a baked row. True = there was one.
+bool saved_rest_adopt(const char* cls) {
+    if (cls == nullptr || cls[0] == 0) return false;
+    std::lock_guard<std::mutex> lock(s_saved_mu);
+    const SavedRest* r = saved_find_locked(cls);
+    if (r == nullptr) return false;
+    s_recoil.adopt(r->pos[0], r->basis[0]);
+    s_action.hand.adopt(r->pos[1], r->basis[1]);
+    s_aim_rest.adopt(r->pos[2], r->basis[2]);
+    return s_recoil.have_ref;
+}
+// What the weapon in hand has LEARNED this session (all three rests), kept when it is new or has
+// moved: 5 mm or 3 degrees, so the rest's slow refinement does not rewrite the file every learn.
+void saved_rest_offer(const char* cls) {
+    if (cls == nullptr || cls[0] == 0 || std::strlen(cls) >= sizeof(SavedRest::cls)) return;
+    if (!rest_marker_plausible(s_recoil.ref_basis)) return;
+    const pa::Vec3 p[3] = { s_recoil.ref_pos, s_action.hand.pos, s_aim_rest.pos };
+    const pa::Mat3 b[3] = { s_recoil.ref_basis, s_action.hand.basis, s_aim_rest.basis };
+    for (int k = 0; k < 3; ++k) if (!pa::finite(p[k]) || !pa::valid_basis(b[k])) return;
+    std::lock_guard<std::mutex> lock(s_saved_mu);
+    if (saved_slots() == nullptr) return;
+    SavedRest* r = saved_find_locked(cls);
+    bool added = false;
+    if (r == nullptr) {
+        if (s_saved_n >= kMaxSavedRest) return;
+        r = &s_saved[s_saved_n++];
+        strcpy_s(r->cls, sizeof(r->cls), cls);
+        added = true;
+    } else {
+        bool moved = false;
+        for (int k = 0; k < 3 && !moved; ++k) {
+            const float a = (std::min)((std::min)(pa::dot(r->basis[k].forward, b[k].forward), pa::dot(r->basis[k].left, b[k].left)),
+                                       pa::dot(r->basis[k].up, b[k].up));
+            moved = pa::length(r->pos[k] - p[k]) * pa::kMetresPerBlamUnit > 0.005f || a < 0.99863f;   // cos 3 deg
+        }
+        if (!moved) return;
+    }
+    for (int k = 0; k < 3; ++k) { r->pos[k] = p[k]; r->basis[k] = b[k]; }
+    s_saved_dirty = true;
+    API::get()->log_info("[Halo-CampE-UEVR] REST POSES: %s %s -- kept for the next session", cls,
+                         added ? "learned" : "learned again (moved)");
+}
+// The class has to read the SAME, non-empty, for a few frames before a rest is adopted for it:
 // it blips empty at every actor swap, and the class is published by the game tick while the
 // palette runs on the animation update, so the frame the model changes may still carry the old
 // weapon's class -- adopting the Magnum's rest onto the rifle would hand the free hand over to
-// an idle. Reset on every model change.
-char s_bake_cls[128] = {0};
-int  s_bake_stable   = 0;
+// an idle. s_bake_stable counts frames since the LATER of the model change and the class's last
+// change; s_cls_settled is the class that had settled under the previous model. A class that
+// differs from it is the new weapon's (2 frames); one that matches may still be stale (10).
+char s_bake_cls[128]       = {0};
+int  s_bake_stable         = 0;
+char s_cls_settled[128]    = {0};
+char s_prev_model_cls[128] = {0};
+bool s_rest_tried          = false;   // this model's adoption ran (found a row or not)
 // The preferences in force for the weapon in hand -- the globals, with whatever a wpnanim line for
 // its class sets (halo_vr_weapons.cfg; substring of the class name, case-insensitive, FIRST match,
 // the way wpnoff is matched). A few strstr calls a frame.
@@ -2003,7 +2094,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     s_sprint.reset();
                     s_recoil_tag = access.model_tag; s_recoil_have_tag = true;
                     weapon_changed = true;
-                    s_bake_stable = 0; s_bake_cls[0] = 0;
+                    s_bake_stable = 0; s_rest_tried = false;
+                    strcpy_s(s_prev_model_cls, sizeof(s_prev_model_cls), s_cls_settled);
                     s_stock_model_serial.fetch_add(1, std::memory_order_relaxed);
 #if HALO_VR_DEV
                     API::get()->log_info("[Halo-CampE-UEVR] PALETTE MEMORY: model %d in hand -- %s",
@@ -2014,26 +2106,35 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     (void)known;
 #endif
                 }
-                // A model never seen before starts from the BAKED rest for its weapon class (see
-                // kBakedRest), once the class has read the same, non-empty, for 10 frames.
-                if (live && !s_recoil.have_ref && !s_action.hand.have) {
+                // THE WEAPON CLASS, settling (see s_bake_stable): a few string compares a frame.
+                if (live) {
                     const char* cls = ::halo::weapon_offset_current_class();
                     if (cls != nullptr && cls[0] != 0 && std::strncmp(cls, s_bake_cls, sizeof(s_bake_cls) - 1) == 0) {
-                        if (++s_bake_stable == 10) {
-                            if (const BakedRest* b = baked_rest_for(cls)) {
-                                adopt_baked(*b);
-#if HALO_VR_DEV
-                                API::get()->log_info("[Halo-CampE-UEVR] PALETTE MEMORY: model %d is %s -- baked rest pose "
-                                                     "and hand relations adopted (re-anchored by the first still third of a second)",
-                                                     (int)access.model_tag, cls);
-#endif
-                            }
-                        }
+                        if (s_bake_stable < 1000000) ++s_bake_stable;
                     } else {
                         std::strncpy(s_bake_cls, cls != nullptr ? cls : "", sizeof(s_bake_cls) - 1);
                         s_bake_cls[sizeof(s_bake_cls) - 1] = 0;
                         s_bake_stable = 0;
                     }
+                    if (s_bake_stable == 30 && s_bake_cls[0] != 0) strcpy_s(s_cls_settled, sizeof(s_cls_settled), s_bake_cls);
+                }
+                // A model never seen this session starts from the rest its weapon class taught in an
+                // earlier one (halo_vr_restposes.txt), else the BAKED rest (kBakedRest), as soon as the
+                // class is known to be the new weapon's.
+                if (live && !s_rest_tried && !s_recoil.have_ref && !s_action.hand.have && s_bake_cls[0] != 0 &&
+                    (s_bake_stable >= 10 || (s_bake_stable >= 2 && std::strcmp(s_bake_cls, s_prev_model_cls) != 0))) {
+                    s_rest_tried = true;
+                    const char* from = nullptr;
+                    if (g_cfg.pa_rest_memory != 0 && saved_rest_adopt(s_bake_cls)) from = "the rest pose it learned in an earlier session";
+                    else if (const BakedRest* b = baked_rest_for(s_bake_cls)) { adopt_baked(*b); from = "the baked rest pose"; }
+#if HALO_VR_DEV
+                    if (from != nullptr)
+                        API::get()->log_info("[Halo-CampE-UEVR] PALETTE MEMORY: model %d is %s -- %s and hand relations "
+                                             "adopted %d frame(s) after it settled (re-anchored by the first still third of a second)",
+                                             (int)access.model_tag, s_bake_cls, from, s_bake_stable);
+#else
+                    (void)from;
+#endif
                 }
                 const bool frozen = s_rigw_frozen.load(std::memory_order_relaxed);
                 const bool had    = s_recoil.have_ref;
@@ -2106,6 +2207,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                    youngest(reload_age, throw_age));
                     s_equip.update(pad_age_s(s_pad_swap_ticks), weapon_changed, s_recoil, adt,
                                    youngest(youngest(reload_age, throw_age), melee_age));
+                    // What this weapon taught, kept for the next session (saved_rest_offer): all three
+                    // rests LEARNED, under a class settled since this model came in. Every 16th frame.
+                    static unsigned s_offer_n = 0;
+                    if (g_cfg.pa_rest_memory != 0 && ((++s_offer_n & 15u) == 0u) && s_bake_stable >= 30 &&
+                        s_recoil.have_ref && !s_recoil.remembered && s_action.hand.have && !s_action.hand.remembered &&
+                        s_aim_rest.have && !s_aim_rest.remembered && !s_sprint.active && !s_replay_on)
+                        saved_rest_offer(s_bake_cls);
 #if HALO_VR_DEV
                     // One line as the hand is taken and one as it is given back, with what tripped
                     // it -- the way to tell, from a headset log, whether plain SHOTS tug the hand.
@@ -4364,6 +4472,100 @@ void palettearm_hand_poses_poll() {
     API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: loaded %d value(s) and %d pose(s) of your own from %s%s%s", r.values,
                          (std::min)(static_cast<int>(custom.size()), kMaxCustomPoses), s_pose_path,
                          ign.empty() ? "" : " -- IGNORED (no such pose/finger/field): ", ign.c_str());
+}
+
+// ---- halo_vr_restposes.txt (see SavedRest) ----------------------------------------------------
+// One line per weapon class: `<class> gun <12> sup <12> aim <12>`, each 12 = position x y z, then
+// the forward, left and up axes (Blam units, the marker's frame for sup/aim). A line that does not
+// read cleanly is skipped; the file is rewritten whole (temp + replace) when something is learned.
+void palettearm_rest_poses_init(const char* path) {
+    if (path == nullptr || path[0] == 0) return;
+    strcpy_s(s_saved_path, sizeof(s_saved_path), path);
+    FILE* f = nullptr;
+    if (fopen_s(&f, s_saved_path, "rb") != 0 || f == nullptr) {
+        API::get()->log_info("[Halo-CampE-UEVR] REST POSES: no %s yet -- weapons' rest poses are kept there as they are learned",
+                             s_saved_path);
+        return;
+    }
+    std::lock_guard<std::mutex> lock(s_saved_mu);
+    if (saved_slots() == nullptr) { fclose(f); return; }
+    s_saved_n = 0;
+    int skipped = 0;
+    char line[1024];
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        const char* p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '#' || *p == '\r' || *p == '\n' || *p == 0) continue;
+        SavedRest r{};
+        int used = 0;
+        if (sscanf_s(p, "%95s%n", r.cls, (unsigned)sizeof(r.cls), &used) != 1) { ++skipped; continue; }
+        p += used;
+        bool ok = true;
+        static const char* kPart[3] = { "gun", "sup", "aim" };
+        for (int k = 0; k < 3 && ok; ++k) {
+            char word[8] = {0};
+            if (sscanf_s(p, "%7s%n", word, (unsigned)sizeof(word), &used) != 1 || std::strcmp(word, kPart[k]) != 0) { ok = false; break; }
+            p += used;
+            float v[12];
+            for (int i = 0; i < 12 && ok; ++i) {
+                char* end = nullptr;
+                v[i] = std::strtof(p, &end);
+                if (end == p || !std::isfinite(v[i])) ok = false;
+                p = end;
+            }
+            if (!ok) break;
+            r.pos[k] = pa::Vec3{v[0], v[1], v[2]};
+            r.basis[k].forward = pa::Vec3{v[3], v[4], v[5]};
+            r.basis[k].left    = pa::Vec3{v[6], v[7], v[8]};
+            r.basis[k].up      = pa::Vec3{v[9], v[10], v[11]};
+            if (!pa::valid_basis(r.basis[k])) ok = false;
+        }
+        if (!ok || !rest_marker_plausible(r.basis[0]) || saved_find_locked(r.cls) != nullptr || s_saved_n >= kMaxSavedRest) {
+            ++skipped; continue;
+        }
+        s_saved[s_saved_n++] = r;
+    }
+    fclose(f);
+    API::get()->log_info("[Halo-CampE-UEVR] REST POSES: %d weapon(s) known from %s%s", s_saved_n, s_saved_path,
+                         skipped > 0 ? " (some lines did not read cleanly and were skipped)" : "");
+}
+
+void palettearm_rest_poses_poll() {
+    if (s_saved_path[0] == 0) return;
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(s_saved_mu);
+        if (!s_saved_dirty || s_saved == nullptr) return;
+        s_saved_dirty = false;
+        text = "# Halo: Campaign Evolved VR -- where each weapon rests in the game's own hold, as learned in play.\r\n"
+               "# The mod writes this file and reads it at start, so a weapon's equip animation can be held off from\r\n"
+               "# its first draw in a session. Delete it to forget them: they are learned again as you play.\r\n"
+               "# <weapon> gun <marker: x y z, forward, left, up> sup <support wrist, same> aim <aim wrist, same>\r\n";
+        char buf[160];
+        for (int i = 0; i < s_saved_n; ++i) {
+            const SavedRest& r = s_saved[i];
+            text += r.cls;
+            static const char* kPart[3] = { " gun", " sup", " aim" };
+            for (int k = 0; k < 3; ++k) {
+                const pa::Vec3 v[4] = { r.pos[k], r.basis[k].forward, r.basis[k].left, r.basis[k].up };
+                text += kPart[k];
+                for (const pa::Vec3& x : v) { std::snprintf(buf, sizeof(buf), " %.6f %.6f %.6f", x.x, x.y, x.z); text += buf; }
+            }
+            text += "\r\n";
+        }
+    }
+    char tmp[MAX_PATH + 8];
+    sprintf_s(tmp, sizeof(tmp), "%s.tmp", s_saved_path);
+    FILE* f = nullptr;
+    bool ok = fopen_s(&f, tmp, "wb") == 0 && f != nullptr;
+    if (ok) { ok = std::fwrite(text.data(), 1, text.size(), f) == text.size(); ok = (std::fclose(f) == 0) && ok; }
+    if (ok) ok = MoveFileExA(tmp, s_saved_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) {
+        static bool s_said = false;
+        if (!s_said) { s_said = true; API::get()->log_info("[Halo-CampE-UEVR] REST POSES: could not write %s -- trying again", s_saved_path); }
+        std::lock_guard<std::mutex> lock(s_saved_mu);
+        s_saved_dirty = true;              // the next poll tries again
+    }
 }
 
 bool palettearm_hand_pose_capture(int frame, char* name_out, int name_len, char* why, int why_len) {
