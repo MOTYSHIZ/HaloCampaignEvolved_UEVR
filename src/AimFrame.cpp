@@ -537,41 +537,50 @@ float game_fov() {
 }
 
 // THE ZOOM STAGE, for the hands' line filter (HandSmooth.cpp): 0 not zoomed, 1 the game's first zoom, 2 a
-// further one. From the game's FOV, so it needs no per-weapon table of magnifications (a first stage is 2x
-// on one weapon and 4x on another): the first zoom to SETTLE in a press is stage 1, and one 1.6x deeper
-// than that in the same press is stage 2. "Zoomed" is the frame's own rule (kZoomedBelow, kZoomedTicks)
-// against the widest FOV seen, so the two agree. One reflected call per tick, only while the filter is on,
-// and every tick whether or not the frame is on.
+// further one. Zoomed = the frame is up (its own rule). The level needs no per-weapon table of
+// magnifications (a first stage is 2x on one weapon and 4x on another): the tap zoom's step, or a
+// magnification 1.6x the press's first settled one. One reflected call per tick, only while the frame is up.
 // The tap zoom's own word that it pressed the game's next zoom level during the current latch
 // (aimframe_zoom_trigger, input hook). Read by zoom_stage_step on the game thread.
 std::atomic<bool> s_zoom_stepped{false};
 
 void zoom_stage_step() {
-    static float    s_base = 0.0f, s_last = 0.0f, s_stage1_mag = 0.0f;
-    static uint32_t s_below = 0, s_still = 0;
-    const auto off = [] {
+    // FROM THE FRAME'S OWN STATE. This used to keep a second copy of "zoomed" (its own widest-FOV baseline
+    // and entry rule), and in a headset test it reported stage 0 through a whole 9x zoom with the frame up,
+    // so the second-zoom strength never applied (2026-11-28). The frame's rule demonstrably works (it has
+    // hysteresis and its baseline is reset only by a real loss of aim), so the stage now follows it:
+    // frame down = 0, frame up = 1, and 2 when the tap zoom stepped to the next level or the game's
+    // magnification is 1.6x the press's first settled one.
+    static float    s_last = 0.0f, s_stage1_mag = 0.0f;
+    static uint32_t s_still = 0;
+    int stage = 0;
+    float mag = 0.0f;
+    if (g_cfg.hand_smooth && g_cfg.hand_smooth_two_hand_line && s_engaged.load(std::memory_order_relaxed)) {
+        stage = 1;
+        const float fov = game_fov();
+        if (fov > 0.0f && s_base_fov > fov) {
+            s_still = (std::fabs(fov - s_last) < 0.15f) ? s_still + 1 : 0;
+            s_last = fov;
+            const float t_fov = std::tan(fov * 0.5f * kDeg2Rad);
+            mag = t_fov > 1e-4f ? std::tan(s_base_fov * 0.5f * kDeg2Rad) / t_fov : 1.0f;
+            if (s_stage1_mag <= 0.0f && s_still >= 4) s_stage1_mag = mag;   // the press's first settled zoom
+            if (s_stage1_mag > 0.0f && mag >= 1.6f * s_stage1_mag) stage = 2;
+        }
+        if (s_zoom_stepped.load(std::memory_order_relaxed)) stage = 2;
+    } else {
         s_stage1_mag = 0.0f;
-        s_below = 0;
-        hand_smooth_set_zoom_stage(0);
-    };
-    if (!g_cfg.hand_smooth || !g_cfg.hand_smooth_two_hand_line) { s_base = 0.0f; off(); return; }
-    const float fov = game_fov();
-    if (!(fov > 0.0f)) { s_base = 0.0f; off(); return; }   // a menu or a load: learn the FOV again after
-    if (fov > s_base) s_base = fov;
-    s_still = (std::fabs(fov - s_last) < 0.15f) ? s_still + 1 : 0;
-    s_last = fov;
-    s_below = (fov < s_base * kZoomedBelow) ? s_below + 1 : 0;
-    if (s_below < kZoomedTicks) { off(); return; }
-    const float t_fov = std::tan(fov * 0.5f * kDeg2Rad);
-    const float mag = t_fov > 1e-4f ? std::tan(s_base * 0.5f * kDeg2Rad) / t_fov : 1.0f;
-    if (s_stage1_mag <= 0.0f && s_still >= 4) s_stage1_mag = mag;   // the press's first settled zoom
-    // SECOND LEVEL when the tap zoom stepped there, or by the FOV rule. The tap's word comes first because a
-    // quick tap-then-step (126 ms apart, 2026-11-28) reaches the second level before the first one SETTLES, so
-    // the FOV rule's "first settled zoom" was the second level itself and it read 10x as stage 1: the
-    // player's second-zoom steadiness never applied.
-    const bool second = s_zoom_stepped.load(std::memory_order_relaxed) ||
-                        (s_stage1_mag > 0.0f && mag >= 1.6f * s_stage1_mag);
-    hand_smooth_set_zoom_stage(second ? 2 : 1);
+        s_still = 0;
+    }
+    hand_smooth_set_zoom_stage(stage);
+#if HALO_VR_DEV
+    static int s_said = -1;
+    if (stage != s_said) {
+        s_said = stage;
+        API::get()->log_info("[Halo-CampE-UEVR] ZOOMSTAGE %d (frame %s, magnification %.2f, first settled %.2f, tap "
+                             "stepped %d)", stage, s_engaged.load(std::memory_order_relaxed) ? "up" : "down", mag,
+                             s_stage1_mag, (int)s_zoom_stepped.load(std::memory_order_relaxed));
+    }
+#endif
 }
 
 void disengage(const char* why) {
