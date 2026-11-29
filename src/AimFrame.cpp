@@ -577,6 +577,10 @@ void disengage(const char* why) {
 
 } // namespace
 
+bool aimframe_engaged() {
+    return s_engaged.load(std::memory_order_acquire);
+}
+
 bool aimframe_owns_zoom() {
     return g_cfg.scope_frame && g_cfg.xr_layer && !aimframeproj_failed();
 }

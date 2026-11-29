@@ -6238,7 +6238,15 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                     // painted on -- the exact confusion this feature exists to
                     // remove. Fed on a MISS too (as "no measurement"), because
                     // the filter's own miss policy is to hold, not to guess.
-                    halo::aim_converge_feed(h, got, g_last_dt);
+                    // EXCEPT WHILE THE AIM FRAME IS UP: a miss is then fed as the trace length. The frame looks from
+                    // the eye at the trace's end (focus_d = tmax on a miss), and holding the last range bent the
+                    // shot to cross the eye's line there instead, so past it the shot climbed away from the
+                    // frame's centre by offset * (1/held - 1/tmax): 0.3-0.4 deg at the sniper's 10x with a
+                    // 19 m wall held and a 13 cm eye-to-camera offset (user 2026-11-28, "sniper shots landing
+                    // too high"). Zoomed in, the aim and the picture must agree on the one point; unzoomed,
+                    // the hold keeps the aim calm across a skyline, as before.
+                    const bool frame_far = !got && halo::aimframe_engaged();
+                    halo::aim_converge_feed(frame_far ? tmax : h, got || frame_far, g_last_dt);
 
 #if HALO_VR_DEV
                     // AIMCONV -- the whole correction on one line, so "my shots
