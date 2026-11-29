@@ -2875,8 +2875,10 @@ void np_parse_options(std::wstring& spec) {
         pos = nx + 1;
     }
 }
+void np_abs_reset();
 bool np_spawn(API::UObject* src) {
     s_np_have = false; s_np_slide = TrackedObject{};
+    np_abs_reset();
     API::UObject* mesh = nullptr;
     for (const wchar_t* nm : { L"SkinnedAsset", L"SkeletalMesh" }) {
         auto** pm = src->get_property_data<API::UObject*>(nm);
@@ -2952,6 +2954,7 @@ void np_teardown() {
         s_np_parts[i] = NpPart{};
     }
     s_np_count = 0;
+    np_abs_reset();
     s_np_slide = TrackedObject{}; s_np_src = TrackedObject{}; s_np_have = false;
     g_slide_rack_found = false;
     g_sl_part_valid.store(false, std::memory_order_relaxed);
@@ -2969,6 +2972,102 @@ bool rack_lock_back_cm(float* cm) {
     *cm = lb;
     return true;
 }
+// ---- THE PART AS THE MOD'S STATE HAS IT (chargeHandle.absolute, user 2026-11-28). Our offset rides the part's own
+// socket, so whatever the game's animation does to that socket is ADDED to it: the Battle Rifle's reload animation, which
+// poses the gun while its magazine is out, puts the handle back, and the lock-back after the last round went back again
+// on top of it. Absolute takes the animation's own pull-back of the part out first, so the part shows exactly the hand's
+// pull or the lock-back, measured from its rest. The pull-back is read against the gun's body bone where it has one, so a
+// body the animation moves is not mistaken for the part moving; the rest is the furthest forward the part has been seen
+// (the animation only ever pulls it back), kept for the session per weapon and part.
+struct NpAbsRest { std::wstring key; double fwd; };
+std::vector<NpAbsRest> s_np_abs_rest;
+API::FName s_np_abs_body{}; int s_np_abs_body_ok = -1;   // -1 not looked for yet this weapon, 0 none, 1 found
+double s_np_abs_axis[3] = {0, 0, 0}; bool s_np_abs_axis_ok = false;
+bool   s_np_abs_live = false;           // np_tick placed the parts absolute this tick: the draw-time pass may refine them
+float  s_np_abs_pull_cm = 0.0f;         // the pull the parts show, before the animation's pull-back is taken out
+double s_np_abs_back_cm = 0.0;          // the animation's pull-back taken out at the last placement
+bool np_absolute_now(bool by_anim) {
+    const auto& rk = rw_held().rack;
+    return rk.absolute && !by_anim && !s_np_rot && !rk.hold_still && !rk_posed() && s_np_count > 0;
+}
+void np_abs_reset() { s_np_abs_body_ok = -1; s_np_abs_axis_ok = false; s_np_abs_live = false; s_np_abs_back_cm = 0.0; }
+// How far the game's animation has the part back from its rest now, in cm along the rack (>= 0).
+double np_anim_back_cm(API::UObject* src, const NpPart& np) {
+    XformD s{};
+    if (!sp_socket_component(src, np.bone, &s)) return 0.0;
+    if (s_np_abs_body_ok < 0) {
+        const std::string& b = rw_held().body_bone;
+        const std::wstring wb = b.empty() ? std::wstring(L"Body_M") : std::wstring(b.begin(), b.end());
+        s_np_abs_body = make_fname(wb.c_str());
+        s_np_abs_body_ok = 0;
+        if (auto* fn = sc_fn(src, L"DoesSocketExist")) {
+            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0}; bool ok = true;
+            sm_put(fn, p, sizeof(p), L"InSocketName", &s_np_abs_body, sizeof(int32_t) * 2, &ok);
+            auto* r = fn->find_property(L"ReturnValue");
+            if (ok && r != nullptr) { fn->call(src, p); s_np_abs_body_ok = p[r->get_offset()] != 0 ? 1 : 0; }
+        }
+        if (g_cfg.slide_log || g_cfg.reload_vr_log)
+            API::get()->log_info("[Halo-CampE-UEVR] SLIDEPART absolute: %ls measured against %s", s_np_bone_w.c_str(),
+                                 s_np_abs_body_ok == 1 ? "the body bone" : "the gun mesh (no body bone)");
+    }
+    double t[3] = {s.tx, s.ty, s.tz};
+    QD qb{0.0, 0.0, 0.0, 1.0};
+    if (s_np_abs_body_ok == 1) {
+        XformD b{};
+        if (sp_socket_component(src, s_np_abs_body, &b)) {
+            qb = QD{b.qx, b.qy, b.qz, b.qw};
+            const double d[3] = {s.tx - b.tx, s.ty - b.ty, s.tz - b.tz};
+            qd_rot(qd_conj(qb), d, t);
+        }
+    }
+    if (!s_np_abs_axis_ok) {   // the rack's axis (the gun mesh's frame) in the body's frame, from the body as first seen
+        double ax[3] = {0, 0, 0}; ax[(unsigned)g_cfg.slide_part_axis < 3u ? g_cfg.slide_part_axis : 0] = 1.0;
+        qd_rot(qd_conj(qb), ax, s_np_abs_axis);
+        s_np_abs_axis_ok = true;
+    }
+    const double fwd = (t[0] * s_np_abs_axis[0] + t[1] * s_np_abs_axis[1] + t[2] * s_np_abs_axis[2]) * (double)g_cfg.slide_part_sign;
+    if (!std::isfinite(fwd)) return 0.0;
+    const std::wstring key = np.key + L"#abs";
+    NpAbsRest* r = nullptr;
+    for (NpAbsRest& e : s_np_abs_rest) if (e.key == key) { r = &e; break; }
+    if (r == nullptr) { s_np_abs_rest.push_back(NpAbsRest{key, fwd}); return 0.0; }
+    if (fwd > r->fwd) r->fwd = fwd;
+    return std::clamp(r->fwd - fwd, 0.0, 30.0);
+}
+// One sliding part at its socket's place plus `along` cm on the rack (the non-hinge placement of np_tick).
+void np_place_slide(int i, double along) {
+    auto* pc = s_np_parts[i].comp.get();
+    if (pc == nullptr) return;
+    double loc[3] = {s_np_parts[i].orig[0], s_np_parts[i].orig[1], s_np_parts[i].orig[2]};
+    const double rot[3] = {s_np_parts[i].orig_rot[0], s_np_parts[i].orig_rot[1], s_np_parts[i].orig_rot[2]};
+    double ax[3] = {0, 0, 0}; ax[(unsigned)g_cfg.slide_part_axis < 3u ? g_cfg.slide_part_axis : 0] = along;
+    if (g_cfg.slide_part_frame == 1) {
+        XformD st{};
+        if (auto* src = s_np_src.get()) {
+            if (sp_socket_component(src, s_np_parts[i].bone, &st)) {
+                const QD q{st.qx, st.qy, st.qz, st.qw};
+                double l[3]; qd_rot(qd_conj(q), ax, l);
+                ax[0] = l[0]; ax[1] = l[1]; ax[2] = l[2];
+            }
+        }
+    }
+    loc[0] += ax[0]; loc[1] += ax[1]; loc[2] += ax[2];
+    np_set_rel(pc, loc, rot);
+}
+// AGAIN AT DRAW TIME (reload_body_frame): the tick read the bones of the frame before, so the frame an animation starts
+// or stops pulling the part back would show it a frame late; here the bones are the ones about to be drawn.
+void np_abs_render_frame() {
+    if (!s_np_abs_live || s_np_count <= 0) return;
+    if (!np_absolute_now(rw_held().rack.anim.set())) { s_np_abs_live = false; return; }
+    auto* src = s_np_src.get();
+    if (src == nullptr) return;
+    const double back = np_anim_back_cm(src, s_np_parts[0]);
+    if (std::fabs(back - s_np_abs_back_cm) < 0.01) return;   // unchanged since the tick placed them: no engine calls
+    s_np_abs_back_cm = back;
+    const double along = -((double)s_np_abs_pull_cm - back) * (double)g_cfg.slide_part_sign - (double)g_cfg.slide_part_test;
+    for (int i = 0; i < s_np_count; ++i) np_place_slide(i, along);
+}
+
 void np_tick() {
     auto* c = s_np_slide.get();
     if (c == nullptr) return;
@@ -2978,6 +3077,15 @@ void np_tick() {
     float pull_cm = by_anim ? 0.0f : g_slide_pull.load(std::memory_order_relaxed) * 304.8f;
     // Locked back: at least that far back, unless the gun's own animation has the part (a rack by animation under way).
     { float lb = 0.0f; if (rack_lock_back_cm(&lb) && !rk_posed()) pull_cm = std::fmax(pull_cm, lb); }
+    // Absolute: the animation's own pull-back of the part taken out, so it shows only the pull above.
+    const bool absolute = np_absolute_now(by_anim);
+    s_np_abs_live = absolute;
+    if (absolute) {
+        s_np_abs_pull_cm = pull_cm;
+        s_np_abs_back_cm = 0.0;
+        if (auto* asrc = s_np_src.get()) s_np_abs_back_cm = np_anim_back_cm(asrc, s_np_parts[0]);
+        pull_cm -= (float)s_np_abs_back_cm;
+    }
     const double along = -(double)(pull_cm * g_cfg.slide_part_sign) - (double)g_cfg.slide_part_test;
     double gun_axis[3] = {0, 0, 0}; gun_axis[g_cfg.slide_part_axis] = along;   // in the gun mesh's frame
     // HELD STILL (halo_vr_reloads.json "holdStill", the shotgun): the game's shot animates the pump's socket

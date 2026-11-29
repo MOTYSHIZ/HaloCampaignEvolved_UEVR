@@ -2636,7 +2636,7 @@ bool reload_engine_part_point(int part_kind, const float off_cm[3], Vec3* out, Q
 }
 
 // EVERY RENDERED FRAME (Plugin.cpp, beside reload_prompt_frame): the dropped magazine is put where its box is now.
-void reload_body_frame() { ma_body_render_frame(); }
+void reload_body_frame() { ma_body_render_frame(); np_abs_render_frame(); }
 
 void reload_drop_frame() {
     if (!s_md_follow) return;
