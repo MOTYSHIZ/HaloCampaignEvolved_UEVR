@@ -64,6 +64,21 @@
     // for standdown seconds and let the physics finish. Strictly subtractive. 0 disables.
     float roomscale_max_speed = 6.0f;    // m/s of eye travel that means "thrown"
     float roomscale_standdown = 0.35f;   // seconds of silence after one
+    // ROOMSCALE VIEW RECENTER (features/roomscale/ViewRecenterLogic.hpp). In the air and while the
+    // stick moves the character the walk cannot carry the body to the head, so the rendered eye sits
+    // away from the body's eye. Each option closes that offset from the other side, by sliding the
+    // standing origin toward the head (horizontally, at render rate) under cover of the motion.
+    // All three are ON by default (the user's call, 2026-11-28, before any headset A/B on this game);
+    // each turns off on its own (=0). They need roomscale.
+    bool  roomscale_recenter_jump    = true;    // a quick linear blend when a jump leaves the ground
+    float roomscale_recenter_jump_s  = 0.20f;   // its duration, seconds (0.05 to 1.0)
+    bool  roomscale_recenter_start   = true;    // the same blend when the movement stick is first pushed
+    float roomscale_recenter_start_s = 0.20f;   // its duration, seconds (0.05 to 1.0)
+    bool  roomscale_recenter_walk    = true;    // while the stick is held: close the offset at a constant speed
+    float roomscale_recenter_walk_speed = 50.0f;   // REAL cm of offset closed per second (10 to 300)
+    // The pad bit the game is fed for JUMP, read after the plugin's own remapping. A is the game's
+    // default; a player on another in-game layout sets this (dev catalog), or the jump blend never starts.
+    int   roomscale_recenter_jump_mask = 0x1000;
     // ROOMSCALE THROTTLE WRITE. 0 = deliver roomscale as an XInput left stick (subject to the
     // game's deadzone and minimum speed -- the "snapping"). 3 = write the UNIT object's throttle
     // vectors from the sim-side hook -- THE ONE THAT MOVES THE BIPED (measured: eye speed =

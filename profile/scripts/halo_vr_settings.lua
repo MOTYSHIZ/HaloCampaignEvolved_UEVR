@@ -210,6 +210,12 @@ local HINTS = {
     -- in User Settings with their own switch first; `needs` greys their settings while it is off.
     roomscale      = { t = "bool" },
     roomscalethrottle = { t = "enum", items = { "through the left stick", "through the Spartan's own movement" }, values = { 0, 3 }, needs = { "roomscale" } },
+    roomscalerecenterjump      = { t = "bool", needs = { "roomscale" } },
+    roomscalerecenterjumptime  = { t = "slider", min = 0.05, max = 1, needs = { "roomscale", "roomscalerecenterjump" } },
+    roomscalerecenterstart     = { t = "bool", needs = { "roomscale" } },
+    roomscalerecenterstarttime = { t = "slider", min = 0.05, max = 1, needs = { "roomscale", "roomscalerecenterstart" } },
+    roomscalerecenterwalk      = { t = "bool", needs = { "roomscale" } },
+    roomscalerecenterwalkspeed = { t = "slider", min = 10, max = 300, needs = { "roomscale", "roomscalerecenterwalk" } },   -- cm/s
     wristhudplacement   = { t = "enum", items = { "On the wrists", "On the weapon" }, values = { 0, 1 } },
     heightcal      = { t = "bool" },
     heightmode     = { t = "choice", items = { "absolute", "seated", "eyes" }, needs = { "heightcal" } },
@@ -435,6 +441,9 @@ local LABELS = {
     roomscale = "Roomscale: your steps move the Spartan", heightcal = "Auto height",
     headblock = "Keep my head out of walls", stabilityfixes = "Stability fixes",
     roomscalethrottle = "How your steps move you", heightmode = "Height fit", heightsrc = "Height source",
+    roomscalerecenterjump = "Bring the view back over Chief on a jump", roomscalerecenterjumptime = "On a jump: slide time (s)",
+    roomscalerecenterstart = "Bring the view back when you start moving", roomscalerecenterstarttime = "When you start moving: slide time (s)",
+    roomscalerecenterwalk = "Bring the view back while you move", roomscalerecenterwalkspeed = "While you move: speed (cm/s)",
     heightsample = "When your height is measured", heighttrim = "Height nudge",
     heightkey = "Height keyboard key", headblockradius = "Head clearance",
     heightcrouch = "Crouch when you duck", heightcrouchfrac = "Crouch line (share of your height, 0 = auto)",
