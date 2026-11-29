@@ -2280,9 +2280,10 @@ static void held_render_set(API::UObject* m, API::UObject* frame, int kind, cons
     // frame's render-time read and the tick's disagree for the first frames while the gun is posed onto its reload
     // animation (47-79 cm on the grab, log 2026-11-25), which drew the magazine somewhere else for a frame (user
     // 2026-11-25: "the brief flash of the pistol mag when I grab it"). The tick's own place shows for 100 ms first.
+    // Kind 2, the gun's own magazine part, has no such wait: read as the frame is drawn, it IS the drawn magazine.
     const bool fresh = !s_hr_on.load(std::memory_order_acquire) || s_hr.kind != kind || s_hr.arms.ptr != frame;
     s_hr_seq.fetch_add(1, std::memory_order_acq_rel);
-    if (fresh) s_hr.follow_from_ms = GetTickCount64() + 100ull;
+    if (fresh) s_hr.follow_from_ms = GetTickCount64() + (kind == 2 ? 0ull : 100ull);
     if (s_hr.mag.ptr != m) s_hr.mag.set(m);
     if (s_hr.arms.ptr != frame || s_hr_fn_for != frame || s_hr_kind_for != kind) {
         s_hr.arms.set(frame);
@@ -2334,6 +2335,25 @@ static void held_render_note_gun(API::UObject* m, const Vec3& p, const Quat& q) 
     for (int i = 0; i < 7; ++i) if (!std::isfinite(h[i])) { held_render_off(); return; }
     held_render_set(m, src, 1, h, gp);
 }
+// ON THE GUN, BY ITS ANIMATION: the magazine is drawn where the gun's own magazine part is (ma_held_place), so the hold is
+// taken in that PART's frame and rebuilt from the part as the frame is drawn -- after the body lock has been applied at
+// draw time (reload_body_frame), so the copy and the drawn gun come from the same frame. Taken in the gun mesh's frame,
+// the hold was measured against the mesh as the tick saw it (a lock one frame old), and for the first 100 ms the tick's
+// place itself was drawn: the copy sat ~7 cm off the drawn gun for a frame on every grab (user 2026-11-28, headset video:
+// "the flashing mag issue is back ... it only happens when I grip the mag").
+static void held_render_note_part(API::UObject* m, const Vec3& p, const Quat& q) {
+    API::UObject* part = ma_mag_comp();
+    XformD px{};
+    if (part == nullptr || !sc_component_world(part, &px)) { held_render_note_gun(m, p, q); return; }
+    if (m == nullptr || !g_cfg.reload_held_render) { held_render_off(); return; }
+    const double qn = std::sqrt(px.qx * px.qx + px.qy * px.qy + px.qz * px.qz + px.qw * px.qw);
+    if (!(qn > 0.5)) { held_render_note_gun(m, p, q); return; }
+    const Vec3 pp{(float)px.tx, (float)px.ty, (float)px.tz};
+    float h[7];
+    world_to_hold(pp, QD{px.qx / qn, px.qy / qn, px.qz / qn, px.qw / qn}, px.sx > 1e-6 ? px.sx : 1.0, p, QD{q.x, q.y, q.z, q.w}, h);
+    for (int i = 0; i < 7; ++i) if (!std::isfinite(h[i])) { held_render_note_gun(m, p, q); return; }
+    held_render_set(m, part, 2, h, pp);
+}
 
 void reload_engine_render_held() {
     CFG_HOOK_READ;   // off the game thread: see core/config/CfgRead.hpp
@@ -2382,7 +2402,7 @@ void reload_engine_render_held() {
         const unsigned long long now = GetTickCount64();
         if (now - s_said > 1000ull) {
             API::get()->log_info("[Halo-CampE-UEVR] RELOAD held render: the %s moved %.1f cm on average (max %.1f) between the tick's read and the frame, over %llu frames; the magazine follows it",
-                                 s_hr.kind == 0 ? "drawn wrist" : "gun", s_n ? s_sum / (float)s_n : 0.0f, s_max, s_n);
+                                 s_hr.kind == 0 ? "drawn wrist" : s_hr.kind == 2 ? "gun's magazine" : "gun", s_n ? s_sum / (float)s_n : 0.0f, s_max, s_n);
             s_said = now; s_n = 0; s_sum = 0.0f; s_max = 0.0f;
         }
     }
@@ -2455,7 +2475,7 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
             holster_marker_place_rot(m, mp, p2, y2, r2);
             marker_render_anchor_rot(m, held_anchor_room(mp, hpos), p2, y2, r2);
             if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq, ma_on_gun());
-            held_render_note_gun(m, mp, mq);
+            held_render_note_part(m, mp, mq);
             return true;
         }
     }
@@ -2679,6 +2699,9 @@ bool reload_pose_freeze_wanted() {
 // changes, every tick logs each magazine and rounds part of the held weapon and the held copy: shown or not, and where in
 // the gun's frame. A part drawn somewhere for one or two frames shows up as a row (user 2026-11-28, the Magnum: a magazine
 // flashing visible as the one in the gun is grabbed).
+#if HALO_VR_DEV
+long long s_mf_draw_from = 0, s_mf_draw_until = 0;   // the draw-time trace's window, opened by the tick trace below
+#endif
 void reload_flash_trace_tick() {
 #if HALO_VR_DEV
     if (g_cfg.reload_flash_trace == 0) return;
@@ -2686,7 +2709,7 @@ void reload_flash_trace_tick() {
     const int ma = (int)s_ma, rs = (int)s_reload;
     const long long nowt = now_ticks();
     if (ma != s_prev_ma || rs != s_prev_rs) {
-        if (s_prev_ma >= 0) { s_from = nowt; s_until = nowt + ms_to_ticks(600); s_n = 0;
+        if (s_prev_ma >= 0) { s_from = nowt; s_until = nowt + ms_to_ticks(600); s_n = 0; s_mf_draw_from = nowt; s_mf_draw_until = s_until;
             API::get()->log_info("[Halo-CampE-UEVR] MAGFLASH change: magazine %s -> %s, reload %s -> %s", ma_name((Ma)s_prev_ma), ma_name(s_ma),
                                  state_name((ReloadState)s_prev_rs), state_name(s_reload)); }
         s_prev_ma = ma; s_prev_rs = rs;
@@ -2714,6 +2737,33 @@ void reload_flash_trace_tick() {
     if (auto* g = reload_weapon_default_comp()) { Vec3 gw{}; if (call_ret_vec3(g, L"K2_GetComponentLocation", &gw)) { char b[96]; snprintf(b, sizeof(b), " | gun world (%.1f %.1f %.1f)", gw.x, gw.y, gw.z); row += b; } }
     API::get()->log_info("[Halo-CampE-UEVR] MAGFLASH +%.0f ms #%d %s/%s%s", (double)(nowt - s_from) * 1000.0 / (double)ms_to_ticks(1000), s_n++,
                          ma_name(s_ma), state_name(s_reload), row.c_str());
+#endif
+}
+
+// THE SAME, AS THE FRAME IS DRAWN (dev, reloadflashtrace=1): after everything has placed the magazine for this frame, the
+// copy in the hand against the gun's own magazine part, both read now. The tick trace above samples before the gun's
+// animation is evaluated, so it cannot see a part drawn wrong for one frame -- which is how the 2026-11-28 grab flash
+// passed a headless check. This is the witness in the clock the player sees.
+void reload_flash_render_trace() {
+#if HALO_VR_DEV
+    if (g_cfg.reload_flash_trace == 0) return;
+    const long long nowt = now_ticks();
+    if (nowt >= s_mf_draw_until) return;
+    auto* hm = s_hr.mag.get();
+    auto* gm = ma_mag_comp();
+    if (hm == nullptr && gm == nullptr) return;
+    Vec3 hw{}, gw{};
+    alignas(16) uint8_t hv[64] = {0}, gv[64] = {0};
+    const bool ho = hm != nullptr && call_ret_vec3(hm, L"K2_GetComponentLocation", &hw);
+    const bool go = gm != nullptr && call_ret_vec3(gm, L"K2_GetComponentLocation", &gw);
+    if (hm != nullptr) hm->call_function(L"IsVisible", hv);
+    if (gm != nullptr) gm->call_function(L"IsVisible", gv);
+    const float dx = hw.x - gw.x, dy = hw.y - gw.y, dz = hw.z - gw.z;
+    API::get()->log_info("[Halo-CampE-UEVR] MAGFLASH draw +%.0f ms: copy %s (%.1f %.1f %.1f) | gun's magazine %s (%.1f %.1f %.1f) | apart %s%.1f cm | follow kind %d%s",
+                         (double)(nowt - s_mf_draw_from) * 1000.0 / (double)ms_to_ticks(1000),
+                         ho ? (hv[0] ? "SHOWN" : "hid") : "-", hw.x, hw.y, hw.z, go ? (gv[0] ? "SHOWN" : "hid") : "-", gw.x, gw.y, gw.z,
+                         ho && go ? "" : "? ", ho && go ? std::sqrt(dx * dx + dy * dy + dz * dz) : 0.0f, s_hr.kind,
+                         s_hr_on.load(std::memory_order_acquire) ? "" : " (follow off)");
 #endif
 }
 

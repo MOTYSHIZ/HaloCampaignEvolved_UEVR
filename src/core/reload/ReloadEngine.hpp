@@ -232,5 +232,7 @@ bool reload_engine_mag_in_hand(uevr::API::UObject* m, const Vec3& gpos, const Ve
 // The render pass (once per frame, after the marker registry): the magazine held in the drawn hand is placed on the
 // Wrist_L socket as read now (reloadheldrender).
 void reload_engine_render_held();
+// Dev (reloadflashtrace=1): the held magazine copy against the gun's own magazine, as the frame is drawn. Empty in release.
+void reload_flash_render_trace();
 
 } // namespace halo
