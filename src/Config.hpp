@@ -1452,6 +1452,24 @@ struct Config {
     // without a code change.
     bool  cull_head   = false;
 
+    // HEAD-KEYED CULLING (HeadCull.cpp). Three of the game's culls judge "in view" against the GAME
+    // camera, which the aim driver points along the controller, so things vanish when the gun points
+    // away from them although the headset sees them. Each lane hands its cull a frustum built from the
+    // rendered head view instead:
+    //   head_cull_obj  object relevancy: past the cull distance, an object counts as seen if it is in
+    //                  the head frustum (or Blam's own view, as before); also the facing weight
+    //   head_cull_fx   Blam effect culling (effects past 30 m and outside the view are never spawned)
+    //   head_cull_nia  Niagara view-frustum culling, every effect type
+    // head_cull is the master; the lane keys exist for A/B. head_cull_fov is the frustum's full angle,
+    // both axes, wider than any headset on purpose: the margin covers a fast head turn before the
+    // culled thing is spawned again. head_cull_log = a summary every ~10 s.
+    bool  head_cull     = true;
+    bool  head_cull_obj = true;
+    bool  head_cull_fx  = true;
+    bool  head_cull_nia = true;
+    float head_cull_fov = 140.0f;
+    bool  head_cull_log = false;
+
     // DEV: one-shot navpoint/CHUD recon dump (edge-triggered on value change) -- the waypoint
     // lever-1 design input. Parsed always, acts only in HALO_VR_DEV builds.
     int   nav_dump    = 0;

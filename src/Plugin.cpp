@@ -174,6 +174,7 @@
 // View-consumer fixes: the audio listener drive and the dev exec harness. The navpoint half
 // lives in this file (it shares the reticle widget scan below).
 #include "ViewFix.hpp"
+#include "HeadCull.hpp"
 
 // Shipped version, logged at startup so a bug report identifies the build it came from. There is no
 // other build marker in the DLL, so this is the only thing tying a log.txt to a release.
@@ -7221,6 +7222,8 @@ void update() {
         // The culling fix (shipping code): re-applies the cull distance on value/level change
         // and a slow insurance timer. Poll cadence is exactly right for all three triggers.
         cull_fix_tick();
+        // Head-keyed culling (HeadCull.cpp): installs its hooks once the lookup is done, publishes the keys.
+        headcull_tick(!g_in_menu.load() && API::get()->get_player_controller(0) != nullptr);
         // Dev builds only (inline no-ops otherwise): the on-change console-command harness, the
         // audio-object survey, and the navpoint/CHUD recon dump. Config-poll rate on purpose --
         // all are edge-triggered on their keys changing, never per-tick work.
@@ -12688,6 +12691,9 @@ public:
         stage("blam inline hook");
         g_cfg.blam_angles = 0;
         blam_drive_tick();
+        // The head-culling detours run on the game's own threads too: pass-through first, then out.
+        stage("headcull_shutdown");
+        headcull_shutdown();
         stage("aim_watch_shutdown");
         aim_watch_shutdown();
 
@@ -14088,6 +14094,12 @@ public:
             view_roll           = rotation->roll;
         }
         g_have_render_yaw = true;
+        // HEAD-KEYED CULLING: this eye's finished view, before the Aim Frame below replaces the rotation
+        // with the aim's. Both parts are this callback's own, so they are from the same instant.
+        if (g_have_eye_pos.load()) {
+            headcull_note_view(g_eye_pos_x.load(), g_eye_pos_y.load(), g_eye_pos_z.load(),
+                               g_render_view_yaw.load(), g_render_view_pitch.load(), view_roll);
+        }
 
         // HEAD-RELATIVE MOTION TRACKER, the render half (trackerhead). Both yaws are this frame's
         // here: the aim camera's from the pre callback's view lock, the rendered view's from the

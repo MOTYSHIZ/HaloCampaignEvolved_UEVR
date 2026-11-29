@@ -809,6 +809,12 @@ static bool parse_viewfix_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "cullfix")    == 0) { g_cfg.cull_fix    = (v != 0.0); return true; }
     if (_stricmp(key, "cullhead")   == 0) { g_cfg.cull_head   = (v != 0.0); return true; }
     if (_stricmp(key, "culldist")   == 0) { g_cfg.cull_dist   = clampf((float)v, 10000.0f, 100000000.0f); return true; }
+    if (_stricmp(key, "headcull")    == 0) { g_cfg.head_cull     = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullobj") == 0) { g_cfg.head_cull_obj = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullfx")  == 0) { g_cfg.head_cull_fx  = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullnia") == 0) { g_cfg.head_cull_nia = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullfov") == 0) { g_cfg.head_cull_fov = clampf((float)v, 90.0f, 170.0f); return true; }
+    if (_stricmp(key, "headculllog") == 0) { g_cfg.head_cull_log = (v != 0.0); return true; }
     if (_stricmp(key, "navdump")    == 0) { g_cfg.nav_dump    = (int)v; return true; }
     if (_stricmp(key, "navfix")     == 0) { g_cfg.nav_fix     = (v != 0.0); return true; }
     if (_stricmp(key, "navproject") == 0) { g_cfg.nav_project = (v != 0.0); return true; }
