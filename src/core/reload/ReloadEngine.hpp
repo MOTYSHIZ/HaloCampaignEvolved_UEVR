@@ -181,6 +181,9 @@ bool reload_engine_support_hand_busy();
 // calibration. Read from the arm build (features_pa_reload_owns_hands).
 bool reload_engine_owns_hands();
 void reload_engine_owns_hands_publish();   // game thread, once a tick: the answer the call above reads
+// The off hand is holding something for the reload: the cover, a charge handle, a magazine on the gun or in the hand, or a
+// calibration. An open cover or a magazine left out with the hand empty does not count. Any thread (published per tick).
+bool reload_engine_hand_gripping();
 // The XInput hook's sample of the off hand's trigger and stick left/right, while a calibration runs.
 void reload_engine_cal_input(bool trigger, float stick_x, float stick_y);
 // DEV BUILDS ONLY (an empty stub otherwise): drive the reload without hands, for headless tests.

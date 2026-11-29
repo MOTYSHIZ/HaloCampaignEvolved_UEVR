@@ -2082,8 +2082,22 @@ bool reload_engine_owns_hands_now() {
     return s_reload != ReloadState::Idle || s_ma != Ma::None || s_ma_posed || s_sl_held ||
            g_reload_pose_hold_until.load(std::memory_order_relaxed) > nowt;
 }
+// THE OFF HAND IS HOLDING SOMETHING right now: the cover, the charge handle, a magazine it is pulling or pushing on the
+// gun, or one in the hand. Narrower than owning the hands: an open cover or a magazine left out with the hand empty
+// does not count. Off-hand gesture melee stands down on this (user 2026-11-28: "Just when the player's hand is gripping
+// the cover").
+std::atomic<bool> s_hand_grip_pub{false};
+bool reload_engine_hand_gripping_now() {
+    if (s_cal_mode != 0) return true;
+    if (!reload_manual_available() && !reload_rack_available()) return false;
+    return ma_cover_hand() || s_sl_held || s_ma == Ma::Pull || s_ma == Ma::Push || s_reload == ReloadState::MagHeld;
+}
 bool reload_engine_owns_hands() { return s_owns_hands_pub.load(std::memory_order_relaxed); }
-void reload_engine_owns_hands_publish() { s_owns_hands_pub.store(reload_engine_owns_hands_now(), std::memory_order_relaxed); }
+bool reload_engine_hand_gripping() { return s_hand_grip_pub.load(std::memory_order_relaxed); }
+void reload_engine_owns_hands_publish() {
+    s_owns_hands_pub.store(reload_engine_owns_hands_now(), std::memory_order_relaxed);
+    s_hand_grip_pub.store(reload_engine_hand_gripping_now(), std::memory_order_relaxed);
+}
 
 bool reload_engine_support_hand_busy() {
     if (s_load_grip_block && !holster_grip_held(g_cfg.aim_left_hand)) s_load_grip_block = false;   // the grip opened
