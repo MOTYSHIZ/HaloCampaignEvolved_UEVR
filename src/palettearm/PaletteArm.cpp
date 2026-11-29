@@ -671,6 +671,24 @@ uint32_t s_rh_gun_proven = 0;                   // the last weapon on which the 
 bool     s_rh_last_ok = false;                  // the support wrist as last drawn (the target the solve was given)
 pa::Vec3 s_rh_last_pos{};
 pa::Mat3 s_rh_last_basis{};
+// THE HAND NEVER LEAVES THE GUN IN ONE FRAME (2026-11-29, headset clip: pulling the Spike Rifle's magazine from a
+// two-handed hold, "when I pop it out it's always really weird like that" -- at 60 fps the hand opened and dropped
+// off the magazine for ~8 frames, then closed on it again). The pull resets the two-handed hold, which takes the
+// hand off the gun at once, while the magazine's hold eases in from nothing (and its place arrives a tick later):
+// in between the hand went back to the controller, open. So when the hand's on-gun weight falls away in one frame,
+// it eases from where it was last DRAWN, kept in the gun's frame, to wherever it is going (kHandOverS); and a held
+// shape that starts as it lets go starts closed. s_rh_last_g*: last frame's drawn wrist in the gun's frame.
+constexpr float kHandOverS = 0.15f;
+bool     s_rh_last_g_ok = false;
+pa::Vec3 s_rh_last_g_pos{};
+pa::Mat3 s_rh_last_g_basis{};
+float    s_rh_ongun_prev = 0.0f;                // last live frame's on-gun weight (s_dbg_grab_w)
+std::chrono::steady_clock::time_point s_rh_ongun_at{};   // the last live frame with the hand on the gun
+bool     s_rh_hold_from_gun = false;            // a held shape started this frame from a hand on the gun
+bool     s_rh_ho_on = false;                    // a hand-over ease is running...
+std::chrono::steady_clock::time_point s_rh_ho_t0{};      // ...since then...
+pa::Vec3 s_rh_ho_pos{};                         // ...from this wrist, in the gun's frame
+pa::Mat3 s_rh_ho_basis{};
 pa::SupportHandAsk s_rh_ask{};                  // this build's ask, for the hold offset and the freeze below
 float    s_rh_hoff_w = 0.0f;                    // the hold offset's eased weight, and the last offset (kept while it fades)
 pa::Vec3 s_rh_hoff_pos{};
@@ -1805,9 +1823,16 @@ bool drive_palette(const pa::PaletteAccess& access) {
             if (!(dt > 0.0f) || dt > 0.1f) dt = 0.1f;
             const float k = 1.0f - std::exp(-dt / 0.06f);
             const auto ease = [k](float& v, float target) { v += (target - v) * k; if (std::fabs(target - v) < 0.002f) v = target; };
+            // The hand was on the gun a moment ago (a two-handed hold the pull has just reset): it is already closed on it.
+            const bool from_gun = s_rh_ongun_at.time_since_epoch().count() != 0 &&
+                                  std::chrono::duration<float>(now - s_rh_ongun_at).count() < 0.2f;
             if (ask.shape != pa::HeldShape::None && ask.shape != s_rh_shape) {
                 // A different hold: from what the hand has now, not from the old shape's weight.
                 if (s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.0f) s_rh_shape_w = 0.0f;
+                else if (s_rh_shape == pa::HeldShape::None && from_gun) {   // starts closed; the hand eases over (kHandOverS)
+                    s_rh_shape_w = 1.0f;
+                    s_rh_hold_from_gun = true;
+                }
                 s_rh_shape = ask.shape;
             }
             ease(s_rh_shape_w, ask.shape != pa::HeldShape::None ? 1.0f : 0.0f);
@@ -1824,7 +1849,9 @@ bool drive_palette(const pa::PaletteAccess& access) {
             // a seat by a third of a second (review 2026-11-13).
             if (ask.place != 0 && ask.place != s_rh_place) {
                 if (s_rh_place != 0 && s_rh_place_w > 0.02f) { s_rh_prev_place = s_rh_place; s_rh_prev_w = s_rh_place_w; }
-                s_rh_place = ask.place; s_rh_place_w = 0.0f;
+                s_rh_place = ask.place;
+                // From a hand that was on the gun the hand-over ease does the blending: the place is taken whole.
+                s_rh_place_w = (from_gun && (s_rh_ho_on || s_rh_hold_from_gun) && s_rh_prev_w <= 0.02f) ? 1.0f : 0.0f;
             }
             ease(s_rh_place_w, ask.place != 0 ? 1.0f : 0.0f);
             if (s_rh_place_w <= 0.0f) s_rh_place = 0;
@@ -3198,6 +3225,46 @@ bool drive_palette(const pa::PaletteAccess& access) {
           }
         }
 
+        // ---- THE HAND-OVER EASE (kHandOverS): the on-gun weight fell away in one frame, or a held shape started from a
+        // hand on the gun. The wrist eases from where it was last drawn -- kept in the gun's frame, so it rides the gun as
+        // it moves meanwhile -- to wherever this frame puts it. The capture banks draw the same ease; only live frames
+        // start, end or record it.
+        if (!plan.is_aim && wpn_delta_valid && pa::valid_basis(gun_eff_basis)) {
+            const pa::Vec3 g_pos   = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, gun_eff_pos);
+            const pa::Mat3 g_basis = pa::multiply(wpn_delta_basis, gun_eff_basis);
+            const auto     tnow    = std::chrono::steady_clock::now();
+            if (!access.is_capture_bank) {
+                const float ongun   = s_dbg_grab_w.load(std::memory_order_relaxed);
+                const bool  dropped = s_rh_ongun_prev >= 0.5f && ongun < s_rh_ongun_prev - 0.4f;
+                if ((dropped || s_rh_hold_from_gun) && s_rh_last_g_ok) {
+                    s_rh_ho_on = true; s_rh_ho_t0 = tnow; s_rh_ho_pos = s_rh_last_g_pos; s_rh_ho_basis = s_rh_last_g_basis;
+                }
+                s_rh_hold_from_gun = false;
+                if (ongun >= 0.5f) s_rh_ongun_at = tnow;
+                s_rh_ongun_prev = ongun;
+            }
+            if (s_rh_ho_on) {
+                const float t = std::chrono::duration<float>(tnow - s_rh_ho_t0).count() / kHandOverS;
+                if (!(t >= 0.0f) || t >= 1.0f) { if (!access.is_capture_bank) s_rh_ho_on = false; }
+                else {
+                    const float w = t * t * (3.0f - 2.0f * t);
+                    const pa::Vec3 fp = g_pos + pa::transform_vector(g_basis, s_rh_ho_pos);
+                    const pa::Mat3 fb = pa::multiply(g_basis, s_rh_ho_basis);
+                    if (pa::valid_basis(fb) && pa::finite(fp)) {
+                        wrist_target  = fp + (wrist_target - fp) * w;
+                        desired_wrist = pa::slerp_basis(fb, desired_wrist, w);
+                    }
+                }
+            }
+            if (!access.is_capture_bank) {
+                const pa::Mat3 gi = pa::transpose(g_basis);
+                s_rh_last_g_pos   = pa::transform_vector(gi, wrist_target - g_pos);
+                s_rh_last_g_basis = pa::multiply(gi, desired_wrist);
+                s_rh_last_g_ok    = pa::finite(s_rh_last_g_pos) && pa::valid_basis(s_rh_last_g_basis);
+            }
+        } else if (!plan.is_aim && !access.is_capture_bank) {
+            s_rh_last_g_ok = false; s_rh_ho_on = false; s_rh_ongun_prev = 0.0f;
+        }
         // The body-anchored pole direction: torso up (the port's original) or pancreations'
         // out-and-down in the torso frame -- see ArmTuning::pole_out_down.
         pa::Vec3 pole_dir = torso_basis.up;
