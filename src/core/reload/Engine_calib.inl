@@ -1827,6 +1827,25 @@ bool reload_engine_menu_command(const std::string& line) {
         }
         return true;
     }
+    // THE CHARGE HANDLE AS THE MOD'S STATE HAS IT (chargeHandle.absolute, user 2026-11-28): the menu's tick box.
+    if (line == "reloadweapon:absolute:on" || line == "reloadweapon:absolute:off") {
+        const std::string key = weapon_key();
+        if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
+        const bool on = line.back() == 'n';
+        rw::Table t = s_rw_table;
+        rw::Weapon& e = rw::entry_for_weapon(t, key, weapon_stem_lc_for(key));
+        e.rack.absolute = on;
+        const bool lb = e.rack.lock_back > 0.0f;
+        if (rw_write(t, "charge handle absolute")) {
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD weapons: %s -> chargeHandle.absolute %s", key.c_str(), on ? "on" : "off");
+            cal_panel("# Charge handle\n## " + cal_weapon_name(key) + "\n" +
+                      (on ? (lb ? std::string("*Shows only your hand's pull and the locked-back position; the game's animation no longer moves it.*\n")
+                                : std::string("*Shows only your hand's pull; the game's animation no longer moves it.*\n"
+                                              "*No locked-back position is set, so an empty gun shows it forward: calibrate one above.*\n"))
+                          : std::string("*Moves with the game's animation again, with your pull and the locked-back position added.*\n")), true);
+        }
+        return true;
+    }
     if (line == "reloadcal:clear:receiver") {
         const std::string key = weapon_key();
         if (key.empty()) { cal_panel("# Hold a weapon first\n", true); return true; }
@@ -1896,6 +1915,10 @@ std::string reload_engine_menu_status_line() {
     // lifted off once unlocked (the rockets, which have no pull-out animation): either way the magazine grab zone decides.
     if (st != 0) s += std::string(" reloadcover=") + (e.rack.cover_close.set() ? "1" : "0") + " reloadchamber=" + (e.rack.have_chamber_round ? "1" : "0") + " reloadmaggrip=" + (e.mag.grip_in_well ? "1" : "0") + " reloadmagbutton=" + (e.mag.pull_needs_release ? "1" : "0") + " reloadpullmag=" +
                          (e.mag.pull_any() || e.mag.eject_button == rw::EjectButton::Unlock ? "1" : "0");
+    // The charge handle tick box: offered only where it does something (a sliding part the hand works, not one the
+    // game's animation racks, held still, or hinged).
+    if (st != 0) s += std::string(" reloadabsok=") + (!e.rack.parts.empty() && !e.rack.anim.set() && !e.rack.hold_still && !e.rack.hinge ? "1" : "0") +
+                      " reloadabsolute=" + (e.rack.absolute ? "1" : "0");
     if (st != 0) s += " reloadwpnname=" + (st == 1 ? cal_weapon_name(key) : e.name);
     return s;
 }
