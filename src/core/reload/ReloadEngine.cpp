@@ -351,6 +351,22 @@ Vec3     s_held_draw{};           // world cm, where the held item is drawn befo
 Quat     s_held_draw_q{0.0f, 0.0f, 0.0f, 1.0f};   // and how it is turned there
 unsigned s_held_draw_tick = 0;    // s_engine_tick when it was drawn
 bool     s_held_draw_ok = false;
+// ...AND WHERE THE FRAME DREW IT (reload_engine_render_held). The frame re-places the free-held magazine on the hand
+// as it draws it, and that hand can sit well away from the tick's read of the same wrist: 16 cm for seconds while
+// the game's own reload animation ran on the arms (log 2026-11-28, Needle Rifle: the magazine shown at the mouth for
+// 3.5 s was refused as 17-22 cm off the insertion path). The frame publishes its move away from the tick's place,
+// and the tests add it, so they judge the magazine the player sees. A move older than 100 ms is not used.
+std::atomic<float> s_hd_corr[3] = {0.0f, 0.0f, 0.0f};
+std::atomic<unsigned long long> s_hd_corr_ms{0};
+Vec3 held_draw_seen() {
+    Vec3 p = s_held_draw;
+    const unsigned long long at = s_hd_corr_ms.load(std::memory_order_acquire);
+    if (at == 0 || GetTickCount64() - at > 100ull) return p;
+    p.x += s_hd_corr[0].load(std::memory_order_relaxed);
+    p.y += s_hd_corr[1].load(std::memory_order_relaxed);
+    p.z += s_hd_corr[2].load(std::memory_order_relaxed);
+    return p;
+}
 unsigned s_engine_tick = 0;       // counts reload_engine_ticks: one a game tick
 // How far the held item has gone in: 0 at the mouth .. 1 home, from the slide (reload_engine_seat); when the
 // last shell went in, so the hand finishes its push; and the push as published (the shell's place in the hand).
@@ -1038,7 +1054,7 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
     Vec3  well_world{}; bool have_well_world = false;
     // The held item where it is DRAWN (this tick or the last), else the controller as before.
     const bool held_drawn = s_held_draw_ok && (s_engine_tick - s_held_draw_tick) <= 2u;
-    const Vec3 held_w = held_drawn ? s_held_draw : reload_hand_world(hand_l, head_s);
+    const Vec3 held_w = held_drawn ? held_draw_seen() : reload_hand_world(hand_l, head_s);
     // A WEAPON LOADED THROUGH A PORT (the shotgun's shell door) takes its own path, when the gun can be found.
     {
         const auto& pw = rw_held();
@@ -2265,6 +2281,8 @@ struct HeldRender {
     alignas(16) uint8_t params[RIG_PARAM_BUF] = {0};
     float h[7] = {0, 0, 0, 0, 0, 0, 1};
     Vec3 tick_wrist{};
+    Vec3 tick_place{};            // kind 0: the magazine where the tick placed it (s_held_draw)
+    bool have_tick_place = false;
     unsigned long long at_ms = 0;
     unsigned long long follow_from_ms = 0;   // the frame follows from here: a new frame object settles first
 };
@@ -2275,7 +2293,8 @@ API::UObject*         s_hr_fn_for = nullptr;   // the frame object the prepared 
 int                   s_hr_kind_for = -1;
 }
 // kind 0: the hold h is in the frame of `frame`'s Wrist_L socket; kind 1: in `frame`'s own component frame.
-static void held_render_set(API::UObject* m, API::UObject* frame, int kind, const float h[7], const Vec3& tick_pos) {
+static void held_render_set(API::UObject* m, API::UObject* frame, int kind, const float h[7], const Vec3& tick_pos,
+                            const Vec3* tick_place = nullptr) {
     // A FOLLOW THAT HAS JUST STARTED, or moved to another frame (a grab on the gun, the hand to the gun and back): the
     // frame's render-time read and the tick's disagree for the first frames while the gun is posed onto its reload
     // animation (47-79 cm on the grab, log 2026-11-25), which drew the magazine somewhere else for a frame (user
@@ -2307,15 +2326,17 @@ static void held_render_set(API::UObject* m, API::UObject* frame, int kind, cons
     }
     for (int i = 0; i < 7; ++i) s_hr.h[i] = h[i];
     s_hr.tick_wrist = tick_pos;
+    s_hr.have_tick_place = tick_place != nullptr;
+    if (tick_place != nullptr) s_hr.tick_place = *tick_place;
     s_hr.at_ms = GetTickCount64();
     s_hr_seq.fetch_add(1, std::memory_order_acq_rel);
     s_hr_on.store(s_hr.fn != nullptr, std::memory_order_release);
 }
-static void held_render_off() { s_hr_on.store(false, std::memory_order_release); }
+static void held_render_off() { s_hr_on.store(false, std::memory_order_release); s_hd_corr_ms.store(0, std::memory_order_release); }
 // The free hold in the drawn hand: the hold hand_hold_world used, on the arms' Wrist_L.
 static void held_render_note(API::UObject* m, bool on) {
     if (!on || m == nullptr || s_hh_arms == nullptr || !g_cfg.reload_held_render) { held_render_off(); return; }
-    held_render_set(m, s_hh_arms, 0, s_hh_h, s_hh_wrist);
+    held_render_set(m, s_hh_arms, 0, s_hh_h, s_hh_wrist, &s_held_draw);
 }
 // The push in and the pull out (user 2026-11-21: "it still lags when locomoting in those cases"): the magazine is on
 // its way into or out of the gun, and the drawn hand already follows it in the GUN's frame (hand_follow_gun_frame), so
@@ -2368,6 +2389,8 @@ void reload_engine_render_held() {
     memcpy(p, s_hr.params, sizeof(p));
     float h[7]; for (int i = 0; i < 7; ++i) h[i] = s_hr.h[i];
     const Vec3 tw = s_hr.tick_wrist;
+    const Vec3 tplace = s_hr.tick_place;
+    const bool have_tplace = s_hr.have_tick_place && s_hr.kind == 0;
     const unsigned long long at = s_hr.at_ms;
     const unsigned long long follow_from = s_hr.follow_from_ms;
     if (s_hr_seq.load(std::memory_order_acquire) != s0) return;   // the tick got in: this frame keeps the registry's place
@@ -2393,6 +2416,13 @@ void reload_engine_render_held() {
     float pd = 0.0f, yd = 0.0f, rd = 0.0f;
     quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
     holster_marker_place_rot(m, place, pd, yd, rd);
+    // Where this frame drew it, as a move from the tick's place: the seat and insertion tests add it (held_draw_seen).
+    if (have_tplace) {
+        s_hd_corr[0].store(place.x - tplace.x, std::memory_order_relaxed);
+        s_hd_corr[1].store(place.y - tplace.y, std::memory_order_relaxed);
+        s_hd_corr[2].store(place.z - tplace.z, std::memory_order_relaxed);
+        s_hd_corr_ms.store(GetTickCount64(), std::memory_order_release);
+    }
 #if HALO_VR_DEV
     // The correction, once a second: how far the drawn wrist moved between the tick's read and the frame -- what the
     // magazine used to trail the hand by.
