@@ -6593,6 +6593,9 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                             g_cfg.aim_reticule_dist,
                             g_lane_retry_at[PERF_TRACE].load(std::memory_order_relaxed));
                     }
+                    // No trace, so the frame looks at focus_d = the trace length; the aim must converge there
+                    // too while the frame is up, as for a miss (below).
+                    if (halo::aimframe_engaged()) halo::aim_converge_set_range(g_cfg.aim_reticule_trace_max);
                 } else if (g_cfg.aim_reticule_trace) {
                     const float cap  = g_cfg.aim_reticule_max_dist;
                     const float tmax = g_cfg.aim_reticule_trace_max;
@@ -6665,8 +6668,10 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                     // 19 m wall held and a 13 cm eye-to-camera offset (user 2026-11-28, "sniper shots landing
                     // too high"). Zoomed in, the aim and the picture must agree on the one point; unzoomed,
                     // the hold keeps the aim calm across a skyline, as before.
-                    const bool frame_far = !got && halo::aimframe_engaged();
-                    halo::aim_converge_feed(frame_far ? tmax : h, got || frame_far, g_last_dt);
+                    // Set at once, not eased: the frame looks at tmax from the first frame, and a 120 ms ease
+                    // left a quick-scope shot most of the 0.3-0.4 deg off for its length.
+                    if (!got && halo::aimframe_engaged()) halo::aim_converge_set_range(tmax);
+                    else halo::aim_converge_feed(h, got, g_last_dt);
 
 #if HALO_VR_DEV
                     // AIMCONV -- the whole correction on one line, so "my shots

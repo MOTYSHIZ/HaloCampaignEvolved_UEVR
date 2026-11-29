@@ -611,13 +611,24 @@ namespace {
 // so a weapon missing here zooms out on its second tap rather than risking the right-stick click (melee on
 // a weapon with no second level).
 std::atomic<bool> s_weapon_steps{false};
+std::atomic<bool> s_steps_fresh{false};   // s_weapon_steps was read while the frame has been up this time
 
 void zoom_weapon_step(uint32_t tick) {
-    if (!g_cfg.zoom_tap_hold || !s_engaged.load(std::memory_order_relaxed)) return;
-    if ((tick & 3) != 0) return;
+    // About 8 times a second whatever the frame is doing, AND on the frame's up edge. Refreshed only while
+    // the frame was up, a sniper-to-magnum swap left it true until the frame had been up a few ticks, and a
+    // quick tap-and-press then sent the right-stick click, which is melee on a one-zoom weapon. The step is
+    // sent only with the frame up, so the up-edge read is the one it relies on.
+    static bool s_was_up = false;
+    const bool up = s_engaged.load(std::memory_order_relaxed);
+    const bool up_edge = up && !s_was_up;
+    s_was_up = up;
+    if (!up) s_steps_fresh.store(false, std::memory_order_relaxed);
+    if (!g_cfg.zoom_tap_hold) return;
+    if (!up_edge && (tick & 3) != 0) return;
     const std::string key = weapon_key();
     s_weapon_steps.store(key.find("Sniper") != std::string::npos || key.find("BeamRifle") != std::string::npos,
                          std::memory_order_relaxed);
+    if (up) s_steps_fresh.store(true, std::memory_order_release);
 }
 
 // The input hook's half: the trigger as pressed, and what the game is given.
@@ -699,8 +710,22 @@ uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step) {
     }
     // The next-level press goes out only while the game reads zoomed: unzoomed it is a melee.
     if (s_step_wanted != 0) {
-        if (zoomed) { s_step_until = now + kStepPressMs; s_step_wanted = 0; }
-        else if (now - s_step_wanted > kStepWaitMs) { s_step_wanted = 0; zoom_log("next level not sent: not zoomed"); }
+        if (zoomed && s_steps_fresh.load(std::memory_order_acquire)) {
+            s_step_wanted = 0;
+            if (s_weapon_steps.load(std::memory_order_relaxed)) {
+                s_step_until = now + kStepPressMs;
+            } else {
+                // The press was taken as a step on a stale read; the weapon has one level, so it is a zoom-out.
+                s_stepped = s_latched = false;
+                s_press_eaten = s_lt_phys;
+                zoom_log("tap: zoom out (one zoom level on this weapon)");
+            }
+        }
+        else if (now - s_step_wanted > kStepWaitMs) {
+            s_step_wanted = 0;
+            s_stepped = false;   // never sent: still at the first level, and the next tap may step again
+            zoom_log("next level not sent: not zoomed");
+        }
     }
     *step = (s_step_until > now);
     s_zoom_stepped.store(s_latched && s_stepped, std::memory_order_relaxed);
