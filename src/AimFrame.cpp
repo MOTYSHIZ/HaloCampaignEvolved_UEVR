@@ -542,6 +542,10 @@ float game_fov() {
 // than that in the same press is stage 2. "Zoomed" is the frame's own rule (kZoomedBelow, kZoomedTicks)
 // against the widest FOV seen, so the two agree. One reflected call per tick, only while the filter is on,
 // and every tick whether or not the frame is on.
+// The tap zoom's own word that it pressed the game's next zoom level during the current latch
+// (aimframe_zoom_trigger, input hook). Read by zoom_stage_step on the game thread.
+std::atomic<bool> s_zoom_stepped{false};
+
 void zoom_stage_step() {
     static float    s_base = 0.0f, s_last = 0.0f, s_stage1_mag = 0.0f;
     static uint32_t s_below = 0, s_still = 0;
@@ -561,7 +565,13 @@ void zoom_stage_step() {
     const float t_fov = std::tan(fov * 0.5f * kDeg2Rad);
     const float mag = t_fov > 1e-4f ? std::tan(s_base * 0.5f * kDeg2Rad) / t_fov : 1.0f;
     if (s_stage1_mag <= 0.0f && s_still >= 4) s_stage1_mag = mag;   // the press's first settled zoom
-    hand_smooth_set_zoom_stage((s_stage1_mag > 0.0f && mag >= 1.6f * s_stage1_mag) ? 2 : 1);
+    // SECOND LEVEL when the tap zoom stepped there, or by the FOV rule. The tap's word comes first because a
+    // quick tap-then-step (126 ms apart, 2026-11-28) reaches the second level before the first one SETTLES, so
+    // the FOV rule's "first settled zoom" was the second level itself and it read 10x as stage 1: the
+    // player's second-zoom steadiness never applied.
+    const bool second = s_zoom_stepped.load(std::memory_order_relaxed) ||
+                        (s_stage1_mag > 0.0f && mag >= 1.6f * s_stage1_mag);
+    hand_smooth_set_zoom_stage(second ? 2 : 1);
 }
 
 void disengage(const char* why) {
@@ -634,6 +644,7 @@ uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step) {
         if (s_latched) zoom_log("dropped: the trigger is not the zoom's");
         s_latched = s_stepped = s_press_eaten = false;
         s_step_until = s_step_wanted = 0;
+        s_zoom_stepped.store(false, std::memory_order_relaxed);
         return lt_raw;
     }
     const uint64_t now = GetTickCount64();
@@ -683,6 +694,7 @@ uint8_t aimframe_zoom_trigger(uint8_t lt_raw, bool routed, bool* step) {
         else if (now - s_step_wanted > kStepWaitMs) { s_step_wanted = 0; zoom_log("next level not sent: not zoomed"); }
     }
     *step = (s_step_until > now);
+    s_zoom_stepped.store(s_latched && s_stepped, std::memory_order_relaxed);
     return ((s_lt_phys && !s_press_eaten) || s_latched) ? (uint8_t)255 : (uint8_t)0;
 }
 

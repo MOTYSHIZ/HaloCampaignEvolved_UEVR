@@ -1375,8 +1375,8 @@
     bool  hand_smooth_two_hand_line = true;
     // Steadiness STRENGTH per zoom stage (not zoomed, first zoom, further zoom): 0 = off, every +10 doubles
     // it, no upper limit. Turned into the filter's cutoff by hand_smooth_line_cutoff_hz (HandSmooth.cpp):
-    // 30 = about 1.25 Hz. A higher strength steadies slow, small movement more; the let-go speed (beta)
-    // still releases a fast swing at any strength.
+    // 30 = about 1.25 Hz. It scales the let-go term too, so a higher strength steadies every movement more,
+    // fast swings included; very high values make the two-handed aim follow slowly.
     float hand_smooth_line_strength[3] = { 30.0f, 30.0f, 30.0f };
     float hand_smooth_line_beta[3]   = { 5.0f, 5.0f, 5.0f };
 

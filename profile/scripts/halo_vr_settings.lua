@@ -534,7 +534,9 @@ local MORE_LABELS = {
     scope = "Zoom with the left trigger", scopeframe = "Aim Frame Zoom (the game's zoom on a large frame)",
     scopeframesize = "Aim Frame size (degrees)", scopeframestrength = "Aim Frame zoom strength",
     scopehold = "How the zoom trigger works", zoomtaphold = "Tap to stay zoomed, hold to zoom while held",
-    handsmoothline = "Steady two-handed aim (per zoom level)", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
+    handsmoothline = "Steady two-handed aim (per zoom level)",
+    handsmoothlinestrength = "Not zoomed (0 = off, +10 = twice as steady)", handsmoothlinezoom1strength = "First zoom",
+    handsmoothlinezoom2strength = "Second zoom (sniper, beam rifle)", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
     snapdeg = "Snap turn angle (degrees)", smoothdps = "Smooth turn speed (degrees a second)",
     heightmode = "How you play", heighttrim = "Nudge your view height (cm)",
     heightcrouch = "Physical crouch: duck to crouch", heightstickcrouch = "Stick crouch lowers your view too",
@@ -653,7 +655,7 @@ end
 -- and no entry here shows only its default: the catalog's text was written for the settings file.
 local TIPS = {
     zoomtaphold = "Off: the game's own zoom, zoomed only while the trigger is held. How short a tap is: Advanced, Tap length.",
-    handsmoothline = "Still shaky zoomed in? Under Advanced, raise the two-handed steadiness for that zoom level.",
+    handsmoothline = "Still shaky zoomed in? Raise the steadiness for that zoom level just below. Very high values make the aim follow slowly.",
     roomscale = "Pushing your own stick always wins while you push it. Turn it off if you play seated or in a small space.",
     headblock = "\"With a sphere\" feels for walls all round your head; \"Only limit how far you lean\" never looks for walls.",
     hmdleash = "How far you can move freely before it follows is under Advanced.",
@@ -3408,8 +3410,7 @@ local PAGES = {
                                         { key = "smoothdps", show = when_turn(2) } } },
           { name = "Moving in your room", items = { "roomscale", "headblock",
                                                     { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
-          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") },
-                                             { key = "handsmoothline", show = when_on("handsmooth") } } },
+          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
           { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
       advanced = {
           { "Turning", { "turndz" } },
@@ -3417,9 +3418,6 @@ local PAGES = {
           { "Walls and the game camera", { "headblockradius", "hmdleashlat", "hmdleashvert" } },
           { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
                                 "handsmoothdcut", "handsmoothmelee" } },
-          { "Two-handed steadiness, per zoom level", { "handsmoothlinestrength", "handsmoothlinezoom1strength",
-                                "handsmoothlinezoom2strength", "handsmoothlinebeta", "handsmoothlinezoom1beta",
-                                "handsmoothlinezoom2beta" } },
           { "Cutscenes", { "cutscenepitch" } },
 } },
     { id = "height", title = "Height and crouch",
@@ -3430,13 +3428,20 @@ local PAGES = {
                                           "heightstickcrouch" } } },
       advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
     { id = "controls", title = "Controls",
-      blurb = "Control presets, the mod's action buttons, and button gestures.",
+      blurb = "Control presets, the mod's action buttons, button gestures, and how steady a two-handed aim is.",
       sections = {
           { items = { ACT.presets_full } },
           { name = "Action buttons", items = { ACT.binds } },
           { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "pausechord",
-                                                     "rgripswallow", "gripexclusive" } } },
+                                                     "rgripswallow", "gripexclusive" } },
+          -- The per-zoom strengths show while hand smoothing and the two-handed line are both on (no new local:
+          -- the chunk is at Lua's 200-local limit).
+          { name = "Two-handed steadiness", items = { "handsmoothline",
+                { key = "handsmoothlinestrength", show = function() return when_on("handsmooth")() and when_on("handsmoothline")() end },
+                { key = "handsmoothlinezoom1strength", show = function() return when_on("handsmooth")() and when_on("handsmoothline")() end },
+                { key = "handsmoothlinezoom2strength", show = function() return when_on("handsmooth")() and when_on("handsmoothline")() end } } } },
       advanced = {
+          { "Two-handed steadiness: let-go speed", { "handsmoothlinebeta", "handsmoothlinezoom1beta", "handsmoothlinezoom2beta" } },
           { "The d-pad by your head", { "dpadheadcm", "dpadheadhyst", "dpadheaddwell" } },
           { "Sticks", { "mapdpaddz", "maprstickdz", "maprstickdown" } },
           { "Which button each action sends", { "rgripmask", "grenadeaction", "bindcapturems", "meleemask", "holsterswapmask",

@@ -191,7 +191,8 @@ Vec3 v_slerp_dir(const Vec3& from, const Vec3& to, float t) {
 // STRENGTH TO CUTOFF. The filter wants a cutoff in Hz, where LOWER is steadier and 0 would be no filter at
 // all -- a scale that runs backwards and ends at a cliff. Players get a strength instead: 0 = off, and each +10
 // halves the cutoff (twice as steady) from 10 Hz, so 30 = 1.25 Hz, with no upper limit. The cutoff is kept
-// above a floor so a huge strength stays a very heavy filter instead of underflowing to "off".
+// above a floor so a huge strength stays a very heavy filter instead of underflowing to "off". The caller
+// scales the let-go term by the same factor (see the line step's call).
 float hand_smooth_line_cutoff_hz(float strength) {
     if (!(strength > 0.0f) || !std::isfinite(strength)) return 0.0f;
     return (std::max)(10.0f * std::exp2(-strength / 10.0f), 1.0e-4f);
@@ -343,8 +344,14 @@ void hand_smooth_frame() {
             const Vec3 a = to_vec(pub[ai].grip.position), sp = to_vec(pub[si].grip.position);
             const Vec3 raw{sp.x - a.x, sp.y - a.y, sp.z - a.z};
             const float len = v_len(raw);
-            const Vec3 line = line_step(raw, dt, hand_smooth_line_cutoff_hz(g_cfg.hand_smooth_line_strength[stage]),
-                                        g_cfg.hand_smooth_line_beta[stage]);
+            // STRENGTH SCALES THE WHOLE CUTOFF, the let-go term (beta x turn speed) as well as the floor. Scaling
+            // only the floor stopped mattering above ~60: the floor was near 0 Hz there and beta x the hands'
+            // own tremor speed decided the cutoff alone, so 100 and 4000 felt the same (user 2026-11-28). Now
+            // every +10 halves both, so 30 is unchanged and each step keeps doubling the steadiness, fast
+            // swings included.
+            const float s_hz = hand_smooth_line_cutoff_hz(g_cfg.hand_smooth_line_strength[stage]);
+            const float s_k = s_hz / hand_smooth_line_cutoff_hz(30.0f);
+            const Vec3 line = line_step(raw, dt, s_hz, g_cfg.hand_smooth_line_beta[stage] * s_k);
             if (len > 1e-4f && std::isfinite(line.x) && std::isfinite(line.y) && std::isfinite(line.z)) {
                 const Vec3 d{a.x + line.x * len - sp.x, a.y + line.y * len - sp.y, a.z + line.z * len - sp.z};
                 pub[si].grip.position.x += d.x; pub[si].grip.position.y += d.y; pub[si].grip.position.z += d.z;

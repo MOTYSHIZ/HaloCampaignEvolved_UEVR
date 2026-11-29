@@ -954,7 +954,7 @@
 # aim shakes less. Needs hand smoothing on. 0 = the line as your hands make it.
 #handsmoothline=1
 # Two-handed steadiness while not zoomed: higher is steadier, 0 is off, and every 10 more doubles it.
-# No upper limit; fast swings still get through at any value (see the follow speed below).
+# No upper limit. Very high values make a two-handed aim follow slowly, swings included.
 #handsmoothlinestrength=30
 # Two-handed line follow speed while not zoomed. How quickly the steadying lets go as you swing the
 # weapon faster (per radian per second). Raise it if aiming feels laggy, lower it if it still shakes.
