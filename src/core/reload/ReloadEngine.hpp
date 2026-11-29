@@ -198,6 +198,8 @@ void reload_weapons_poll();
 // A weapon loaded by the shell: its belt pouch is open (Idle, room in the tube, a shell to load), and a
 // fresh grip in it takes a shell. `grip_held` is the fetch hand's grip, already refused while two-handed.
 bool reload_engine_pouch_open();
+// The belt has a magazine to take: a round left for one, as the player is shown them (an unknown count says yes).
+bool reload_engine_belt_stocked();
 bool reload_engine_shell_grab(bool grip_held);
 
 // The held weapon's OWN magazine mesh: the first-person gun is separate static mesh

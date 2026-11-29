@@ -482,6 +482,7 @@ bool features_reload_belt_grab_ok(bool belt) { return reload_manual_available() 
 void features_reload_grabbed(const Vec3& hand) { if (reload_manual_available()) reload_engine_grabbed(hand); }
 bool features_reload_shell_grab(bool grip) { return reload_manual_available() && reload_engine_shell_grab(grip); }
 bool features_holster_pouch_open() { return reload_manual_available() && reload_engine_pouch_open(); }
+bool features_holster_belt_stocked() { return !reload_manual_available() || reload_engine_belt_stocked(); }
 bool features_reload_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r, const Vec3* head) {
     return reload_manual_available() && reload_engine_seat(have_left, hand_l, hand_r, head);
 }

@@ -765,6 +765,15 @@ bool reload_engine_belt_grab_ok(bool belt) {
     // PLACING THE MAG / SHELL HINT: the off hand's grip carries the hint, not a magazine out of the pouch (log 2026-11-24:
     // the grip took the magazine, the hint rode the item now in the hand, and it could not be moved off it).
     if (hc_belt_hint_placing()) return false;
+    // OUT OF AMMUNITION: no magazine on the belt to take (user 2026-11-28: "No mag should spawn when the player is out").
+    if (!am_belt_stocked()) {
+        static long long s_said_at = 0;
+        if (g_cfg.reload_vr_log && now_ticks() - s_said_at > ms_to_ticks(2000)) {
+            s_said_at = now_ticks();
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD belt empty: shown reserve 0, no magazine to take");
+        }
+        return false;
+    }
     // The grab. With the visible magazine on (and the holster tick alive to run its body
     // frame), the hand must take the MAG -- the point the mesh is drawn at, published by
     // Holster. Otherwise the legacy belt ring: below the head, near the body's vertical axis.
@@ -1857,6 +1866,7 @@ void reload_weapons_poll() { rw_poll(); }
 // ---- THE SHELL POUCH. A weapon loaded by the shell has no magazine to drop: its pouch is open on the
 // belt whenever it has room and there is a shell to load, and a grip there takes one into the hand.
 bool reload_engine_pouch_open() { return s_reload == ReloadState::Idle && am_pouch_open(); }
+bool reload_engine_belt_stocked() { return am_belt_stocked(); }
 
 bool reload_engine_shell_grab(bool grip_held) {
     static bool s_prev = false;
