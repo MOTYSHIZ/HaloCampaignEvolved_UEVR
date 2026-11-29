@@ -239,6 +239,10 @@
 #aimwidgettint=1024
 # Hide the game's original flat crosshair (the one stuck to the screen).
 #hudhide=0
+# The reserve ammo number (the small one beside your rounds in the weapon display): drawn in the
+# same colour and brightness as the rounds, at this many times its own size. 0 = as the game
+# draws it (small and dim).
+#hudreservescale=1.3
 
 # ==================================== OPTIONAL RING RETICULE ====================================
 # An extra ring marker at the aim point. Off by default -- the crosshair above does the job --
