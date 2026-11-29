@@ -25,6 +25,31 @@ Weapon weapon(const char* name, const char* part) {
     return w;
 }
 
+// Built-in values in the file's own units, so an entry reads as the calibration that produced it.
+void set3(float dst[3], float a, float b, float c) { dst[0] = a; dst[1] = b; dst[2] = c; }
+void set7(float dst[7], const float (&src)[7]) { for (int i = 0; i < 7; ++i) dst[i] = src[i]; }
+// chargeHandle.grabOffset: cm forward, right, up from the part (the Rack keeps metres, back positive).
+void grab_cm(Rack& r, float fwd, float right, float up) { r.zone_back = -fwd / 100.0f; r.zone_right = right / 100.0f; r.zone_up = up / 100.0f; }
+// A reload hint's place as the menu's hint calibration saves it: offset (right, up, back, cm), size, chevron
+// (-1 = the hint's own, 0 down, 1 right, 2 up, 3 left) and, when turned with the gun, its rotation (pitch, yaw, roll).
+PromptAdj hint(float r, float u, float b, float scale, int dir = -1) {
+    PromptAdj a;
+    set3(a.off, r, u, b);
+    a.scale = scale;
+    a.dir = dir;
+    return a;
+}
+PromptAdj hint(float r, float u, float b, float scale, int dir, float pitch, float yaw, float roll) {
+    PromptAdj a = hint(r, u, b, scale, dir);
+    a.has_rot = true;
+    set3(a.rot, pitch, yaw, roll);
+    return a;
+}
+constexpr int kChevronOwn = -1, kChevronDown = 0, kChevronRight = 1;
+// The controller hold a magazine-hold calibration saves with the arms drawn: the reloadhandoff / reloadhandrot defaults
+// (3 cm forward, 3 right, 3 down, pitched 90 degrees), pinned per weapon.
+constexpr float kCtrlHoldDrawn[7] = {3.0f, 3.0f, -3.0f, 0.0f, 0.7071f, 0.0f, 0.7071f};
+
 // FNV-1a, 32 bit: the stamp of a generated file.
 uint32_t fnv1a(const std::string& s) {
     uint32_t h = 2166136261u;
@@ -700,15 +725,15 @@ Table default_table() {
     // A charging handle or a slide is a part of its own: the support hand holding the gun does not work
     // it by moving, the player grips the part. The shotgun's pump IS its foregrip, so it says otherwise.
     t.fallback.rack.support_grip_racks = false;
+    // Where every weapon's PULL and MAG hints sit before a weapon's own adds to them (the tester's calibration, 2026-11-29).
+    t.prompt_base[0] = hint(-0.9098f, -2.7615f, -1.7551f, 1.0f, kChevronRight, 5.4167f, -3.0598f, 4.1059f);
+    t.prompt_base[1] = hint(-7.9667f, -6.9133f, -8.7533f, 1.9129f);
 
     Weapon magnum = weapon("Magnum", "Slide_M");
-    magnum.rack.zone_back = 0.03f;   // the serrations sit behind the slide's centre
     magnum.body_bone = "Body_M";      // posed from its own animation it sank ~7 cm in the hand without this
     // Locked back after the last round, the slide is already back: the release is a short pull and let go
     // (user 2026-11-12: a full pull from there took it twice as far back as a slide can go).
     magnum.rack.locked_pull = 0.015f;
-    // A tighter reach than the 16 cm default: that reached the support hand cupping the grip (user 2026-11-12).
-    magnum.rack.zone_radius = 0.08f;
     // A RACK THROWS THE GUN'S OWN ROUND PART (no ejectRound): two rounds in one section, which no material parameter can
     // cut down to one, but a live round, as the player chose over the empty casing tried first (user 2026-11-23: "Maybe
     // 2-bullets isn't so bad compared to having an empty casing come out").
@@ -727,7 +752,27 @@ Table default_table() {
     magnum.have_ctrl_hold = true;
     { const float h[7] = {1.3199f, 25.9681f, 2.2809f, -0.7129f, 0.2327f, 0.2054f, 0.6289f}; for (int i = 0; i < 7; ++i) magnum.ctrl_hold[i] = h[i]; }
     magnum.shape = HandShape::Magazine;
-    magnum.rack.hand_pose = "rifle-handle:807";
+    // The tester's calibration (2026-11-29), shipped as the built-in entry: the slide gripped as the draw animation
+    // grips it, the magazine taken in the well and pulled out by its own animations (empty and full), the hints placed.
+    magnum.rack.hand_pose = "magnum-draw:16";
+    grab_cm(magnum.rack, -7.1242f, 0.6587f, 5.6737f);
+    magnum.rack.zone_radius = 0.111654f;   // tighter than the 16 cm default, which reached the support hand cupping the grip
+    magnum.grab_sound = "Play_006_chm_ge_weaanim_player_magnum_reloadmagout";
+    magnum.insert_sound = "Play_Magnum_NonPlayer_ReloadEmptyMagIn";
+    magnum.seat_radius = 14.1198f;
+    set3(magnum.mag.grab_off, -8.6197f, 0.0f, -28.6778f);
+    magnum.mag.grab_radius = 12.0f;
+    magnum.mag.grip_in_well = true;
+    magnum.mag.have_pull = true;
+    set3(magnum.mag.pull, -8.35f, -1.2345f, -41.8472f);
+    magnum.mag.pull_out = AnimRange{"A_Magnum_first_person_reload_empty", 0.2f, 0.3333f, 1.0f};
+    magnum.mag.pull_out_full = AnimRange{"A_Magnum_first_person_reload_full", 0.2f, 0.3333f, 1.0f};
+    magnum.mag.push_in = AnimRange{"A_Magnum_first_person_reload_empty", 0.6f, 1.0333f, 1.0f};
+    magnum.mag.push_in_full = AnimRange{"A_Magnum_first_person_reload_full", 0.6f, 1.0333f, 1.0f};
+    magnum.mag.insert = AnimRange{"A_Magnum_first_person_reload_empty", 1.0333f, 1.1333f, 1.0f};
+    magnum.mag.insert_full = AnimRange{"A_Magnum_first_person_reload_full", 1.0333f, 1.3f, 1.0f};
+    magnum.prompt[0] = hint(0.7828f, 3.9244f, 3.8601f, 1.0f, kChevronDown);
+    magnum.prompt[3] = hint(0.5661f, -17.1926f, 0.2238f, 1.5502f, kChevronOwn, -3.9103f, 84.1534f, -1.4682f);
     t.weapons.push_back(magnum);
 
     Weapon shotgun = weapon("Shotgun", "PumpJnt_M");
@@ -761,13 +806,46 @@ Table default_table() {
     // leaves the door almost at once (user 2026-11-13: "the left arm lingers just a bit too long").
     shotgun.load_push_ms = 100;
     shotgun.load_hold_ms = 30;
+    // The tester's calibration (2026-11-29): the shell pinched as the game's own shell load holds it, the hand on the
+    // controller, a wider reach for the shell door, the hints placed.
+    shotgun.have_ctrl_hold = true;
+    set7(shotgun.ctrl_hold, {11.793f, 12.9363f, -5.1829f, 0.5186f, 0.4077f, -0.7337f, 0.163f});
+    shotgun.have_hand_off = true;
+    set7(shotgun.hand_off, {-2.2689f, 0.0745f, 7.2877f, 0.7391f, -0.4196f, -0.4984f, 0.1711f});
+    shotgun.shape = HandShape::Pinch;
+    shotgun.hand_pose = "shotgun-shell:10";
+    shotgun.grab_sound = "Play_WEP_FOL_Shotgun_Reload_ShellIn_1P";
+    shotgun.seat_radius = 15.1537f;
+    shotgun.prompt[0] = hint(-3.2158f, 0.4289f, -0.0998f, 1.9668f, kChevronOwn, 5.0341f, -3.6624f, 6.2369f);
+    shotgun.prompt[3] = hint(0.2007f, -2.9372f, -6.1614f, 1.5674f, kChevronOwn, -4.926f, 89.2843f, -0.1765f);
     t.weapons.push_back(shotgun);
 
     // Its own empty reload works the operating handle by hand (recorded 2026-11-13): the grip is that reload's.
     Weapon br = weapon("BattleRifle", "Ophandle_M");
     br.chamber_rounds = 3;           // a 3-round burst: the burst is in the gun with the magazine out
     br.rack.hand = Hand::Handle;
-    br.rack.hand_pose = "br-handle:11902";
+    // The tester's calibration (2026-11-29): the handle placed absolutely and held back 9 cm while empty, the round
+    // thrown from the port, the magazine taken in the well and pulled out by the empty reload, the hints placed.
+    br.rack.hand_pose = "br-handle:11907";
+    br.rack.absolute = true;
+    br.rack.lock_back = 8.972f;
+    br.rack.have_eject = true;
+    set3(br.rack.eject_from, 0.8959f, 2.2919f, 18.5196f);
+    set3(br.rack.eject_dir, -0.1156f, 0.9476f, 0.2977f);
+    br.rack.eject_speed = 2.3454f;
+    br.have_ctrl_hold = true;
+    set7(br.ctrl_hold, kCtrlHoldDrawn);
+    br.shape = HandShape::Magazine;
+    br.hand_pose = "br-empty:29";
+    br.grab_sound = "Play_006_chm_ge_weaanim_nonplayer_br_reloadmagoutb";
+    set3(br.mag.grab_off, 0.0f, 0.0f, -3.8375f);
+    br.mag.grab_radius = 13.6915f;
+    br.mag.grip_in_well = true;
+    br.mag.have_pull = true;
+    set3(br.mag.pull, -0.7578f, 0.1885f, -20.0159f);
+    br.mag.pull_out = AnimRange{"A_BattleRifle_first_person_reload_empty", 0.4333f, 0.4667f, 1.0f};
+    br.prompt[0] = hint(-1.5543f, 0.9716f, -2.3602f, 1.455f, kChevronOwn, -10.282f, 2.9917f, -1.6861f);
+    br.prompt[1] = hint(1.0165f, -17.7586f, 1.5836f, 1.0f);
     t.weapons.push_back(br);
     // THE FUEL ROD (user 2026-11-13): nothing racks; the rods are taken out of the top and put back by hand. Read off its
     // own empty reload (decoded off disk, 30 frames a second): the pack lifts out of its slot over frames 23-26, ~21 cm up
@@ -786,6 +864,15 @@ Table default_table() {
     fuel.mag.grip_in_well = true;
     fuel.mag.grab_radius = 14.0f;
     fuel.chamber = false;
+    // The tester's calibration (2026-11-29): the rod held as the empty reload holds it, its sounds, the insert hint placed.
+    fuel.have_ctrl_hold = true;
+    set7(fuel.ctrl_hold, kCtrlHoldDrawn);
+    fuel.shape = HandShape::Magazine;
+    fuel.hand_pose = "fuelrod-empty:21";
+    fuel.grab_sound = "Play_WEP_FOL_FuelRodGun_Ready_Initial_B_nonplayer";
+    fuel.insert_sound = "Play_WEP_FOL_FuelRodGun_Reload_Empty_B";
+    fuel.mag.unlock_sound = "Play_WEP_FOL_FuelRodGun_Reload_Empty_B_nonplayer";
+    fuel.prompt[3] = hint(-1.2985f, 2.6415f, 0.1565f, 2.166f, kChevronDown, 0.6029f, 4.616f, 15.5042f);
     t.weapons.push_back(fuel);
     Weapon ar = weapon("AssaultRifle", "Ejector_L");
     ar.rack.hand = Hand::Handle;     // its empty reload pulls this handle: the grip is read off that animation
@@ -795,18 +882,60 @@ Table default_table() {
     // As the Magnum (user 2026-11-23): its round part is several rounds, drawn untextured once copied; one BR round instead.
     ar.rack.eject_round = "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default";
     ar.rack.eject_round_scale = 0.9f;
+    // The tester's calibration (2026-11-29): the handle held back 6 cm while empty, the round thrown from the port, the
+    // magazine taken in the well and pulled out and pushed in by the empty reload, the hints placed.
+    ar.rack.lock_back = 6.3059f;
+    ar.rack.zone_radius = 0.16f;
+    ar.rack.have_eject = true;
+    set3(ar.rack.eject_from, -18.2463f, 2.9012f, 17.4513f);
+    set3(ar.rack.eject_dir, -0.1768f, 0.9784f, 0.1069f);
+    ar.rack.eject_speed = 1.8674f;
+    ar.have_ctrl_hold = true;
+    set7(ar.ctrl_hold, kCtrlHoldDrawn);
+    ar.shape = HandShape::Magazine;
+    ar.hand_pose = "rifle-partial:28";
+    ar.grab_sound = "Play_006_CHM_GE_WeaAnim_NonPlayer_AR_ReloadMagHit";
+    set3(ar.mag.grab_off, -3.1056f, 0.0f, -9.9949f);
+    ar.mag.grab_radius = 14.3109f;
+    ar.mag.grip_in_well = true;
+    ar.mag.have_pull = true;
+    set3(ar.mag.pull, -2.902f, 2.1097f, -20.4155f);
+    ar.mag.pull_out = AnimRange{"A_AssaultRifle_first_person_reload_empty", 0.2f, 0.3667f, 1.0f};
+    ar.mag.push_in = AnimRange{"A_AssaultRifle_first_person_reload_empty", 0.9f, 0.9667f, 1.0f};
+    ar.prompt[0] = hint(-0.3517f, 0.9752f, 3.3125f, 1.083f, kChevronOwn, -82.034f, -83.3048f, 76.8028f);
+    ar.prompt[3] = hint(1.1353f, -7.7571f, 1.3144f, 1.2468f, kChevronOwn, -4.3167f, 89.9696f, -10.8794f);
     t.weapons.push_back(ar);
     // As the Battle Rifle: its empty reload pulls the charging handle by hand (recorded 2026-11-13).
     Weapon sniper = weapon("SniperRifle", "Ejector_L");
     sniper.rack.hand = Hand::Handle;
-    sniper.rack.hand_pose = "sniper-handle:13897";
+    // The tester's calibration (2026-11-29): the bolt grip and its reach, held back 14 cm while empty, the round thrown
+    // from the port, the magazine taken in the well and pulled out by the empty reload, the pull hint placed.
+    sniper.rack.hand_pose = "sniper-handle:13895";
+    grab_cm(sniper.rack, 2.2522f, -6.1087f, 1.2021f);
+    sniper.rack.zone_radius = 0.085477f;
+    sniper.rack.lock_back = 14.3666f;
+    sniper.rack.have_eject = true;
+    set3(sniper.rack.eject_from, 25.696f, -1.885f, 15.1793f);
+    set3(sniper.rack.eject_dir, -0.5679f, 0.8231f, 0.0027f);
+    sniper.rack.eject_speed = 2.9728f;
+    sniper.have_ctrl_hold = true;
+    set7(sniper.ctrl_hold, kCtrlHoldDrawn);
+    sniper.shape = HandShape::Magazine;
+    sniper.hand_pose = "sniper-partial:16";
+    sniper.grab_sound = "Play_006_chm_ge_weaanim_nonplayer_sniperrifle_reloadmagin";
+    set3(sniper.mag.grab_off, -1.5597f, 0.0f, -7.1359f);
+    sniper.mag.grab_radius = 13.395f;
+    sniper.mag.grip_in_well = true;
+    sniper.mag.have_pull = true;
+    set3(sniper.mag.pull, 0.8108f, 5.4789f, -4.3116f);
+    sniper.mag.pull_out = AnimRange{"A_SniperRifle_FP_first_person_reload_empty", 1.1f, 1.0333f, 1.0f};
+    sniper.prompt[0] = hint(-3.543f, 5.1225f, 7.05f, 1.62f, kChevronOwn, 9.1301f, -168.7446f, -175.7533f);
     // No round part on the gun (its rounds are in the magazine mesh) and no sniper round in the game's files: the Battle
     // Rifle's live round, scaled toward a 14.5 mm cartridge. The scale is a guess, not checked in the headset.
     sniper.rack.eject_round = "/Game/weapons/Rifle/BattleRifle/Default/Mesh/Nanite/SM_BattleRifle_Bullet0_M_Default.SM_BattleRifle_Bullet0_M_Default";
     sniper.rack.eject_round_scale = 1.8f;
     t.weapons.push_back(sniper);
     Weapon smg = weapon("SMG", "EjectorJnt_R");
-    smg.rack.zone_radius = 0.08f;    // as the Magnum: the default reach took the two-handed grip
     // No ejection port (user 2026-11-23): the M7 fires caseless rounds and throws nothing out when it fires, so a rack
     // leaves the chambered round in.
     smg.rack.ejects_live = false;
@@ -817,9 +946,27 @@ Table default_table() {
     smg.have_hand_off = true;
     { const float h[7] = {-9.8314f, 2.7464f, -4.3345f, -0.6935f, 0.6121f, 0.3768f, 0.0496f}; for (int i = 0; i < 7; ++i) smg.hand_off[i] = h[i]; }
     smg.shape = HandShape::Magazine;
-    smg.hand_pose = "rifle-empty:763";
     smg.rack.hand = Hand::Handle;
-    smg.rack.hand_pose = "smg-handle:12984";   // its own empty reload's grip (recorded 2026-11-13), not the rifle's
+    // The tester's calibration (2026-11-29): its own reload's magazine hold and handle grip (not the rifle's), held back
+    // 4 cm while empty, the magazine pulled straight out of the well by a grab (no eject button) along its own empty
+    // reload, pushed in by the empty and full reloads, the hints placed.
+    smg.hand_pose = "smg-empty:15";
+    smg.rack.hand_pose = "smg-handle:12972";
+    grab_cm(smg.rack, 1.7618f, 0.0f, 0.0345f);
+    smg.rack.zone_radius = 0.103797f;
+    smg.rack.lock_back = 3.889f;
+    smg.grab_sound = "Play_006_CHM_GE_WeaAnim_NonPlayer_AR_ReloadMagHit";
+    set3(smg.mag.grab_off, -24.3478f, 0.0f, 0.0f);
+    smg.mag.grab_radius = 12.0f;
+    smg.mag.pull_needs_release = false;
+    smg.mag.grip_in_well = true;
+    smg.mag.have_pull = true;
+    set3(smg.mag.pull, -5.198f, -10.5842f, -6.4458f);
+    smg.mag.pull_out = AnimRange{"A_SMG_first_person_reload_empty", 1.2f, 1.0667f, 1.0f};
+    smg.mag.push_in = AnimRange{"A_SMG_first_person_reload_empty", 1.0667f, 1.2f, 1.0f};
+    smg.mag.push_in_full = AnimRange{"A_SMG_first_person_reload_full", 1.0333f, 1.2f, 1.0f};
+    smg.prompt[0] = hint(0.4299f, 3.0131f, -0.3208f, 1.0f, kChevronDown, 6.0022f, -11.83f, -140.1938f);
+    smg.prompt[3] = hint(0.4861f, -1.7572f, 0.2501f, 1.2541f, kChevronRight, -5.1496f, -12.5743f, 6.1511f);
     t.weapons.push_back(smg);
     // THE SPIKE RIFLE (user 2026-11-13): its support grip IS the magazine, under the gun. The eject button unlocks it (its
     // empty reload's frames 19-21: it drops ~3 cm) and the hand on it pulls it out down and to the left (frames 21-23,
@@ -828,14 +975,30 @@ Table default_table() {
     Weapon spiker = weapon("SpikeRifle", "Hammer_M");
     spiker.rack.parts.push_back("HammerPin_M");
     spiker.two_hand_needs_mag = true;
-    spiker.chamber = false;
-    spiker.mag.eject_button = EjectButton::Unlock;
     spiker.mag.unlock = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.633f, 0.700f, 1.0f};
-    spiker.mag.pull_out = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.700f, 0.767f, 1.0f};
-    spiker.mag.push_in = AnimRange{"A_SpikeRifle_first_person_reload_empty", 1.633f, 1.733f, 1.0f};
     spiker.mag.have_pull = true;
-    { const float p[3] = {-0.2f, -14.6f, -16.0f}; for (int i = 0; i < 3; ++i) spiker.mag.pull[i] = p[i]; }   // 21 cm in the headset, 1 deg off
     spiker.mag.grab_radius = 14.0f;
+    // The tester's calibration (2026-11-29), which changes how it reloads: it has a chamber, racked at the hammer with
+    // the handle grip; the eject button DROPS the magazine (its unlock range stays for a file that says "unlock"); the
+    // magazine is pulled out along its empty reload from the start of the unlock and pushed in by the same reload,
+    // empty or full; the hold, the sounds and the hints placed.
+    spiker.chamber = true;
+    spiker.rack.hand = Hand::Handle;
+    spiker.rack.hand_pose = "spike-hammer:62";
+    spiker.mag.eject_button = EjectButton::Drop;
+    set3(spiker.mag.pull, -7.2722f, -8.0133f, -13.9899f);
+    spiker.mag.pull_out = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.1f, 0.7333f, 1.0f};
+    spiker.mag.pull_out_full = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.0667f, 0.7333f, 1.0f};
+    spiker.mag.push_in = AnimRange{"A_SpikeRifle_first_person_reload_empty", 1.6663f, 1.7333f, 1.0f};
+    spiker.mag.push_in_full = AnimRange{"A_SpikeRifle_first_person_reload_empty", 1.6667f, 1.7333f, 1.0f};
+    spiker.have_ctrl_hold = true;
+    set7(spiker.ctrl_hold, kCtrlHoldDrawn);
+    spiker.shape = HandShape::Magazine;
+    spiker.hand_pose = "spike-reload:19";
+    spiker.grab_sound = "Play_WEP_SpikeRifle_Reload_MagOut_1P";
+    spiker.insert_sound = "Play_WEP_SpikeRifle_Reload_MagIn_1P";
+    spiker.prompt[0] = hint(-0.0725f, 4.0552f, 1.7478f, 1.1913f, kChevronDown, 62.1421f, -83.2728f, 6.9296f);
+    spiker.prompt[3] = hint(1.5173f, -6.0222f, -0.0183f, 1.5848f, kChevronOwn, -2.5868f, 97.7524f, -1.4188f);
     t.weapons.push_back(spiker);
     // Its hinges, not EnergyRotatorJnt_M, which never moves in any of its animations (decoded off disk 2026-11-13): the
     // game swings the three hinges open together, 64 deg about each part's own roll axis -- the axis and direction the
@@ -867,7 +1030,18 @@ Table default_table() {
     needle.mag.ammo_show_at = 1.2f;
     needle.mag.ammo_parts = {"Needle01Jnt_L", "Needle02Jnt_L", "Needle03Jnt_L", "Needle04Jnt_L", "Needle05Jnt_L", "Needle06Jnt_L",
                              "Needle01Jnt_R", "Needle02Jnt_R", "Needle03Jnt_R", "Needle04Jnt_R", "Needle05Jnt_R", "Needle06Jnt_R"};
-    needle.mag.insert = AnimRange{"A_NeedleRifle_first_person_reload_empty", 1.233f, 1.867f, 1.0f};
+    // The tester's calibration (2026-11-29): the insert from 1.2 s to 3 s (past the seat, through the hinges closing), a
+    // push in along the FULL reload's seat, a wider reach for the well, the hold, the sounds and the insert hint placed.
+    needle.mag.insert = AnimRange{"A_NeedleRifle_first_person_reload_empty", 1.1997f, 3.0f, 1.0f};
+    needle.mag.push_in = AnimRange{"A_NeedleRifle_first_person_reload_full", 1.1667f, 1.2f, 1.0f};
+    needle.seat_radius = 23.9079f;
+    needle.have_ctrl_hold = true;
+    set7(needle.ctrl_hold, kCtrlHoldDrawn);
+    needle.shape = HandShape::Magazine;
+    needle.hand_pose = "needle-empty:35";
+    needle.grab_sound = "Play_WEP_Needler_Ammo_PickUp";
+    needle.insert_sound = "Play_006_CHM_GE_WeaAnim_NonPlayer_Needler_ReloadEmpty_Start";
+    needle.prompt[3] = hint(-3.9425f, 5.3176f, -0.6013f, 1.737f, kChevronDown, -8.4257f, 90.6813f, -2.3408f);
     t.weapons.push_back(needle);
     // THE ROCKET LAUNCHER'S COVER (user 2026-11-16): the top (Upperpart_R) is not racked after the seat; it is lifted open,
     // the rockets come out and a fresh pack goes in, and it is pushed shut. No chamber. Its empty and full reloads move the
@@ -879,8 +1053,6 @@ Table default_table() {
     Weapon rocket = weapon("RocketLauncher", "Upperpart_R");
     rocket.rack.hinge = true;
     rocket.rack.motion = Motion::PullDown;
-    rocket.rack.zone_up = -0.06f;
-    rocket.rack.zone_right = -0.05f;
     rocket.chamber = false;
     // The game's own name for it ends in "2" (the pak inventory has A_RocketLauncher_first_person_reload_empty2 and _full, no
     // plain _empty): the decode took the "2" and this name did not, so the cover never posed (user 2026-11-22: "the receiver
@@ -889,16 +1061,25 @@ Table default_table() {
     // The close: the hand pushes the cover from ~68 deg shut (frames 64-68, decoded). The UNLOCK is that range BACKWARDS
     // (to < from), the hand lifting the cover as it shuts it: the reload's own opening, 0.333-0.667, is a flick that pops
     // it, which a lift by the hand does not match. The eject button plays it the same way.
-    rocket.rack.cover_close = AnimRange{kRocketReload, 2.133f, 2.267f, 1.0f};
+    rocket.rack.cover_close = AnimRange{kRocketReload, 2.133f, 2.2663f, 1.0f};
     rocket.mag.eject_button = EjectButton::Unlock;
-    rocket.mag.unlock = AnimRange{kRocketReload, 2.267f, 2.133f, 1.0f};
+    rocket.mag.unlock = AnimRange{kRocketReload, 2.2667f, 2.1333f, 1.0f};
     // The old pack is taken off the gun by a plain grab (user 2026-11-22: "I don't want an animation range for that"): no
-    // pullOutAnim. The pull is kept: it is the line the fresh pack drops in along.
-    rocket.mag.have_pull = true;
-    { const float p[3] = {-6.2f, 21.8f, 10.9f}; for (int i = 0; i < 3; ++i) rocket.mag.pull[i] = p[i]; }
+    // pullOutAnim, and no pull line either (the tester's calibration, 2026-11-29).
     rocket.mag.push_in = AnimRange{kRocketReload, 1.633f, 1.733f, 1.0f};
     rocket.mag.insert = AnimRange{kRocketReload, 1.733f, 2.033f, 1.0f};
-    rocket.mag.grab_radius = 16.0f;   // a pack of two big tubes
+    // The tester's calibration (2026-11-29): the cover gripped from above with a wider reach, the pack taken nearer its
+    // middle, the hold and the sounds.
+    grab_cm(rocket.rack, 0.0f, -5.0f, 8.8164f);
+    rocket.rack.zone_radius = 0.16f;
+    set3(rocket.mag.grab_off, 0.0f, -2.6068f, -4.9528f);
+    rocket.mag.grab_radius = 16.9749f;   // a pack of two big tubes
+    rocket.have_ctrl_hold = true;
+    set7(rocket.ctrl_hold, kCtrlHoldDrawn);
+    rocket.shape = HandShape::Magazine;
+    rocket.hand_pose = "rocket-empty:52";
+    rocket.grab_sound = "Play_006_chm_ge_weaanim_nonplayer_spnker_rocket_launcher_chambereject";
+    rocket.insert_sound = "Play_006_chm_ge_weaanim_nonplayer_spnker_rocket_launcher_chamberinsert";
     rocket.mag.unlock_sound = "spnker_rocket_launcher_hatchopen";   // the step table's "open" for it: the eject button's opening
     rocket.rack.cover_open_sound = "spnker_rocket_launcher_hatchopen";    // ...and the hand's, as the cover reaches open
     rocket.rack.cover_close_sound = "spnker_rocket_launcher_hatchclose";  // the step table's "rack" for it, as it reaches shut
