@@ -1295,11 +1295,9 @@
 # advanced settings. 0 gives you the game's own reload.
 #reloadvr=1
 
-# UNCONFIRMED MASKS -- verify both with mapbtnlog=1 before trusting them. This
-# profile's mapping is not obvious (mapfrom=0x2000 -> mapto=0x0200,
-# mapmenuback=0x4000), and a wrong mask means reload never starts or steals a
-# button you needed.
-# 0x4000 = X, this game's reload.
+# The gamepad button the reload sends: 0x4000 = X, this game's reload. A wrong value means
+# reload never starts or takes a button you needed; Log button presses (Support) shows what
+# your controller sends.
 #reloadmask=0x4000
 # Left grip -- what you hold to keep hold of the magazine.
 #reloadgrip=0x0100
