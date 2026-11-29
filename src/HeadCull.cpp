@@ -69,6 +69,19 @@ std::atomic<float> g_half_deg{70.0f};
 // Per-lane counters since the last summary / watchdog tick.
 std::atomic<uint32_t> g_obj_calls{0}, g_obj_rescued{0}, g_fx_calls{0}, g_fx_written{0},
                       g_nia_calls{0}, g_nia_written{0}, g_no_head{0};
+// The Niagara lane has written the head's planes at least once (headcull_niagara_follows_head). Not the call
+// count: a detour that is called but never writes (a plane count other than 6, no fresh head view) changes nothing.
+std::atomic<bool> g_nia_wrote_ever{false};
+
+// Detours in progress, so teardown can wait for them before the hooks (and their trampolines) go.
+// Switching a lane off does not stop its detour: it still calls the original through the trampoline.
+std::atomic<int> g_inflight{0};
+struct InFlight {
+    InFlight()  { g_inflight.fetch_add(1, std::memory_order_acq_rel); }
+    ~InFlight() { g_inflight.fetch_sub(1, std::memory_order_acq_rel); }
+    InFlight(const InFlight&) = delete;
+    InFlight& operator=(const InFlight&) = delete;
+};
 
 // ---- LANE 1: OBJECT RELEVANCY -------------------------------------------------------------------
 //
@@ -76,6 +89,9 @@ std::atomic<uint32_t> g_obj_calls{0}, g_obj_rescued{0}, g_fx_calls{0}, g_fx_writ
 // the object is past OutOfViewCullDistance and rec's "Blam saw it" byte is 0, before any other term
 // (so ByUEVisibility, which only adds a bonus after that return, could never rescue it). The context
 // holds one view per local player; its forward feeds the facing weight, i.e. update priority.
+// The record list is rebuilt every pass and each record's seen byte rewritten from Blam's flag, so the
+// byte set here lasts one pass. The head frustum knows nothing of walls: past the cull distance an
+// object behind one stays relevant while it is in the frustum (headcullobj=0 is the perf A/B).
 //
 // ADDR-HYGIENE: guarded -- every offset below is encoded in OBJ_SIG or an OBJ_BODY pattern; a moved field fails the scan and the lane stays off.
 constexpr int     OBJ_OFF_VIEWS     = 0x20;    // lea rdi, [rcx+0x20]
@@ -104,16 +120,19 @@ using ObjScoreFn = float (*)(void* ctx, void* rec);
 ObjScoreFn g_obj_orig = nullptr;
 
 float hooked_obj_score(void* ctx, void* rec) {
+    const InFlight in_flight;
     if (g_obj_on.load(std::memory_order_relaxed) && ctx != nullptr && rec != nullptr) {
         g_obj_calls.fetch_add(1, std::memory_order_relaxed);
         HeadView hv;
         if (read_head(&hv)) {
             auto* c = static_cast<uint8_t*>(ctx);
             auto* r = static_cast<uint8_t*>(rec);
-            // Facing from the head. One local player only; split screen keeps the game's views.
+            // Facing from the head. One local player only; split screen keeps the game's views. Written
+            // only when it differs, so a pass writes it once rather than once per object.
             if (*reinterpret_cast<const int32_t*>(c + OBJ_OFF_VIEWCOUNT) == 1) {
                 auto* f = reinterpret_cast<float*>(c + OBJ_OFF_VIEWS + OBJ_OFF_VIEWFWD);
-                f[0] = (float)hv.fwd[0]; f[1] = (float)hv.fwd[1]; f[2] = (float)hv.fwd[2];
+                const float fx = (float)hv.fwd[0], fy = (float)hv.fwd[1], fz = (float)hv.fwd[2];
+                if (f[0] != fx || f[1] != fy || f[2] != fz) { f[0] = fx; f[1] = fy; f[2] = fz; }
             }
             // "Seen" also when the head frustum holds it. Blam's own verdict is kept: this only adds.
             if (r[OBJ_OFF_RECSEEN] == 0) {
@@ -140,18 +159,19 @@ float hooked_obj_score(void* ctx, void* rec) {
 // The cull tests a requested effect against those planes when it is past NoCullRadius. After the
 // refresh returns, the single player's view is rewritten from the head.
 //
-// ADDR-HYGIENE: guarded -- every offset below is encoded in FX_SIG or an FX_BODY pattern.
-constexpr int     FX_OFF_VIEWS     = 0xB0;    // lea rdi, [rcx+0xb0]
-constexpr int     FX_OFF_VIEWCOUNT = 0x970;   // mov edx, [rcx+0x970]
-constexpr int     FX_OFF_PLANES    = 0x000;   // FConvexVolume::Planes, TInlineAllocator<6>
-constexpr int     FX_OFF_PLANESHEAP = 0x0C0;  // its heap pointer ([rsi+rdi+0x170] in the refresh)
-constexpr int     FX_OFF_PLANESNUM = 0x0D0;   // num, max at +4 (= 6, FX_BODY4)
+// The refresh addresses a view as rsi + rdi + (0xb0 + offset), rdi = index * 0x230.
+// ADDR-HYGIENE: guarded -- each offset is encoded in FX_SIG or the FX_B pattern named beside it.
+constexpr int     FX_OFF_VIEWS     = 0xB0;    // lea rdi, [rcx+0xb0]  (FX_SIG)
+constexpr int     FX_OFF_VIEWCOUNT = 0x970;   // mov edx, [rcx+0x970]  (FX_SIG)
+constexpr int     FX_OFF_PLANES    = 0x000;   // Planes inline, TInlineAllocator<6>: lea rbx,[rsi+0xb0] (FX_B6)
+constexpr int     FX_OFF_PLANESHEAP = 0x0C0;  // its heap pointer, [rsi+rdi+0x170] (FX_B5)
+constexpr int     FX_OFF_PLANESNUM = 0x0D0;   // num, max at +4 (= 6, FX_B4)
 // ADDR-HYGIENE: guarded -- as above.
-constexpr int     FX_OFF_PERM      = 0x0E0;   // PermutedPlanes, TInlineAllocator<8>
-constexpr int     FX_OFF_PERMHEAP  = 0x1E0;   // [rsi+rdi+0x290], FX_BODY2
-constexpr int     FX_OFF_PERMNUM   = 0x1F0;   // num, max at +4 (= 8, FX_BODY3)
-constexpr int     FX_OFF_POINT     = 0x200;   // FVector view point, FX_BODY0
-constexpr int     FX_OFF_FWD       = 0x218;   // FVector forward, FX_BODY1
+constexpr int     FX_OFF_PERM      = 0x0E0;   // PermutedPlanes inline, TInlineAllocator<8>: lea rbx,[rsi+0x190] (FX_B7)
+constexpr int     FX_OFF_PERMHEAP  = 0x1E0;   // [rsi+rdi+0x290] (FX_B2)
+constexpr int     FX_OFF_PERMNUM   = 0x1F0;   // num, max at +4 (= 8, FX_B3)
+constexpr int     FX_OFF_POINT     = 0x200;   // FVector view point (FX_B0)
+constexpr int     FX_OFF_FWD       = 0x218;   // FVector forward (FX_B1)
 
 constexpr unsigned char FX_SIG[] = {
     0x48,0x8B,0xC4,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,
@@ -200,6 +220,7 @@ bool write_fx_view(uint8_t* view, const HeadView& hv) {
 }
 
 uintptr_t hooked_fx_refresh(void* self, void* a2, void* a3, void* a4) {
+    const InFlight in_flight;
     const uintptr_t ret = g_fx_orig(self, a2, a3, a4);
     if (g_fx_on.load(std::memory_order_relaxed) && self != nullptr) {
         g_fx_calls.fetch_add(1, std::memory_order_relaxed);
@@ -240,12 +261,14 @@ using NiaInitFn = uintptr_t (*)(void*, const void*);
 NiaInitFn g_nia_orig = nullptr;
 
 uintptr_t hooked_nia_init(void* self, const void* world_view) {
+    const InFlight in_flight;
     const uintptr_t ret = g_nia_orig(self, world_view);
     if (g_nia_on.load(std::memory_order_relaxed) && self != nullptr) {
         g_nia_calls.fetch_add(1, std::memory_order_relaxed);
         auto* s = static_cast<uint8_t*>(self);
         HeadView hv;
-        if (*reinterpret_cast<const int32_t*>(s + NIA_OFF_PLANESNUM) == 6 && read_head(&hv)) {
+        const bool six = *reinterpret_cast<const int32_t*>(s + NIA_OFF_PLANESNUM) == 6;
+        if (six && read_head(&hv)) {
             Plane* p = inline_array_data(s, NIA_OFF_PLANES, NIA_OFF_PLANESHEAP);
             p[0] = Plane{0, 0, 0, 0};    // near: none
             p[1] = Plane{0, 0, 0, 0};    // far: none
@@ -254,6 +277,9 @@ uintptr_t hooked_nia_init(void* self, const void* world_view) {
             p[4] = hv.side[1];           // left
             p[5] = hv.side[0];           // right
             g_nia_written.fetch_add(1, std::memory_order_relaxed);
+            g_nia_wrote_ever.store(true, std::memory_order_relaxed);
+        } else if (six) {
+            g_no_head.fetch_add(1, std::memory_order_relaxed);
         }
     }
     return ret;
@@ -263,7 +289,8 @@ uintptr_t hooked_nia_init(void* self, const void* world_view) {
 
 struct BodyCheck { const unsigned char* bytes; size_t size; };
 
-// The OBJ, FX and NIA layout patterns, each required somewhere inside its function's first bytes.
+// The OBJ, FX and NIA layout patterns, each required inside the function its signature found (by the
+// OS's unwind table, see owning_function), not merely within some span after its start.
 constexpr unsigned char OBJ_B0[] = {0xC4,0xE2,0x71,0xB9,0x90,0x20,0x02,0x00,0x00};   // vfmadd231ss xmm2,xmm1,[rax+0x220]
 constexpr unsigned char OBJ_B1[] = {0x80,0x7B,0x0D,0x00};                            // cmp byte [rbx+0xd],0
 constexpr unsigned char OBJ_B2[] = {0xC5,0xCA,0x5C,0x42,0x04};                       // vsubss xmm0,xmm6,[rdx+4]
@@ -276,20 +303,47 @@ constexpr unsigned char FX_B1[] = {0xC5,0x7B,0x11,0x84,0x3E,0xC8,0x02,0x00,0x00}
 constexpr unsigned char FX_B2[] = {0x48,0x8B,0x8C,0x3E,0x90,0x02,0x00,0x00};         // mov rcx,[rsi+rdi+0x290]
 constexpr unsigned char FX_B3[] = {0xC7,0x84,0x3E,0xA4,0x02,0x00,0x00,0x08,0x00,0x00,0x00};  // max 8 at +0x2a4
 constexpr unsigned char FX_B4[] = {0xC7,0x84,0x3E,0x84,0x01,0x00,0x00,0x06,0x00,0x00,0x00};  // max 6 at +0x184
+constexpr unsigned char FX_B5[] = {0x48,0x8B,0x8C,0x3E,0x70,0x01,0x00,0x00};         // mov rcx,[rsi+rdi+0x170]
+constexpr unsigned char FX_B6[] = {0x48,0x8D,0x9E,0xB0,0x00,0x00,0x00,0x45,0x33,0xC0,0x48,0x03,0xDF};  // lea rbx,[rsi+0xb0]; xor r8d,r8d; add rbx,rdi
+constexpr unsigned char FX_B7[] = {0x48,0x8D,0x9E,0x90,0x01,0x00,0x00,0x45,0x33,0xC0,0x48,0x03,0xDF};  // lea rbx,[rsi+0x190]; ...
 constexpr BodyCheck FX_BODY[] = {{FX_B0, sizeof(FX_B0)}, {FX_B1, sizeof(FX_B1)}, {FX_B2, sizeof(FX_B2)},
-                                 {FX_B3, sizeof(FX_B3)}, {FX_B4, sizeof(FX_B4)}};
+                                 {FX_B3, sizeof(FX_B3)}, {FX_B4, sizeof(FX_B4)}, {FX_B5, sizeof(FX_B5)},
+                                 {FX_B6, sizeof(FX_B6)}, {FX_B7, sizeof(FX_B7)}};
 
 constexpr unsigned char NIA_B0[] = {0x48,0x8D,0xB9,0x00,0x02,0x00,0x00};             // lea rdi,[rcx+0x200]
 constexpr unsigned char NIA_B1[] = {0x8B,0x91,0xD0,0x02,0x00,0x00};                  // mov edx,[rcx+0x2d0]
 constexpr unsigned char NIA_B2[] = {0x48,0x8D,0x93,0xC0,0x02,0x00,0x00};             // lea rdx,[rbx+0x2c0]
 constexpr BodyCheck NIA_BODY[] = {{NIA_B0, sizeof(NIA_B0)}, {NIA_B1, sizeof(NIA_B1)}, {NIA_B2, sizeof(NIA_B2)}};
 
+// The function that owns `addr` as the OS unwinder sees it: its RUNTIME_FUNCTION's start, following a
+// split function's chained entries (UNW_FLAG_CHAININFO, or an indirect entry) back to the part that
+// begins it. 0 when the address is not in any function. FNiagaraCachedViewInfo::Init is one such split
+// function: its plane code sits in a later part.
+uintptr_t owning_function(uintptr_t addr) {
+    DWORD64 image = 0;
+    PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry((DWORD64)addr, &image, nullptr);
+    for (int depth = 0; rf != nullptr && depth < 8; ++depth) {
+        if (rf->UnwindData & 1u) {   // indirect: points at another RUNTIME_FUNCTION
+            rf = reinterpret_cast<PRUNTIME_FUNCTION>(image + (rf->UnwindData & ~1u));
+            continue;
+        }
+        const auto* ui = reinterpret_cast<const uint8_t*>(image + rf->UnwindData);
+        if (((ui[0] >> 3) & UNW_FLAG_CHAININFO) == 0) return (uintptr_t)(image + rf->BeginAddress);
+        const unsigned codes = (ui[2] + 1u) & ~1u;   // unwind codes, padded to an even count
+        rf = reinterpret_cast<PRUNTIME_FUNCTION>(const_cast<uint8_t*>(ui) + 4 + codes * 2);
+    }
+    return 0;
+}
+
 bool body_has(uintptr_t fn, size_t span, const BodyCheck& c) {
     const size_t n = addrcascade::readable_bytes(reinterpret_cast<const void*>(fn), span);
     if (n < c.size) return false;
     const auto* p = reinterpret_cast<const unsigned char*>(fn);
     for (size_t i = 0; i + c.size <= n; ++i) {
-        if (p[i] == c.bytes[0] && std::memcmp(p + i, c.bytes, c.size) == 0) return true;
+        if (p[i] == c.bytes[0] && std::memcmp(p + i, c.bytes, c.size) == 0 &&
+            owning_function(fn + i) == fn) {
+            return true;
+        }
     }
     return false;
 }
@@ -476,14 +530,33 @@ void headcull_tick(bool in_gameplay) {
     }
 }
 
+bool headcull_niagara_follows_head() {
+    return !g_shut.load(std::memory_order_relaxed) && g_sites[LANE_NIA].hook_id >= 0 &&
+           g_nia_on.load(std::memory_order_relaxed) && g_nia_wrote_ever.load(std::memory_order_relaxed) &&
+           !g_wd_said[LANE_NIA];
+}
+
 void headcull_shutdown() {
     if (g_shut.exchange(true)) return;
     g_any_on.store(false, std::memory_order_relaxed);
     for (Site& s : g_sites) s.on->store(false, std::memory_order_relaxed);
     if (g_scan_thread != nullptr) {
-        WaitForSingleObject(g_scan_thread, 3000);   // a scan is ~150 ms per site; g_shut stops it between sites
+        // A scan is ~150 ms per site and g_shut stops it between sites; 10 s is a machine in trouble.
+        if (WaitForSingleObject(g_scan_thread, 10000) != WAIT_OBJECT_0) {
+            API::get()->log_info("[Halo-CampE-UEVR] HEADCULL: the lookup thread did not finish within 10 s of teardown");
+        }
         CloseHandle(g_scan_thread);
         g_scan_thread = nullptr;
+    }
+    // Let detours already inside the game's functions return before their trampolines are freed. The
+    // lanes are off, so a detour now only passes through. Bounded: a thread that entered a detour but has
+    // not yet counted itself is the window this cannot close.
+    for (int waited_ms = 0; g_inflight.load(std::memory_order_acquire) != 0 && waited_ms < 500; ++waited_ms) {
+        Sleep(1);
+    }
+    if (g_inflight.load(std::memory_order_acquire) != 0) {
+        API::get()->log_info("[Halo-CampE-UEVR] HEADCULL: %d detour call(s) still running after 500 ms; removing the hooks anyway",
+                             g_inflight.load());
     }
     for (Site& s : g_sites) {
         if (s.hook_id >= 0) {
