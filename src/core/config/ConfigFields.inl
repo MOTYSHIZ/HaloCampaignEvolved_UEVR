@@ -451,7 +451,7 @@
     // unchanged), 1 = on the sides of the held weapon. On the weapon, every panel rides the drawn weapon
     // each render frame from one anchor transform; with no weapon in hand, in a menu, a seat or a
     // cutscene it hides or falls back (wristhudwpnfallback). All of it lives in WristHud.cpp.
-    int   hud_placement = 0;
+    int   hud_placement = 1;
     // The anchor the weapon-mounted panels read (wristhudwpnanchor):
     //   1 = the weapon actor's RootComponent world transform (the actor is attached to the arms rig at
     //       socket PrimaryWeapon, Rig.cpp).
@@ -1399,7 +1399,7 @@
     // 30 = about 1.25 Hz. It scales the let-go term too, down to a tenth of its set value, and the steadied
     // line never trails the hands by more than 4 deg (HandSmooth.cpp): slow movement is held ever stiller,
     // a fast swing always gets through.
-    float hand_smooth_line_strength[3] = { 30.0f, 30.0f, 30.0f };
+    float hand_smooth_line_strength[3] = { 30.0f, 30.0f, 45.0f };
     float hand_smooth_line_beta[3]   = { 5.0f, 5.0f, 5.0f };
 
     // ---- (after the author's Config.hpp line 4529)
@@ -1756,9 +1756,9 @@
     // moment the rounds are credited) and, after that, the time this weapon's reload took to end last
     // time. On the compositor layer (OpenXR), so it needs xrlayer. 0 = off. Live.
     int   reload_ring = 1;
-    float reload_ring_scale = 1.6f;   // the ring's size against the reticule quad (reloadringscale)
+    float reload_ring_scale = 1.12f;  // the ring's size against the reticule quad (reloadringscale)
     float reload_ring_alpha = 0.6f;   // its opacity (reloadringalpha)
-    float reload_ring_thick = 1.0f;   // its band's width against its size, 1 = as before (reloadringthick)
+    float reload_ring_thick = 0.57f;  // its band's width against its size, 1 = the original band (reloadringthick)
     // shotkick: a kick on the GUN hand for every round the count shows fired, per weapon, "Name:ms/amp[/offhandamp]" (the
     // name found in the held weapon's key; the third number on the support hand while two-handing). "" = none.
     char  shot_kick[256] = "Shotgun:140/1.0,SniperRifle:160/1.0";
@@ -2054,19 +2054,19 @@
     // reloadmagbelt: body-frame belt point (x right, y up, z back, metres) the spare magazine hangs
     // from -- the LEFT hip, the fetch hand's side. A reloadmagoffw entry for the weapon in hand
     // replaces it.
-    float reload_mag_belt[3] = {-0.22f, -0.65f, 0.00f};
+    float reload_mag_belt[3] = {-0.105f, -0.416f, -0.172f};
     // reloadmagbeltrot: the belt magazine's turn from its plain hang, degrees (pitch, yaw, roll) in the body's
     // own frame, so it still turns with the body. The belt-spot calibration sets it (user 2026-11-12: "can the
     // mag be rotated while held in calibration, and the calibration save the rotation too?").
-    float reload_mag_belt_rot[3] = {0.0f, 0.0f, 0.0f};
+    float reload_mag_belt_rot[3] = {-4.4f, 80.1f, -175.2f};
     // reloadstow: a spent magazine that still has rounds, let go inside the stow zone, is put away (it vanishes with a
     // sound) instead of falling; an empty one falls (user 2026-11-24). 0 = they always fall.
     bool  reload_stow = true;
     // reloadstowpos: the stow zone's centre in the belt magazine's body frame (right, up, back, metres): the chest. One
     // zone for every weapon.
-    float reload_stow_pos[3] = {0.00f, -0.35f, -0.12f};
+    float reload_stow_pos[3] = {0.000f, -0.659f, 0.045f};
     // reloadstowsize: its radius and height (metres): an upright cylinder.
-    float reload_stow_size[2] = {0.20f, 0.40f};
+    float reload_stow_size[2] = {0.234f, 0.871f};
 
     // ---- MORE OF THE SAME SPLIT. The author's reloadnofire, reloadlog, meleelog, holsterlog,
     // twohandmin / twohandmax / twohandagreemin / twohandagreefull, twohandlog, mapbtnlog and
@@ -2104,7 +2104,7 @@
     float reload_hint_thick_cm = 0.25f;    // reloadhintthick: how far the outline stands off the thing, cm (its own mesh units)
     float reload_hint_alpha = 1.0f;        // reloadhintalpha: times the material's own opacity
     int   reload_insert_delay_ms = 2500;   // reloadinsertdelay: the INSERT hint, this long after a magazine is in the hand and not pushed in
-    bool  reload_hint_turn = false;        // reloadhintturn: hints on the gun turn with it (else they face you)
+    bool  reload_hint_turn = true;         // reloadhintturn: hints on the gun turn with it (else they face you)
     float reload_hint_glow = 0.1f;         // reloadhintglow: times the look's own emissive strength (0.1: blue, see-through; FA 2026-11-24)
     char  reload_hint_color[48] = "0.3,0.75,1";   // reloadhintcolor: the outline's colour, r,g,b (the HUD's blue)
     int   reload_prompt_font = 0;          // reloadpromptfont: 0 the game's Oxanium, 1 the game's Normative Pro, 2 Windows' Bahnschrift
@@ -2132,7 +2132,7 @@
     int   ammo_probe_digits_mode = 1;  // 1 custom primitive data, 2 the slot's dynamic instance, 3 SetScalarParameterValueOnMaterials
     char  ammo_probe_do[200] = "";     // "<nonce>:<step>,...": fire<ms>, shots<n>, reload, swap, wait<ms>, refresh, cradle
     int   ammo_probe_parts = 0;        // 1: the weapon's parts and the left hand's bones during the game's reload (and after a shot); 2 every tick
-    char  reload_mag_off_w[256] = "Magnum:-0.22/-0.50/0.00";
+    char  reload_mag_off_w[256] = "SMG:-0.096/-0.440/-0.178/-86.5/-66.2/146.9,Shotgun:-0.058/-0.213/-0.148/-86.8/-22.3/-58.9/0.176,RocketLauncher:-0.153/-0.315/-0.180/-86.1/-6.5/18.7/0.121,NeedleRifleWeaponActor_C:-0.084/-0.196/-0.131/-0.8/78.5/-90.9/0.150";
     // THE RELOAD WHILE RUNNING (from the headset, 2026-09-11: the mag is not keeping up, reloading on the
     // move is nearly impossible). Root cause, verified in code: the seat and rack tests map the
     // hand to world through the RENDERED camera (g_cam_*, stored per frame on the render path)

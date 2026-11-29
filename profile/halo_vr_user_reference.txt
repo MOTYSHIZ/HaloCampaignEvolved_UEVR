@@ -431,9 +431,9 @@
 # yours, so you can see when the gun will fire again. 0 is off. Needs the OpenXR runtime (xrlayer).
 #reloadring=1
 # Reload ring size, against the reticle. Bigger is a wider ring; its band grows with it.
-#reloadringscale=1.6
+#reloadringscale=1.12
 # Reload ring thickness. The band's width against the ring's own size: 1 as designed, less is thinner.
-#reloadringthick=1
+#reloadringthick=0.57
 # Reload ring opacity, from 0 (invisible) to 1 (solid).
 #reloadringalpha=0.6
 # Manual reload: a kick in your gun hand for every shot, per weapon, Name:ms/strength (strength 0-1; an optional
@@ -505,7 +505,7 @@
 # The hints on the gun (PULL over the charging handle, INSERT under the magazine well or at the shotgun's
 # shell door) turn with the gun instead of facing you: 1 on. Turn one with your hand in its calibration and
 # it keeps that turn.
-#reloadhintturn=0
+#reloadhintturn=1
 # How long a magazine (or a shotgun shell) is in your hand, and not being pushed in, before the INSERT hint
 # shows (ms). Drawing it back off the magazine well starts the wait again. Pulling the trigger shows it at once.
 #reloadinsertdelay=2500
@@ -580,20 +580,20 @@
 # turn it), and stays put when you tilt your head up or down. The menu's Calibrate belt magazine spot
 # button sets it in the headset: grip the magazine, carry it where you want it, let go, then press the
 # trigger to save (that also clears the per-weapon spots below, so every weapon uses your spot).
-#reloadmagbelt=-0.22,-0.65,0.00
+#reloadmagbelt=-0.105,-0.416,-0.172
 # Belt magazine turn. How the spare magazine is turned from its plain hang, in degrees (pitch, yaw, roll),
 # still turning with your body. The belt-spot calibration sets it: the magazine turns with your hand while
 # you carry it, and stays as you left it.
-#reloadmagbeltrot=0,0,0
+#reloadmagbeltrot=-4.4,80.1,-175.2
 # Stow a magazine. 1: a magazine you pulled out of the gun that still has rounds, let go inside the stow
 # zone at your chest, is put away with a sound instead of falling. An empty one always falls. 0: they
 # always fall. The zone is the same for every weapon.
 #reloadstow=1
 # Stow zone place. Its centre, in metres from your body (right, up, back), moving with your body as the
 # belt magazine does. The menu's Calibrate stow zone button places and sizes it in the headset.
-#reloadstowpos=0.00,-0.35,-0.12
+#reloadstowpos=0.000,-0.659,0.045
 # Stow zone size. Its radius and height in metres: an upright cylinder around your chest.
-#reloadstowsize=0.20,0.40
+#reloadstowsize=0.234,0.871
 # Pump waits for the recoil. 1: the shotgun's pump can only be worked once its shot's recoil has played
 # (how much of the shot plays is shotAnimTrimMs in halo_vr_reloads.json, per weapon). 0: it can be worked
 # straight away.
@@ -610,7 +610,7 @@
 # Weapon:x/y/z/pitch/yaw/roll also turns it (degrees), which is what "Calibrate belt spot for this weapon only"
 # in the menu writes; the global belt calibration keeps those and replaces the plain three-number ones.
 # A seventh number is how near your hand must come to take it, in metres (the stick sizes it in that calibration).
-#reloadmagoffw=Magnum:-0.22/-0.50/0.00
+#reloadmagoffw=SMG:-0.096/-0.440/-0.178/-86.5/-66.2/146.9,Shotgun:-0.058/-0.213/-0.148/-86.8/-22.3/-58.9/0.176,RocketLauncher:-0.153/-0.315/-0.180/-86.1/-6.5/18.7/0.121,NeedleRifleWeaponActor_C:-0.084/-0.196/-0.131/-0.8/78.5/-90.9/0.150
 # Belt magazine reach. How near your hand must come to the belt magazine to take it, in metres, for weapons
 # without their own. The global belt calibration sets it from the left stick.
 #reloadmagrad=0.15
@@ -688,7 +688,7 @@
 # Wrist HUD: moving contacts drawn as dots on the wrist motion tracker.
 #wristradar=1
 # Wrist HUD: where the panels sit (0 on the wrists, 1 on the sides of the weapon).
-#wristhudplacement=0
+#wristhudplacement=1
 # Left wrist panels. The game's HUD panels shown on your other hand's forearm, by name, separated by
 # commas.
 #wristhudclasses=WBP_ShieldHealthBar,WBP_WeaponCradle,WBP_GrenadeCradle
@@ -983,7 +983,7 @@
 #handsmoothlinezoom1beta=5
 # Two-handed steadiness at the second zoom level (the sniper and the beam rifle): higher is steadier,
 # 0 is off.
-#handsmoothlinezoom2strength=30
+#handsmoothlinezoom2strength=45
 # Two-handed line follow speed at a further zoom level.
 #handsmoothlinezoom2beta=5
 
