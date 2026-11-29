@@ -1299,6 +1299,11 @@ float EquipGate::update(float swap_age_s, bool weapon_changed, const RecoilPass&
     // be told from a melee or a big kick by the pose alone -- the swap press and the model change
     // are what make them equip.
     const bool away = gun.have_ref && (gun.last_moved_m > 0.06f || gun.last_turned_deg > 12.0f);
+    // A NEW press of another action: down now after being up for a while. A button held across the
+    // weapon change (the floor pickup is a held reload) reads ~0 the whole time and is not one.
+    const bool other_edge = other_age_s >= 0.0f && other_age_s < 0.1f &&
+                            (prev_other_s < 0.0f || prev_other_s > 0.15f);
+    prev_other_s = other_age_s;
     if (weapon_changed) { active = true; draw = true; since_s = 0.0f; }
     else if (!active && swap_age_s >= 0.0f && swap_age_s < 1.0f && away &&
              !(other_age_s >= 0.0f && other_age_s < swap_age_s)) {      // ...unless something else was asked for since
@@ -1311,8 +1316,9 @@ float EquipGate::update(float swap_age_s, bool weapon_changed, const RecoilPass&
         // ANOTHER ACTION ASKED FOR since this began ends it: the game takes no reload, melee or
         // throw during a swap, so the press means the swap is over -- and a reload straight off
         // the draw (the common one: swap to the empty gun, reload it) would otherwise sit behind
-        // this gate until the gun rested, which a reload never lets it do.
-        if (other_age_s >= 0.0f && other_age_s < since_s) active = false;
+        // this gate until the gun rested, which a reload never lets it do. A NEW press only: the
+        // reload HELD to pick a weapon up off the floor carries on across the weapon change.
+        if (other_edge) active = false;
     }
     const float target = active ? 1.0f : 0.0f;
     const float tau = target > weight ? 0.06f : 0.12f;
