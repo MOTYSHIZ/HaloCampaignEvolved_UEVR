@@ -1556,6 +1556,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "fpfov")         == 0) { g_cfg.fp_fov            = (float)v; return true; }
     if (_stricmp(key, "pasupanimgate") == 0) { g_cfg.pa_sup_anim_gate  = (float)v; return true; }
     if (_stricmp(key, "paequipanim")   == 0) { g_cfg.pa_equip_anim     = (int)v;   return true; }
+    if (_stricmp(key, "parestmemory")  == 0) { g_cfg.pa_rest_memory    = (int)v;   return true; }
     if (_stricmp(key, "pagrenadetrim") == 0) { g_cfg.pa_grenade_trim_s = (float)v; return true; }
     if (_stricmp(key, "pameleeanim")   == 0) { g_cfg.pa_melee_anim     = (int)v;   return true; }
     if (_stricmp(key, "pameleebtnanim") == 0) { g_cfg.pa_melee_btn_anim = (int)v;  return true; }

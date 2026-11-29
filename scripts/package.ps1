@@ -117,6 +117,9 @@ $forbidden = @('halo_vr_user.cfg', 'halo_vr_calib.cfg', 'halo_vr_calib_left.cfg'
                 # How each weapon reloads by hand: written once from the built-in table, the player's
                 # after that (an untouched one follows the build's table on its own), and its temp file.
                 'halo_vr_reloads.json', 'halo_vr_reloads.json.tmp',
+                # Each weapon's rest pose as learned in play: written by the plugin, one person's
+                # sessions, and its temp file.
+                'halo_vr_restposes.txt', 'halo_vr_restposes.txt.tmp',
                 'apilayer\halo_vr_layer.log',
                 # The third-party cutscene-detection plugin was RETIRED 2026-09-08: our own fix
                 # (the movie as an OpenXR quad, cutscenemono=6) replaced it and it is gone from the

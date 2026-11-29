@@ -7121,6 +7121,7 @@ void update() {
         }
         load_config();
         palettearm_hand_poses_poll();   // halo_vr_handposes.json: one stat, read on change
+        palettearm_rest_poses_poll();   // halo_vr_restposes.txt: written only when a rest was learned
         vehcam_presets_poll();          // halo_vr_vehcams.json: the same
         reload_weapons_poll();          // halo_vr_reloads.json: the same
         features_config_loaded();
@@ -12674,6 +12675,12 @@ public:
             else
                 strcpy_s(hp, MAX_PATH, "halo_vr_handposes.json");
             palettearm_hand_poses_init(hp);
+            // ...and the weapons' rest poses as learned in play: written by the plugin, never shipped.
+            if (n > 0 && n < MAX_PATH)
+                sprintf_s(hp, MAX_PATH, "%s\\UnrealVRMod\\HaloCampaignEvolved\\halo_vr_restposes.txt", appdata);
+            else
+                strcpy_s(hp, MAX_PATH, "halo_vr_restposes.txt");
+            palettearm_rest_poses_init(hp);
         }
         {   // The vehicle cameras: their own JSON file, same rule -- written from the built-in cameras
             // if absent, user-owned after that.

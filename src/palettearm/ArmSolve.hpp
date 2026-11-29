@@ -499,12 +499,15 @@ struct ActionWatch {
 // asked for) and the draw (from the weapon model changing until the new weapon rests, 3 s at most).
 // `other_age_s` = seconds since ANY OTHER action was asked for (the reload, melee or throw mask;
 // negative = never): a press that arrives after the gate opened ends it, because the game does not
-// take one during a swap -- a reload straight off the draw is a reload, and the draw is over.
+// take one during a swap -- a reload straight off the draw is a reload, and the draw is over. Only a
+// NEW press counts: a weapon is picked up off the floor by HOLDING the reload button, and the age of
+// a held button reads ~0 every poll, so as a level it ended every pickup's draw on its first frame.
 struct EquipGate {
     bool  active{false};
     bool  draw{false};
     float since_s{0.0f};
     float weight{0.0f};          // eased 0..1
+    float prev_other_s{-1.0f};   // last update's other_age_s: the new-press EDGE test
 
     void  reset();
     float update(float swap_age_s, bool weapon_changed, const RecoilPass& gun, float dt,
