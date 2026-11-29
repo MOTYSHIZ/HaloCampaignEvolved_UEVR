@@ -358,13 +358,20 @@ bool     s_held_draw_ok = false;
 // and the tests add it, so they judge the magazine the player sees. A move older than 100 ms is not used.
 std::atomic<float> s_hd_corr[3] = {0.0f, 0.0f, 0.0f};
 std::atomic<unsigned long long> s_hd_corr_ms{0};
+// The frame's move, if it is fresh (100 ms).
+bool held_draw_corr(Vec3* d) {
+    const unsigned long long at = s_hd_corr_ms.load(std::memory_order_acquire);
+    if (at == 0 || GetTickCount64() - at > 100ull) return false;
+    *d = Vec3{s_hd_corr[0].load(std::memory_order_relaxed),
+              s_hd_corr[1].load(std::memory_order_relaxed),
+              s_hd_corr[2].load(std::memory_order_relaxed)};
+    return true;
+}
 Vec3 held_draw_seen() {
     Vec3 p = s_held_draw;
-    const unsigned long long at = s_hd_corr_ms.load(std::memory_order_acquire);
-    if (at == 0 || GetTickCount64() - at > 100ull) return p;
-    p.x += s_hd_corr[0].load(std::memory_order_relaxed);
-    p.y += s_hd_corr[1].load(std::memory_order_relaxed);
-    p.z += s_hd_corr[2].load(std::memory_order_relaxed);
+    Vec3 d{};
+    if (!held_draw_corr(&d)) return p;
+    p.x += d.x; p.y += d.y; p.z += d.z;
     return p;
 }
 unsigned s_engine_tick = 0;       // counts reload_engine_ticks: one a game tick
@@ -2487,6 +2494,16 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
         const Quat cq = rotator_to_quat(pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
         if ((st0 >= 0.0f && !s_port_active) || ma_hand_follows()) {
             if (!s_slide_rel_ok) {
+                // FROM WHERE THE PLAYER SAW IT. `place` is the tick's read of the drawn wrist, and the frame drew the
+                // magazine elsewhere (reload_engine_render_held, up to ~20 cm while the game's reload animation runs).
+                // Taken from the tick's place, the relation put the carried magazine back there once the frame's move
+                // went stale, 100 ms in: a jump by the whole offset. The move is folded in here and then retired, so
+                // the seat test (held_draw_seen) does not add it a second time. The rotation stays the tick's.
+                Vec3 d{};
+                if (in_drawn_hand && held_draw_corr(&d)) {
+                    place = Vec3{place.x + d.x, place.y + d.y, place.z + d.z};
+                    s_hd_corr_ms.store(0, std::memory_order_release);
+                }
                 const Quat ci = quat_conj(cq);
                 s_slide_rel_q = quat_mul(ci, rotator_to_quat(pd, yd, rd));
                 s_slide_rel_p = quat_rotate(ci, Vec3{place.x - cw.x, place.y - cw.y, place.z - cw.z});
