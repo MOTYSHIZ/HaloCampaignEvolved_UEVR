@@ -68,12 +68,13 @@
     // stick moves the character the walk cannot carry the body to the head, so the rendered eye sits
     // away from the body's eye. Each option closes that offset from the other side, by sliding the
     // standing origin toward the head (horizontally, at render rate) under cover of the motion.
-    // All three are OFF until they have been A/B'd in a headset on this game; they need roomscale.
-    bool  roomscale_recenter_jump    = false;   // a quick linear blend when a jump leaves the ground
+    // All three are ON by default (the user's call, 2026-11-28, before any headset A/B on this game);
+    // each turns off on its own (=0). They need roomscale.
+    bool  roomscale_recenter_jump    = true;    // a quick linear blend when a jump leaves the ground
     float roomscale_recenter_jump_s  = 0.20f;   // its duration, seconds (0.05 to 1.0)
-    bool  roomscale_recenter_start   = false;   // the same blend when the movement stick is first pushed
+    bool  roomscale_recenter_start   = true;    // the same blend when the movement stick is first pushed
     float roomscale_recenter_start_s = 0.20f;   // its duration, seconds (0.05 to 1.0)
-    bool  roomscale_recenter_walk    = false;   // while the stick is held: close the offset at a constant speed
+    bool  roomscale_recenter_walk    = true;    // while the stick is held: close the offset at a constant speed
     float roomscale_recenter_walk_speed = 50.0f;   // REAL cm of offset closed per second (10 to 300)
     // The pad bit the game is fed for JUMP, read after the plugin's own remapping. A is the game's
     // default; a player on another in-game layout sets this (dev catalog), or the jump blend never starts.
