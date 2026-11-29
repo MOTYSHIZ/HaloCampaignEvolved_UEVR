@@ -15,6 +15,7 @@
 #include "features/vehcam/VehCamPresets.hpp"   // the camera file's types (CamType, Origin, Rides)
 #include "features/vehcam/VehCamSelect.hpp"    // the selected camera: veh_active_cam()
 #include "features/vehcam/VehMeshes.hpp"       // vehmesh_tick: the vehicle's own parts ("hideMeshes")
+#include "features/hooks/PluginHooks.hpp"      // features_standing_origin_lock: the origin's writers share it
 #include "Rig.hpp"
 #include "UeObject.hpp"
 #include "core/MarkerFaces.hpp"
@@ -2970,6 +2971,9 @@ void vehcam_game_tick_vehicle() {
                     Vec3 hp{}; Quat hq{};
                     const auto hi = API::VR::get_hmd_index();
                     if (hi >= 0 && get_pose(hi, &hp, &hq, /*use_aim=*/false)) {
+                        // Under the lock roomscale's render-rate recenter takes for its read-modify-write
+                        // of the same origin, so a slide read before this write cannot land after it.
+                        const auto origin_lock = features_standing_origin_lock();
                         const UEVR_Vector3f n{hp.x, hp.y, hp.z};
                         API::VR::set_standing_origin(n);
                     }
