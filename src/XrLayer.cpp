@@ -2416,11 +2416,13 @@ XrVector3f xr_rotate(const XrQuaternionf& q, const XrVector3f& v) {
 // snapshot as the target position.
 // `flat_m` > 0 slides the quad out along its own ray to that many metres with its angular size
 // held -- the Mono rendering method's zero-disparity placement (see the call site). 0 = real depth.
+// `face_eye` turns a quad WITH an orientation of its own to face the eye as well (see the swing).
 bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
                   float cam_yaw, float cam_pitch, float cam_roll,
                   float world_cm, float hold_cm, float flat_m,
                   XrPosef* out_pose, float* out_size_m, float* out_ang,
-                  const XrQuaternionf* orient = nullptr, float piv_r_cm = 0.0f, float piv_u_cm = 0.0f) {
+                  const XrQuaternionf* orient = nullptr, float piv_r_cm = 0.0f, float piv_u_cm = 0.0f,
+                  bool face_eye = false) {
     const Mirror m = mirror_load();
 
     auto* p = API::get()->param();
@@ -2558,7 +2560,13 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
     // with the head: the Aim Frame, 100 degrees wide, tipped away at whichever corner the player turned
     // to face. Every oriented quad (the frame, the scope pane, the wrist panels, the vehicle ring)
     // carried it; head-on the swing is identity, so they look exactly as before when looked at.
-    if (orient == nullptr) {
+    //
+    // A QUAD THAT KEEPS ITS OWN ORIENTATION BUT MUST STILL FACE YOU (`face_eye`): the reticule with
+    // xrlayerroll=0 (the default) carries one -- the view's forward with world up, so it never rolls --
+    // and skipping the swing for it left it parallel to the view plane, edge-on at the sides of the view
+    // (reported 2026-11-29). For such a quad the swing is taken from the COMPOSED orientation's own
+    // facing axis, after the override, so it turns that quad onto the eye ray and nothing else.
+    auto swing_to_eye = [&](XrQuaternionf q) -> XrQuaternionf {
         const XrVector3f to_head{head_p.x - out_pose->position.x,
                                  head_p.y - out_pose->position.y,
                                  head_p.z - out_pose->position.z};
@@ -2569,7 +2577,7 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
         if (len2 > 1.0e-4f) {
             const float inv = 1.0f / std::sqrt(len2);
             const XrVector3f b{to_head.x * inv, to_head.y * inv, to_head.z * inv};
-            const XrVector3f a = xr_rotate(head_q, XrVector3f{0.0f, 0.0f, 1.0f});
+            const XrVector3f a = xr_rotate(q, XrVector3f{0.0f, 0.0f, 1.0f});
 
             const float dot = a.x * b.x + a.y * b.y + a.z * b.z;
             // dot ~ -1 is a 180-degree swing with no defined axis. It cannot happen for a reticule
@@ -2586,12 +2594,14 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
                 if (n2 > 1.0e-12f) {
                     const float ninv = 1.0f / std::sqrt(n2);
                     swing.x *= ninv; swing.y *= ninv; swing.z *= ninv; swing.w *= ninv;
-                    // Swing is in the layer's space, so it composes on the LEFT of head_q.
-                    head_q = xr_mul(swing, head_q);
+                    // Swing is in the layer's space, so it composes on the LEFT.
+                    return xr_mul(swing, q);
                 }
             }
         }
-    }
+        return q;
+    };
+    if (orient == nullptr) head_q = swing_to_eye(head_q);
     // THE OVERRIDE IS HEAD-LOCAL AND COMPOSES ON THE RIGHT OF head_q -- exactly mirroring how the
     // POSITION is built a few lines above (head position + head_q applied to a head-local offset).
     // The caller's directions were converted into head-local XR axes by the same ue_offset_to_xr()
@@ -2601,6 +2611,7 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
     // The identity case is the self-check quoted in the header: feed the VIEW's own forward and up
     // and the head-local basis is identity, so this reduces to head_q (unswung: see the swing's note).
     out_pose->orientation = (orient != nullptr) ? xr_mul(head_q, *orient) : head_q;
+    if (orient != nullptr && face_eye) out_pose->orientation = swing_to_eye(out_pose->orientation);
     // THE PIVOT (xrlayer_set_quad_pivot): the target is that point of the picture, not its centre. In the quad's own axes
     // (x right, y up), at the scale the flattening gave the quad.
     if (piv_r_cm != 0.0f || piv_u_cm != 0.0f) {
@@ -5097,13 +5108,19 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
             g_frame_dist_m > 0.0f) {
             slot_flat = g_frame_dist_m * 0.9f;
         }
+        // The reticule and the reload ring riding it face the eye even when roll-locked; the other oriented
+        // quads (frame, pane, wrist panels, vehicle ring) keep exactly the orientation they asked for. Under
+        // the Aim Frame the reticule stays as it is: parallel to the frame it sits in front of.
+        const bool face_eye = (s == XRLAYER_SLOT_RETICULE || s == XRLAYER_SLOT_RELOAD) &&
+                              !g_pane_is_eye_image.load(std::memory_order_acquire);
         sn.valid = compute_pose(tgt,
                                 head, view_yaw, view_pitch, view_roll,
                                 g_tgt_cm[s].load(std::memory_order_relaxed),
                                 g_tgt_hold[s].load(std::memory_order_relaxed),
                                 slot_flat,
                                 &sn.pose, &sn.size_m, &sn.ang, orient_p,
-                                g_piv_r[s].load(std::memory_order_relaxed), g_piv_u[s].load(std::memory_order_relaxed));
+                                g_piv_r[s].load(std::memory_order_relaxed), g_piv_u[s].load(std::memory_order_relaxed),
+                                face_eye);
         if (s == XRLAYER_SLOT_PANE) {
             // Size over angular size is the distance it was finally placed at, flattened or not.
             g_frame_dist_m = (sn.valid && sn.ang > 0.0f) ? sn.size_m / sn.ang : 0.0f;
