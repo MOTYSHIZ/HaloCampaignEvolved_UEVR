@@ -469,7 +469,9 @@ void offhand_melee_update(float dt) {
 
     // ---- THE OFF HAND'S DAY JOBS, each a hard stand-down, each named in the log.
     const char* job = nullptr;
-    if      (s_reload != ReloadState::Idle)  job = "reload in progress";
+    // Under the manual reload only the grip below counts: a magazine out with the off hand empty leaves melee free
+    // (user 2026-11-28). The gesture reload keeps the whole reload.
+    if      (s_reload != ReloadState::Idle && !reload_manual_available()) job = "reload in progress";
     else if (two_hand_latched())             job = "two-hand brace";
     // The off hand is gripping for the manual reload: the rocket launcher's cover, a charge handle, a magazine on the gun
     // or in the hand (user 2026-11-28: "Should not be able to do this when holding cover or charging handle"). Only while
