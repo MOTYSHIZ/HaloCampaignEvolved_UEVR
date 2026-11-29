@@ -1,6 +1,7 @@
 #include "ViewFix.hpp"
 
 #include "Config.hpp"
+#include "HeadCull.hpp"   // headcull_niagara_follows_head: the head lane supersedes this fix
 #include "UeObject.hpp"
 #include "uevr/API.hpp"
 
@@ -323,6 +324,12 @@ void fx_refresh_systems() {
 //
 // No stick-mode disengage: with the view lock down the game camera IS the view, and an effect
 // type without frustum culling is still correct there.
+//
+// HEAD-KEYED CULLING SUPERSEDES THIS (HeadCull.cpp, headcullnia): it hands Niagara's cull the head's
+// frustum for every effect type, the flash included, so the flash can be culled correctly instead of
+// never. With both on, the flash would be culled against nothing. So this fix is the fallback: it
+// holds while the head lane is not proven running (lookup pending, switched off, or a build its
+// signature does not fit) and puts the stock culling back the moment it is.
 void fx_cull_fix_tick() {
     static int      s_want       = -1;        // last applied value of the key
     static void*    s_pc         = nullptr;   // a new controller = a new level: check again
@@ -332,7 +339,8 @@ void fx_cull_fix_tick() {
     static bool     s_orig_precull[kFxMaxEntries] = {};
     static bool     s_said_fail  = false;
 
-    const int want = g_cfg.fx_cull_fix ? 1 : 0;
+    const bool head = headcull_niagara_follows_head();
+    const int want = (g_cfg.fx_cull_fix && !head) ? 1 : 0;
     auto* pc = API::get()->get_player_controller(0);
     bool check = false;
     if (want != s_want) { s_want = want; check = true; }
@@ -386,7 +394,9 @@ void fx_cull_fix_tick() {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     API::get()->log_info("[Halo-CampE-UEVR] FXCULL: weapon flash view-frustum culling %s (%d entr%s, %d bits); "
                          "loaded Niagara systems re-read it in %.1f ms",
-                         want != 0 ? "OFF -- flashes no longer culled against the aim camera" : "restored to stock",
+                         want != 0 ? "OFF -- flashes no longer culled against the aim camera"
+                                   : head ? "restored to stock -- head-keyed culling (headcullnia) culls them against the head"
+                                          : "restored to stock",
                          n, n == 1 ? "y" : "ies", changed, ms);
 }
 

@@ -36,6 +36,12 @@ void headcull_note_view(float eye_x, float eye_y, float eye_z, float yaw_deg, fl
 // never called" watchdog, which must only count time in which the call was possible.
 void headcull_tick(bool in_gameplay);
 
+// Game thread: Niagara's view-frustum culling follows the head -- the lane is on, its hook has been
+// called, and its watchdog has not found it on the wrong function. Until then (lookup pending, lane off,
+// a build the signature does not fit) the muzzle flash fix (fxcullfix) keeps the flash from being culled
+// against the aim camera; once this is true it hands the flash back to the head frustum.
+bool headcull_niagara_follows_head();
+
 // plugin_teardown: lanes to pass-through, hooks removed, lookup thread joined. Idempotent.
 void headcull_shutdown();
 

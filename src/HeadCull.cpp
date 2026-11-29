@@ -476,6 +476,11 @@ void headcull_tick(bool in_gameplay) {
     }
 }
 
+bool headcull_niagara_follows_head() {
+    return !g_shut.load(std::memory_order_relaxed) && g_sites[LANE_NIA].hook_id >= 0 &&
+           g_nia_on.load(std::memory_order_relaxed) && g_ever_called[LANE_NIA] && !g_wd_said[LANE_NIA];
+}
+
 void headcull_shutdown() {
     if (g_shut.exchange(true)) return;
     g_any_on.store(false, std::memory_order_relaxed);
