@@ -497,6 +497,7 @@ void reload_engine_tick_begin(float dt, bool active) {
     // windows (anim rate, state hold) stay outside: a window armed before a switch-off must close.
     reload_anim_rate_tick();
     reload_state_hold_tick();
+    magazine_hud_reserve_tick(g_cfg.hud_reserve_scale);   // the HUD's reserve number, readable: not a reload feature
     if (!active) { g_reload_weapon_off.store(false, std::memory_order_relaxed); return; }
     // MANUAL RELOAD PER WEAPON, for the XInput hook: a weapon whose reload is the game's gets its button untouched.
     g_reload_weapon_off.store(reload_manual_available() && rw_manual_off(), std::memory_order_relaxed);

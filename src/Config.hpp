@@ -5305,6 +5305,9 @@ struct Config {
     float reload_mag_radius = 0.15f;
     // World scale on the mag mesh. 1.0 = the asset's authored size.
     float reload_mag_scale = 1.0f;
+    // hudreservescale: the weapon display's reserve number drawn in the rounds' colour and brightness, at this many
+    // times its own size (it grows away from the rounds). 0 = as the game draws it (small and dim).
+    float hud_reserve_scale = 1.3f;
     #include "core/config/ConfigFields.inl"   // the fork's cfg fields (core, read by features and core)
 };
 

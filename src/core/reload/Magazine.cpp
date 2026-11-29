@@ -7,6 +7,7 @@
 #include <Windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -392,6 +393,141 @@ void magazine_hud_tint(bool warn) {
         else      { c[0] = 1.0f; c[1] = 1.0f;  c[2] = 1.0f;  c[3] = 1.0f; }
         w->process_event(fn, p);
         h.tint = want;
+    }
+}
+
+// ---- THE RESERVE NUMBER, READABLE (hudreservescale; user 2026-11-28: "so hard to read reserve ammo in the HUD"). The
+// cradle draws the reserve (MaxAmmoCountTextBlock) small and dim beside the rounds (CurrentAmmoCountTextBlock); in
+// the headset it is a faint smudge. It takes the rounds' colour and opacity and is scaled up, growing away from the
+// rounds (pivot at its left edge). Checked every 500 ms and written only where it differs (the cradle's own updates may
+// recolour it); 0 puts back what was there. No walk: the widgets are the cached ones, the fields are its variables.
+namespace {
+API::FProperty* mz_prop(API::UObject* o, const wchar_t* name) {
+    for (API::UStruct* c = o != nullptr ? o->get_class() : nullptr; c != nullptr; c = c->get_super_struct())
+        if (auto* p = c->find_property(name)) return p;
+    return nullptr;
+}
+API::UObject* mz_obj_field(API::UObject* o, const wchar_t* name) {
+    auto* p = mz_prop(o, name);
+    if (p == nullptr || p->get_offset() <= 0) return nullptr;
+    auto* v = *reinterpret_cast<API::UObject**>(reinterpret_cast<uint8_t*>(o) + p->get_offset());
+    return v != nullptr && uobject_slot_valid(v) ? v : nullptr;
+}
+int32_t mz_struct_size(API::FProperty* p) {
+    auto* c = p != nullptr ? p->get_class() : nullptr;
+    if (c == nullptr || c->get_name() != L"StructProperty") return 0;
+    auto* st = static_cast<API::FStructProperty*>(p)->get_struct();
+    return st != nullptr ? st->get_struct_size() : 0;
+}
+// A one-argument call: the argument's bytes at its parameter's offset, the rest zero.
+bool mz_call1(API::UObject* o, const wchar_t* fname, const wchar_t* arg, const void* v, size_t n, int32_t* arg_size = nullptr) {
+    auto* cls = o->get_class(); if (cls == nullptr) return false;
+    auto* fn = cls->find_function(fname);
+    if (fn == nullptr || fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) return false;
+    auto* pr = fn->find_property(arg);
+    if (pr == nullptr || pr->get_offset() < 0 || pr->get_offset() + (int)n > (int)RIG_PARAM_BUF) return false;
+    if (arg_size != nullptr) *arg_size = mz_struct_size(pr);
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    memcpy(p + pr->get_offset(), v, n);
+    o->process_event(fn, p);
+    return true;
+}
+// FVector2D: doubles on UE5, floats on an older engine -- by the parameter struct's size.
+bool mz_set_vec2(API::UObject* o, const wchar_t* fname, const wchar_t* arg, double x, double y) {
+    auto* cls = o->get_class(); if (cls == nullptr) return false;
+    auto* fn = cls->find_function(fname);
+    auto* pr = fn != nullptr ? fn->find_property(arg) : nullptr;
+    const int32_t sz = mz_struct_size(pr);
+    if (sz == 16) { const double v[2] = {x, y}; return mz_call1(o, fname, arg, v, sizeof(v)); }
+    if (sz == 8)  { const float v[2] = {(float)x, (float)y}; return mz_call1(o, fname, arg, v, sizeof(v)); }
+    return false;
+}
+struct ReserveLook {
+    API::UObject* tb = nullptr;      // the reserve text block this was taken from
+    float col[4] = {1, 1, 1, 1}; uint8_t rule = 0; float opacity = 1.0f;   // as the game had it, to put back
+    float scale = 1.0f;              // the scale we last set (1 = untouched)
+    bool touched = false;            // colour, opacity or scale written: what to put back at 0
+};
+ReserveLook s_rl[kHud];
+uint64_t s_rl_at = 0;
+// The text block's colour (the FSlateColor's specified colour and its rule) and render opacity.
+bool mz_read_look(API::UObject* tb, float col[4], uint8_t* rule, float* opacity) {
+    auto* pc = mz_prop(tb, L"ColorAndOpacity");
+    auto* po = mz_prop(tb, L"RenderOpacity");
+    if (pc == nullptr || po == nullptr || mz_struct_size(pc) < 20) return false;
+    const uint8_t* b = reinterpret_cast<const uint8_t*>(tb);
+    memcpy(col, b + pc->get_offset(), 16);
+    *rule = b[pc->get_offset() + 16];
+    memcpy(opacity, b + po->get_offset(), sizeof(float));
+    return std::isfinite(col[0]) && std::isfinite(col[3]) && std::isfinite(*opacity);
+}
+// SetColorAndOpacity takes an FSlateColor: the specified colour, then its rule; the linked colour stays null.
+bool mz_write_look(API::UObject* tb, const float col[4], uint8_t rule, float opacity) {
+    uint8_t sc[20] = {0};
+    memcpy(sc, col, 16); sc[16] = rule;
+    int32_t sz = 0;
+    bool ok = mz_call1(tb, L"SetColorAndOpacity", L"InColorAndOpacity", sc, sizeof(sc), &sz);
+    ok = mz_call1(tb, L"SetRenderOpacity", L"InOpacity", &opacity, sizeof(opacity)) && ok;
+    return ok && sz >= 20;
+}
+}  // namespace
+
+void magazine_hud_reserve_tick(float scale) {
+    const uint64_t now = GetTickCount64();
+    if (now - s_rl_at < 500ull) return;
+    s_rl_at = now;
+    const bool on = scale > 0.0f;
+    if (on && hud_live() == 0) {
+        if (s_hud_find_ms != 0 && now - s_hud_find_ms < 2000) return;
+        s_hud_find_ms = now;
+        hud_find();
+    }
+    for (int i = 0; i < s_hud_n; ++i) {
+        ReserveLook& rl = s_rl[i];
+        auto* w = s_hud[i].cradle ? s_hud[i].w.get() : nullptr;
+        if (w == nullptr) { rl = ReserveLook{}; continue; }
+        auto* res = mz_obj_field(w, L"MaxAmmoCountTextBlock");
+        auto* cur = mz_obj_field(w, L"CurrentAmmoCountTextBlock");
+        if (res == nullptr || cur == nullptr) continue;
+        if (rl.tb != res) {   // a new cradle or a rebuilt one: remember what the game drew, once
+            rl = ReserveLook{};
+            if (!mz_read_look(res, rl.col, &rl.rule, &rl.opacity)) {
+                static int s_bad = 0;
+                if (s_bad++ < 2) API::get()->log_info("[Halo-CampE-UEVR] HUD reserve: %ls has no readable ColorAndOpacity/RenderOpacity -- left as the game draws it", class_name_of(res).c_str());
+                rl.tb = res; rl.scale = -1.0f;   // never touched
+                continue;
+            }
+            rl.tb = res;
+            static int s_said = 0;
+            float cc[4] = {0, 0, 0, 0}; uint8_t cr = 0; float co = 0.0f;
+            if (s_said++ < 3 && mz_read_look(cur, cc, &cr, &co))
+                API::get()->log_info("[Halo-CampE-UEVR] HUD reserve: %ls colour (%.2f %.2f %.2f %.2f) rule %d opacity %.2f; the rounds (%ls) (%.2f %.2f %.2f %.2f) rule %d opacity %.2f",
+                                     class_name_of(res).c_str(), rl.col[0], rl.col[1], rl.col[2], rl.col[3], (int)rl.rule, rl.opacity,
+                                     class_name_of(cur).c_str(), cc[0], cc[1], cc[2], cc[3], (int)cr, co);
+        }
+        if (rl.scale < 0.0f) continue;   // unreadable: never touched
+        if (!on) {
+            if (rl.touched) {
+                mz_write_look(res, rl.col, rl.rule, rl.opacity);
+                mz_set_vec2(res, L"SetRenderScale", L"Scale", 1.0, 1.0);
+                rl.scale = 1.0f; rl.touched = false;
+            }
+            continue;
+        }
+        float want[4]; uint8_t want_rule = 0; float want_op = 1.0f;
+        float have[4]; uint8_t have_rule = 0; float have_op = 1.0f;
+        if (!mz_read_look(cur, want, &want_rule, &want_op) || !mz_read_look(res, have, &have_rule, &have_op)) continue;
+        const bool first = !rl.touched;
+        bool same = have_rule == want_rule && std::fabs(have_op - want_op) < 0.01f;
+        for (int k = 0; k < 4; ++k) same = same && std::fabs(have[k] - want[k]) < 0.01f;
+        if (!same) { mz_write_look(res, want, want_rule, want_op); rl.touched = true; }
+        if (rl.scale != scale) {
+            mz_set_vec2(res, L"SetRenderTransformPivot", L"Pivot", 0.0, 0.5);
+            mz_set_vec2(res, L"SetRenderScale", L"Scale", scale, scale);
+            if (first)
+                API::get()->log_info("[Halo-CampE-UEVR] HUD reserve: drawn in the rounds' colour at %.2fx (hudreservescale)", scale);
+            rl.scale = scale; rl.touched = true;
+        }
     }
 }
 

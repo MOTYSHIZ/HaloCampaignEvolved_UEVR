@@ -67,5 +67,8 @@ int  magazine_present_refresh(bool components);
 // Tint the HUD's ammo cradle amber while the gun holds rounds but nothing is chambered (true), white
 // otherwise. On change only; game thread.
 void magazine_hud_tint(bool warn);
+// Game thread, every tick (acts every 500 ms): the cradle's reserve number in the rounds' colour and opacity, scaled by
+// `scale` (hudreservescale); 0 puts back what the game drew.
+void magazine_hud_reserve_tick(float scale);
 
 } // namespace halo

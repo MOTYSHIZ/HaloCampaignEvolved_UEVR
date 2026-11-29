@@ -1437,6 +1437,7 @@ static bool parse_holster_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadmag")      == 0) { g_cfg.reload_mag = (int)v; return true; }
     if (_stricmp(key, "reloadmagoff")   == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_off[0], &g_cfg.reload_mag_off[1], &g_cfg.reload_mag_off[2]); return true; }
     if (_stricmp(key, "reloadmagrad")   == 0) { g_cfg.reload_mag_radius = clampf((float)v, 0.05f, 0.5f); return true; }
+    if (_stricmp(key, "hudreservescale") == 0) { g_cfg.hud_reserve_scale = v <= 0.0 ? 0.0f : clampf((float)v, 0.5f, 3.0f); return true; }
     if (_stricmp(key, "reloadmagscale") == 0) { g_cfg.reload_mag_scale = clampf((float)v, 0.05f, 20.0f); return true; }
     return false;
 }
