@@ -2159,6 +2159,26 @@ bool drive_palette(const pa::PaletteAccess& access) {
                         }
                         s_reload_age_was = reload_age;
                     }
+                    // One line as a draw or put-away starts and one as it ends: the mode in force, whether a
+                    // rest pose was there to hold the gun to (mode 3 needs one), and how far the hold engaged.
+                    {
+                        static bool  s_eq_was = false;
+                        static float s_eq_peak_hold = 0.0f;
+                        if (s_equip.active && !s_eq_was) {
+                            s_eq_peak_hold = 0.0f;
+                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: %s starts -- equip mode %d, rest pose %s, model %d",
+                                                 s_equip.draw ? "draw" : "put-away", prefs.equip_anim,
+                                                 !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"),
+                                                 (int)access.model_tag);
+                        }
+                        if (s_equip.active) s_eq_peak_hold = (std::max)(s_eq_peak_hold, hold_w);
+                        if (!s_equip.active && s_eq_was) {
+                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: ends -- peak hold %.2f (1 = the gun held at "
+                                                 "rest, 0 = the animation played), rest pose %s", s_eq_peak_hold,
+                                                 !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"));
+                        }
+                        s_eq_was = s_equip.active;
+                    }
                     // The row kBakedRest is filled from: once per weapon class per session, the
                     // first time all three rest poses are LEARNED (not adopted). Paste it in.
                     static char s_bake_said[128] = {0};
