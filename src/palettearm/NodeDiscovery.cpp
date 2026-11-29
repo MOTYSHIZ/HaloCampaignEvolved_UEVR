@@ -823,6 +823,7 @@ bool NodeMapResolver::take_table(const BlamMatrix4x3* palette, std::uint32_t nod
     m_detail        = "ok";
     m_cooldown      = 0;
     m_cooldown_span = kRetryInterval;
+    m_table_seen    = true;
     return true;
 }
 
@@ -847,6 +848,29 @@ const NodeMap* NodeMapResolver::resolve(const BlamMatrix4x3* palette, std::uint3
     m_have_cache = false;
     m_tier       = NodeMapTier::None;
 
+    // THE TABLE FIRST, discovery only when the table fails. The other order shipped first and was
+    // wrong in the headset: on the first palette after a death or a checkpoint load, discovery
+    // "resolved" a map whose right wrist was the base of the LEFT pinky (node 52) and whose left
+    // wrist was a RIGHT ring-finger joint (66). It passed the validator of the day, which tested
+    // bone lengths and spans, not which hand a node belongs to, and it was kept until the weapon
+    // model changed: crossed hands, fingers stretched to the controllers, and no weapon marker, so
+    // the gun was never placed. The table passes on every shipped first-person skeleton; after a
+    // tag repack it fails its validation, and discovery runs as before. The table costs about 110
+    // node reads, so it is tried on every call, ahead of the rate limit that exists for discovery.
+    if (take_table(palette, node_count)) {
+        return &m_cached;
+    }
+
+    // ONCE THE TABLE HAS DESCRIBED THIS SKELETON, A FRAME IT FAILS IS AN ODD POSE, NOT A NEW
+    // SKELETON. Replaying every recorded and decoded stock palette, the table failed on 35 of
+    // 29,689 frames (reload frames of the rocket launcher and the SMG among them), and discovery,
+    // whenever it did resolve on these palettes, had the wrong wrists every time (3,346 of 3,346).
+    // So no discovery here: no map, the stock pose for that frame, and the table again next call.
+    if (m_table_seen) {
+        m_detail = nodemap_last_failure();      // the table's reason: take_table() just ran it
+        return nullptr;
+    }
+
     if (m_cooldown > 0) {
         --m_cooldown;
         m_detail = "waiting to retry";
@@ -858,20 +882,6 @@ const NodeMap* NodeMapResolver::resolve(const BlamMatrix4x3* palette, std::uint3
     m_cooldown_span = m_cooldown_span >= kMaxRetryInterval ? kMaxRetryInterval
                                                            : m_cooldown_span * 2;
     ++m_attempts;
-
-    // THE TABLE FIRST, discovery only when the table fails. The other order shipped first and was
-    // wrong in the headset: on the first palette after a death or a checkpoint load, discovery
-    // "resolved" a map whose right wrist was the base of the LEFT pinky (node 52) and whose left
-    // wrist was a RIGHT ring-finger joint (66). It passed nodemap_validate(), which tests bone
-    // lengths and spans, not which hand a node belongs to, and it was kept until the weapon model
-    // changed: crossed hands, fingers stretched to the controllers, and no weapon marker, so the
-    // gun was never placed. The table passes on every shipped first-person skeleton, so this
-    // order costs nothing there; after a tag repack the table fails its validation, and discovery
-    // still runs exactly as before. Skipping discovery when the table passes also saves its
-    // search, the costliest thing in this file, on every resolve.
-    if (take_table(palette, node_count)) {
-        return &m_cached;
-    }
 
     m_last_discovery = discover_node_map(palette, node_count, &m_discovered);
     if (m_last_discovery == Discovery::Resolved) {
@@ -903,6 +913,7 @@ void NodeMapResolver::reset() {
     m_detail        = "not run";
     m_cooldown      = 0;
     m_cooldown_span = kRetryInterval;
+    m_table_seen    = false;
 }
 
 } // namespace halo::palettearm

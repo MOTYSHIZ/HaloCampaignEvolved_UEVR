@@ -213,6 +213,10 @@ const char* nodemap_tier_name(NodeMapTier tier);
 // While the cached map is a DISCOVERED one, every call first asks whether the table passes on this
 // palette, and switches to it the moment it does. So a caller holding a discovered map should keep
 // calling (PaletteArm.cpp does, every kRetryInterval frames) rather than only on a skeleton change.
+//
+// Once the table has passed (until reset()), discovery is never tried again: a frame the table
+// fails returns nullptr -- the stock pose for that frame -- and the next call tries the table again,
+// with no rate limit. Discovery is for a skeleton the table has never described.
 class NodeMapResolver {
 public:
     NodeMapResolver() = default;
@@ -276,6 +280,7 @@ private:
     std::uint32_t     m_cooldown_span{kRetryInterval};
     std::uint64_t     m_attempts{0};
     bool              m_have_cache{false};
+    bool              m_table_seen{false};   // the table has passed since construction / reset()
 };
 
 } // namespace halo::palettearm

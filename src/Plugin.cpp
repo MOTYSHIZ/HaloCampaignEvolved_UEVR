@@ -239,7 +239,7 @@ std::atomic<float> g_dbg_ctrl_yaw{0.0f}, g_dbg_aim_yaw{0.0f};
 std::atomic<float> g_dbg_lock_deg{0.0f};
 
 // Yaw the game has gained since the reference. Written by the tick, read by the stereo-view
-// callback (render thread) which subtracts it from the rendered rotation. One scalar, nothing else
+// callback (game thread, at render rate; see stereo_thread_check) which subtracts it from the rendered rotation. One scalar, nothing else
 // shared -- same discipline as the XInput callback, and for the same reason.
 std::atomic<float> g_view_lock_deg{0.0f};
 
@@ -367,7 +367,7 @@ static float calib_frame_yaw_write() {
 // Dropping the reference makes the next armed tick re-capture against the now-known frame. A
 // re-capture is an ordinary event here (level load, respawn, recentre all do it) and the restore
 // path is offset-based, so it lands on the same mapping -- just with the right frame this time.
-// Called from the render thread, so it touches nothing but atomics.
+// Called from the stereo callback (game thread, at render rate); it touches nothing but atomics.
 static void invalidate_ref_for_frame() {
     if (!g_cfg.calib_relative) return;   // frame unused -> nothing to re-anchor, change nothing
     g_have_ref = false;
@@ -1301,6 +1301,45 @@ void dump_hud_visibility_once(uint32_t tick) {
 // we would write to are being destroyed, and the hooks we would drive are being removed.
 std::atomic<bool> g_shutting_down{false};
 
+// WHICH THREAD THE STEREO CALLBACKS RUN ON. They run on the GAME thread: UEVR calls them from the
+// engine's view setup (CalculateStereoViewOffset, called while the scene view is built on the game
+// thread), and UEVR itself runs its game-thread job queue from inside that hook when it could not
+// hook the engine tick (FFakeStereoRenderingHook::calculate_stereo_view_offset). That is why the
+// UFunction calls made from these callbacks (navrender, the navpoint and reticule re-places, the
+// rig re-apply, the motion tracker) are safe. Several comments here used to say "render thread";
+// they were wrong. This dev-only check proves it in each session: one THREADCHECK line per
+// callback once the engine tick has run, and a loud one the first time either callback ever runs
+// on a different thread from the tick.
+#if HALO_VR_DEV
+std::atomic<DWORD> g_dbg_tick_tid{0};
+#endif
+void note_tick_thread() {
+#if HALO_VR_DEV
+    g_dbg_tick_tid.store(GetCurrentThreadId(), std::memory_order_relaxed);
+#endif
+}
+void stereo_thread_check(int which) {   // 0 = pre, 1 = post
+#if HALO_VR_DEV
+    static std::atomic<bool> s_reported[2]{}, s_mismatch[2]{};
+    const DWORD tick = g_dbg_tick_tid.load(std::memory_order_relaxed);
+    if (tick == 0 || which < 0 || which > 1) return;
+    const DWORD here = GetCurrentThreadId();
+    const char* name = (which == 0) ? "pre" : "post";
+    if (!s_reported[which].exchange(true)) {
+        API::get()->log_info("[Halo-CampE-UEVR] THREADCHECK: stereo %s callback tid %lu, engine tick tid %lu -> %s",
+                             name, (unsigned long)here, (unsigned long)tick,
+                             here == tick ? "SAME thread (game thread)" : "DIFFERENT thread");
+    }
+    if (here != tick && !s_mismatch[which].exchange(true)) {
+        API::get()->log_info("[Halo-CampE-UEVR] THREADCHECK: stereo %s callback ran on tid %lu, NOT the engine "
+                             "tick's tid %lu -- UFunction calls from it are unsafe", name,
+                             (unsigned long)here, (unsigned long)tick);
+    }
+#else
+    (void)which;
+#endif
+}
+
 TrackedObject g_navpoints[4];
 int           g_nav_count = 0;
 bool          g_nav_shift_applied = false;   // a non-zero RenderTranslation is currently in place
@@ -1349,6 +1388,29 @@ bool           g_trk_compass_down = false;        // the compass did not follow 
 bool           g_trk_compass_applied = false;     // our value may be in the material
 bool           g_trk_c_valid = false;             // g_trk_c holds an estimate
 float          g_trk_c = 0.0f;                    // compass minus k * camera yaw: where north sits, gun taken out
+int            g_trk_compass_miss = 0;            // sweeps in a row that found the widget but not the compass parts
+float          g_trk_compass_last_out = std::numeric_limits<float>::quiet_NaN();  // last value we wrote (quantised)
+float          g_trk_compass_prev_game = std::numeric_limits<float>::quiet_NaN(); // the game's compass last frame
+const void*    g_trk_owner_seen = nullptr;        // identity of the last tracker widget seen (compared, never dereferenced)
+// The k vote (tracker_compass_render). File scope so a new level can start it again.
+struct TrkVote { float anchor_in = 0.0f, anchor_c = 0.0f; bool anchored = false; int pos = 0, neg = 0, odd = 0; };
+TrkVote        g_trk_vote;
+
+// A NEW TRACKER WIDGET = a new HUD, usually a new level. Every verdict the compass lane reached on
+// the last one is dropped, so one level where the vote could not agree (or the parts were late)
+// does not stand the arrow down for the rest of the session. k itself is kept once learned: it is
+// how this game's compass relates to its camera, not a fact about one level.
+void tracker_compass_new_level() {
+    if (g_trk_compass_down) {
+        API::get()->log_info("[Halo-CampE-UEVR] TRACKERHEAD: new tracker widget -- the compass lane tries again");
+    }
+    g_trk_compass_down = false;
+    g_trk_compass_miss = 0;
+    g_trk_vote = TrkVote{};
+    g_trk_c_valid = false;
+    g_trk_compass_last_out = std::numeric_limits<float>::quiet_NaN();
+    g_trk_compass_prev_game = std::numeric_limits<float>::quiet_NaN();
+}
 
 
 
@@ -2370,7 +2432,15 @@ void rescan_publish(uint32_t tick) {
                 }
             }
         }
-        g_trk_c_valid = false;   // a new HUD is usually a new level: where north sits is measured again
+        if (g_trk_count > 0) {
+            const void* now_owner = g_trk_owner[0].ptr;
+            if (now_owner != nullptr && now_owner != g_trk_owner_seen) {
+                g_trk_owner_seen = now_owner;
+                tracker_compass_new_level();
+            }
+        }
+        g_trk_c_valid = false;   // a re-resolved list: where north sits is measured again
+        g_trk_compass_last_out = std::numeric_limits<float>::quiet_NaN();
         // A fresh list has not had the pivot, and what angle its widgets carry is unknown (a new
         // HUD's are at zero, a re-found one's are wherever we left them): NaN matches no angle, so
         // the next frame writes.
@@ -2386,13 +2456,12 @@ void rescan_publish(uint32_t tick) {
             // The widget is up but the compass's parts are not all here. The subsystem may simply
             // be younger than the HUD, so look again a few times -- then stop: a build without
             // them would otherwise cost a sweep a minute for the session, for an arrow.
-            static int s_compass_miss = 0;
             const bool parts = !g_trk_sub.empty() && g_trk_fn_compass_get != nullptr
                             && g_trk_fn_compass_set != nullptr;
             if (parts) {
-                s_compass_miss = 0;
+                g_trk_compass_miss = 0;
             } else if (g_cfg.tracker_compass && !g_trk_compass_down) {
-                if (++s_compass_miss >= 4) {
+                if (++g_trk_compass_miss >= 4) {
                     g_trk_compass_down = true;
                     API::get()->log_info("[Halo-CampE-UEVR] TRACKERHEAD: compass parts did not resolve "
                                          "(subsystem %d, getter %d, setter %d) -- the north arrow stays "
@@ -2400,7 +2469,7 @@ void rescan_publish(uint32_t tick) {
                                          (int)(g_trk_fn_compass_get != nullptr),
                                          (int)(g_trk_fn_compass_set != nullptr));
                 } else {
-                    g_trk_next_scan = tick + (120u << s_compass_miss);
+                    g_trk_next_scan = tick + (120u << g_trk_compass_miss);
                 }
             }
         }
@@ -3113,6 +3182,7 @@ void tracker_release() {
     // game's current value back ourselves.
     if (g_trk_compass_applied) {
         g_trk_compass_applied = false;
+        g_trk_compass_last_out = std::numeric_limits<float>::quiet_NaN();
         float c = 0.0f;
         if (tracker_read_compass(&c)) tracker_write_compass(c);
     }
@@ -3132,13 +3202,14 @@ void tracker_release() {
 //
 // NEITHER k NOR c IS ASSUMED. k is voted on from how the compass moved over each 5 degrees the
 // camera turned, and the lane stays down (arrow as the game draws it) until six windows agree; a
-// compass that never follows the camera at one degree per degree stands the lane down for the
-// session and says so. c is refreshed only on frames where the camera barely moved, where the
+// compass that never follows the camera at one degree per degree stands the lane down until the
+// next tracker widget (a new level, tracker_compass_new_level) and says so. c is refreshed only on frames where the camera barely moved, where the
 // tick/frame skew is nothing, and eased so a level's new north takes over within a second.
 void tracker_compass_render(float view_in, float view_out) {
     if (!g_cfg.tracker_compass || g_trk_compass_down) {
         if (g_trk_compass_applied) {
             g_trk_compass_applied = false;
+            g_trk_compass_last_out = std::numeric_limits<float>::quiet_NaN();
             float c = 0.0f;
             if (tracker_read_compass(&c)) tracker_write_compass(c);
         }
@@ -3157,14 +3228,13 @@ void tracker_compass_render(float view_in, float view_out) {
     s_prev_in = view_in; s_have_prev = true;
 
     if (g_trk_compass_k == 0) {
-        static float s_anchor_in = 0.0f, s_anchor_c = 0.0f;
-        static bool  s_anchored = false;
-        static int   s_pos = 0, s_neg = 0, s_odd = 0;
-        if (!s_anchored) { s_anchor_in = view_in; s_anchor_c = compass; s_anchored = true; return; }
-        const float dv = wrap180(view_in - s_anchor_in);
+        TrkVote& v = g_trk_vote;
+        int& s_pos = v.pos; int& s_neg = v.neg; int& s_odd = v.odd;
+        if (!v.anchored) { v.anchor_in = view_in; v.anchor_c = compass; v.anchored = true; return; }
+        const float dv = wrap180(view_in - v.anchor_in);
         if (std::fabs(dv) < 5.0f) return;
-        const float r = wrap180(compass - s_anchor_c) / dv;
-        s_anchor_in = view_in; s_anchor_c = compass;
+        const float r = wrap180(compass - v.anchor_c) / dv;
+        v.anchor_in = view_in; v.anchor_c = compass;
         if      (r >  0.6f && r <  1.6f) ++s_pos;
         else if (r < -0.6f && r > -1.6f) ++s_neg;
         else                             ++s_odd;
@@ -3188,12 +3258,19 @@ void tracker_compass_render(float view_in, float view_out) {
     if (!g_trk_c_valid)      { g_trk_c = c_now; g_trk_c_valid = true; }
     else if (step < 0.25f)   { g_trk_c = wrap180(g_trk_c + 0.15f * wrap180(c_now - g_trk_c)); }
 
-    // WRITTEN EVERY FRAME, not on change. The blueprint puts the game's value back whenever the
-    // game's compass moves, on the tick, and nothing here can see that write land -- so the only
-    // value that is certainly in the material when the frame is drawn is one written after it.
+    // WRITTEN ON CHANGE, in quarter-degree steps, like the contacts. Ours changes when the head
+    // turns. The blueprint puts the GAME's value back whenever the game's compass changes, on the
+    // tick, which comes before this callback in a frame -- so a frame whose game compass differs
+    // from the last one we saw has had our value overwritten, and is rewritten whatever ours did.
+    // A still head and a still gun write nothing; the getter above is the per-frame cost.
     float out = wrap180(k * view_out + g_trk_c);
     if (s_range_360 && out < 0.0f) out += 360.0f;
+    out = std::round(out * 4.0f) * 0.25f;
+    const bool game_moved = !(compass == g_trk_compass_prev_game);   // NaN on the first frame: true
+    g_trk_compass_prev_game = compass;
+    if (!game_moved && out == g_trk_compass_last_out && g_trk_compass_applied) return;
     tracker_write_compass(out);
+    g_trk_compass_last_out = out;
     g_trk_compass_applied = true;
 }
 
@@ -12891,6 +12968,7 @@ public:
 
     void on_pre_engine_tick_body(API::UGameEngine* engine, float delta) {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        note_tick_thread();
 
         // ---- DID THE PREVIOUS TICK COME BACK? See g_tick_lane. ----
         {
@@ -13545,8 +13623,8 @@ public:
     // what Blam does to its camera. set_rotation_offset() cannot do this: on this title Blam
     // owns the camera and UEVR only overlays HMD tracking, so the offset never cancels Blam yaw.
     //
-    // RENDER THREAD. Reads one pre-computed scalar and adjusts one field. No reflection, no
-    // allocation, no logging -- same rule as the XInput callback.
+    // GAME THREAD, at render rate (see stereo_thread_check), so reflected calls are safe here. Kept
+    // cheap all the same: it runs per eye per frame, so no allocation, no sweeps, no per-call logging.
     //
     // is_double: the header states the pointer must be interpreted per this flag, and this game
     // is double-precision (LWC). Treating a double rotator as floats would corrupt the view.
@@ -13556,13 +13634,14 @@ public:
                                              UEVR_Vector3f* position, UEVR_Rotatorf* rotation,
                                              bool is_double) override {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        stereo_thread_check(0);
         // ---- THE VIEW POSITION, published for the vehicle reticule.
         //
         // On foot the reticule takes its ray origin from the rig's attach parent (the camera
         // component), reached THROUGH the first-person weapon. In a vehicle there is no
         // first-person weapon, so that route is gone -- and this callback is the one place the
         // camera's world position is handed to us regardless. Same discipline as the rotation
-        // below: read, publish, no reflection on the render thread.
+        // below: read and publish, nothing per eye that a tick can do instead.
         if (position != nullptr) {
             float px, py, pz;
             if (is_double) {
@@ -13821,7 +13900,7 @@ public:
                             // acquisition) and the same pose -- it is posed identically to the arms by
                             // its own instance of the same anim blueprint, it only lacks our write.
                             // Bare pointer by design -- see g_shell_component; validating it here would
-                            // cost an FName->string per frame on the render thread.
+                            // cost an FName->string per eye per frame in this callback.
                             //
                             // The shell follows the ARMS, so when the arms are body-anchored it must
                             // stay with them rather than chase the controller -- which is why it sits
@@ -14002,6 +14081,7 @@ public:
                                               UEVR_Vector3f* position, UEVR_Rotatorf* rotation,
                                               bool is_double) override {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        stereo_thread_check(1);
         features_stereo_post_eye(index, position, is_double);
         features_stereo_post_view(index, world_to_meters, position, rotation, is_double);
         // THE EYE HALF of the eye-to-shot-origin offset. Same callback pair, same eye index, one
