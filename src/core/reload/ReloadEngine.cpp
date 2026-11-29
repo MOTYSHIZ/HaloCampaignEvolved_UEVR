@@ -2346,6 +2346,7 @@ static void held_render_set(API::UObject* m, API::UObject* frame, int kind, cons
     s_hr.tick_wrist = tick_pos;
     s_hr.have_tick_place = tick_place != nullptr;
     if (tick_place != nullptr) s_hr.tick_place = *tick_place;
+    else s_hd_corr_ms.store(0, std::memory_order_release);   // on the gun: a move from the free hold no longer applies
     s_hr.at_ms = GetTickCount64();
     s_hr_seq.fetch_add(1, std::memory_order_acq_rel);
     s_hr_on.store(s_hr.fn != nullptr, std::memory_order_release);
@@ -2435,7 +2436,9 @@ void reload_engine_render_held() {
     quat_to_rotator((float)q.x, (float)q.y, (float)q.z, (float)q.w, &pd, &yd, &rd);
     holster_marker_place_rot(m, place, pd, yd, rd);
     // Where this frame drew it, as a move from the tick's place: the seat and insertion tests add it (held_draw_seen).
-    if (have_tplace) {
+    // Not if the tick has re-set or switched off the hold since this frame read it: held_render_off() and a hold on the
+    // gun retire the move, and a store after them would bring it back.
+    if (have_tplace && s_hr_seq.load(std::memory_order_acquire) == s0 && s_hr_on.load(std::memory_order_acquire)) {
         s_hd_corr[0].store(place.x - tplace.x, std::memory_order_relaxed);
         s_hd_corr[1].store(place.y - tplace.y, std::memory_order_relaxed);
         s_hd_corr[2].store(place.z - tplace.z, std::memory_order_relaxed);
