@@ -238,7 +238,7 @@ std::atomic<float> g_dbg_ctrl_yaw{0.0f}, g_dbg_aim_yaw{0.0f};
 std::atomic<float> g_dbg_lock_deg{0.0f};
 
 // Yaw the game has gained since the reference. Written by the tick, read by the stereo-view
-// callback (render thread) which subtracts it from the rendered rotation. One scalar, nothing else
+// callback (game thread, at render rate; see stereo_thread_check) which subtracts it from the rendered rotation. One scalar, nothing else
 // shared -- same discipline as the XInput callback, and for the same reason.
 std::atomic<float> g_view_lock_deg{0.0f};
 
@@ -366,7 +366,7 @@ static float calib_frame_yaw_write() {
 // Dropping the reference makes the next armed tick re-capture against the now-known frame. A
 // re-capture is an ordinary event here (level load, respawn, recentre all do it) and the restore
 // path is offset-based, so it lands on the same mapping -- just with the right frame this time.
-// Called from the render thread, so it touches nothing but atomics.
+// Called from the stereo callback (game thread, at render rate); it touches nothing but atomics.
 static void invalidate_ref_for_frame() {
     if (!g_cfg.calib_relative) return;   // frame unused -> nothing to re-anchor, change nothing
     g_have_ref = false;
@@ -1299,6 +1299,45 @@ void dump_hud_visibility_once(uint32_t tick) {
 // callback that touches game objects or does work checks it FIRST: after teardown the objects
 // we would write to are being destroyed, and the hooks we would drive are being removed.
 std::atomic<bool> g_shutting_down{false};
+
+// WHICH THREAD THE STEREO CALLBACKS RUN ON. They run on the GAME thread: UEVR calls them from the
+// engine's view setup (CalculateStereoViewOffset, called while the scene view is built on the game
+// thread), and UEVR itself runs its game-thread job queue from inside that hook when it could not
+// hook the engine tick (FFakeStereoRenderingHook::calculate_stereo_view_offset). That is why the
+// UFunction calls made from these callbacks (navrender, the navpoint and reticule re-places, the
+// rig re-apply, the motion tracker) are safe. Several comments here used to say "render thread";
+// they were wrong. This dev-only check proves it in each session: one THREADCHECK line per
+// callback once the engine tick has run, and a loud one the first time either callback ever runs
+// on a different thread from the tick.
+#if HALO_VR_DEV
+std::atomic<DWORD> g_dbg_tick_tid{0};
+#endif
+void note_tick_thread() {
+#if HALO_VR_DEV
+    g_dbg_tick_tid.store(GetCurrentThreadId(), std::memory_order_relaxed);
+#endif
+}
+void stereo_thread_check(int which) {   // 0 = pre, 1 = post
+#if HALO_VR_DEV
+    static std::atomic<bool> s_reported[2]{}, s_mismatch[2]{};
+    const DWORD tick = g_dbg_tick_tid.load(std::memory_order_relaxed);
+    if (tick == 0 || which < 0 || which > 1) return;
+    const DWORD here = GetCurrentThreadId();
+    const char* name = (which == 0) ? "pre" : "post";
+    if (!s_reported[which].exchange(true)) {
+        API::get()->log_info("[Halo-CampE-UEVR] THREADCHECK: stereo %s callback tid %lu, engine tick tid %lu -> %s",
+                             name, (unsigned long)here, (unsigned long)tick,
+                             here == tick ? "SAME thread (game thread)" : "DIFFERENT thread");
+    }
+    if (here != tick && !s_mismatch[which].exchange(true)) {
+        API::get()->log_info("[Halo-CampE-UEVR] THREADCHECK: stereo %s callback ran on tid %lu, NOT the engine "
+                             "tick's tid %lu -- UFunction calls from it are unsafe", name,
+                             (unsigned long)here, (unsigned long)tick);
+    }
+#else
+    (void)which;
+#endif
+}
 
 TrackedObject g_navpoints[4];
 int           g_nav_count = 0;
@@ -12880,6 +12919,7 @@ public:
 
     void on_pre_engine_tick_body(API::UGameEngine* engine, float delta) {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        note_tick_thread();
 
         // ---- DID THE PREVIOUS TICK COME BACK? See g_tick_lane. ----
         {
@@ -13534,8 +13574,8 @@ public:
     // what Blam does to its camera. set_rotation_offset() cannot do this: on this title Blam
     // owns the camera and UEVR only overlays HMD tracking, so the offset never cancels Blam yaw.
     //
-    // RENDER THREAD. Reads one pre-computed scalar and adjusts one field. No reflection, no
-    // allocation, no logging -- same rule as the XInput callback.
+    // GAME THREAD, at render rate (see stereo_thread_check), so reflected calls are safe here. Kept
+    // cheap all the same: it runs per eye per frame, so no allocation, no sweeps, no per-call logging.
     //
     // is_double: the header states the pointer must be interpreted per this flag, and this game
     // is double-precision (LWC). Treating a double rotator as floats would corrupt the view.
@@ -13545,13 +13585,14 @@ public:
                                              UEVR_Vector3f* position, UEVR_Rotatorf* rotation,
                                              bool is_double) override {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        stereo_thread_check(0);
         // ---- THE VIEW POSITION, published for the vehicle reticule.
         //
         // On foot the reticule takes its ray origin from the rig's attach parent (the camera
         // component), reached THROUGH the first-person weapon. In a vehicle there is no
         // first-person weapon, so that route is gone -- and this callback is the one place the
         // camera's world position is handed to us regardless. Same discipline as the rotation
-        // below: read, publish, no reflection on the render thread.
+        // below: read and publish, nothing per eye that a tick can do instead.
         if (position != nullptr) {
             float px, py, pz;
             if (is_double) {
@@ -13810,7 +13851,7 @@ public:
                             // acquisition) and the same pose -- it is posed identically to the arms by
                             // its own instance of the same anim blueprint, it only lacks our write.
                             // Bare pointer by design -- see g_shell_component; validating it here would
-                            // cost an FName->string per frame on the render thread.
+                            // cost an FName->string per eye per frame in this callback.
                             //
                             // The shell follows the ARMS, so when the arms are body-anchored it must
                             // stay with them rather than chase the controller -- which is why it sits
@@ -13990,6 +14031,7 @@ public:
                                               UEVR_Vector3f* position, UEVR_Rotatorf* rotation,
                                               bool is_double) override {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        stereo_thread_check(1);
         features_stereo_post_eye(index, position, is_double);
         features_stereo_post_view(index, world_to_meters, position, rotation, is_double);
         // THE EYE HALF of the eye-to-shot-origin offset. Same callback pair, same eye index, one
