@@ -2171,10 +2171,21 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                                  !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"),
                                                  (int)access.model_tag);
                         }
-                        if (s_equip.active) s_eq_peak_hold = (std::max)(s_eq_peak_hold, hold_w);
+                        // A swap's put-away lasts until the next weapon's model appears; from there it is that weapon's
+                        // draw, under that weapon's mode. Report each half on its own.
+                        if (s_equip.active && s_eq_was && weapon_changed) {
+                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: next weapon drawn (model %d) -- equip mode %d, "
+                                                 "rest pose %s; the put-away before it peaked at hold %.2f",
+                                                 (int)access.model_tag, prefs.equip_anim,
+                                                 !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"),
+                                                 s_eq_peak_hold);
+                            s_eq_peak_hold = 0.0f;
+                        }
+                        // The hold APPLIED: mode 3 holds only with a rest pose to hold to.
+                        if (s_equip.active) s_eq_peak_hold = (std::max)(s_eq_peak_hold, s_recoil.have_ref ? hold_w : 0.0f);
                         if (!s_equip.active && s_eq_was) {
-                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: ends -- peak hold %.2f (1 = the gun held at "
-                                                 "rest, 0 = the animation played), rest pose %s", s_eq_peak_hold,
+                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: ends -- peak hold %.2f since the last line "
+                                                 "(1 = the gun held at rest, 0 = the animation played), rest pose %s", s_eq_peak_hold,
                                                  !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"));
                         }
                         s_eq_was = s_equip.active;

@@ -61,6 +61,8 @@ struct WeaponAnim {
     bool     builtin = false;       // seed_builtin_weapon_anims(): a player line MERGES over it
 };
 constexpr int kMaxWeaponAnim = 32;
+// A player wpnanim line equal to its weapon's built-in line becomes that built-in again (Config.cpp).
+bool weapon_anim_back_to_builtin(WeaponAnim& a);
 
 #include "core/config/ConfigTypes.inl"   // the fork's cfg value types (core)
 // One per-weapon SCOPE trim. Deltas on the global scope fit, not replacements -- see
