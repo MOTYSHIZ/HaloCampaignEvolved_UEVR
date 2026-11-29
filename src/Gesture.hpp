@@ -57,6 +57,10 @@ enum class ReloadState { Idle = 0, MagOut = 1, MagHeld = 2 };
 // the remapper turned it into.
 extern std::atomic<unsigned short> g_pad_buttons;
 
+// The weapon in hand reloads the game's own way (no entry of its own in halo_vr_reloads.json, or one switched off):
+// the reload button is not held back and no tap is taken from it. Written by the reload engine each game tick.
+extern std::atomic<bool> g_reload_weapon_off;
+
 // TRUE while the trigger should be swallowed -- the magazine is out.
 bool reload_fire_suppressed();
 
@@ -83,6 +87,8 @@ bool reload_swallow_grip();
 // Called from the XInput hook with the raw pad state, before any remapping. Returns nothing; it
 // updates the tap/hold tracking that the two predicates above report on.
 void reload_note_buttons(unsigned short buttons);
+// The press now down is not a reload tap (the Y+B pause chord took it): its release starts no manual reload.
+void reload_cancel_tap();
 
 // Current state, for logging and for anything that needs to know the gun is empty-handed.
 ReloadState reload_state();

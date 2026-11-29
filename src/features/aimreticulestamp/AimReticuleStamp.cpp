@@ -67,6 +67,7 @@ void stereo_post_eye_publish(int index) {
                                g_view_pos_y.load() + rf.y * rd,
                                g_view_pos_z.load() + rf.z * rd};
             halo::xrlayer_note_publish_gate(0);
+            // TWO-CLOCKS: head (layer_anchor), published at render from the stamped aim -- the eye is added back every frame
             halo::xrlayer_notice_reticule(layer_anchor(halo::XRLAYER_SLOT_RETICULE, rtarget),
                                           g_ret_scale_mul.load());
             halo::palette_pose_mark(46, ay, ap, rd, (float)g_cfg.aim_reticule_stamp);

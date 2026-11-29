@@ -7,6 +7,7 @@
 #include "WeaponOffset.hpp"
 #include "WeaponCalib.hpp"   // calib_hold_active(): stand down while a gesture owns the weapon              // weapon_offset_current_class()
 #include "palettearm/TwoHand.hpp"        // the hold itself: pure, unit-tested, shared with the arms
+#include "Rig.hpp"                       // shotpoint_bore_vr_raw: the barrel the gun mode swings
 
 #include "uevr/API.hpp"
 
@@ -93,6 +94,14 @@ struct Swing {
     bool  valid = false;
     bool  latched = false;
     float blend = 0.0f;
+    // A FULL HOLD IS REBUILT FROM THE HANDS AT EACH READ (live_swing). With the line's full authority
+    // the swing is just "the barrel onto the hand-to-hand line", and both ends of that can be read
+    // again at any instant. These keep, in the aim pose's own frame, what the tick added to the raw
+    // poses: the direction being bent (the barrel in gun mode) and the handle offset taken off the
+    // support hand. Both are rigid with the aim hand, so a wrist turn since the tick carries them.
+    bool  live = false;
+    Vec3  c_local{};
+    Vec3  shift_local{};
 };
 
 // For the palette support hand -- see two_hand_hold_weight(). Plain atomics: one float and two
@@ -134,6 +143,8 @@ bool s_zone_ever = false;
 // derive_ctrl_angles() (the ~2600 calls/sec sim-hook path) never touches it.
 TwoHandReach s_reach{};
 TwoHandZoneMeas s_zone_meas{};
+float s_zone_eff_radius = 0.0f, s_zone_eff_min = 0.0f, s_zone_eff_max = 0.0f;   // the zone the hold used last
+bool  s_zone_eff_ok = false;
 
 // ---- PER-WEAPON DENY ---------------------------------------------------------------------------
 //
@@ -247,6 +258,40 @@ bool swing_between(const pa::Vec3& from, const pa::Vec3& to, Quat* out) {
            std::isfinite(out->z) && std::isfinite(out->w);
 }
 
+// THE SWING FOR THIS INSTANT, during a full hold (Swing::live). The tick's swing is fixed for the
+// whole tick, while its readers apply it to the aim hand's pose read NOW: turning the primary grip
+// in place then turned the aim with the wrist between ticks and each tick pulled it back onto the
+// hands' line, a ~32 Hz back-and-forth on the reticle and in the Aim Frame. Rebuilt here from the
+// hands at this instant, the barrel goes onto the line as it is now, so a wrist turn moves nothing.
+// At the tick's own instant this equals the tick's swing. False = use the tick's swing.
+bool live_swing(const Swing& s, Quat* out) {
+    if (!s.live || !g_cfg.two_hand_live) return false;
+    const int32_t aim_idx     = g_cfg.aim_left_hand ? API::VR::get_left_controller_index()
+                                                    : API::VR::get_right_controller_index();
+    const int32_t support_idx = g_cfg.aim_left_hand ? API::VR::get_right_controller_index()
+                                                    : API::VR::get_left_controller_index();
+    if (aim_idx < 0 || support_idx < 0) return false;
+    Vec3 ap{}, sp{};
+    Quat ag{}, sq{};
+    if (!get_pose(aim_idx, &ap, &ag, /*use_aim=*/false)) return false;
+    if (!get_pose(support_idx, &sp, &sq, /*use_aim=*/false)) return false;
+    Quat cr = ag;   // the same source the tick took the canonical direction from
+    if (g_cfg.aim_src != 1) {
+        Vec3 p{};
+        Quat q{};
+        if (get_pose(aim_idx, &p, &q, /*use_aim=*/true)) cr = q;
+    }
+    const Vec3 shift = quat_rotate(cr, s.shift_local);
+    const pa::Vec3 line{sp.x - shift.x - ap.x, sp.y - shift.y - ap.y, sp.z - shift.z - ap.z};
+    if (pa::length_squared(line) < 1.0e-6f) return false;
+    const pa::Vec3 c = to_pa(quat_rotate(cr, s.c_local));
+    if (pa::dot(pa::normalized(c), pa::normalized(line)) > 0.999999f) {
+        *out = Quat{0.0f, 0.0f, 0.0f, 1.0f};   // already on the line
+        return true;
+    }
+    return swing_between(c, line, out);
+}
+
 } // namespace
 
 // ---- CONFIG ------------------------------------------------------------------------------------
@@ -290,6 +335,10 @@ bool two_hand_parse_key(const char* key, double v) {
         s_tuning.release_radius_m = (v > 0.0) ? (float)v : 0.0f;
     else if (_stricmp(key, "twohandreleasetime") == 0)
         s_tuning.release_seconds = (v > 0.0) ? (float)v : 0.0f;
+    // THE GRAB WINDOW, milliseconds (TwoHandTuning::grab_window_s): the grip must go down at most this long
+    // before the hand reaches the gun. Negative = any time while the grip is held (the old rule).
+    else if (_stricmp(key, "twohandgrabms") == 0)
+        s_tuning.grab_window_s = (v < 0.0) ? -1.0f : (float)(v / 1000.0);
     else return false;
     return true;
 }
@@ -319,6 +368,15 @@ bool two_hand_latched() {
     return read_swing(&s) && s.latched;
 }
 
+std::atomic<bool> s_th_in_zone{false};
+std::atomic<long long> s_th_in_zone_at{0};   // when it was last measured: a skipped update (two-hand off, no aim pose) ages it out
+bool two_hand_support_in_zone() {
+    const long long at = s_th_in_zone_at.load(std::memory_order_relaxed);
+    const long long now = std::chrono::steady_clock::now().time_since_epoch().count();
+    return s_th_in_zone.load(std::memory_order_relaxed) && at != 0 &&
+           now - at < std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(200)).count();
+}
+
 float two_hand_hold_weight()       { return s_hold_weight.load(std::memory_order_relaxed); }
 bool  two_hand_hold_denied()       { return s_hold_denied.load(std::memory_order_relaxed); }
 bool  two_hand_support_grip_held() { return s_support_grip.load(std::memory_order_relaxed); }
@@ -326,6 +384,14 @@ bool  two_hand_support_grip_held() { return s_support_grip.load(std::memory_orde
 const TwoHandReach& two_hand_reach() { return s_reach; }
 
 void two_hand_set_zone_measurement(const TwoHandZoneMeas& m) { s_zone_meas = m; }
+// THE ZONE AS LAST USED (the held weapon's own size if it has one, a one-hander's near end), for drawing it. Before the
+// first update, the global tuning.
+bool two_hand_zone_bounds(float* min_m, float* max_m, float* radius_m) {
+    if (min_m) *min_m = s_zone_eff_ok ? s_zone_eff_min : s_tuning.zone_min_along_m;
+    if (max_m) *max_m = s_zone_eff_ok ? s_zone_eff_max : s_tuning.zone_max_along_m;
+    if (radius_m) *radius_m = s_zone_eff_ok ? s_zone_eff_radius : s_tuning.zone_radius_m;
+    return true;
+}
 const TwoHandZoneMeas& two_hand_zone_measurement() { return s_zone_meas; }
 
 // ---- GRIP-OFFSET CALIBRATION ------------------------------------------------------------------
@@ -411,11 +477,41 @@ bool two_hand_bend_orientation(Quat* q) {
     return true;
 }
 
+bool two_hand_bend_orientation_live(Quat* q) {
+    if (q == nullptr || !g_cfg.two_hand_rig) return false;
+    Swing s{};
+    if (!read_swing(&s) || !s.valid) return false;
+    Quat r = s.r;
+    (void)live_swing(s, &r);
+    *q = quat_mul(r, *q);
+    return true;
+}
+
+#if HALO_VR_DEV
+bool two_hand_probe(TwoHandProbe* out) {
+    if (out == nullptr) return false;
+    Swing s{};
+    if (!read_swing(&s) || !s.valid) return false;
+    out->latched = s.latched;
+    out->live = s.live;
+    out->blend = s.blend;
+    out->tick_r = s.r;
+    Quat r = s.r;
+    out->live_used = live_swing(s, &r);
+    out->live_r = r;
+    return true;
+}
+#else
+bool two_hand_probe(TwoHandProbe*) { return false; }
+#endif
+
 bool two_hand_bend_forward(Vec3* fwd) {
     if (fwd == nullptr || !g_cfg.two_hand_aim) return false;
     Swing s{};
     if (!read_swing(&s) || !s.valid) return false;
-    *fwd = quat_rotate(s.r, *fwd);
+    Quat r = s.r;
+    (void)live_swing(s, &r);
+    *fwd = quat_rotate(r, *fwd);
     return true;
 }
 
@@ -639,7 +735,17 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     bool gun_mode = false;
     if (s_gun_mode != 0 && s_zone_meas.gun1_valid) {
         const pa::Mat3 ray_basis = in.aim_basis;
-        gun_mode = forward_basis(s_zone_meas.gun1_x, ray_basis, &in.aim_basis);
+        // THE BARREL FROM THIS INSTANT'S POSES. gun1_x is the rig's, posed from the hand earlier in
+        // the tick; set against canonical_rot read here, the hand's turn in between went into the
+        // swing and into the live swing's c_local. Twisting the aim grip at ~5 deg a frame made the
+        // aim jump 2-5 deg from frame to frame with no hand moving (TWOHANDPROBE, 2026-11-15). Built
+        // from the same poses as the shot, it is also exactly the direction the shot takes.
+        Vec3 barrel = s_zone_meas.gun1_x;
+        {
+            Vec3 b{};
+            if (shotpoint_bore_vr_raw(canonical_rot, aim_grip_rot, /*have_grip=*/true, &b)) barrel = b;
+        }
+        gun_mode = forward_basis(barrel, ray_basis, &in.aim_basis);
         // Out to the handle: the wpngrip y/z, game centimetres -> metres through rig_scale (the same
         // divisor the zone uses, and for the same reason). No entry = nothing to take off, which is
         // a rifle; gripfixaim=0 leaves the handle out of aim, as it always has.
@@ -695,6 +801,14 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     // because nothing re-reads the config on a weapon swap.
     pa::TwoHandTuning tuning = s_tuning;
     if (deny_aim) tuning.zone_min_along_m = g_cfg.two_hand_onehand_min_m;
+    // THE WEAPON'S OWN ZONE (wpngrip's optional size, set by the support grip zone calibration) over the global one.
+    if (const WeaponGrip* wg = weapon_grip_for(cls); wg != nullptr && wg->has_zone) {
+        tuning.zone_radius_m    = wg->zone_radius_m;
+        tuning.zone_min_along_m = wg->zone_min_m;
+        tuning.zone_max_along_m = wg->zone_max_m;
+    }
+    s_zone_eff_radius = tuning.zone_radius_m; s_zone_eff_min = tuning.zone_min_along_m; s_zone_eff_max = tuning.zone_max_along_m;
+    s_zone_eff_ok = true;
     // Gun mode's gates are its own; see the note on s_gun_mode for why they are not shared.
     if (gun_mode) {
         tuning.minimum_agreement = s_gun_agree_min;
@@ -728,6 +842,8 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     }
 
     const pa::TwoHandState st = s_hold.update(in, tuning);
+    s_th_in_zone.store(st.in_zone, std::memory_order_relaxed);
+    s_th_in_zone_at.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
 
     // ---- PUBLISH THE REACH, for the grab guide -----------------------------------------------
     //
@@ -854,6 +970,22 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick) {
     // bit-identical to one-handed. See the deny note further up.
     out.valid   = !deny_aim && swing_between(canonical.forward, blended.forward, &out.r);
     if (!out.valid) out.r = Quat{0.0f, 0.0f, 0.0f, 1.0f};
+    // FULL AUTHORITY: the bent forward IS the hand-to-hand line (blend, separation and agreement all
+    // at 1), so readers can rebuild the swing from the hands at their own instant (live_swing). While
+    // the hold is still fading in, or the line is short or the support hand untracked, the forward is
+    // a mix the poses alone cannot give, and the tick's swing stands.
+    if (out.valid && st.latched && support_tracked) {
+        const pa::Vec3 line = pa::normalized(in.support_grip_position - in.aim_grip_position);
+        if (pa::length_squared(line) > 0.8f && pa::dot(line, pa::normalized(blended.forward)) > 0.99996f) {
+            const Quat inv = quat_conj(canonical_rot);
+            const Vec3 c{canonical.forward.x, canonical.forward.y, canonical.forward.z};
+            const Vec3 shift{support_pos.x - in.support_grip_position.x, support_pos.y - in.support_grip_position.y,
+                             support_pos.z - in.support_grip_position.z};
+            out.c_local = quat_rotate(inv, c);
+            out.shift_local = quat_rotate(inv, shift);
+            out.live = true;
+        }
+    }
     publish(out);
 
 #if HALO_VR_DEV

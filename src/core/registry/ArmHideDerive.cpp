@@ -19,7 +19,10 @@ namespace halo {
 // own arm hide: armhide on, and for approach 2 his SetVisibility mode, each only where no file sets
 // that key. While the palette weapon is requested it owns the arm hide, so this stands down. Approach
 // 3 (only during a reload) is held off between reloads by reloadvr's arm hide hold-off. With reloadvr
-// off nothing is derived.
+// off nothing is derived. UNDER PLAYER IK (armdriver 2) THE HANDS ARE THE PLAYER'S OWN: they follow the
+// controllers and hold the magazine, the shell and the rack, so the arms stay unless a cfg file sets
+// reloadhidearms itself (the hide was made for the old arms, whose canned reload read as a second pair
+// of hands).
 ArmHideResolution arm_hide_derive(Config& c, const ArmHideLayers& set) {
     ArmHideResolution r{};
     const bool palette = c.palette_weapon || c.arm_driver == 3;
@@ -44,6 +47,7 @@ ArmHideResolution arm_hide_derive(Config& c, const ArmHideLayers& set) {
     else if (c.reload_hide_arms <= 0)    r.reload_reason = 2;
     else if (palette)                    r.reload_reason = 3;
     else if (set.armhide)                r.reload_reason = 4;
+    else if (c.arm_driver == 2 && !set.reloadhidearms) r.reload_reason = 7;
     else {
         r.reload_active = c.reload_hide_arms;
         c.arm_hide = true;
@@ -82,6 +86,7 @@ const char* arm_hide_reload_reason_text(int active, int reason) {
     case 2:  return "reloadhidearms=0";
     case 3:  return "the palette weapon owns the arm hide";
     case 4:  return "armhide is set in a cfg file";
+    case 7:  return "Player IK poses the hands, so they stay (set reloadhidearms in a cfg file to hide them)";
     case 5:  return (active == 3) ? "hidden only while a reload is in progress" : "hidden while manual reload is on";
     case 6:  return (active == 3) ? "hidden only while a reload is in progress"
                                   : "hidden while manual reload is on, with the armhidemode a cfg file sets";

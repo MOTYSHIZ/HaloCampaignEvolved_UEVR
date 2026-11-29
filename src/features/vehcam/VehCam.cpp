@@ -243,6 +243,7 @@ void wheel_markers_update(bool active) {
                                : API::VR::get_left_controller_index();
         if (idx >= 0 && get_pose(idx, &hpos, &hrot2, false)) {
             holster_marker_show(d, true);
+            // TWO-CLOCKS: UNANCHORED -- the steering-hand dots follow the controller in a moving vehicle but are placed on the tick only, from the last render's camera: they trail the vehicle and step with the hand
             holster_marker_place(d, holster_room_to_world(hpos, hmd));
         } else holster_marker_show(d, false);
     };
@@ -3799,6 +3800,7 @@ void vehcam_stereo_pre_eye_seat(int index, UEVR_Vector3f* position, UEVR_Rotator
                     const Vec3 t{o.x + d.x * r, o.y + d.y * r, o.z + d.z * r};
                     const auto layer_anchor = host::g_plugin_state.layer_anchor;
                     halo::xrlayer_note_publish_gate(0);
+                    // TWO-CLOCKS: render rate -- the eye callback (vehcam_stereo_pre_eye_seat), head-relative from the live controller ray
                     halo::xrlayer_notice_reticule(layer_anchor(halo::XRLAYER_SLOT_RETICULE, t), g_ret_scale_mul.load());
                 }
             }
@@ -3847,6 +3849,7 @@ void vehcam_stereo_pre_eye_seat(int index, UEVR_Vector3f* position, UEVR_Rotator
                                    * g_cfg.aim_reticule_scale_veh * g_cfg.xr_layer_size
                                    * (g_cfg.veh_marker_size > 0.05f ? g_cfg.veh_marker_size : 0.05f);
                     const auto mk_anchor = host::g_plugin_state.layer_anchor;
+                    // TWO-CLOCKS: render rate -- the eye callback (vehcam_stereo_pre_eye_seat), head-relative from the live controller ray
                     halo::xrlayer_notice_quad(halo::XRLAYER_SLOT_VEHAIM, mk_anchor(halo::XRLAYER_SLOT_VEHAIM, t), cm,
                                               /*hold_cm=*/0.0f, /*priority=*/1);
                     // Upright like the reticule when xrlayerroll=0; otherwise it faces you as it is.

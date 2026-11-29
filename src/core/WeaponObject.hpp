@@ -1,7 +1,7 @@
 #pragma once
 
 // THE WEAPON OBJECT SERVICE (SVC_WEAPON_OBJECT). Core machinery, running while any feature that
-// declares the service is enabled (reloadvr, slidevr, palettewpn).
+// declares the service is enabled (slidevr, palettewpn).
 //
 // The held weapon's Blam object is resolved on the sim thread from the index the game thread
 // publishes, and its node block is found by shape. Two sim-thread call sites run the resolve: the

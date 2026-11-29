@@ -336,6 +336,25 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                         g_mono_patched.fetch_add(1, std::memory_order_relaxed);
                         continue;
                     }
+                    // MODE 7, THE AIM FRAME: drop all of the app's layers. The plugin's own quads carry
+                    // the same eye image and HUD on the frame. EXCEPT a projection of a few pixels: UEVR's
+                    // dummy, which draws nothing and is there because Virtual Desktop composites every
+                    // layer with the top layer's pose. Keeping it keeps that working under the frame.
+                    if (base != nullptr && mono == 7 && base->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+                        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+                        if (p->views != nullptr && p->viewCount >= 1 &&
+                            (int64_t)p->views[0].subImage.imageRect.extent.width *
+                                    p->views[0].subImage.imageRect.extent.height <= 64) {
+                            static bool s_said7 = false;
+                            if (!s_said7) { s_said7 = true; logf("mono mode 7: keeping the app's dummy projection (a few pixels)"); }
+                            combined[w++] = base;
+                            continue;
+                        }
+                    }
+                    if (base != nullptr && mono == 7) {
+                        g_mono_patched.fetch_add(1, std::memory_order_relaxed);
+                        continue;
+                    }
                     if (base != nullptr && mono == 4 && base->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
                         static bool s_said4 = false;
                         if (!s_said4) { s_said4 = true; logf("mono mode 4: dropping the projection layer (first of them); quads carry the frame"); }
@@ -885,6 +904,7 @@ const char* mono_mode_name(int m) {
         case 4:  return "ON mode 4: PROJECTION dropped, app quad layers kept";
         case 5:  return "ON mode 5: view[0] to every eye through one re-centred symmetric fov (fov-shift attempt)";
         case 6:  return "ON mode 6: movie as its own head-locked quad, projection dropped (the fix)";
+        case 7:  return "ON mode 7: all app layers dropped, the Aim Frame carries them";
         default: return "OFF";
     }
 }
@@ -896,7 +916,7 @@ XRAPI_ATTR int XRAPI_CALL api_set_projection_mono(int on) {
     // 0 = off, 1/2 = left/right eye to every view, 3 = drop app quads, 4 = drop the projection,
     // 5 = one view/one re-centred fov (fov-shift attempt), 6 = movie as its own quad (the fix).
     // Anything outside clamps. See mono_mode_name().
-    const int want = (on <= 0) ? 0 : ((on >= 6) ? 6 : on);
+    const int want = (on <= 0) ? 0 : ((on >= 7) ? 7 : on);
     const int prev = g_projection_mono.exchange(want, std::memory_order_relaxed);
     // Say so in the LAYER's log, on change only. The plugin logs what it asked for; this is the
     // record of what the layer actually accepted, plus how many frames it had rewritten up to the

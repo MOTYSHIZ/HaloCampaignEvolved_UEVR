@@ -130,6 +130,24 @@ void wpngrip_set(const std::string& key, float off_y, float off_z, float at_x) {
     wpn_calib_write_file();
 }
 
+// The same, with the zone's own size for this weapon (the support grip zone calibration).
+bool wpngrip_set_zone(const std::string& key, float off_y, float off_z, float at_x, float radius_m, float min_m, float max_m) {
+    if (key.empty()) return false;
+    // The parser's own limits (parse_weapon_grip), so what is used now is what the next read of the file gives back.
+    off_y = clampf(off_y, -50.0f, 50.0f); off_z = clampf(off_z, -50.0f, 50.0f); at_x = clampf(at_x, -200.0f, 200.0f);
+    radius_m = clampf(radius_m, 0.01f, 0.5f); min_m = clampf(min_m, -1.0f, 2.0f); max_m = clampf(max_m, min_m + 0.01f, 2.5f);
+    wpngrip_set(key, off_y, off_z, at_x);   // the slot, the offset, and a rewrite...
+    // ...the SAME entry wpngrip_set chose (the first captured match), so the offset and the size share a line...
+    for (int i = 0; i < g_cfg.grip_count; ++i) {
+        WeaponGrip& g = g_cfg.wpn_grip[i];
+        if (!g.captured || g.match[0] == 0 || key.find(g.match) == std::string::npos) continue;
+        g.has_zone = true; g.zone_radius_m = radius_m; g.zone_min_m = min_m; g.zone_max_m = max_m;
+        wpn_calib_write_file();   // ...and again with the size on the line
+        return true;
+    }
+    return false;   // no entry: the table is full (wpngrip_set said so)
+}
+
 bool wpngrip_clear(const std::string& key) {
     if (key.empty()) return false;
     for (int i = 0; i < g_cfg.grip_count; ++i) {
@@ -325,15 +343,21 @@ void wpn_calib_write_file() {
         // two-tier kind: if a shipped baseline is ever added to halo_vr.cfg, writing every entry
         // here would copy it into the player's file and it would then outrank future updates to
         // itself. Filtering costs nothing today and removes the trap before it can be set.
-        fprintf(f, "\r\n# wpngrip=<match>,<offy>,<offz>[,<atx>]  -- where this weapon's FRONT HANDLE\r\n"
-                   "# sits relative to its barrel, in the gun's own frame, centimetres. Lets a\r\n"
+        fprintf(f, "\r\n# wpngrip=<match>,<offy>,<offz>[,<atx>[,<radius>,<min>,<max>]]  -- where this weapon's\r\n"
+                   "# FRONT HANDLE sits relative to its barrel, in the gun's own frame, centimetres. Lets a\r\n"
                    "# rocket launcher or sentinel beam be gripped where it actually has a handle.\r\n"
                    "# atx is the reach it was captured at: recorded for diagnosis, never applied.\r\n"
+                   "# radius, min, max (metres): this weapon's own support grip zone, in place of the\r\n"
+                   "# twohandradius / twohandmin / twohandmax settings; set by Calibrate support grip zone.\r\n"
                    "# Delete a line to hold that weapon like a rifle again.\r\n\r\n");
         for (int i = 0; i < g_cfg.grip_count; ++i) {
             const auto& gp = g_cfg.wpn_grip[i];
             if (gp.match[0] == 0 || !gp.captured) continue;
-            fprintf(f, "wpngrip=%s,%.2f,%.2f,%.2f\r\n", gp.match, gp.off_y, gp.off_z, gp.at_x);
+            if (gp.has_zone)
+                fprintf(f, "wpngrip=%s,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f\r\n", gp.match, gp.off_y, gp.off_z, gp.at_x,
+                        gp.zone_radius_m, gp.zone_min_m, gp.zone_max_m);
+            else
+                fprintf(f, "wpngrip=%s,%.2f,%.2f,%.2f\r\n", gp.match, gp.off_y, gp.off_z, gp.at_x);
         }
 
         // ---- PER-WEAPON ANIMATION PREFERENCES (the palette arms). HAND-WRITTEN, and the only such

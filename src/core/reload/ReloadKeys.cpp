@@ -23,8 +23,37 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     // thing in either key: the same clamp on the one, a bare three-float read on the other.
     if (_stricmp(key, "reloadslidekeep") == 0) { g_cfg.reload_slide_keep_m = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "reloadseat")     == 0) { g_cfg.reload_seat_dist = clampf((float)v, 0.05f, 1.0f); return true; }
+    if (_stricmp(key, "reloadalign")    == 0) { g_cfg.reload_align_deg = clampf((float)v, 0.0f, 180.0f); return true; }
+    if (_stricmp(key, "reloadmagbeltrot") == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt_rot[0], &g_cfg.reload_mag_belt_rot[1], &g_cfg.reload_mag_belt_rot[2]); return true; }
+    if (_stricmp(key, "reloadstow")     == 0) { g_cfg.reload_stow = (v != 0.0); return true; }
+    if (_stricmp(key, "reloadstowpos")  == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_stow_pos[0], &g_cfg.reload_stow_pos[1], &g_cfg.reload_stow_pos[2]); return true; }
+    if (_stricmp(key, "reloadstowsize") == 0) {
+        float r = g_cfg.reload_stow_size[0], h = g_cfg.reload_stow_size[1];
+        sscanf_s(val, "%f,%f", &r, &h);
+        g_cfg.reload_stow_size[0] = clampf(r, 0.03f, 0.6f); g_cfg.reload_stow_size[1] = clampf(h, 0.05f, 1.5f);
+        return true;
+    }
     if (_stricmp(key, "reloadmagbelt")  == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.reload_mag_belt[0], &g_cfg.reload_mag_belt[1], &g_cfg.reload_mag_belt[2]); return true; }
     if (_stricmp(key, "reloadholdfire") == 0) { g_cfg.reload_hold_fire = (v != 0.0); return true; }
+    if (_stricmp(key, "rackeject") == 0) { g_cfg.rack_eject = (v != 0.0); return true; }
+    if (_stricmp(key, "rackejectlose") == 0) { g_cfg.rack_eject_lose = (v != 0.0); return true; }
+    if (_stricmp(key, "rackejectgravity") == 0) { g_cfg.rack_eject_gravity = clampf((float)v, 0.0f, 5.0f); return true; }
+    if (_stricmp(key, "coverbuttonhand") == 0) { g_cfg.cover_button_hand = (v != 0.0); return true; }
+    if (_stricmp(key, "reloadprompts") == 0) { g_cfg.reload_prompts = (v != 0.0); return true; }
+    if (_stricmp(key, "reloadpromptdelay") == 0) { g_cfg.reload_prompt_delay_ms = (int)clampf((float)v, 0.0f, 20000.0f); return true; }
+    if (_stricmp(key, "reloadpromptwidth") == 0) { g_cfg.reload_prompt_width_cm = clampf((float)v, 2.0f, 50.0f); return true; }
+    if (_stricmp(key, "reloadpromptlift") == 0) { g_cfg.reload_prompt_lift_cm = clampf((float)v, 0.0f, 30.0f); return true; }
+    if (_stricmp(key, "reloadpromptalpha") == 0) { g_cfg.reload_prompt_alpha = clampf((float)v, 0.1f, 1.0f); return true; }
+    if (_stricmp(key, "reloadpromptfade") == 0) { g_cfg.reload_prompt_fade_ms = (int)clampf((float)v, 1.0f, 2000.0f); return true; }
+    if (_stricmp(key, "reloadhintstyle") == 0) { g_cfg.reload_hint_style = (int)clampf((float)v, 0.0f, 2.0f); return true; }
+    if (_stricmp(key, "reloadhintlook") == 0)  { g_cfg.reload_hint_look = (int)clampf((float)v, 0.0f, 2.0f); return true; }
+    if (_stricmp(key, "reloadhintthick") == 0) { g_cfg.reload_hint_thick_cm = clampf((float)v, 0.02f, 3.0f); return true; }
+    if (_stricmp(key, "reloadinsertdelay") == 0) { g_cfg.reload_insert_delay_ms = (int)clampf((float)v, 0.0f, 20000.0f); return true; }
+    if (_stricmp(key, "reloadhintturn") == 0)  { g_cfg.reload_hint_turn = v != 0; return true; }
+    if (_stricmp(key, "reloadhintglow") == 0)  { g_cfg.reload_hint_glow = clampf((float)v, 0.0f, 4.0f); return true; }
+    if (_stricmp(key, "reloadhintcolor") == 0) { strncpy_s(g_cfg.reload_hint_color, val, _TRUNCATE); return true; }
+    if (_stricmp(key, "reloadhintalpha") == 0) { g_cfg.reload_hint_alpha = clampf((float)v, 0.0f, 4.0f); return true; }
+    if (_stricmp(key, "reloadpromptfont") == 0) { g_cfg.reload_prompt_font = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "reloadvrlog")    == 0) { g_cfg.reload_vr_log = (v != 0.0); return true; }
     if (_stricmp(key, "reloadresetholds") == 0) { g_cfg.reload_reset_holds = (v != 0.0); return true; }
     if (_stricmp(key, "reloadshotgunlog")     == 0) { g_cfg.shotgun_log = (int)clampf((float)v, 0.0f, 2.0f); return true; }
@@ -51,6 +80,14 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
         return true;
     }
     if (_stricmp(key, "reloadpressat")   == 0) { g_cfg.reload_press_at = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "reloadpresspartial") == 0) { g_cfg.reload_press_partial = (int)clampf((float)v, 0.0f, 2.0f); return true; }
+    if (_stricmp(key, "reloadshowours")  == 0) { g_cfg.reload_show_ours = (v != 0.0); return true; }
+    if (_stricmp(key, "reloadring")      == 0) { g_cfg.reload_ring = (int)clampf((float)v, 0.0f, 2.0f); return true; }   // 2 = dev: cycles, for a look
+    if (_stricmp(key, "reloadringscale") == 0) { g_cfg.reload_ring_scale = clampf((float)v, 0.5f, 4.0f); return true; }
+    if (_stricmp(key, "reloadringalpha") == 0) { g_cfg.reload_ring_alpha = clampf((float)v, 0.05f, 1.0f); return true; }
+    if (_stricmp(key, "shotkick") == 0) { strncpy_s(g_cfg.shot_kick, val, _TRUNCATE); return true; }
+    if (_stricmp(key, "reloadpumphapticms") == 0) { g_cfg.reload_pump_haptic_ms = (int)clampf((float)v, 0.0f, 500.0f); return true; }
+    if (_stricmp(key, "reloadringthick") == 0) { g_cfg.reload_ring_thick = clampf((float)v, 0.1f, 4.0f); return true; }
     if (_stricmp(key, "akpostrva")      == 0) { g_cfg.ak_post_rva = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "akmutenames")    == 0) { strncpy_s(g_cfg.ak_mute_names, val, _TRUNCATE); return true; }
     if (_stricmp(key, "akrtpc")         == 0) { strncpy_s(g_cfg.ak_rtpc, val, _TRUNCATE); return true; }
@@ -58,13 +95,14 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "akrtpcglobal")   == 0) { g_cfg.ak_rtpc_global = (v != 0.0); return true; }
     if (_stricmp(key, "akrtpcrestore")  == 0) { g_cfg.ak_rtpc_restore = (float)v; return true; }
     if (_stricmp(key, "reloadakmimic")        == 0) { g_cfg.ak_mimic = (int)clampf((float)v, 0.0f, 7.0f); return true; }
+    if (_stricmp(key, "akadoptany")           == 0) { g_cfg.ak_adopt_any = v != 0.0; return true; }
     if (_stricmp(key, "akmimic4event")  == 0) { strncpy_s(g_cfg.ak_mimic4_event, val, _TRUNCATE); return true; }
-    if (_stricmp(key, "akfnsetlisteners") == 0) { g_cfg.ak_fn_setlisteners = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnsetswitch")  == 0) { g_cfg.ak_fn_setswitch = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnsetrtpc")    == 0) { g_cfg.ak_fn_setrtpc = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnsetposition") == 0) { g_cfg.ak_fn_setposition = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnregister")   == 0) { g_cfg.ak_fn_register = (int)strtol(val, nullptr, 0); return true; }
-    if (_stricmp(key, "akfnunregister") == 0) { g_cfg.ak_fn_unregister = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetlisteners") == 0) { g_cfg.ak_setlisteners_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetswitch")  == 0) { g_cfg.ak_setswitch_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetrtpc")    == 0) { g_cfg.ak_setrtpc_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnsetposition") == 0) { g_cfg.ak_setposition_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnregister")   == 0) { g_cfg.ak_register_rva = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "akfnunregister") == 0) { g_cfg.ak_unregister_rva = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "akstack")        == 0) { g_cfg.ak_stack = (v != 0.0); return true; }
     if (_stricmp(key, "aklog")          == 0) { g_cfg.ak_log = (v != 0.0); return true; }
     if (_stricmp(key, "akvtdump")       == 0) { g_cfg.ak_vt_dump = (v != 0.0); return true; }
@@ -74,7 +112,10 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "reloadmutems")    == 0) { g_cfg.reload_mute_ms = (int)clampf((float)v, 0.0f, 10000.0f); return true; }
     if (_stricmp(key, "reloadstepvia")   == 0) { g_cfg.reload_step_via = (int)clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "reloadstepvariant") == 0) { g_cfg.reload_step_variant = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "shotpumpwait")   == 0) { g_cfg.shot_pump_wait = v != 0.0; return true; }
     if (_stricmp(key, "reloadlift")     == 0) { g_cfg.reload_lift = clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "reloadpawnlead") == 0) { g_cfg.reload_pawn_lead = v != 0.0; return true; }
+    if (_stricmp(key, "reloadheldrender") == 0) { g_cfg.reload_held_render = v != 0.0; return true; }
     if (_stricmp(key, "reloadwellfwd")  == 0) { g_cfg.reload_well_fwd = clampf((float)v, 0.0f, 0.6f); return true; }
     if (_stricmp(key, "reloadwellmarker") == 0) { g_cfg.reload_well_marker = (v != 0.0); return true; }
     if (_stricmp(key, "reloadslidems")  == 0) { g_cfg.reload_slide_ms = (int)clampf((float)v, 0.0f, 2000.0f); return true; }
@@ -104,7 +145,8 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "slidechamberweapons") == 0) { strncpy_s(g_cfg.slide_chamber_weapons, val, _TRUNCATE); return true; }
     if (_stricmp(key, "reloadskipweapons")   == 0) { strncpy_s(g_cfg.reload_skip_weapons, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slidetravel")    == 0) { g_cfg.slide_travel = clampf((float)v, 0.001f, 0.2f); return true; }
-    if (_stricmp(key, "slideradius")    == 0) { g_cfg.slide_radius = clampf((float)v, 0.02f, 0.5f); return true; }
+    if (_stricmp(key, "chargehandleradius") == 0) { g_cfg.slide_radius = clampf((float)v / 100.0f, 0.02f, 0.5f); return true; }   // cm
+    if (_stricmp(key, "slideradius")    == 0) { g_cfg.slide_radius = clampf((float)v, 0.02f, 0.5f); return true; }   // metres, the old name
     if (_stricmp(key, "slidesign")      == 0) { g_cfg.slide_sign = (v < 0.0) ? -1.0f : 1.0f; return true; }
     if (_stricmp(key, "slideoff")       == 0) { sscanf_s(val, "%f,%f,%f", &g_cfg.slide_off[0], &g_cfg.slide_off[1], &g_cfg.slide_off[2]); return true; }
     if (_stricmp(key, "slidezone")      == 0) { g_cfg.slide_zone = (int)clampf((float)v, 0.0f, 3.0f); return true; }
@@ -114,21 +156,15 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     // parsing while the code that reads it kept running.
     if (_stricmp(key, "slidelog")           == 0) { g_cfg.slide_log = (v != 0.0); return true; }
     if (_stricmp(key, "slidemarkercolor")   == 0) { strncpy_s(g_cfg.slide_marker_color, val, _TRUNCATE); return true; }
+    if (_stricmp(key, "slidemarkeralpha")   == 0) { g_cfg.slide_marker_alpha = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "wellmarkercolor")    == 0) { strncpy_s(g_cfg.well_marker_color, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slidezoneback")  == 0) { g_cfg.slide_zone_back = clampf((float)v, -0.2f, 0.2f); return true; }
     if (_stricmp(key, "slidelockreload") == 0) { g_cfg.slide_lock_reload = (v != 0.0); return true; }
     if (_stricmp(key, "slidechamber")   == 0) { g_cfg.slide_chamber = (v != 0.0); return true; }
     if (_stricmp(key, "reloadpressms")  == 0) { g_cfg.reload_press_ms = (int)clampf((float)v, 30.0f, 2000.0f); return true; }
     if (_stricmp(key, "reloadpressmscoop") == 0) { g_cfg.reload_press_ms_coop = (int)clampf((float)v, 30.0f, 2000.0f); return true; }
-    if (_stricmp(key, "coopauto")       == 0) { g_cfg.coop_auto = (v != 0.0); return true; }
-    if (_stricmp(key, "coopstopat")     == 0) { g_cfg.coop_stop_at = (int)clampf((float)v, 0.0f, 10.0f); return true; }
-    if (_stricmp(key, "reloadcoophide")       == 0) { g_cfg.coop_hide = (v != 0.0); return true; }
-    if (_stricmp(key, "reloadhidesolo")       == 0) { g_cfg.hide_solo = (v != 0.0); return true; }
     if (_stricmp(key, "coopmaskms")     == 0) { g_cfg.coop_mask_ms = (int)clampf((float)v, 0.0f, 20000.0f); return true; }
     if (_stricmp(key, "reloadanimmscoop") == 0) { g_cfg.reload_anim_ms_coop = (int)clampf((float)v, 0.0f, 8000.0f); return true; }
-    if (_stricmp(key, "slidephantom")   == 0) { g_cfg.slide_phantom = (int)clampf((float)v, 0.0f, 2.0f); return true; }
-    if (_stricmp(key, "slideundoreload") == 0) { g_cfg.slide_undo_reload = (v != 0.0); return true; }
-    if (_stricmp(key, "reserveoff")     == 0) { g_cfg.reserve_off = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "slidecopy")      == 0) { g_cfg.slide_copy = (v != 0.0); return true; }
     if (_stricmp(key, "slidecopybone")  == 0) { strncpy_s(g_cfg.slide_copy_bone, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slidecopyaxis")  == 0) { g_cfg.slide_copy_axis = (int)clampf((float)v, 0.0f, 2.0f); return true; }
@@ -182,7 +218,6 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "slidehidesection") == 0) { g_cfg.slide_hide_section = (int)clampf((float)v, -1.0f, 31.0f); return true; }
     if (_stricmp(key, "slidecopyplay")  == 0) { g_cfg.slide_copy_play = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "slidecopyroot")  == 0) { strncpy_s(g_cfg.slide_copy_root, val, _TRUNCATE); return true; }
-    if (_stricmp(key, "roundsoff")      == 0) { g_cfg.rounds_off = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "slidemontage")   == 0) { g_cfg.slide_montage = (v != 0.0); return true; }
     if (_stricmp(key, "slideseq")       == 0) { strncpy_s(g_cfg.slide_seq, val, _TRUNCATE); return true; }
     if (_stricmp(key, "slideslot")      == 0) { strncpy_s(g_cfg.slide_slot, val, _TRUNCATE); return true; }
@@ -195,11 +230,15 @@ bool reload_engine_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "slidefireentry") == 0) { g_cfg.slide_fire_entry = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "slidefirefwd")   == 0) { g_cfg.slide_fire_fwd = clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "slidemarker")    == 0) { g_cfg.slide_marker = (v != 0.0); return true; }
+    if (_stricmp(key, "gripzonemarker") == 0) { g_cfg.grip_zone_marker = (v != 0.0); return true; }
     if (_stricmp(key, "wpnammodump")    == 0) { g_cfg.wpn_ammo_dump = (v != 0.0); return true; }
     if (_stricmp(key, "ammoseq")        == 0) { strncpy_s(g_cfg.ammo_seq, val, _TRUNCATE); return true; }
     if (_stricmp(key, "ammoscrub")      == 0) { g_cfg.ammo_scrub = clampf((float)v, 0.0f, 120.0f); return true; }
     if (_stricmp(key, "magdrop")        == 0) { g_cfg.mag_drop = (v != 0.0); return true; }
     if (_stricmp(key, "magdropms")      == 0) { g_cfg.mag_drop_ms = (int)clampf((float)v, 500.0f, 30000.0f); return true; }
+    if (_stricmp(key, "reloadmagthrow") == 0) { g_cfg.reload_mag_throw = clampf((float)v, 0.0f, 3.0f); return true; }
+    if (_stricmp(key, "reloadmagthrowmax") == 0) { g_cfg.reload_mag_throw_max = clampf((float)v, 1.0f, 50.0f); return true; }
+    if (_stricmp(key, "reloadejectinherit") == 0) { g_cfg.reload_eject_inherit = clampf((float)v, 0.0f, 2.0f); return true; }
     return false;
 }
 

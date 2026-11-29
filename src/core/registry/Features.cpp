@@ -1,4 +1,5 @@
 #include "core/registry/Features.hpp"
+#include <atomic>
 #include "core/registry/ArmHideDerive.hpp"
 #include "core/registry/OwnedKeyDerive.hpp"
 
@@ -208,38 +209,47 @@ const FeatureRow kFeatures[] = {
       "scopeabtest,scopecamfwd,scopecvardump,scopehz,scopepp,scopeprobe,scopereticle,scopereticlescale,"
       "scoperollfix,scoperound,scopewpn",
       "scope", FEATURE_BOOL(scope_lens) },
-    { "slidevr",      1, Tier::Experimental, "Reload", "Rack the slide",
+    { "scopeframe",   1, Tier::Stable, "", "Aim Frame Zoom",
+      "Zooming shows the game's own zoom on a large frame on your aim line, instead of the lens on the gun.",
+      "scopeframesize,scopeframestrength,scopeframehudwidth",
+      "",
+      "xrlayer", FEATURE_BOOL(scope_frame) },
+    // MANUAL RELOAD AND THE RACK: Stable and on by default since the manual reload rework (the user's
+    // call, 2026-11-17). Their settings are drawn by the menu's own Manual reload section (Basics,
+    // Calibration, Advanced), not flat under FEATURE SETTINGS.
+    { "slidevr",      1, Tier::Stable, "", "Rack the slide",
       "Rack the slide, pump or charging handle with your other hand.",
-      "slidefire,slidefireback,slidefireentry,slideoff,slidepartrotaxis,slideradius,slidetravel,"
-      "slidezoneback",
+      "slidefire,slidefireback,slidefireentry,slideoff,slidepartrotaxis,slideradius,chargehandleradius,slidetravel,"
+      "slidezoneback,slidemarker,slidemarkeralpha,gripzonemarker",
       "slidealways,slidebones,slidechamber,slidechamberweapons,slidecopy,slidecopyalign,slidecopyaxis,"
       "slidecopybone,slidecopyclass,slidecopyfollower,slidecopyfp,slidecopyhide,slidecopyleader,"
       "slidecopymode,slidecopynonanite,slidecopyplay,slidecopyrel,slidecopyroot,slidecopyseq,slidecopysign,"
       "slidecopysweep,slidecopytest,slidefararray,slidefarcm,slidefirefwd,slidefirestate,slidehidemat,"
-      "slidehidematslot,slidehidepbo,slidehidesection,slidelockreload,slidelog,slidemarker,slidemarkercolor,"
+      "slidehidematslot,slidehidepbo,slidehidesection,slidelockreload,slidelog,slidemarkercolor,"
       "slidemarkersize,slidemontage,slidemorph,slidepart,slidepartaxis,slidepartbind,slidepartbone,"
       "slidepartdropmode,slidepartframe,slideparthide,slidepartkids,slidepartmagdrop,slidepartmaghide,"
       "slidepartmat,slidepartopendeg,slidepartorphans,slidepartpivot,slidepartrotdeg,slidepartshadow,"
-      "slidepartsign,slideparttest,slidepartui,slidephantom,slideseq,slideseqback,slideseqfwd,slideseqsweep,"
-      "slidesign,slideslot,slideundoreload,slideweapons,slidezone",
+      "slidepartsign,slideparttest,slidepartui,slideseq,slideseqback,slideseqfwd,slideseqsweep,"
+      "slidesign,slideslot,slideweapons,slidezone",
       "", FEATURE_BOOL(slide_vr) },
-    { "reloadvr",     1, Tier::Experimental, "Reload", "Manual reload",
+    { "reloadvr",     1, Tier::Stable, "", "Manual reload",
       "Drop the magazine, fetch a fresh one from your belt and push it into the gun.",
-      "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadcoophide,reloadhandoff,reloadhandrot,"
-      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadhidesolo,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,reloadgunholdramp,reloadlift,reloadmagbelt,"
+      "gripexclusive,reloadakmimic,reloadakmute,reloadanimrate,reloadhandoff,reloadhandrot,"
+      "reloadhaptic,reloadhapticamp,reloadhapticms,reloadrumblemute,reloadhidearms,reloadgunhold,reloadgunholdms,reloadslidekeep,reloadholdfire,rackeject,rackejectlose,rackejectgravity,reloadmagthrow,reloadmagthrowmax,reloadejectinherit,coverbuttonhand,reloadprompts,reloadpromptdelay,reloadpromptwidth,reloadpromptlift,reloadpromptalpha,reloadpromptfade,reloadpromptfont,reloadhintstyle,reloadhintturn,reloadinsertdelay,reloadhintlook,reloadhintthick,reloadhintalpha,reloadhintcolor,reloadhintglow,reloadgunholdramp,reloadlift,reloadpawnlead,reloadheldrender,reloadmagbelt,"
       "reloadmagoffw,reloadmagpick,"
-      "reloadposefreeze,reloadresetholds,"
-      "reloadroomanchor,reloadseat,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
+      "reloadposefreeze,reloadpresspartial,reloadresetholds,reloadring,"
+      "reloadroomanchor,reloadseat,reloadalign,reloadslidems,reloadstate,reloadstatedeath,reloadstatedrop,"
+      "reloadringscale,reloadringthick,reloadringalpha,reloadpumphapticms,shotkick,shotpumpwait,reloadmagrad,reloadhold,reloadwithhold,"
       "reloadstatehide,reloadstatelevel,reloadstatesave,reloadstatewaitms,reloadwellmarker,zonesnap",
       "akfnregister,akfnsetlisteners,akfnsetposition,akfnsetrtpc,akfnsetswitch,akfnunregister,aklog,"
       "akmimic4event,akmutenames,akpostrva,akrtpc,akrtpcglobal,akrtpcrestore,akrtpcvalue,akstack,akvtcount,"
-      "akvtdump,akvtglobal,ammoscrub,ammoseq,animdump,animobjs,animseqset,animvars,animvarset,coopauto,"
-      "coopmaskms,coopstopat,magdrop,magdropms,magdump,maghide,maghidename,reloadanimms,reloadanimmscoop,"
+      "akvtdump,akvtglobal,ammoscrub,ammoseq,animdump,animobjs,animseqset,animvars,animvarset,"
+      "coopmaskms,magdrop,magdropms,magdump,maghide,maghidename,reloadanimms,reloadanimmscoop,"
       "reloadaudiodump,reloadframe,reloadgunholdlog,reloadrumblelog,reloadholdstate,reloadinsert,reloadinsertdone,reloadinsertmode,"
       "reloadinsertsign,reloadmaskms,reloadmutems,reloadmutevariant,reloadpauseanim,reloadpressat,"
-      "reloadpressms,reloadpressmscoop,reloadshotgunlog,reloadskipweapons,reloadstatelog,reloadstepsound,"
+      "reloadpressms,reloadpressmscoop,reloadshotgunlog,reloadshowours,reloadskipweapons,reloadstatelog,reloadstepsound,"
       "reloadstepvariant,reloadstepvia,reloadvrlog,reloadwellfwd,reloadwellmarkerscale,reloadwwisedump,"
-      "reserveoff,roundsoff,wellmarkercolor,wpnammodump,zonehandrel",
+      "wellmarkercolor,wpnammodump,zonehandrel",
       "", FEATURE_BOOL(reload_vr) },
     // DevExperimental since the v0.6.0 release review (2026-09-28): on this build it strips 0x2000,
     // which the base mod's rebind turns into EQUIPMENT (mapfrom 0x2000 -> 0x0200), while grenades are
@@ -353,6 +363,7 @@ int  s_pose_latch_layer   = -1;
 // The fork's reload log, so a player who switched it OFF explicitly keeps it off even with the
 // author's reloadlog on. Without this the raise below is one-way.
 int  s_reload_vr_log_layer = -1;
+int  s_reload_hide_arms_layer = -1;
 // The author's rig, arm hide mode and bone list, left alone by the arm hide and rig derivation when a
 // file sets them.
 int  s_arm_hide_mode_layer = -1;
@@ -437,6 +448,7 @@ void features_begin_load() {
     s_palette_hook_layer = -1;
     s_pose_latch_layer = -1;
     s_reload_vr_log_layer = -1;
+    s_reload_hide_arms_layer = -1;
     s_arm_hide_mode_layer = -1;
     s_arm_hide_bone_layer = -1;
     s_rig_layer = -1;
@@ -467,6 +479,7 @@ void features_note_key(const char* key, const char* val) {
     if (_stricmp(key, "palettehook") == 0) { s_palette_hook_layer = s_layer; return; }
     if (_stricmp(key, "paletteposelatch") == 0)   { s_pose_latch_layer = s_layer; return; }
     if (_stricmp(key, "reloadvrlog") == 0)        { s_reload_vr_log_layer = s_layer; return; }
+    if (_stricmp(key, "reloadhidearms") == 0)     { s_reload_hide_arms_layer = s_layer; return; }
     if (_stricmp(key, "armhidemode") == 0) { s_arm_hide_mode_layer = s_layer; return; }
     if (_stricmp(key, "armhidebone") == 0) { s_arm_hide_bone_layer = s_layer; return; }
     if (_stricmp(key, "rig") == 0)         { s_rig_layer = s_layer; return; }
@@ -481,11 +494,6 @@ void features_apply() {
         if (!row_from_tier(i)) continue;
         kFeatures[i].set(g_cfg, tier_on(kFeatures[i].tier) ? kFeatures[i].on : 0);
     }
-
-    // SUB-SETTINGS FOLLOW THEIR MASTER where the code would otherwise act without it.
-    //   The hidden reload (co-op, and solo) keeps the gun dead until the manual reload gesture gives
-    //   it back; with manual reload off nothing ever would.
-    if (!g_cfg.reload_vr) { g_cfg.coop_hide = false; g_cfg.hide_solo = false; }
 
     // THE FORK'S RELOAD EVIDENCE ANSWERS TO EITHER LOG SWITCH. About forty fork lines moved from
     // the author's reloadlog onto the fork's own reloadvrlog when the manual reload became a
@@ -523,6 +531,7 @@ void features_apply() {
         set.rig         = s_rig_layer >= 0;
         set.armhidemode = s_arm_hide_mode_layer >= 0;
         set.armhidebone = s_arm_hide_bone_layer >= 0;
+        set.reloadhidearms = s_reload_hide_arms_layer >= 0;
         for (int i = 0; i < kCount; ++i)
             if (_stricmp(kFeatures[i].key, "armhide") == 0) set.armhide = s_key_layer[i] >= 0;
         const ArmHideResolution r = arm_hide_derive(g_cfg, set);
@@ -621,9 +630,8 @@ static const EffectiveKey kEffectiveKeys[] = {
     { "rig",              [] { return (double)g_cfg.rig_enabled; } },
     { "reloadvr",         [] { return (double)g_cfg.reload_vr; } },
     { "reloadseat",       [] { return (double)g_cfg.reload_seat_dist; } },
+    { "reloadalign",      [] { return (double)g_cfg.reload_align_deg; } },
     { "slidevr",          [] { return (double)g_cfg.slide_vr; } },
-    { "reloadcoophide",         [] { return (double)g_cfg.coop_hide; } },
-    { "reloadhidesolo",         [] { return (double)g_cfg.hide_solo; } },
     { "meleeswing",       [] { return (double)g_cfg.melee_swing; } },
     { "meleeleft",        [] { return (double)g_cfg.melee_left; } },
     { "grenadeswallow",   [] { return (double)g_cfg.grenade_swallow; } },
@@ -679,7 +687,13 @@ void publish_feature_list(const char* data_dir);
 // around (game-thread file I/O here has measured 143.9 ms under disk contention). Only the settings
 // menu reads that line, so while UEVR's overlay is closed a new height waits; the first poll after it
 // opens brings it up to date, and any other change still writes it along with everything else.
+// A CALIBRATION THAT ENDS WITH THE MENU CLOSED (user 2026-11-24: "it'll still look like it's active until I hover over
+// it"): the line below counts as changed only while the menu is open, so the armed state stayed in the file until then.
+// One write when asked is not the per-poll churn that rule is there to stop.
+static std::atomic<bool> s_status_dirty{false};
+void features_menu_status_dirty() { s_status_dirty.store(true, std::memory_order_relaxed); }
 bool features_menu_status_changed() {
+    if (s_status_dirty.exchange(false, std::memory_order_relaxed)) return true;
     const int ref_missing = (GetFileAttributesA(g_user_ref_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     const int dev_missing = (GetFileAttributesA(g_dev_cfg_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     if (ref_missing != s_last_ref || dev_missing != s_last_dev) return true;

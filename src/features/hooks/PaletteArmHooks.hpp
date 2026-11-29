@@ -13,6 +13,8 @@
 
 namespace halo {
 
+namespace palettearm { struct SupportHandAsk; }   // palettearm/ArmSolve.hpp
+
 // hooked_build (the sim thread), right after the drive pointer is taken and before the palette is derived.
 long long features_pose_hook_begin();
 
@@ -54,6 +56,27 @@ void features_pa_aim_wrist_note(bool is_aim, bool is_capture_bank,
                                 const palettearm::Mat3& desired_wrist);
 void features_pa_aim_wrist_keep(bool is_aim, bool is_capture_bank, palettearm::Vec3& wrist_target,
                                 palettearm::Mat3& desired_wrist);
+
+// drive_palette, once per build before the arms are placed: what a manual reload asks of the SUPPORT hand
+// -- the shape its fingers hold (a magazine, a shell, a charging handle), whether it rides the gun on the
+// rack part and how far that is drawn, and whether the game's own animations may take it. The build eases
+// toward the answer; a slot that wants nothing leaves `ask` as it came (nothing asked).
+void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& ask);
+// drive_palette, the recoil pass: how much of the game's shot motion the drawn gun takes (1 = all of it). The
+// manual reload's shot trim (halo_vr_reloads.json shotAnimTrimMs) takes it to 0 once the weapon's recoil is over.
+float features_pa_shot_recoil_gain();
+// drive_palette, while a reload calibration holds the support hand still: where the wrist sits on the controller
+// now (palette units and axes, the controller's own frame): position, then the forward, left and up axes.
+void features_pa_hand_offset_note(const float note[12]);
+// drive_palette, the aim relation the free support hand mirrors: true = a manual reload has the gun or the hands now
+// (a reload under way, a magazine posing the gun, the reload's pose hold, a rack held, a calibration), so the aim
+// wrist is not on its grip as the player holds it and must not be learned.
+bool features_pa_reload_owns_hands();
+// The slide-grab calibration's "your own hand": the free support wrist on the gun, marker frame (PaletteArm).
+void features_pa_grip_note(const float note[12]);
+// drive_palette, the support-hand drift probe (dev builds): true once after the settings menu's "Mark: the hand
+// drifted" -- the probe dumps what it has.
+bool features_pa_drift_mark_take();
 
 // drive_palette, the end of a successful LIVE solve: the frame the build maps controller poses
 // through, and the pose each group was placed with. Read only.

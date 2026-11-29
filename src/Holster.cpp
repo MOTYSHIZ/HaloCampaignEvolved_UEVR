@@ -13,6 +13,7 @@
 #include "features/hooks/HolsterHooks.hpp"
 #include "features/hooks/MotionAimHooks.hpp"   // features_aim_owned_by_feature: whose frame the aim law is in
 #include "core/MarkerFaces.hpp"
+#include "TwoHandAim.hpp"         // two_hand_latched: an off hand holding the gun is not reaching for its gear
 
 #include <chrono>
 #include <cmath>
@@ -314,6 +315,8 @@ void set_weapon_hidden(bool hidden) {
 }
 
 bool grip_held_side(bool right) {
+    // A reload calibration owns the off hand's grip: no grenade, no rack, no belt grab while it runs.
+    if (right == off_is_right() && features_off_grip_owned()) return false;
     static UEVR_ActionHandle grip = nullptr;
     if (grip == nullptr) grip = API::VR::get_action_handle("/actions/default/in/Grip");
     if (grip == nullptr) return false;
@@ -373,6 +376,12 @@ bool holster_fire_suppressed() {
 // The off hand is doing grenade work: a grenade is carried there, or its grip is closed inside
 // a pouch. The two-hand latch yields to this -- the same squeeze must not brace the weapon AND
 // pull a grenade.
+// THE OFF HAND IS OCCUPIED: holding the gun two-handed, a magazine or shell (the reload owns its grip), or a grenade.
+// The zones it crosses then are not being reached for, so their hover buzz stays off.
+bool offhand_occupied() {
+    return two_hand_latched() || features_off_grip_owned() || reload_state() == ReloadState::MagHeld ||
+           (s_grenade_armed && s_carry_off);
+}
 bool holster_offhand_busy() {
     return (s_grenade_armed && s_carry_off)
         || (s_gin_zone != HolsterSlot::None && s_ggrip_prev);
@@ -465,9 +474,14 @@ void holster_update(float dt) {
         if (!ghand_ok) { s_ghave_prev = false; gpos = pos; grot = rot; }
     }
 
-    // Head yaw from the head's forward vector (VR: forward = -z).
+    // Head yaw from the head's forward vector (VR: forward = -z) -- with the head's UP mixed in by how far
+    // the head is pitched, so looking straight down at the belt (where forward has no horizontal part left)
+    // still gives the same yaw: f_h = fwd_h * up.y - up_h * fwd.y is the level forward at every pitch.
     const Vec3 fwd = quat_forward(hrot);
-    const float head_yaw = std::atan2(-fwd.x, -fwd.z);
+    const Vec3 hup = quat_rotate(hrot, Vec3{0.0f, 1.0f, 0.0f});
+    float hfx = fwd.x * hup.y - hup.x * fwd.y, hfz = fwd.z * hup.y - hup.z * fwd.y;
+    if (hfx * hfx + hfz * hfz < 1e-6f) { hfx = fwd.x; hfz = fwd.z; }
+    const float head_yaw = std::atan2(-hfx, -hfz);
 
     // ---- THE TORSO LEASH (doctrine in Config.hpp). The zones used to rotate one-to-one with the
     // head, which put the pouches inside the body the moment the head turned. Now they hang on a
@@ -479,11 +493,21 @@ void holster_update(float dt) {
         return a;
     };
     if (!s_body_init) { s_body_yaw = head_yaw; s_body_init = true; }
+    // LOOKING DOWN AT THE GEAR, OR NOT (Config.hpp holster_yaw_lookdown): the cone holds only while the head is at least
+    // that far below level. Above it the body eases onto the head's yaw, so the gear sits where it always does relative
+    // to where you face; dropping the gaze back down starts the cone from there, so neither change jumps.
+    const float head_pitch = std::asin(std::clamp(fwd.y, -1.0f, 1.0f));
+    const bool cone = g_cfg.holster_yaw_lookdown <= -89.9f || head_pitch <= -g_cfg.holster_yaw_lookdown * 0.01745329f;
+    if (!cone) {
+        const float d = wrap_rad(head_yaw - s_body_yaw);
+        const float k = g_cfg.holster_yaw_catch > 1e-3f ? 1.0f - std::exp(-dt / g_cfg.holster_yaw_catch) : 1.0f;
+        s_body_yaw = wrap_rad(s_body_yaw + d * k);
+    }
     const float dead = g_cfg.holster_yaw_dead * 0.01745329f;
     float dyaw = wrap_rad(head_yaw - s_body_yaw);
-    if (dyaw >  dead) { s_body_yaw = wrap_rad(head_yaw - dead); dyaw = dead; }
-    if (dyaw < -dead) { s_body_yaw = wrap_rad(head_yaw + dead); dyaw = -dead; }
-    if (g_cfg.holster_yaw_rate > 0.0f && dt > 0.0f) {
+    if (cone && dyaw >  dead) { s_body_yaw = wrap_rad(head_yaw - dead); dyaw = dead; }
+    if (cone && dyaw < -dead) { s_body_yaw = wrap_rad(head_yaw + dead); dyaw = -dead; }
+    if (cone && g_cfg.holster_yaw_rate > 0.0f && dt > 0.0f) {
         const float step = g_cfg.holster_yaw_rate * 0.01745329f * dt;
         if (dyaw >  step)      s_body_yaw = wrap_rad(s_body_yaw + step);
         else if (dyaw < -step) s_body_yaw = wrap_rad(s_body_yaw - step);
@@ -675,6 +699,7 @@ void holster_update(float dt) {
             holster_marker_show(m, show);
             if (!show) { marker_render_drop(m); return; }
             const Vec3 room{anchor.x + o.x * c + o.z * s, anchor.y + o.y, anchor.z + (-o.x * s + o.z * c)};
+            // TWO-CLOCKS: room (marker_render_anchor below) -- the render pass re-places it every frame
             holster_marker_place(m, holster_room_to_world(room, hpos));
             marker_render_anchor(m, room);
             // 12.5x: holstermarkerscale keeps its meaning (0.08 = "natural size") across the move
@@ -690,6 +715,7 @@ void holster_update(float dt) {
             holster_marker_show(m, s_grenade_armed);
             if (!s_grenade_armed) marker_render_drop(m);
             if (s_grenade_armed) {
+                // TWO-CLOCKS: room (marker_render_anchor below) -- the render pass re-places it every frame
                 holster_marker_place(m, holster_room_to_world(s_carry_off ? gpos : pos, hpos));
                 marker_render_anchor(m, s_carry_off ? gpos : pos);
                 holster_marker_scale(m, (double)g_cfg.holster_marker_scale * 12.5);
@@ -705,35 +731,47 @@ void holster_update(float dt) {
     // leash, neck pivot -- the same maths as the pouches, so the mag hangs off your hip exactly
     // as the grenades do.
     if (g_cfg.reload_mag != 0) {
-        const ReloadState rs = reload_state();
+        ReloadState rs = reload_state();
+        // The reload calibrations draw their magazine: in the hand (1, drawn as held), or on the belt (2).
+        const int calm = features_reload_cal_mode();
+        if (calm == 1 || calm == 6) rs = ReloadState::MagHeld;   // 6: Calibrate magazine hand offset
+        // A weapon loaded by the shell keeps its pouch open on the belt while IDLE (room in the tube, a
+        // shell to load): there is no magazine to drop first. It shows and tests exactly as MAG_OUT does.
+        const bool pouch = (rs == ReloadState::Idle && features_holster_pouch_open()) || calm == 2;
         const Vec3 mo = features_holster_mag_belt_point({g_cfg.reload_mag_off[0], g_cfg.reload_mag_off[1], g_cfg.reload_mag_off[2]});
         // The fetch hand's distance to the belt point, published for Gesture's grab test. Gated on
-        // MAG_OUT so a hand idling at the hip between reloads publishes nothing.
+        // MAG_OUT (or an open pouch) so a hand idling at the hip between reloads publishes nothing.
         bool in = false;
-        if (rs == ReloadState::MagOut && ghand_ok) {
+        if ((rs == ReloadState::MagOut || pouch) && ghand_ok) {
             const float ddx = ghand.x - mo.x, ddy = ghand.y - mo.y, ddz = ghand.z - mo.z;
             const float d = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-            in = d <= g_cfg.reload_mag_radius;
+            const float mr = features_holster_mag_belt_radius(g_cfg.reload_mag_radius);   // per weapon, or reloadmagrad
+            in = d <= mr;
             features_holster_mag_zone_measured(d, ghand, mo, anchor, c, s);
             if (g_cfg.reload_log) {
                 static uint32_t s_ml = 0;
                 if ((s_ml++ % 15u) == 0u)
                     API::get()->log_info("[Halo-CampE-UEVR] RELOAD mag at belt: hand-to-mag=%.0fcm (need <=%.0f)",
-                                         d * 100.0f, g_cfg.reload_mag_radius * 100.0f);
+                                         d * 100.0f, mr * 100.0f);
             }
         }
+        // THE STOW ZONE (a spent magazine let go at the chest is put away): the fetch hand in the same body frame as the
+        // belt magazine, while a magazine is in the hand and while a zone is being calibrated. It never takes a magazine.
+        if ((rs == ReloadState::MagHeld || calm == 10) && ghand_ok) features_holster_mag_stow_measured(ghand, anchor, c, s);
         s_mag_hand_in.store(in, std::memory_order_relaxed);
         // Entering the mag's zone buzzes the fetch hand -- same cue the pouches give, and the only
-        // feedback that survives the mag mesh failing to resolve.
+        // feedback that survives the mag mesh failing to resolve. Not while that hand is OCCUPIED (user
+        // 2026-11-16): holding the gun two-handed or something else, it crosses the zone without reaching
+        // for it, and the buzz on every crossing was noise.
         if (in != s_mag_zone_prev) {
-            if (in) ghaptic(0.08f, 0.5f);
+            if (in && !offhand_occupied()) ghaptic(0.08f, 0.5f);
             s_mag_zone_prev = in;
         }
         if (auto* m = s_mag_marker.get()) {
             // THE MAG MATCHES THE GUN. Re-picked only when the key changes (SetStaticMesh per tick
             // is neither needed nor kind), and a transiently empty key changes nothing -- the mesh
             // in hand outlives a weapon-lowered frame, exactly as the reload state itself does.
-            if (rs != ReloadState::Idle) {
+            if (rs != ReloadState::Idle || pouch) {
                 const std::string wk = weapon_key();
                 if (features_holster_mag_repick(wk.c_str(), s_mag_mesh_key.c_str())) {
                     int rank = 0;
@@ -778,15 +816,40 @@ void holster_update(float dt) {
                 if (l > 1e-4f) { out.x /= l; out.y /= l; out.z /= l; }
                 return out;
             };
-            if (rs == ReloadState::MagOut) {
-                const Vec3 room{anchor.x + mo.x * c + mo.z * s, anchor.y + mo.y, anchor.z + (-mo.x * s + mo.z * c)};
+            if (rs == ReloadState::MagOut || pouch) {
+                Vec3 room{anchor.x + mo.x * c + mo.z * s, anchor.y + mo.y, anchor.z + (-mo.x * s + mo.z * c)};
                 // The belt mag holds the BODY's yaw, so it sits on the hip the same way no matter
-                // where in the world you face, instead of pointing at map north.
+                // where in the world you face, instead of pointing at map north -- then its own turn
+                // (reloadmagbeltrot), set by the belt-spot calibration, in the body's frame.
                 const Vec3 bf = world_dir(room, Vec3{-s, 0.0f, -c});
+                const Quat plain_q = rotator_to_quat(0.0f, std::atan2(bf.y, bf.x) * RAD2DEG, 0.0f);
+                Quat bq = quat_mul(plain_q, features_holster_mag_belt_quat());
+                Vec3 bw = holster_room_to_world(room, hpos);
+                // THE BELT-SPOT CALIBRATION'S CARRY: gripped, it rides the hand and turns with it.
+                if (calm == 2 && ghand_ok) {
+                    const Vec3 F = world_dir(gpos, quat_forward(grot));
+                    const Vec3 U = world_dir(gpos, quat_rotate(grot, Vec3{0.0f, 1.0f, 0.0f}));
+                    const float yawr   = std::atan2(F.y, F.x);
+                    const float pitchr = std::asin(std::fmax(-1.0f, std::fmin(1.0f, F.z)));
+                    const float cy = std::cos(yawr), sy = std::sin(yawr);
+                    const float cp = std::cos(pitchr), sp = std::sin(pitchr);
+                    const Vec3 right0{-sy, cy, 0.0f};
+                    const Vec3 up0{-sp * cy, -sp * sy, cp};
+                    const float rollr = std::atan2(U.x * right0.x + U.y * right0.y + U.z * right0.z,
+                                                   U.x * up0.x + U.y * up0.y + U.z * up0.z);
+                    const Quat hq = rotator_to_quat(pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
+                    Vec3 cw{}; Quat cq{};
+                    if (features_holster_cal_belt_carry(holster_room_to_world(gpos, hpos), hq, bw, bq, plain_q,
+                                                        anchor, c, s, hpos, &cw, &cq)) {
+                        bw = cw; bq = cq; room = holster_world_to_room(cw, hpos);
+                    }
+                }
+                float bpd = 0.0f, byd = 0.0f, brd = 0.0f;
+                quat_to_rotator(bq.x, bq.y, bq.z, bq.w, &bpd, &byd, &brd);
                 holster_marker_show(m, true);
-                holster_marker_place_rot(m, holster_room_to_world(room, hpos),
-                                         0.0f, std::atan2(bf.y, bf.x) * RAD2DEG, 0.0f);
-                marker_render_anchor_rot(m, room, 0.0f, std::atan2(bf.y, bf.x) * RAD2DEG, 0.0f);
+                // TWO-CLOCKS: room (marker_render_anchor_rot below) -- the render pass re-places it every frame
+                holster_marker_place_rot(m, bw, bpd, byd, brd);
+                marker_render_anchor_rot(m, room, bpd, byd, brd);
                 holster_marker_scale(m, (double)g_cfg.reload_mag_scale);
             } else if (rs == ReloadState::MagHeld && ghand_ok) {
                 // IN THE HAND the mag wears the controller's full orientation: yaw and pitch from
@@ -805,6 +868,7 @@ void holster_update(float dt) {
                                                U.x * up0.x + U.y * up0.y + U.z * up0.z);
                 holster_marker_show(m, true);
                 if (!features_holster_mag_in_hand(m, gpos, hpos, pitchr, yawr, rollr)) {
+                // TWO-CLOCKS: UNANCHORED (fallback only) -- the reload engine's render-rate held magazine takes it (features_holster_mag_in_hand); without the engine it is placed in the hand on the tick only
                 holster_marker_place_rot(m, holster_room_to_world(gpos, hpos),
                                          pitchr * RAD2DEG, yawr * RAD2DEG, rollr * RAD2DEG);
                 }
@@ -813,7 +877,7 @@ void holster_update(float dt) {
                 holster_marker_show(m, false);
                 marker_render_drop(m);
             }
-            features_holster_mag_drawn(m, rs != ReloadState::Idle);
+            features_holster_mag_drawn(m, rs != ReloadState::Idle || pouch);
         }
     }
     if (zone != s_in_zone) {
@@ -827,7 +891,7 @@ void holster_update(float dt) {
         s_in_zone = zone;
     }
     if (zone_g != s_gin_zone) {
-        if (zone_g != HolsterSlot::None) {
+        if (zone_g != HolsterSlot::None && !offhand_occupied()) {   // a hand already holding something only passes by
             ghaptic(0.08f, 0.5f);
             if (g_cfg.holster_log) API::get()->log_info("[Halo-CampE-UEVR] HOLSTER enter %s (off hand)=(%.2f %.2f %.2f)", slot_name(zone_g), ghand.x, ghand.y, ghand.z);
         }

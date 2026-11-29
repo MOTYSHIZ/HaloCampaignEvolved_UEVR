@@ -1089,8 +1089,8 @@ static void drive_angles_impl(bool off_thread) {
         // 6DoF CONVERGENCE. desired_aim_now() returns the INTENT -- where the player is pointing --
         // which is a direction and therefore only lands on the target when the shot leaves from the
         // player's eye. It does not: it leaves from Blam's own origin. Bending the intent onto the
-        // traced range is what makes the two agree. Declines to act while the head is leashed, so
-        // this is a no-op in the shipped configuration. See AimConverge.hpp.
+        // traced range is what makes the two agree. Declines to act while the head is leashed and
+        // the player stands still. See AimConverge.hpp.
         aim_converge_apply(&yaw, &pitch);
     }
     features_sim_record_written(yaw, pitch);

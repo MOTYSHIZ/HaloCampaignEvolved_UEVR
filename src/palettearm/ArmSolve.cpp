@@ -156,6 +156,41 @@ constexpr float kHandBoneOffsetL[5][4][3] = {   // index, middle, ring, pinky, t
     {{+0.009224f, -0.009624f, -0.013726f}, {0.0f, -0.013365f, 0.0f}, {+0.000007f, -0.010812f, -0.000249f}, {-0.000275f, -0.013973f, -0.000112f}},
 };
 
+// ---- THE MANUAL RELOAD'S HOLDS. Recorded 2026-11-12 with pahandrec off the stock palette, LEFT hand:
+// the magazine = the assault rifle's empty reload as the hand closes on the magazine to pull it (frame 732),
+// the shell = the shotgun's reload with a shell on its way into the port (frame 424), the handle = the rifle
+// closing on its charging handle (frame 792), the pinch = the same shell six frames before the push, held
+// between thumb and index (handrec-03 frame 417, fingertips 4.1 cm apart). (x, y, z, w), parent-relative.
+constexpr float kHandPoseMagazine[5][4][4] = {
+    {{0.038393f, -0.131140f, 0.527579f, 0.838444f}, {-0.023652f, -0.039034f, 0.517787f, 0.854291f}, {-0.000000f, 0.000000f, 0.322191f, 0.946675f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{0.004578f, -0.051058f, 0.736664f, 0.674314f}, {0.029084f, 0.048830f, 0.511099f, 0.857641f}, {-0.000000f, 0.000000f, 0.319385f, 0.947625f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.064945f, 0.089146f, 0.809702f, 0.576384f}, {0.005707f, 0.006501f, 0.660338f, 0.750919f}, {-0.000000f, 0.000000f, 0.156381f, 0.987697f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.031642f, 0.122064f, 0.755351f, 0.643075f}, {0.041750f, 0.049258f, 0.645208f, 0.761273f}, {-0.000000f, 0.000000f, 0.198803f, 0.980039f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{0.502778f, -0.637247f, 0.084722f, 0.577887f}, {-0.020905f, -0.045381f, 0.243783f, 0.968542f}, {0.013550f, 0.038149f, -0.068820f, 0.996807f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+};
+constexpr float kHandPoseShell[5][4][4] = {
+    {{-0.009033f, 0.007507f, 0.501970f, 0.864805f}, {-0.032595f, -0.031924f, 0.713702f, 0.698962f}, {-0.000000f, 0.000000f, 0.434436f, 0.900703f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.045809f, -0.003357f, 0.651373f, 0.757366f}, {0.033327f, 0.046053f, 0.585388f, 0.808758f}, {-0.000000f, 0.000000f, 0.185282f, 0.982685f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.164742f, 0.109350f, 0.620699f, 0.758707f}, {-0.072666f, -0.064395f, 0.752418f, 0.651491f}, {-0.107578f, -0.047792f, 0.422835f, 0.898528f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.086049f, -0.059774f, 0.756104f, 0.646011f}, {0.047366f, 0.043856f, 0.732154f, 0.678074f}, {-0.000000f, 0.000000f, 0.203898f, 0.978992f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{0.388082f, -0.481989f, 0.012635f, 0.785442f}, {-0.046694f, 0.005554f, 0.131384f, 0.990216f}, {-0.023560f, 0.033143f, -0.194710f, 0.980018f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+};
+constexpr float kHandPoseHandle[5][4][4] = {
+    {{-0.085729f, -0.012971f, 0.542847f, 0.835344f}, {-0.027345f, -0.036531f, 0.598755f, 0.799632f}, {-0.000000f, -0.000000f, 0.423881f, 0.905718f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.018311f, -0.007233f, 0.684356f, 0.728883f}, {0.038180f, 0.042116f, 0.670538f, 0.739694f}, {-0.000000f, 0.000000f, 0.229812f, 0.973235f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.096440f, 0.085514f, 0.699008f, 0.703402f}, {0.007325f, 0.004639f, 0.843952f, 0.536348f}, {0.000000f, -0.000000f, -0.153417f, 0.988162f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.102122f, 0.110344f, 0.690471f, 0.707563f}, {0.050692f, 0.039980f, 0.783326f, 0.618250f}, {-0.000000f, 0.000000f, 0.045138f, 0.998981f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{0.265577f, -0.710362f, -0.050204f, 0.649873f}, {-0.027376f, -0.034761f, 0.238109f, 0.970230f}, {0.008454f, 0.037233f, 0.002014f, 0.999269f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+};
+
+constexpr float kHandPoseShellPinch[5][4][4] = {
+    {{-0.006474f, 0.000639f, 0.502975f, 0.864277f}, {-0.020694f, -0.040658f, 0.453345f, 0.890167f}, {0.000000f, 0.000000f, 0.191630f, 0.981467f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.008553f, -0.012666f, 0.592368f, 0.805523f}, {0.032604f, 0.046568f, 0.572691f, 0.817798f}, {0.000000f, 0.000000f, 0.178539f, 0.983933f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.146723f, 0.086587f, 0.618195f, 0.767340f}, {-0.028192f, -0.019942f, 0.531783f, 0.846176f}, {-0.056551f, -0.023627f, 0.190728f, 0.979728f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{-0.108204f, -0.012020f, 0.693364f, 0.712316f}, {0.032524f, 0.055763f, 0.502823f, 0.861976f}, {-0.000000f, 0.000000f, 0.095990f, 0.995382f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+    {{0.371257f, -0.668757f, 0.058904f, 0.641454f}, {-0.015145f, 0.007519f, 0.019515f, 0.999667f}, {0.013575f, 0.035148f, 0.200376f, 0.978994f}, {0.000000f, 0.000000f, 0.000000f, 1.000000f}},
+};
+
 Quat slerp_short(const Quat& a, const Quat& b_in, float t) {
     Quat b = b_in;
     float d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
@@ -353,6 +388,137 @@ bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose
         }
     }
     return true;
+}
+
+void custom_hand_pose_joints(const CustomHandPose& pose, float out[kHandFingers][4][4]) {
+    for (int f = 0; f < kHandFingers; ++f) {
+        const FingerPose& fp = pose.trim.finger[f];
+        for (int j = 0; j < 4; ++j) {
+            const Quat qo{kHandPoseOpen[f][j][0], kHandPoseOpen[f][j][1], kHandPoseOpen[f][j][2], kHandPoseOpen[f][j][3]};
+            const Quat qf{kHandPoseFist[f][j][0], kHandPoseFist[f][j][1], kHandPoseFist[f][j][2], kHandPoseFist[f][j][3]};
+            const Quat qr{kHandPoseRest[f][j][0], kHandPoseRest[f][j][1], kHandPoseRest[f][j][2], kHandPoseRest[f][j][3]};
+            float c = finite_or(fp.curl, 0.0f);
+            if (j < kHandSegments) c += finite_or(fp.seg[j], 0.0f);
+            const Quat arc = (c >= 0.0f) ? slerp_short(qr, qf, c) : slerp_short(qr, qo, -c);
+            Quat q = arc;
+            if (pose.has_base) {
+                const Quat b = normalized(Quat{pose.base[f][j][0], pose.base[f][j][1], pose.base[f][j][2], pose.base[f][j][3]});
+                q = (c != 0.0f) ? normalized(b * (conjugate(qr) * arc)) : b;   // the arc's move from rest, from the base
+            }
+            if (j < kHandSegments) {
+                const float deg[3] = {finite_or(fp.rot[j][0], 0.0f), finite_or(fp.rot[j][1], 0.0f), finite_or(fp.rot[j][2], 0.0f)};
+                if (deg[0] != 0.0f || deg[1] != 0.0f || deg[2] != 0.0f) q = normalized(q * quat_from_xyz_deg(deg));
+            }
+            out[f][j][0] = q.x; out[f][j][1] = q.y; out[f][j][2] = q.z; out[f][j][3] = q.w;
+        }
+    }
+}
+
+bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape shape, float weight) {
+    if (palette == nullptr) return false;
+    const float (*table)[4][4] = nullptr;
+    switch (shape) {
+        case HeldShape::Magazine: table = kHandPoseMagazine; break;
+        case HeldShape::Shell:    table = kHandPoseShell;    break;
+        case HeldShape::Handle:   table = kHandPoseHandle;   break;
+        case HeldShape::ShellPinch: table = kHandPoseShellPinch; break;
+        default: return true;
+    }
+    return apply_finger_rotations(palette, arm, table, weight);
+}
+
+bool apply_finger_rotations(BlamMatrix4x3* palette, const ArmNodes& arm, const float (*table)[4][4], float weight) {
+    if (palette == nullptr) return false;
+    if (table == nullptr) return true;
+    weight = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 0.0f;
+    if (weight <= 0.001f) return true;
+    const Mat3 wrist_basis = orthonormal_basis(palette[arm.wrist]);
+    if (!valid_basis(wrist_basis)) return false;
+    const Vec3 wrist_pos = palette[arm.wrist].position;
+    // Which hand, for the skeleton offsets: as apply_hand_pose (the middle knuckle's side of the wrist).
+    float side = 0.0f;
+    {
+        const Vec3 m0 = transform_vector(transpose(wrist_basis), palette[arm.middle[0]].position - wrist_pos);
+        if (m0.y < -0.03f && m0.y > -0.05f) side = 1.0f;
+        else if (m0.y > 0.03f && m0.y < 0.05f) side = -1.0f;
+    }
+    const FingerChain* chains[5] = {&arm.index, &arm.middle, &arm.ring, &arm.pinky, &arm.thumb};
+    for (std::size_t f = 0; f < 5; ++f) {
+        const FingerChain& ch = *chains[f];
+        Mat3 cur_rel[4];
+        Vec3 cur_off[4];
+        Mat3 pb = wrist_basis;
+        Vec3 pp = wrist_pos;
+        for (std::size_t j = 0; j < ch.size(); ++j) {
+            const Mat3 nb = orthonormal_basis(palette[ch[j]]);
+            if (!valid_basis(nb)) return false;
+            const Mat3 pinv = transpose(pb);
+            cur_rel[j] = multiply(pinv, nb);
+            cur_off[j] = transform_vector(pinv, palette[ch[j]].position - pp);
+            pb = nb;
+            pp = palette[ch[j]].position;
+        }
+        pb = wrist_basis;
+        pp = wrist_pos;
+        for (std::size_t j = 0; j < ch.size(); ++j) {
+            const Quat rec{table[f][j][0], table[f][j][1], table[f][j][2], table[f][j][3]};
+            const Quat q = slerp_short(rotation_from_basis(cur_rel[j]), rec, weight);
+            const Mat3 rel = rotation_basis(q);
+            if (!valid_basis(rel)) return false;
+            const Mat3 nb = multiply(pb, rel);
+            Vec3 off = cur_off[j];
+            if (side != 0.0f && j < 4u) {
+                const Vec3 bone{side * kHandBoneOffsetL[f][j][0], side * kHandBoneOffsetL[f][j][1],
+                                side * kHandBoneOffsetL[f][j][2]};
+                off = cur_off[j] + (bone - cur_off[j]) * weight;
+            }
+            const Vec3 np = pp + transform_vector(pb, off);
+            BlamMatrix4x3& m = palette[ch[j]];
+            m.forward = nb.forward; m.left = nb.left; m.up = nb.up;
+            m.position = np;
+            pb = nb;
+            pp = np;
+        }
+    }
+    return true;
+}
+
+void rack_handle_relation(Vec3& pos, Mat3& basis) {
+    // handrec-04-ar.bin: the wrist position is the mean of frames 790-794 (within 1.3 cm), the axes frame 792's.
+    pos = Vec3{-0.02901f, 0.01631f, 0.03790f};
+    basis.forward = normalized(Vec3{-0.1167f, -0.9923f, -0.0407f});
+    basis.left    = normalized(Vec3{-0.1495f,  0.0580f, -0.9871f});
+    basis.up      = normalized(Vec3{ 0.9818f, -0.1091f, -0.1552f});
+}
+
+Vec3 rack_handle_rest() {
+    // The rifle's handle part (Ejector_L) rests at (5.93, -1.26, 16.69) cm in its gun mesh's frame (the part
+    // recorder, 463 of 480 ticks), which is the marker's with x and y swapped: (-1.26, 5.93, 16.69) / 304.8.
+    return Vec3{-0.0041339f, 0.0194554f, 0.0547572f};
+}
+
+void rack_handle_offset(Vec3& off, Mat3& basis) {
+    Vec3 pos{};
+    rack_handle_relation(pos, basis);
+    off = pos - rack_handle_rest();
+}
+
+void shell_port_relation(float u, Vec3& pos, Mat3& basis) {
+    // handrec-03-shotgun.bin: frame 422, the shell at the door (the wrist 7.8 cm along the barrel), and frame 426,
+    // pushed home (16.4 cm along); the part recorder's three loads put the wrist within 1 cm of these.
+    if (!(u > 0.0f)) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    const Vec3 p0{-0.03836f, 0.02572f, 0.09509f};
+    const Vec3 p1{-0.04193f, 0.05378f, 0.09505f};
+    Mat3 b0{}, b1{};
+    b0.forward = normalized(Vec3{-0.1602f, -0.0324f, -0.9866f});
+    b0.left    = normalized(Vec3{-0.9636f, -0.2117f,  0.1634f});
+    b0.up      = normalized(Vec3{-0.2142f,  0.9768f,  0.0027f});
+    b1.forward = normalized(Vec3{-0.2008f,  0.3518f, -0.9143f});
+    b1.left    = normalized(Vec3{-0.8576f, -0.5142f, -0.0094f});
+    b1.up      = normalized(Vec3{-0.4734f,  0.7822f,  0.4050f});
+    pos = Vec3{p0.x + (p1.x - p0.x) * u, p0.y + (p1.y - p0.y) * u, p0.z + (p1.z - p0.z) * u};
+    basis = slerp_basis(b0, b1, u);
 }
 
 void apply_rigid_delta(BlamMatrix4x3* palette, const std::uint8_t* nodes, std::size_t count,
@@ -1190,6 +1356,46 @@ bool blend_hand_to_rest(BlamMatrix4x3* palette, const ArmNodes& arm, const RestN
         if (!valid_basis(live) || !valid_basis(want)) continue;
         const Mat3 b = slerp_basis(live, want, weight);
         const Vec3 p = wp + transform_vector(wb, rest[i].pos);
+        n.forward = b.forward; n.left = b.left; n.up = b.up;
+        n.position = n.position + (p - n.position) * weight;
+    }
+    return true;
+}
+
+bool capture_arm_rest(const BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, RestNode* out, std::size_t out_count) {
+    if (palette == nullptr || out == nullptr || arm.shoulder_subtree == nullptr || out_count < arm.shoulder_count) return false;
+    const Mat3 rb = orthonormal_basis(palette[root]);
+    if (!valid_basis(rb)) return false;
+    const Mat3 rinv = transpose(rb);
+    const Vec3 rp   = palette[root].position;
+    for (std::size_t i = 0; i < arm.shoulder_count; ++i) {
+        const BlamMatrix4x3& n = palette[arm.shoulder_subtree[i]];
+        const Mat3 nb = orthonormal_basis(n);
+        if (!valid_basis(nb)) return false;   // all or nothing: a half-captured arm is not a rest
+    }
+    for (std::size_t i = 0; i < arm.shoulder_count; ++i) {
+        const BlamMatrix4x3& n = palette[arm.shoulder_subtree[i]];
+        out[i].pos   = transform_vector(rinv, n.position - rp);
+        out[i].basis = multiply(rinv, orthonormal_basis(n));
+    }
+    return true;
+}
+
+bool blend_arm_to_rest(BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, const RestNode* rest, std::size_t rest_count,
+                       float weight) {
+    if (palette == nullptr || rest == nullptr || arm.shoulder_subtree == nullptr || rest_count < arm.shoulder_count) return false;
+    weight = std::clamp(weight, 0.0f, 1.0f);
+    if (weight <= 0.0f) return true;
+    const Mat3 rb = orthonormal_basis(palette[root]);
+    if (!valid_basis(rb)) return false;
+    const Vec3 rp = palette[root].position;
+    for (std::size_t i = 0; i < arm.shoulder_count; ++i) {
+        BlamMatrix4x3& n = palette[arm.shoulder_subtree[i]];
+        const Mat3 live = orthonormal_basis(n);
+        const Mat3 want = multiply(rb, rest[i].basis);
+        if (!valid_basis(live) || !valid_basis(want)) continue;
+        const Mat3 b = slerp_basis(live, want, weight);
+        const Vec3 p = rp + transform_vector(rb, rest[i].pos);
         n.forward = b.forward; n.left = b.left; n.up = b.up;
         n.position = n.position + (p - n.position) * weight;
     }

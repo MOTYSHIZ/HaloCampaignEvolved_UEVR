@@ -37,6 +37,8 @@ void features_log_resolved();
 // menu_bridge_tick's status file: whether the registry's extras changed since last written, and the author's
 // status text with them appended (refmissing, devmissing, the auto-height line).
 bool features_menu_status_changed();
+// Something the menu shows changed while it was closed (a calibration ended): the next poll writes the status anyway.
+void features_menu_status_dirty();
 std::string features_menu_status_text(const char* status);
 
 } // namespace halo

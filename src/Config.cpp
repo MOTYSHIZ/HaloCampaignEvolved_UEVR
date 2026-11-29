@@ -62,6 +62,12 @@ static bool parse_scope_key(const char* key, double v) {
     // Ceiling 300, not a "sane magnification": the scope's effectiveness depends on the pane
     // SCALE, so a small far pane legitimately wants very high magnification to matter.
     else if (_stricmp(key, "scopezoom")   == 0) g_cfg.scope_zoom     = clampf((float)v, 1.05f, 300.0f);
+    else if (_stricmp(key, "scopeframe")  == 0) g_cfg.scope_frame    = (v != 0.0);
+    else if (_stricmp(key, "scopeframeforce") == 0) g_cfg.scope_frame_force = clampf((float)v, 0.0f, 120.0f);
+    else if (_stricmp(key, "scopeframetrace") == 0) g_cfg.scope_frame_trace = (int)clampf((float)v, 0.0f, 20000.0f);
+    else if (_stricmp(key, "scopeframehudwidth") == 0) g_cfg.scope_frame_hud_width = clampf((float)v, 0.5f, 2.0f);
+    else if (_stricmp(key, "scopeframesize") == 0) g_cfg.scope_frame_size = clampf((float)v, 10.0f, 170.0f);
+    else if (_stricmp(key, "scopeframestrength") == 0) g_cfg.scope_frame_strength = clampf((float)v, 0.25f, 8.0f);
     else if (_stricmp(key, "scoperes")    == 0) g_cfg.scope_rt_size  = (int)clampf((float)v, 128.0f, 2048.0f);
     else if (_stricmp(key, "scopediv")    == 0) g_cfg.scope_div      = (int)clampf((float)v, 1.0f, 8.0f);
     // EVERY PLACEMENT KEY RE-VALIDATES THE BLOCK, exactly as aimoffyaw/aimoffpitch do.
@@ -374,7 +380,7 @@ char g_bind_capture_key[32] = {0};
 // line survives every update and never does anything.
 static const char* const BIND_KEYS[] = {
     "bindcrouch", "bindmelee", "bindreload", "bindscope", "binddpadshift", "bindequip",
-    "mapfrom", "mapto", "maprstickdown", "mapmenuback", "grenadefrom", "grenadeaction",
+    "mapfrom", "mapto", "maprstickdown", "maprstickup", "mapmenuback", "grenadefrom", "grenadeaction",
     "rgripmask",
 };
 
@@ -479,6 +485,16 @@ static void strip_calib_keys(const char* const* keys, size_t count) {
     for (size_t i = 0; i < count; ++i) upsert_user_key(calib, keys[i], "", true);
     if (text_has_active_keys(calib)) write_text_file(g_calib_path, calib);
     else                             DeleteFileA(g_calib_path);
+}
+
+// One active `key=` line in halo_vr_user.cfg set to `line` (a calibration saving a player setting), as if
+// the menu had set it. Game thread. False when the file could not be written.
+bool user_cfg_set_line(const char* key, const char* line) {
+    if (g_user_cfg_path[0] == 0 || key == nullptr || line == nullptr) return false;
+    std::string user;
+    read_text_file(g_user_cfg_path, user);
+    upsert_user_key(user, key, line, false);
+    return write_text_file(g_user_cfg_path, user);
 }
 
 // Defined with load_config's change gate further down; the bridge reuses it so both pollers
@@ -699,9 +715,11 @@ int menu_bridge_tick() {
     // tracked its own click would keep claiming "armed" after the gesture had already spent it.
     const int griparm   = grip_offset_armed()  ? 1 : 0;
     features_publish_if_missing(g_data_dir);   // FEATURE REGISTRY hook
+    // Asked first, not inside the chain: it also takes the "write it anyway" flag, which a write for another reason must clear.
+    const bool menu_changed = features_menu_status_changed();
     if (mode != s_last_status || barmed != s_last_bind || hready != s_last_hand ||
         scopearm != s_last_scopearm || scopebase != s_last_scopebase ||
-        griparm != s_last_griparm || features_menu_status_changed() ||
+        griparm != s_last_griparm || menu_changed ||
         strncmp(s_last_bindkey, g_bind_capture_key, sizeof(s_last_bindkey)) != 0) {
         s_last_status = mode;
         s_last_bind   = barmed;
@@ -1128,6 +1146,17 @@ static bool parse_weapon_grip(const char* val) {
     w.off_z = clampf((float)atof(tok), -50.0f, 50.0f);
     tok = strtok_s(nullptr, ",", &ctx);
     if (tok != nullptr) w.at_x = clampf((float)atof(tok), -200.0f, 200.0f);
+    // The zone's own size (optional, all three or none): radius, near end, far end, metres.
+    {
+        float z[3]; int n = 0;
+        for (; n < 3; ++n) { tok = strtok_s(nullptr, ",", &ctx); if (tok == nullptr) break; z[n] = (float)atof(tok); }
+        if (n == 3 && z[0] > 0.0f && z[2] > z[1]) {
+            w.has_zone = true;
+            w.zone_radius_m = clampf(z[0], 0.01f, 0.5f);
+            w.zone_min_m    = clampf(z[1], -1.0f, 2.0f);
+            w.zone_max_m    = clampf(z[2], w.zone_min_m + 0.01f, 2.5f);
+        }
+    }
 
     // REPLACE BY MATCH, for the same reason wpnfix does it: the lookup returns the first hit, so a
     // second entry for one weapon would be dead weight that reads like a working override.
@@ -1389,6 +1418,8 @@ static bool parse_holster_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "meleeaimramp") == 0) { g_cfg.melee_aim_ramp_ms = (int)clampf((float)v, 1.0f, 2000.0f); return true; }
     if (_stricmp(key, "holsteryawdead") == 0) { g_cfg.holster_yaw_dead = clampf((float)v, 0.0f, 180.0f); return true; }
     if (_stricmp(key, "holsteryawrate") == 0) { g_cfg.holster_yaw_rate = clampf((float)v, 0.0f, 360.0f); return true; }
+    if (_stricmp(key, "holsteryawlookdown") == 0) { g_cfg.holster_yaw_lookdown = clampf((float)v, -90.0f, 90.0f); return true; }
+    if (_stricmp(key, "holsteryawcatch") == 0) { g_cfg.holster_yaw_catch = clampf((float)v, 0.0f, 5.0f); return true; }
     if (_stricmp(key, "holsterneckdown") == 0) { g_cfg.holster_neck_down = clampf((float)v, 0.0f, 0.5f); return true; }
     if (_stricmp(key, "holsterneckback") == 0) { g_cfg.holster_neck_back = clampf((float)v, 0.0f, 0.5f); return true; }
     if (_stricmp(key, "holsterswapmask")  == 0) { g_cfg.holster_swap_mask  = (int)strtol(val, nullptr, 0); return true; }
@@ -1486,6 +1517,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "parecoil")      == 0) { g_cfg.pa_recoil         = (float)v; return true; }
     if (_stricmp(key, "parecoilmax")   == 0) { g_cfg.pa_recoil_max_cm  = (float)v; return true; }
     if (_stricmp(key, "pasupmirror")   == 0) { g_cfg.pa_support_mirror = (v != 0.0); return true; }
+    if (_stricmp(key, "pasupfixed")    == 0) { g_cfg.pa_support_fixed  = (v != 0.0); return true; }
     if (_stricmp(key, "pawpnlift")     == 0) { g_cfg.pa_wpn_lift      = (int)v; return true; }
     if (_stricmp(key, "pawpnyaw")      == 0) { g_cfg.pa_wpn_yaw       = (float)v; return true; }
     if (_stricmp(key, "pawpnpitch")    == 0) { g_cfg.pa_wpn_pitch     = (float)v; return true; }
@@ -1510,6 +1542,8 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "twohand")        == 0) { g_cfg.two_hand      = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "twohandaim")     == 0) { g_cfg.two_hand_aim  = (v != 0.0); return true; }
     if (_stricmp(key, "twohandrig")     == 0) { g_cfg.two_hand_rig  = (v != 0.0); return true; }
+    if (_stricmp(key, "twohandlive")    == 0) { g_cfg.two_hand_live = (v != 0.0); return true; }
+    if (_stricmp(key, "twohandprobe")   == 0) { g_cfg.two_hand_probe = (int)clampf((float)v, 0.0f, 1000.0f); return true; }
     if (_stricmp(key, "twohandlog")     == 0) { g_cfg.two_hand_log  = (v != 0.0); return true; }
     // base 0 so the mask can be written 0x0100 (readable) or 256 (not), as elsewhere in this file.
     if (_stricmp(key, "bindtwohand")    == 0) { g_cfg.bind_two_hand = (int)strtol(val, nullptr, 0); return true; }
@@ -1525,6 +1559,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "dpadheadhyst")  == 0) { g_cfg.dpad_head_hyst_cm = clampf((float)v, 0.0f, 40.0f); return true; }
     if (_stricmp(key, "dpadheaddwell") == 0) { g_cfg.dpad_head_dwell_ms = (int)clampf((float)v, 0.0f, 2000.0f); return true; }
     if (_stricmp(key, "pausehead")     == 0) { g_cfg.pause_head         = (v != 0.0); return true; }
+    if (_stricmp(key, "pausechord")    == 0) { g_cfg.pause_chord        = (v != 0.0); return true; }
     // THE BUTTON-REMAP FAMILY, moved off parse_config_key_2's else-if chain (2026-09-05) when
     // adding the rgrip* pair tripped C1061 for the third time. The whole family moved rather than
     // just the two new keys, so the next control binding is an edit and not another refactor --
@@ -1533,6 +1568,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "mapdpadshift")  == 0) { g_cfg.map_dpad_shift  = (v != 0.0); return true; }
     if (_stricmp(key, "mapdpaddz")     == 0) { g_cfg.map_dpad_dz     = clampf((float)v, 0.2f, 0.95f); return true; }
     if (_stricmp(key, "maprstickdown") == 0) { g_cfg.map_rstick_down = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "maprstickup")   == 0) { g_cfg.map_rstick_up   = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "maprstickdz")   == 0) { g_cfg.map_rstick_dz   = clampf((float)v, 0.2f, 0.95f); return true; }
     if (_stricmp(key, "mapfrom")       == 0) { g_cfg.map_from        = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "mapto")         == 0) { g_cfg.map_to          = (int)strtol(val, nullptr, 0); return true; }
@@ -1590,6 +1626,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "gripswallow")   == 0) { g_cfg.grip_swallow     = (v != 0.0); return true; }
     if (_stricmp(key, "gripzoom")      == 0) { g_cfg.grip_zoom        = (v != 0.0); return true; }
     if (_stricmp(key, "reloadhold")     == 0) { g_cfg.reload_hold_ms   = (int)clampf((float)v, 60.0f, 2000.0f); return true; }
+    if (_stricmp(key, "reloadwithhold") == 0) { g_cfg.reload_withhold  = v != 0.0; return true; }
     if (_stricmp(key, "reloadlog")      == 0) { g_cfg.reload_log       = (v != 0.0); return true; }
     if (_stricmp(key, "handsvr")        == 0) { g_cfg.hands_vr         = (v != 0.0); return true; }
     if (_stricmp(key, "handscale")      == 0) { g_cfg.hand_scale       = clampf((float)v, 0.001f, 5.0f); return true; }
@@ -1618,6 +1655,12 @@ void parse_config_key_2(const char* key, const char* val, double v) {
         if (parse_xrlayer_key(key, v)) return;
         if (parse_holster_key(key, val, v)) return;
         if (features_parse_key(key, val, v)) return;
+        // Flat links, not else-if rungs (C1061): the moving shooter's lead (AimConverge.hpp).
+        if (_stricmp(key, "aimmovelead")       == 0) { g_cfg.aim_move_lead = (v != 0.0); return; }
+        if (_stricmp(key, "zoomtaphold")       == 0) { g_cfg.zoom_tap_hold = (v != 0.0); return; }
+        if (_stricmp(key, "zoomtapms")         == 0) { g_cfg.zoom_tap_ms = clampf((float)v, 80.0f, 1000.0f); return; }
+        if (_stricmp(key, "aimmoveleadms")     == 0) { g_cfg.aim_move_lead_ms = clampf((float)v, -1.0f, 200.0f); return; }
+        if (_stricmp(key, "aimmoveleadstepms") == 0) { g_cfg.aim_move_lead_step_ms = clampf((float)v, 0.0f, 100.0f); return; }
         if (_stricmp(key, "attachpermanent") == 0) g_cfg.attach_permanent = (v != 0.0);
         else if (_stricmp(key, "gainadapt")   == 0) g_cfg.gain_adapt    = (v != 0.0);
         else if (_stricmp(key, "huddump")    == 0) g_cfg.hud_dump      = (v != 0.0);
