@@ -810,10 +810,27 @@ static bool parse_viewfix_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "cullhead")   == 0) { g_cfg.cull_head   = (v != 0.0); return true; }
     if (_stricmp(key, "fxcullfix")  == 0) { g_cfg.fx_cull_fix = (v != 0.0); return true; }
     if (_stricmp(key, "culldist")   == 0) { g_cfg.cull_dist   = clampf((float)v, 10000.0f, 100000000.0f); return true; }
+    if (_stricmp(key, "headcull")    == 0) { g_cfg.head_cull     = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullobj") == 0) { g_cfg.head_cull_obj = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullfx")  == 0) { g_cfg.head_cull_fx  = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullnia") == 0) { g_cfg.head_cull_nia = (v != 0.0); return true; }
+    if (_stricmp(key, "headcullfov") == 0) { g_cfg.head_cull_fov = clampf((float)v, 90.0f, 170.0f); return true; }
+    if (_stricmp(key, "headculllog") == 0) { g_cfg.head_cull_log = (v != 0.0); return true; }
     if (_stricmp(key, "navdump")    == 0) { g_cfg.nav_dump    = (int)v; return true; }
     if (_stricmp(key, "navfix")     == 0) { g_cfg.nav_fix     = (v != 0.0); return true; }
     if (_stricmp(key, "navproject") == 0) { g_cfg.nav_project = (v != 0.0); return true; }
     if (_stricmp(key, "navrender")  == 0) { g_cfg.nav_render  = (v != 0.0); return true; }
+    if (_stricmp(key, "trackerhead")     == 0) { g_cfg.tracker_head      = (v != 0.0); return true; }
+    if (_stricmp(key, "trackercompass")  == 0) { g_cfg.tracker_compass   = (v != 0.0); return true; }
+    if (_stricmp(key, "trackerheadsign") == 0) { g_cfg.tracker_head_sign = (v < 0.0) ? -1.0f : 1.0f; return true; }
+    if (_stricmp(key, "trackerheadpivot") == 0) {
+        float px = 0.5f, py = 0.5f;
+        if (sscanf_s(val, "%f,%f", &px, &py) == 2) {
+            g_cfg.tracker_head_pivot[0] = clampf(px, -1.0f, 2.0f);
+            g_cfg.tracker_head_pivot[1] = clampf(py, -1.0f, 2.0f);
+        }
+        return true;
+    }
     if (_stricmp(key, "navworld")      == 0) { g_cfg.nav_world       = (v != 0.0); return true; }
     if (_stricmp(key, "navworlddist")  == 0) { g_cfg.nav_world_dist  = clampf((float)v, 200.0f, 20000.0f); return true; }
     if (_stricmp(key, "navworldscale") == 0) { g_cfg.nav_world_scale = clampf((float)v, 0.01f, 2.0f); return true; }

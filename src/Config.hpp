@@ -1219,6 +1219,34 @@ struct Config {
     // old tick-rate direct write, kept for A/B.
     bool  nav_render  = true;
 
+    // HEAD-RELATIVE MOTION TRACKER (trackerhead). The HUD tracker draws its contacts relative to
+    // the game camera's yaw, and the aim driver points that camera along the WEAPON, while the HUD
+    // itself rides the head (UI_FollowView). So "up" on the tracker was wherever the gun pointed:
+    // sweep the weapon and every contact swung around the disc with nothing having moved. The fix
+    // turns the widget that paints the contacts (HaloUIMotionTrackerImage, inside
+    // WBP_MotionTracker) by aim yaw minus rendered view yaw, so up is where the player LOOKS. Only
+    // the contacts turn; the disc art stays as drawn. Applied at render rate, released to zero in
+    // stick mode, in menus and whenever the view lock is not the one composing the view. 0 = the
+    // game's own aim-relative tracker.
+    // The wrist HUD's tracker (wristradar) is deliberately NOT covered: that panel is fixed to the
+    // hand or the weapon, where weapon-forward-up is the physically consistent reading.
+    bool  tracker_head = true;
+    // Rotation sense of the correction. +1 = UMG's clockwise-positive angle matches UE's
+    // clockwise-positive yaw (the derivation); -1 is the A/B if contacts turn the wrong way --
+    // a wrong sign is invisible with the gun dead ahead and doubles as it sweeps away.
+    float tracker_head_sign = 1.0f;
+    // Render transform pivot, as fractions of the contact widget's box. The contacts are assumed
+    // to orbit its centre; if they visibly orbit some other point while the weapon sweeps, the
+    // disc is drawn off-centre in the box and this is the steer-by-eye corrector.
+    float tracker_head_pivot[2] = {0.5f, 0.5f};
+    // THE TRACKER'S NORTH ARROW (trackercompass, a part of trackerhead). The arrow that orbits the
+    // disc is not one of the contacts: the tracker blueprint feeds the game's compass yaw to the
+    // background material, so turning the contact widget leaves it following the gun. On, the
+    // blueprint's own setter is called each frame with the compass as it would read at the head's
+    // yaw. How the compass relates to the camera yaw is measured in play, not assumed, and the
+    // arrow stays as the game draws it until that is known. 0 = contacts only.
+    bool  tracker_compass = true;
+
     // WORLD-SPACE NAVPOINTS -- the lane with no angular ceiling (the flat quad spans only
     // ??20.7??????12??, so no screen-space math can put a marker on an enemy 30?? off-centre). One
     // mesh marker per live navpoint, placed along the true world direction recovered by
@@ -1429,6 +1457,24 @@ struct Config {
     // effect; the key stays only so a future build with different semantics can be probed
     // without a code change.
     bool  cull_head   = false;
+
+    // HEAD-KEYED CULLING (HeadCull.cpp). Three of the game's culls judge "in view" against the GAME
+    // camera, which the aim driver points along the controller, so things vanish when the gun points
+    // away from them although the headset sees them. Each lane hands its cull a frustum built from the
+    // rendered head view instead:
+    //   head_cull_obj  object relevancy: past the cull distance, an object counts as seen if it is in
+    //                  the head frustum (or Blam's own view, as before); also the facing weight
+    //   head_cull_fx   Blam effect culling (effects past 30 m and outside the view are never spawned)
+    //   head_cull_nia  Niagara view-frustum culling, every effect type
+    // head_cull is the master; the lane keys exist for A/B. head_cull_fov is the frustum's full angle,
+    // both axes, wider than any headset on purpose: the margin covers a fast head turn before the
+    // culled thing is spawned again. head_cull_log = a summary every ~10 s.
+    bool  head_cull     = true;
+    bool  head_cull_obj = true;
+    bool  head_cull_fx  = true;
+    bool  head_cull_nia = true;
+    float head_cull_fov = 140.0f;
+    bool  head_cull_log = false;
 
     // DEV: one-shot navpoint/CHUD recon dump (edge-triggered on value change) -- the waypoint
     // lever-1 design input. Parsed always, acts only in HALO_VR_DEV builds.
