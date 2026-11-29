@@ -69,6 +69,9 @@ std::atomic<float> g_half_deg{70.0f};
 // Per-lane counters since the last summary / watchdog tick.
 std::atomic<uint32_t> g_obj_calls{0}, g_obj_rescued{0}, g_fx_calls{0}, g_fx_written{0},
                       g_nia_calls{0}, g_nia_written{0}, g_no_head{0};
+// The Niagara lane has written the head's planes at least once (headcull_niagara_follows_head). Not the call
+// count: a detour that is called but never writes (a plane count other than 6, no fresh head view) changes nothing.
+std::atomic<bool> g_nia_wrote_ever{false};
 
 // ---- LANE 1: OBJECT RELEVANCY -------------------------------------------------------------------
 //
@@ -245,7 +248,8 @@ uintptr_t hooked_nia_init(void* self, const void* world_view) {
         g_nia_calls.fetch_add(1, std::memory_order_relaxed);
         auto* s = static_cast<uint8_t*>(self);
         HeadView hv;
-        if (*reinterpret_cast<const int32_t*>(s + NIA_OFF_PLANESNUM) == 6 && read_head(&hv)) {
+        const bool six = *reinterpret_cast<const int32_t*>(s + NIA_OFF_PLANESNUM) == 6;
+        if (six && read_head(&hv)) {
             Plane* p = inline_array_data(s, NIA_OFF_PLANES, NIA_OFF_PLANESHEAP);
             p[0] = Plane{0, 0, 0, 0};    // near: none
             p[1] = Plane{0, 0, 0, 0};    // far: none
@@ -254,6 +258,9 @@ uintptr_t hooked_nia_init(void* self, const void* world_view) {
             p[4] = hv.side[1];           // left
             p[5] = hv.side[0];           // right
             g_nia_written.fetch_add(1, std::memory_order_relaxed);
+            g_nia_wrote_ever.store(true, std::memory_order_relaxed);
+        } else if (six) {
+            g_no_head.fetch_add(1, std::memory_order_relaxed);
         }
     }
     return ret;
@@ -474,6 +481,12 @@ void headcull_tick(bool in_gameplay) {
                              g_obj_rescued.exchange(0), g_fx_written.exchange(0), g_nia_written.exchange(0),
                              g_no_head.exchange(0));
     }
+}
+
+bool headcull_niagara_follows_head() {
+    return !g_shut.load(std::memory_order_relaxed) && g_sites[LANE_NIA].hook_id >= 0 &&
+           g_nia_on.load(std::memory_order_relaxed) && g_nia_wrote_ever.load(std::memory_order_relaxed) &&
+           !g_wd_said[LANE_NIA];
 }
 
 void headcull_shutdown() {
