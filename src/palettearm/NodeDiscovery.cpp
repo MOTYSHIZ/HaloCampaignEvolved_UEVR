@@ -815,7 +815,27 @@ Discovery discover_node_map(const BlamMatrix4x3* palette, std::uint32_t node_cou
 
 // ---- THE RESOLVER ------------------------------------------------------------------------------
 
+bool NodeMapResolver::take_table(const BlamMatrix4x3* palette, std::uint32_t node_count) {
+    if (!nodemap_validate(palette, node_count, hardcoded_node_map())) return false;
+    m_cached        = hardcoded_node_map();
+    m_tier          = NodeMapTier::Hardcoded;
+    m_have_cache    = true;
+    m_detail        = "ok";
+    m_cooldown      = 0;
+    m_cooldown_span = kRetryInterval;
+    return true;
+}
+
 const NodeMap* NodeMapResolver::resolve(const BlamMatrix4x3* palette, std::uint32_t node_count) {
+    // A DISCOVERED map gives way to the table as soon as the table passes. Discovery is the rung
+    // for a skeleton the table no longer describes; while the table still describes it, the table
+    // is the better answer -- it names the weapon marker, and a discovered map that passes the
+    // validator can still be wrong (see the order note below). Checked before the cached map,
+    // because the cached map passing is exactly the case this exists for.
+    if (m_have_cache && m_tier == NodeMapTier::Discovered && take_table(palette, node_count)) {
+        return &m_cached;
+    }
+
     // The cheap path, and the one that runs on nearly every frame: re-prove the cached map against
     // the palette in front of us. A weapon swap to a different skeleton fails here, which is what
     // drops the cache instead of posing the wrong rig.
@@ -839,6 +859,20 @@ const NodeMap* NodeMapResolver::resolve(const BlamMatrix4x3* palette, std::uint3
                                                            : m_cooldown_span * 2;
     ++m_attempts;
 
+    // THE TABLE FIRST, discovery only when the table fails. The other order shipped first and was
+    // wrong in the headset: on the first palette after a death or a checkpoint load, discovery
+    // "resolved" a map whose right wrist was the base of the LEFT pinky (node 52) and whose left
+    // wrist was a RIGHT ring-finger joint (66). It passed nodemap_validate(), which tests bone
+    // lengths and spans, not which hand a node belongs to, and it was kept until the weapon model
+    // changed: crossed hands, fingers stretched to the controllers, and no weapon marker, so the
+    // gun was never placed. The table passes on every shipped first-person skeleton, so this
+    // order costs nothing there; after a tag repack the table fails its validation, and discovery
+    // still runs exactly as before. Skipping discovery when the table passes also saves its
+    // search, the costliest thing in this file, on every resolve.
+    if (take_table(palette, node_count)) {
+        return &m_cached;
+    }
+
     m_last_discovery = discover_node_map(palette, node_count, &m_discovered);
     if (m_last_discovery == Discovery::Resolved) {
         m_discovered.bind();               // the copy below borrows these pointers
@@ -851,17 +885,10 @@ const NodeMap* NodeMapResolver::resolve(const BlamMatrix4x3* palette, std::uint3
         return &m_cached;
     }
 
-    if (nodemap_validate(palette, node_count, hardcoded_node_map())) {
-        m_cached        = hardcoded_node_map();
-        m_tier          = NodeMapTier::Hardcoded;
-        m_have_cache    = true;
-        m_detail        = "ok";
-        m_cooldown      = 0;
-        m_cooldown_span = kRetryInterval;
-        return &m_cached;
-    }
-
-    // Neither rung. Fail closed: the caller leaves the stock pose alone and says so.
+    // Neither rung. Fail closed: the caller leaves the stock pose alone and says so. The caller's
+    // log names the TABLE's failure, and discovery's own validation may have overwritten it since,
+    // so the table is judged once more to put its reason back (only on this rate-limited path).
+    (void)nodemap_validate(palette, node_count, hardcoded_node_map());
     m_detail = nodemap_last_failure();
     return nullptr;
 }
