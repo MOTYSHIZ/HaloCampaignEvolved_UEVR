@@ -1314,15 +1314,30 @@ bool drive_palette(const pa::PaletteAccess& access) {
             s_dump_prev = want;
         });
 
-    // The guard, now with a cascade in front of it. Rung 1 derives the map from THIS palette; both
-    // rungs are then judged by the same nodemap_validate(), which does not ask "did the numbers
-    // change" but "does the thing at this index behave like a wrist". A null return leaves the
-    // stock pose alone, which is the correct fail-closed answer.
-    // Resolve ONLY when we have no map, or the skeleton changed. A null result deliberately does
-    // NOT update the key: with no map we pose nothing, so the palette stays stock and retrying next
+    // The guard, now with a cascade in front of it. Rung 1 is the measured table, rung 2 derives
+    // the map from THIS palette; both are judged by the same nodemap_validate(), which does not ask
+    // "did the numbers change" but "does the thing at this index behave like a wrist". A null
+    // return leaves the stock pose alone, which is the correct fail-closed answer.
+    // Resolve when we have no map, or the skeleton changed. A null result deliberately does NOT
+    // update the key: with no map we pose nothing, so the palette stays stock and retrying next
     // frame is both safe and the only way back.
+    // ...and every kRetryInterval live frames while the map is a DISCOVERED one, so the resolver
+    // can hand over to the table as soon as it passes. Keyed on the skeleton alone, a discovered
+    // map taken from one odd frame (the first palette after a respawn) was kept until the next
+    // weapon change: crossed hands and a gun nobody placed.
+    static std::uint32_t s_discovered_frames = 0;
+    bool recheck_discovered = false;
+    if (s_map_cached != nullptr && !access.is_capture_bank &&
+        s_node_map.tier() == pa::NodeMapTier::Discovered) {
+        if (++s_discovered_frames >= pa::NodeMapResolver::kRetryInterval) {
+            s_discovered_frames = 0;
+            recheck_discovered  = true;
+        }
+    } else if (!access.is_capture_bank) {
+        s_discovered_frames = 0;
+    }
     if (s_map_cached == nullptr || access.model_tag != s_map_key_tag
-        || access.node_count != s_map_key_nodes) {
+        || access.node_count != s_map_key_nodes || recheck_discovered) {
         const pa::NodeMap* resolved = s_node_map.resolve(access.palette, access.node_count);
         if (resolved != nullptr) {
             s_map_cached    = resolved;
