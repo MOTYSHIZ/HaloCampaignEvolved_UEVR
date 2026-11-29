@@ -466,7 +466,7 @@ local reload_wpn = 0       -- the weapon in hand: 0 none, 1 no entry, 2 entry of
 local reload_wpn_name = ""
 -- What the weapon in hand has (one table: the main chunk is near Lua's 200-local limit): a cover (the rocket launcher),
 -- and a magazine the hand pulls out of the gun.
-local reload_has = { cover = false, pullmag = false, chamber = false, maggrip = false, magbutton = true }
+local reload_has = { cover = false, pullmag = false, chamber = false, maggrip = false, magbutton = true, absok = false, absolute = false }
 local reload_engine = 0    -- 1: manual reload runs, so the support grip zone has its live calibration
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
 local tier_state   = {}    -- tier name -> { on, source }
@@ -659,6 +659,8 @@ local function refresh()
     reload_has.chamber = status:match("reloadchamber=1") ~= nil
     reload_has.maggrip = status:match("reloadmaggrip=1") ~= nil
     reload_has.magbutton = status:match("reloadmagbutton=0") == nil
+    reload_has.absok    = status:match("reloadabsok=1") ~= nil
+    reload_has.absolute = status:match("reloadabsolute=1") ~= nil
     -- The feature registry lives in the plugin; the menu only draws what it publishes.
     local ftext = fs.read(FEAT_FILE)
     if ftext ~= nil and ftext ~= "" then
@@ -1361,6 +1363,18 @@ local function draw_reload_calibration()
            "forward. The RIGHT trigger saves (it does not fire). Saved for that weapon only, in halo_vr_reloads.json.\n" ..
            "Not needed on the Magnum: its slide locks back by itself.",
            "Turn off the locked-back position of the weapon in your hand.")
+        if reload_has.absok then
+            local achanged, av = imgui.checkbox("Charge handle ignores the game's animation", reload_has.absolute)
+            if achanged then fire(av and "reloadweapon:absolute:on" or "reloadweapon:absolute:off") end
+            if imgui.is_item_hovered() then
+                imgui.set_tooltip("For the weapon in your hand. On: its slide or charging handle sits only where your hand\n" ..
+                                  "pulls it, or at the locked-back position while the gun is empty -- whatever the game's\n" ..
+                                  "own animation does (the Battle Rifle's reload puts it back whenever the magazine is out).\n" ..
+                                  "Off: it moves with the game's animation, and your pull and the locked-back position add to it.\n" ..
+                                  "With it on, set a locked-back position (above), or an empty gun shows the part forward.\n" ..
+                                  "Saved in halo_vr_reloads.json (chargeHandle.absolute).")
+            end
+        end
         ma("reloadcal:anim:9", 7, 9, "Calibrate cover close animation (rocket launcher)", "Cancel cover close calibration", "coverclose",
            "For a weapon whose charge handle is a COVER (the rocket launcher): the stretch of its animation your hand\n" ..
            "scrubs as it pushes the cover shut -- START the cover open, END shut. Its lift is the UNLOCK animation\n" ..
