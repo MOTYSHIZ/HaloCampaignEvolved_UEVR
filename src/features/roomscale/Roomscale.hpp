@@ -9,7 +9,7 @@
 // FEATURE roomscale. Hook slots: parse_key (roomscale*, roomscalethrottleoff*, roomscalethrottleysign,
 // bob*), game_tick_before_leash (camera bob and the throttle-frame probe log), leash_block_wanted,
 // leash_lateral (the walk, and the leash at roomscale's radius), xinput_before_brake (the stick
-// injection), sim_unit_state_end (throttle mode 3) and render_frame (the view recenter, off by default:
+// injection), sim_unit_state_end (throttle mode 3) and render_frame (the view recenter, on by default:
 // roomscalerecenter*, ViewRecenterLogic.hpp). Table: kRoomscaleHooks.
 
 #include "features/FeatureHooks.hpp"

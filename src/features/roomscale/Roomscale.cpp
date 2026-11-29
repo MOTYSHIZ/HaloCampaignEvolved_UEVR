@@ -89,6 +89,11 @@ bool rs_cmd_fresh() {
 // (the blend is linear in time, not per call). The render pass never waits on the lock.
 std::mutex g_rs_origin_mtx;
 std::atomic<bool>      g_rc_admit{false};        // game tick: roomscale's own rs_ok, with a readable eye
+// When g_rc_admit was last written. Only the leash block writes it, and that block does not run every
+// tick: not under the vehicle camera's anchor with hmdleash=0, nor on a tick whose head pose fails the
+// plausibility gate. An admission older than kRcAdmitFreshMs (three ticks) is not one.
+std::atomic<long long> g_rc_admit_ms{0};
+constexpr long long    kRcAdmitFreshMs = 100;
 std::atomic<float>     g_rc_eye_z_m{0.0f};       // game tick: the body's eye height, world metres
 std::atomic<bool>      g_rc_stick_held{false};   // XInput: the walking stick is past roomscale's yield
 std::atomic<bool>      g_rc_jump_held{false};    // XInput: the jump bit, as the game is fed it
@@ -105,6 +110,7 @@ rs_recenter::Settings rc_settings(const Config& cfg) {
     s.jump = cfg.roomscale_recenter_jump;        s.jumpSeconds = cfg.roomscale_recenter_jump_s;
     s.moveStart = cfg.roomscale_recenter_start;  s.moveStartSeconds = cfg.roomscale_recenter_start_s;
     s.moving = cfg.roomscale_recenter_walk;      s.movingSpeed = cfg.roomscale_recenter_walk_speed * 0.01f;   // cm/s -> m/s
+    s.maxSpeed = cfg.roomscale_recenter_max_speed * 0.01f;
     return s;
 }
 
@@ -132,6 +138,7 @@ bool roomscale_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "roomscalerecenterstarttime") == 0) { g_cfg.roomscale_recenter_start_s = rs_recenter::ClampSeconds((float)v, 0.20f); return true; }
     if (_stricmp(key, "roomscalerecenterwalk")      == 0) { g_cfg.roomscale_recenter_walk = (v != 0.0); return true; }
     if (_stricmp(key, "roomscalerecenterwalkspeed") == 0) { g_cfg.roomscale_recenter_walk_speed = 100.0f * rs_recenter::ClampSpeed((float)v * 0.01f, 0.50f); return true; }
+    if (_stricmp(key, "roomscalerecentermaxspeed")  == 0) { g_cfg.roomscale_recenter_max_speed = 100.0f * rs_recenter::ClampCapSpeed((float)v * 0.01f, 3.0f); return true; }
     if (_stricmp(key, "roomscalerecenterjumpmask")  == 0) { g_cfg.roomscale_recenter_jump_mask = (int)(strtol(val, nullptr, 0) & 0xFFFF); return true; }
     if (_stricmp(key, "roomscalethrottle")  == 0) { g_cfg.roomscale_throttle = (int)v; return true; }
     if (_stricmp(key, "roomscalethrspeed")  == 0) { g_cfg.roomscale_thr_speed = clampf((float)v, 0.5f, 30.0f); return true; }
@@ -216,8 +223,17 @@ void roomscale_render_frame() {
     const long long now_ms = rs_now_ms();
     const long long input_age = now_ms - g_rc_input_ms.load(std::memory_order_relaxed);
     const bool input_fresh = input_age >= 0 && input_age <= kRsCmdFreshMs;
-    const Refusal blocked = !rs_cmd_fresh() ? Refusal::NoFollow
-                          : !g_rc_admit.load(std::memory_order_relaxed) ? Refusal::NotOnFoot
+    const long long admit_age = now_ms - g_rc_admit_ms.load(std::memory_order_relaxed);
+    const bool admit_fresh = admit_age >= 0 && admit_age <= kRcAdmitFreshMs;
+    // The seat and the flat cutscene are read here as well as through the tick's admission: both are
+    // atomics set as they begin, so the frame a seat is taken refuses at once. The admission alone
+    // would still read "on foot" until it went stale, and a slide in that window would move the origin
+    // after the vehicle camera had captured the head's offset from it.
+    const bool on_foot_now = !halo::g_unit_mounted.load(std::memory_order_relaxed)
+                          && !host::g_plugin_state.cut2d_engaged->load()
+                          && !host::g_plugin_state.stick_mode->load();
+    const Refusal blocked = !rs_cmd_fresh() || !admit_fresh ? Refusal::NoFollow
+                          : !on_foot_now || !g_rc_admit.load(std::memory_order_relaxed) ? Refusal::NotOnFoot
                           : !tracked ? Refusal::Untracked
                           : !input_fresh ? Refusal::NoInput : Refusal::None;
 
@@ -262,10 +278,11 @@ void rc_tick_report() {
             API::get()->log_info("[Halo-CampE-UEVR] ROOMSCALE view recenter OFF: the view stays on your head; the walk alone closes the offset");
         else
             API::get()->log_info("[Halo-CampE-UEVR] ROOMSCALE view recenter ON: on a jump %s (%.2f s), when you start moving %s (%.2f s), "
-                                 "while moving %s (%.0f cm/s); jump button mask 0x%04X",
+                                 "while moving %s (%.0f cm/s); no slide faster than %.0f cm/s; jump button mask 0x%04X",
                                  st.jump ? "on" : "off", rs_recenter::ClampSeconds(st.jumpSeconds, 0.2f),
                                  st.moveStart ? "on" : "off", rs_recenter::ClampSeconds(st.moveStartSeconds, 0.2f),
                                  st.moving ? "on" : "off", 100.0f * rs_recenter::ClampSpeed(st.movingSpeed, 0.5f),
+                                 100.0f * rs_recenter::ClampCapSpeed(st.maxSpeed, 3.0f),
                                  (unsigned)g_cfg.roomscale_recenter_jump_mask);
     }
     if (now_on == 0 || !g_cfg.roomscale_log) return;
@@ -451,6 +468,7 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
             // eye height for its jump witness (WORLD metres: a jump is a thing the Spartan does).
             if (have_eye) g_rc_eye_z_m.store(eye.z * 0.01f, std::memory_order_relaxed);
             g_rc_admit.store(have_eye, std::memory_order_relaxed);
+            g_rc_admit_ms.store(rs_now_ms(), std::memory_order_relaxed);
 
             // Remaining lateral offset after the slide, in room space.
             const float rdx = hp.x - nx, rdz = hp.z - nz;

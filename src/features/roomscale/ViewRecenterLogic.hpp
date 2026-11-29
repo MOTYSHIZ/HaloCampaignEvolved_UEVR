@@ -26,10 +26,11 @@
 //
 // This file is pure: no clock, no engine, no config, nothing but the standard library. Roomscale.cpp
 // feeds it once per RENDERED frame and applies the result (the game tick is ~32 Hz here: a slide
-// stepped at that rate would show as the world hopping). It is the logic of the MCC VR mod's
-// roomscale_recenter_logic.h, kept identical in behaviour so one set of tests covers both (min/max are
-// parenthesised here: this plugin includes Windows.h without NOMINMAX);
-// Scripts\Verify-RoomscaleRecenterStandalone.ps1 compiles it out of tree and runs them.
+// stepped at that rate would show as the world hopping). It began as the logic of the MCC VR mod's
+// roomscale_recenter_logic.h. Two things are added here: the speed cap (Settings::maxSpeed) and the
+// hitch clamp on the quick blend's step. Everything else behaves the same, so MCC's tests still pass
+// unchanged. min/max are parenthesised: this plugin includes Windows.h without NOMINMAX.
+// Scripts\Verify-RoomscaleRecenterStandalone.ps1 compiles it out of tree and runs the tests.
 namespace halo::rs_recenter
 {
 struct Settings
@@ -40,15 +41,25 @@ struct Settings
     float moveStartSeconds=0.20f;
     bool moving=false;
     float movingSpeed=0.50f;   // metres of offset closed per second
+    // The fastest any slide may move the world past the player, metres per second, whatever started it.
+    // A quick blend closes the WHOLE offset in its time, and the offset can be as large as roomscale's
+    // leash (a lean over a railing, a head pushed into a wall that headblock held the body back from):
+    // 1 m in 0.2 s is 5 m/s of sideways world, and 20 m/s at the shortest setting. Under the cap the
+    // blend still ends on time and leaves the rest to the walk. 3 m/s (the steady slide's own top speed)
+    // leaves an ordinary lean -- up to 60 cm at 0.2 s -- closing exactly as it did before the cap.
+    float maxSpeed=3.0f;
     bool Any() const noexcept { return jump || moveStart || moving; }
 };
 
 inline constexpr float kMinSeconds=0.05f, kMaxSeconds=1.0f;
 inline constexpr float kMinSpeed=0.1f, kMaxSpeed=3.0f;
+inline constexpr float kMinCapSpeed=0.5f, kMaxCapSpeed=5.0f;
 inline float ClampSeconds(float value,float fallback) noexcept
 { return std::isfinite(value) ? std::clamp(value,kMinSeconds,kMaxSeconds) : fallback; }
 inline float ClampSpeed(float value,float fallback) noexcept
 { return std::isfinite(value) ? std::clamp(value,kMinSpeed,kMaxSpeed) : fallback; }
+inline float ClampCapSpeed(float value,float fallback) noexcept
+{ return std::isfinite(value) ? std::clamp(value,kMinCapSpeed,kMaxCapSpeed) : fallback; }
 
 // A JUMP, SEEN FROM OUTSIDE THE ENGINE. Nothing here reads the character's ground state: that would be
 // one more Blam field measured on one binary. What is always there: the jump button as the game is fed
@@ -121,8 +132,9 @@ struct Result
 
 struct ViewRecenter
 {
-    // A longer gap between two updates than this is not one frame: the constant-speed option moves at
-    // most this much time's worth, so the first update after a hitch cannot leap.
+    // A longer gap between two updates than this is not one frame: every option moves at most this much
+    // time's worth (the blend's timer advances by no more either), so the first update after a hitch
+    // cannot leap.
     static constexpr uint64_t kMaxStepUs=100'000;
     // Under this the offset is closed: no shift, nothing to report.
     static constexpr float kDoneM=0.0005f;
@@ -183,6 +195,7 @@ struct ViewRecenter
         }
         refusalCounted=false;
         const uint64_t elapsedUs=haveLast && nowUs>lastUs ? nowUs-lastUs : 0;
+        const uint64_t stepUs=(std::min)(elapsedUs,kMaxStepUs);
         lastUs=nowUs; haveLast=true;
         const bool takeoff=jumpWitness.Update(nowUs,jumpHeld,eyeHeightM);
         result.takeoff=takeoff;
@@ -199,13 +212,14 @@ struct ViewRecenter
 
         // The quick blend: linear in time. Closing (dt / time left) of what is left each update lands
         // on zero exactly at the end, whatever the frame rate, and keeps landing there if the head
-        // moves meanwhile. It starts on the update after the one that began it.
+        // moves meanwhile. It starts on the update after the one that began it. A hitch advances it by
+        // kMaxStepUs at most, so the rest of a blend never lands in one frame.
         float blendFraction=0;
         const Mode blending=blend;
         if (blend!=Mode::None && !began)
         {
             const uint64_t left=blendTotalUs-blendElapsedUs;
-            const uint64_t step=(std::min)(elapsedUs,left);
+            const uint64_t step=(std::min)(stepUs,left);
             blendFraction=left ? float(double(step)/double(left)) : 1.0f;
             blendElapsedUs+=step;
             if (blendElapsedUs>=blendTotalUs) EndBlend();
@@ -215,12 +229,13 @@ struct ViewRecenter
         if (distance<kDoneM) return result;
         // The constant-speed option: while the stick is held, never further than the offset.
         float movingFraction=0;
+        const float seconds=float(stepUs)*1e-6f;
         if (settings.moving && stickHeld)
-        {
-            const float seconds=float((std::min)(elapsedUs,kMaxStepUs))*1e-6f;
             movingFraction=(std::min)(1.0f,ClampSpeed(settings.movingSpeed,0.5f)*seconds/distance);
-        }
-        const float fraction=std::clamp((std::max)(blendFraction,movingFraction),0.0f,1.0f);
+        float fraction=std::clamp((std::max)(blendFraction,movingFraction),0.0f,1.0f);
+        // The speed cap, on whatever closed it.
+        const float capM=ClampCapSpeed(settings.maxSpeed,3.0f)*seconds;
+        if (fraction*distance>capM) fraction=capM/distance;
         if (fraction<=0) return result;
         result.dx=offsetX*fraction; result.dz=offsetZ*fraction;
         result.keep=1.0f-fraction;
