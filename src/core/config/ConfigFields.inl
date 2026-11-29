@@ -76,8 +76,14 @@
     float roomscale_recenter_start_s = 0.20f;   // its duration, seconds (0.05 to 1.0)
     bool  roomscale_recenter_walk    = true;    // while the stick is held: close the offset at a constant speed
     float roomscale_recenter_walk_speed = 50.0f;   // REAL cm of offset closed per second (10 to 300)
-    // The pad bit the game is fed for JUMP, read after the plugin's own remapping. A is the game's
-    // default; a player on another in-game layout sets this (dev catalog), or the jump blend never starts.
+    // The fastest any of the three may slide the world past the player, REAL cm/s (50 to 500; dev key
+    // roomscalerecentermaxspeed). It bounds a blend on a large offset (a lean held back by a wall).
+    float roomscale_recenter_max_speed = 300.0f;
+    // The pad bit for JUMP, as the pad reads in the game's DEFAULT controller layout: the recenter's
+    // slot sees the pad before the plugin re-sends it in the player's own layout (controls layout,
+    // where that lane is present), so A (0x1000) is jump whichever layout the game is set to. Without
+    // that translation, a player on another in-game layout jumps on another bit and the jump blend
+    // never starts; this key is the way round it there (dev catalog).
     int   roomscale_recenter_jump_mask = 0x1000;
     // ROOMSCALE THROTTLE WRITE. 0 = deliver roomscale as an XInput left stick (subject to the
     // game's deadzone and minimum speed -- the "snapping"). 3 = write the UNIT object's throttle
