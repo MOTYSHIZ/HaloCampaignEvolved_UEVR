@@ -437,6 +437,25 @@ void ma_body_settle_tick() {
     }
     ma_body_apply_d(comp, dq, dt);
 }
+// THE LOCK AGAIN AT DRAW TIME (reload_body_frame, from the stereo view callback). Everything above runs in the engine's
+// pre-tick, BEFORE the world ticks and the gun's animation is evaluated, so the bones it reads are the previous frame's.
+// The frame that first shows the new animation (or the game's again, after a hand-back) was therefore always drawn with a
+// correction one frame old: the gun jumped for a frame on the grab and on the let-go (user 2026-11-28, headset video:
+// "the pistol itself jitters and lowers for a frame, and then when I let go it does the same thing again"). The headless
+// trace that passed the pre-tick fix sampled in the same pre-tick, so it could not see this. Here the bones are the
+// ones about to be drawn, so the measured D is exact: identity while they still show the game's pose, the full
+// correction from the frame they take the new one, and back to identity as they return. reloadbodyrender=0: off.
+void ma_body_render_frame() {
+    if (g_cfg.reload_body_render == 0) return;
+    API::UObject* comp = nullptr;
+    if (s_mb_on && s_ma_posed) comp = s_ma_comp.get();
+    else if (s_mb_settle > 0) comp = s_mb_settle_comp.get();
+    if (comp == nullptr) return;
+    XformD now{}; QD dq{}; double dt[3];
+    if (!mb_measure(comp, &dq, dt, &now)) return;
+    if (!s_mb_on && mb_at_rest(now)) { mb_settle_finish(); return; }   // handed back and the bones are home
+    ma_body_apply_d(comp, dq, dt);
+}
 // The gun's world frame as it was before the lock moved it: gx * inverse(D).
 void ma_body_uncomp(XformD* gx) {
     if (!s_mb_d_ok || gx == nullptr) return;
