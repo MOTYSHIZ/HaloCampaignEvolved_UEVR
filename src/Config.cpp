@@ -565,6 +565,9 @@ int menu_bridge_tick() {
             if (line == "calibreset:wpnscope") { scope_offset_clear_current(); ++applied; continue; }
             if (line == "calibreset:wpngrip")  { grip_offset_clear_current();  ++applied; continue; }
             if (line == "calibreset:wpnpose")  { wpnoff_clear_current();      ++applied; continue; }
+            // PER-WEAPON equip animation for whatever is in hand (the menu's "Play equip animation").
+            if (line == "wpnanim:equip:on")    { equip_anim_set_current(true);  ++applied; continue; }
+            if (line == "wpnanim:equip:off")   { equip_anim_set_current(false); ++applied; continue; }
 
             // ---- BIND CAPTURE. `bind:capture=<cfgkey>` arms; `bind:capture=off` disarms.
             //
@@ -717,7 +720,14 @@ int menu_bridge_tick() {
     features_publish_if_missing(g_data_dir);   // FEATURE REGISTRY hook
     // Asked first, not inside the chain: it also takes the "write it anyway" flag, which a write for another reason must clear.
     const bool menu_changed = features_menu_status_changed();
-    if (mode != s_last_status || barmed != s_last_bind || hready != s_last_hand ||
+    // The weapon in hand and whether it plays its equip animation, for the menu's per-weapon switch.
+    static std::string s_last_equip;
+    std::string equip_key;
+    const int equip_play = equip_anim_play_current(&equip_key);
+    char equip_line[96];
+    sprintf_s(equip_line, sizeof(equip_line), "equipanim=%s|%d\r\n", equip_key.c_str(), equip_play);
+    const bool equip_changed = (s_last_equip != equip_line);
+    if (equip_changed || mode != s_last_status || barmed != s_last_bind || hready != s_last_hand ||
         scopearm != s_last_scopearm || scopebase != s_last_scopebase ||
         griparm != s_last_griparm || menu_changed ||
         strncmp(s_last_bindkey, g_bind_capture_key, sizeof(s_last_bindkey)) != 0) {
@@ -727,12 +737,13 @@ int menu_bridge_tick() {
         s_last_scopearm = scopearm;
         s_last_scopebase = scopebase;
         s_last_griparm  = griparm;
+        s_last_equip    = equip_line;
         strncpy_s(s_last_bindkey, g_bind_capture_key, _TRUNCATE);
-        char status[352];   // widened for scopearm= and griparm=
+        char status[448];   // widened for scopearm=, griparm= and equipanim=
         sprintf_s(status, sizeof(status),
                   "calibmode=%d\r\nbindcapture=%d\r\nbindkey=%s\r\nhandready=%d\r\nscopearm=%d\r\n"
-                  "griparm=%d\r\n",
-                  mode, barmed, g_bind_capture_key, hready, scopearm, griparm);
+                  "griparm=%d\r\n%s",
+                  mode, barmed, g_bind_capture_key, hready, scopearm, griparm, equip_line);
         write_text_file(g_status_path, features_menu_status_text(status));
     }
     return applied;

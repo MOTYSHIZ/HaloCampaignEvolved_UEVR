@@ -4553,7 +4553,10 @@ struct Config {
     //    turned that into a rubber arm. 1 = the old behaviour (pastretch applies to it as well).
     float pa_melee_thrust_cm = 60.0f;  // DEV KEY pameleethrust
     int   pa_join_stretch   = 0;       // DEV KEY pajoinstretch
-    int   pa_equip_anim    = 1;       // DEV KEY paequipanim
+    // 3 (no animation) by default: a weapon taken out is simply in your hand. Per weapon, the menu's
+    // "Play equip animation" writes equip mode 1 (the gun hand only, the default before) into that
+    // weapon's wpnanim line in halo_vr_weapons.cfg.
+    int   pa_equip_anim    = 3;       // DEV KEY paequipanim
     int   pa_sprint_anim   = 0;       // DEV KEY pasprintanim
     int   pa_sprint_mask   = 0x0040;  // DEV KEY pasprintmask: XInput LEFT_THUMB, the sprint button on the default pad map
     // THE GRENADE THROW'S TAIL (headset, same run: "a live tunable for how many seconds to trim off

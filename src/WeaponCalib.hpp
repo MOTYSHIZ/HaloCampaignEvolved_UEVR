@@ -83,6 +83,14 @@ void ensure_weapons_cfg_template();
 
 void wpn_calib_load();
 
+// THE EQUIP ANIMATION, PER WEAPON (the menu's "Play equip animation"). Whether the weapon in hand
+// plays its draw/put-away animation: 1 plays, 0 does not, -1 no weapon in hand. `key_out` gets its
+// short key. Matches the way the palette arms resolve it (a wpnanim line over paequipanim).
+int  equip_anim_play_current(std::string* key_out);
+// Switch it for the weapon in hand and rewrite halo_vr_weapons.cfg. Playing writes equip mode 1 into
+// that weapon's wpnanim line; not playing drops the field, so the weapon follows paequipanim again.
+bool equip_anim_set_current(bool play);
+
 // The weapon in hand, as both tables key it ("FP_AssaultRifle", "FP_Magnum"); empty if none.
 //
 // Costs one reflected call, so it is for the CAPTURE EDGE only -- a per-tick consumer wants
