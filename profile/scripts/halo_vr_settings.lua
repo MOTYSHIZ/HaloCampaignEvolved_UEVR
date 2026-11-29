@@ -664,7 +664,7 @@ end
 -- and no entry here shows only its default: the catalog's text was written for the settings file.
 local TIPS = {
     zoomtaphold = "Off: the game's own zoom, zoomed only while the trigger is held. How short a tap is: Advanced, Tap length.",
-    handsmoothline = "Still shaky zoomed in? Raise the steadiness for that zoom level just below. Very high values make the aim follow slowly.",
+    handsmoothline = "Still shaky zoomed in? Raise the steadiness for that zoom level just below. A fast swing always gets through.",
     roomscale = "Pushing your own stick always wins while you push it. Turn it off if you play seated or in a small space.",
     headblock = "\"With a sphere\" feels for walls all round your head; \"Only limit how far you lean\" never looks for walls.",
     hmdleash = "How far you can move freely before it follows is under Advanced.",

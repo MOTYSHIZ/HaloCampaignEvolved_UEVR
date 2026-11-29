@@ -157,6 +157,8 @@ std::atomic<int> g_zoom_stage{0};
 constexpr float kLineStaleS  = 0.1f;    // no line this long: start again at the line as measured
 constexpr float kLineRepeatS = 0.025f;  // the same line again this soon: a frame that outran the tracker
 constexpr float kLineSpeedHz = 10.0f;   // the cutoff of the line's turn-speed estimate
+constexpr float kLineMinLetGo = 0.1f;   // the let-go term never below this share of its set value
+constexpr float kLineMaxLagRad = 4.0f * 3.14159265f / 180.0f;   // kLineMaxLagDeg: the most the line may trail
 
 struct LineState {
     bool  have = false;
@@ -349,9 +351,28 @@ void hand_smooth_frame() {
             // own tremor speed decided the cutoff alone, so 100 and 4000 felt the same (user 2026-11-28). Now
             // every +10 halves both, so 30 is unchanged and each step keeps doubling the steadiness, fast
             // swings included.
+            //
+            // BUT A SWING MUST ALWAYS LET GO. With no upper limit on strength the scaled let-go term reached
+            // ~0 (strength 200+ sits on the cutoff's floor), so a fast swing left the line where it was and the
+            // aim with it until the grip was released. Two floors keep the strength steadying slow, small
+            // movement without ever holding the aim: the let-go term never drops below a tenth of its set
+            // value (at the default 5, a 2 rad/s swing is followed at 1 Hz), and the steadied line never
+            // trails the real one by more than kLineMaxLagDeg.
             const float s_hz = hand_smooth_line_cutoff_hz(g_cfg.hand_smooth_line_strength[stage]);
             const float s_k = s_hz / hand_smooth_line_cutoff_hz(30.0f);
-            const Vec3 line = line_step(raw, dt, s_hz, g_cfg.hand_smooth_line_beta[stage] * s_k);
+            const float beta_set = g_cfg.hand_smooth_line_beta[stage];
+            const float beta_eff = (s_hz > 0.0f) ? (std::max)(beta_set * s_k, beta_set * kLineMinLetGo) : beta_set;
+            Vec3 line = line_step(raw, dt, s_hz, beta_eff);
+            {
+                Vec3 ru{};
+                if (g_line.have && v_unit(raw, &ru)) {
+                    const float lag = v_angle(ru, line);
+                    if (std::isfinite(lag) && lag > kLineMaxLagRad) {
+                        line = v_slerp_dir(ru, line, kLineMaxLagRad / lag);
+                        g_line.line = line;   // the filter carries on from the capped line
+                    }
+                }
+            }
             if (len > 1e-4f && std::isfinite(line.x) && std::isfinite(line.y) && std::isfinite(line.z)) {
                 const Vec3 d{a.x + line.x * len - sp.x, a.y + line.y * len - sp.y, a.z + line.z * len - sp.z};
                 pub[si].grip.position.x += d.x; pub[si].grip.position.y += d.y; pub[si].grip.position.z += d.z;

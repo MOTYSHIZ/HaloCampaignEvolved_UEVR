@@ -206,6 +206,10 @@ void aim_converge_reset() {
     g_range_cm = 0.0f;
 }
 
+void aim_converge_set_range(float cm) {
+    if (std::isfinite(cm) && cm >= 30.0f) g_range_cm = cm;
+}
+
 float aim_converge_range() {
     return g_range_cm.load();
 }

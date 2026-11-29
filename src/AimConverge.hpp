@@ -69,6 +69,10 @@ void aim_converge_feed(float hit_cm, bool hit, float dt);
 // level load, respawn, re-anchor -- so the first correction after it is measured, not inherited.
 void aim_converge_reset();
 
+// Set the range at once, unsmoothed. For a zoomed miss: the Aim Frame looks at the trace length from the
+// first frame, so easing toward it lands a quick-scope shot off the frame's centre for the easing's length.
+void aim_converge_set_range(float cm);
+
 // The smoothed range in cm, 0 when there is none yet.
 float aim_converge_range();
 
