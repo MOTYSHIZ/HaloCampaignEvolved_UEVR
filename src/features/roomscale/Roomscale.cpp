@@ -72,7 +72,9 @@ bool rs_cmd_fresh() {
     return age >= 0 && age <= kRsCmdFreshMs;
 }
 
-// ---- THE VIEW RECENTER (ViewRecenterLogic.hpp), which runs on the RENDER thread.
+// ---- THE VIEW RECENTER (ViewRecenterLogic.hpp), which runs in the stereo callback: once per rendered
+// frame, on the GAME thread (Plugin.cpp stereo_thread_check). The lock and the atomics below stay
+// because the XInput hook writes some of them, and they cost nothing here.
 //
 // TWO CLOCKS: the game tick is ~32 Hz, and a 20 cm blend over 0.2 s stepped at that rate is 3 cm hops of
 // the whole world. So the slide is integrated once per rendered frame, where the origin it moves is
@@ -84,14 +86,14 @@ bool rs_cmd_fresh() {
 // write would be undone by it -- seen as the view stepping back a centimetre. The tick holds this
 // across its read-modify-write (rs_standing_origin_lock, taken in Plugin.cpp); the render pass only
 // TRIES it, so a frame that meets the tick skips its slide and the next one closes the share missed
-// (the blend is linear in time, not per call). The render thread never waits on the game thread.
+// (the blend is linear in time, not per call). The render pass never waits on the lock.
 std::mutex g_rs_origin_mtx;
 std::atomic<bool>      g_rc_admit{false};        // game tick: roomscale's own rs_ok, with a readable eye
 std::atomic<float>     g_rc_eye_z_m{0.0f};       // game tick: the body's eye height, world metres
 std::atomic<bool>      g_rc_stick_held{false};   // XInput: the walking stick is past roomscale's yield
 std::atomic<bool>      g_rc_jump_held{false};    // XInput: the jump bit, as the game is fed it
 std::atomic<long long> g_rc_input_ms{0};         // XInput: when the two above were last published
-// Counted on the render thread, printed by the game tick (roomscalelog): micrometres closed per
+// Counted in the render pass, printed by the game tick (roomscalelog): micrometres closed per
 // mode, blends begun, takeoffs seen, refusals by reason, the offset left.
 std::atomic<uint32_t>  g_rc_closed_um[3]{}, g_rc_blends[2]{}, g_rc_takeoffs{0};
 std::atomic<uint32_t>  g_rc_refused[(size_t)rs_recenter::Refusal::Count]{};
@@ -178,10 +180,10 @@ bool roomscale_leash_block_wanted() {
     return g_cfg.roomscale;
 }
 
-// THE VIEW RECENTER'S FRAME (render thread, once per rendered frame, before UEVR composes this
+// THE VIEW RECENTER'S FRAME (the stereo callback, game thread, once per rendered frame, before UEVR composes this
 // frame's view from the standing origin). Nothing but three config reads while every option is off.
 void roomscale_render_frame() {
-    CFG_HOOK_READ;   // off the game thread: see core/config/CfgRead.hpp
+    CFG_HOOK_READ;   // see core/config/CfgRead.hpp: on the reloading (game) thread it reads g_cfg directly
     using rs_recenter::Refusal;
     static rs_recenter::ViewRecenter s_rc;   // this thread's alone
     static bool  s_live = false;
@@ -247,7 +249,7 @@ void roomscale_render_frame() {
         g_rc_offset_mm.store((uint32_t)(std::sqrt(ox * ox + oz * oz) * 1000.0f + 0.5f), std::memory_order_relaxed);
 }
 
-// The recenter's two log lines, from the game tick (the render thread does not log). One whenever the
+// The recenter's two log lines, from the game tick (the per-frame render pass does not log). One whenever the
 // set of options that are ON changes, in every build; with roomscalelog, one per ~2 s in which
 // something happened.
 void rc_tick_report() {
@@ -445,7 +447,7 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
                 if (em2 > 1.0e-6f) { nx += cx; nz += cz; moved = true; }
             }
             if (have_eye) { s_rs_prev_eye = eye; s_rs_have_prev = true; } else { s_rs_have_prev = false; }
-            // For the view recenter (render thread): the same admission the walk has, and the body's
+            // For the view recenter (render pass): the same admission the walk has, and the body's
             // eye height for its jump witness (WORLD metres: a jump is a thing the Spartan does).
             if (have_eye) g_rc_eye_z_m.store(eye.z * 0.01f, std::memory_order_relaxed);
             g_rc_admit.store(have_eye, std::memory_order_relaxed);
