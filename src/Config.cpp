@@ -1013,14 +1013,36 @@ static bool parse_weapon_offset(const char* val) {
 // weapon REPLACES it (same match, same rule as a second line in a file). Not written back into
 // halo_vr_weapons.cfg (from_weapons_file = false). Canonized v0.5 from the user's tuning:
 //   FP_Magnum sprint 3 -- the pistol held at rest through a sprint (mode 2 turned the arms backwards).
-static void seed_builtin_weapon_anims() {
+static int builtin_weapon_anims(WeaponAnim* out) {
     WeaponAnim m{};
     strcpy_s(m.match, sizeof(m.match), "FP_Magnum");
     m.sprint = 3.0f; m.set = 1u;
     m.from_weapons_file = false;
     m.builtin = true;
-    g_cfg.wpn_anim[0] = m;
-    g_cfg.wpn_anim_count = 1;
+    out[0] = m;
+    return 1;
+}
+
+static void seed_builtin_weapon_anims() {
+    g_cfg.wpn_anim_count = builtin_weapon_anims(g_cfg.wpn_anim);
+}
+
+// A player line that no longer says anything beyond its weapon's BUILT-IN line goes back to being that built-in
+// (not written to halo_vr_weapons.cfg), so switching an override on and off again leaves the file as it was.
+bool weapon_anim_back_to_builtin(WeaponAnim& a) {
+    WeaponAnim b[kMaxWeaponAnim];
+    const int n = builtin_weapon_anims(b);
+    const float av[6] = { a.sprint, a.melee, a.equip, a.grenade_trim, a.sup_anim, a.melee_btn };
+    for (int i = 0; i < n; ++i) {
+        if (_stricmp(b[i].match, a.match) != 0) continue;
+        if (a.set != b[i].set) return false;
+        const float bv[6] = { b[i].sprint, b[i].melee, b[i].equip, b[i].grenade_trim, b[i].sup_anim, b[i].melee_btn };
+        for (int k = 0; k < 6; ++k)
+            if ((a.set & (1u << k)) && av[k] != bv[k]) return false;
+        a = b[i];
+        return true;
+    }
+    return false;
 }
 
 static bool parse_weapon_anim(const char* val) {

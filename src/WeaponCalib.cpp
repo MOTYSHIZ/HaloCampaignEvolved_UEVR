@@ -241,9 +241,11 @@ bool equip_anim_set_current(bool play) {
     }
     if (play) { slot->equip = 1.0f; slot->set |= 4u; }
     else      { slot->equip = 0.0f; slot->set &= ~4u; }
-    // A built-in line the player changed becomes theirs, written with the built-in fields it kept.
+    // A built-in line the player changed becomes theirs, written with the built-in fields it kept -- until it says
+    // nothing beyond the built-in again, when it goes back to being one (and leaves the file).
     slot->from_weapons_file = true;
     slot->builtin = false;
+    if (!play) weapon_anim_back_to_builtin(*slot);
     wpn_calib_write_file();
     const int now = equip_anim_play_current(nullptr);
     API::get()->log_info("[Halo-CampE-UEVR] EQUIPANIM: '%s' %s its equip animation%s.", key.c_str(),
