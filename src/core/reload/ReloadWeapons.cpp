@@ -164,6 +164,7 @@ std::string weapon_json(const Weapon& w, bool fallback) {
     o += std::string("        \"onlyWhenNeeded\": ") + (r.only_when_needed ? "true" : "false") + ",\n";
     o += std::string("        \"supportGripRacks\": ") + (r.support_grip_racks ? "true" : "false") + ",\n";
     o += std::string("        \"holdStill\": ") + (r.hold_still ? "true" : "false") + ",\n";
+    o += std::string("        \"absolute\": ") + (r.absolute ? "true" : "false") + ",\n";
     o += std::string("        \"hand\": \"") + hand_name(r.hand) + "\",\n";
     // Unreal's axes and units: cm forward, right, up (the gun's frame), from the part to where it is gripped.
     o += "        \"grabOffset\": [" + num(-r.zone_back * 100.0f) + ", " + num(r.zone_right * 100.0f) + ", " + num(r.zone_up * 100.0f) + "],\n";
@@ -338,6 +339,7 @@ bool read_rack(Ctx& c, const Value& v, const std::string& where, Rack& r) {
         else if (k == "onlyWhenNeeded") { if (!read_bool(c, e, w, r.only_when_needed)) return false; }
         else if (k == "supportGripRacks") { if (!read_bool(c, e, w, r.support_grip_racks)) return false; }
         else if (k == "holdStill") { if (!read_bool(c, e, w, r.hold_still)) return false; }
+        else if (k == "absolute") { if (!read_bool(c, e, w, r.absolute)) return false; }
         else if (k == "hand") {
             if (e.is_null()) continue;
             if (!e.is_str()) return c.fail(e, w + " must be \"free\", \"pump\" or \"handle\"");
@@ -917,6 +919,9 @@ std::string table_to_json(const Table& t, bool stamp) {
          "chargeHandle.afterEveryShot: each shot needs a chargeHandle. chargeHandle.onlyWhenNeeded: the charge handle works only while there is work "
          "for it. chargeHandle.supportGripRacks: your support hand on the gun racks it by moving; false = grip the part "
          "itself. chargeHandle.holdStill: the game's own animation and sounds never work the part, only your hand does. "
+         "chargeHandle.absolute: the part sits only where your hand or the locked-back position puts it, measured from its "
+         "rest, whatever the game's animation does to it (its sounds still play); false = added on top of the animation. "
+         "A weapon whose part locks back only by the game's animation needs lockBack too. "
          "chargeHandle.hand: where your drawn hand goes while it works the rack: free (stays where your hand is), pump "
          "(rides the foregrip) or handle (the game's own charging-handle grip). handHold: where the magazine or "
          "shell sits in your drawn hand, from the game's own reload (cm along the wrist bone, then a quaternion); "

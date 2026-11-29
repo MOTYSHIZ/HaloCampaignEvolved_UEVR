@@ -88,6 +88,12 @@ struct Rack {
     bool  only_when_needed = false;   // the rack is live only while it has work (a reload, an empty chamber)
     bool  support_grip_racks = false; // the two-handed support grip racks it by moving; false = grip the part itself
     bool  hold_still = false;         // the game's own animation never moves the part (or plays its sound): only the hand does
+    // ABSOLUTE (user 2026-11-28): the part shows only what the mod's own state says -- the hand's pull, or lockBack while
+    // empty -- measured from its rest, whatever the game's animation does to its socket. Without it our offset is ADDED to
+    // the animation, and a reload animation that puts the part back with the magazine out (the Battle Rifle's) stacks with
+    // the lock-back. The game's own sounds still play (unlike holdStill). A weapon whose part locks back only by the
+    // game's animation (the Magnum) needs lockBack set as well, or it shows forward when empty.
+    bool  absolute = false;
     Hand  hand = Hand::Free;          // where the support hand is drawn while it works the rack
     float zone_back = 0.0f, zone_up = 0.0f, zone_right = 0.0f;   // metres: where the hand grips it, from the part
     // Metres the part may still be pulled once it shows locked back (a pistol's slide after the last round): the

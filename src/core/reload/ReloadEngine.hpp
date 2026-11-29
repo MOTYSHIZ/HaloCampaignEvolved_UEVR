@@ -104,6 +104,9 @@ void reload_engine_ticks(bool poses_ok, const Vec3& hpos);
 void reload_engine_released();
 // Every rendered frame, game thread (the stereo view callback): a dropped magazine is put where its physics box is.
 void reload_drop_frame();
+// Every rendered frame, game thread (the stereo view callback), before anything placed from the gun: a gun posed from
+// its own animation gets its body lock from the bones about to be drawn (reloadbodyrender).
+void reload_body_frame();
 // A reload is in progress: the engine runs and the magazine is out, the seat is pending, or the lock
 // waits for the rack. Game thread.
 bool reload_engine_reload_busy();

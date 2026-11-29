@@ -13419,6 +13419,7 @@ public:
         }
 
         // A reload hint that rides the drawn gun goes where the gun's part is now, after the arms were posed above.
+        halo::reload_body_frame();   // first: the prompts and the held magazine are placed from the gun it moves
         halo::reload_prompt_frame();
         halo::reload_drop_frame();
 

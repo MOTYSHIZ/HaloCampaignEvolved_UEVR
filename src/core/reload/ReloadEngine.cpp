@@ -271,6 +271,7 @@ bool ma_cover_hand();   // the hand is lifting or shutting a cover (Engine_mag_a
 bool cover_grip_anchor(const reloadweapons::Weapon& w, float out[3], bool with_zone);
 int  cover_grip_pose(const reloadweapons::Weapon& w, int* second, float* blend);   // the cover's grip frame by time (-1 none)
 void ma_tick();
+void ma_body_render_frame();
 bool ma_fire_blocked();
 bool ma_two_hand_blocked();
 bool ma_well_override(Vec3* loc, Vec3* rot, bool* rot_ok);
@@ -2638,6 +2639,8 @@ bool reload_engine_part_point(int part_kind, const float off_cm[3], Vec3* out, Q
 }
 
 // EVERY RENDERED FRAME (Plugin.cpp, beside reload_prompt_frame): the dropped magazine is put where its box is now.
+void reload_body_frame() { ma_body_render_frame(); np_abs_render_frame(); }
+
 void reload_drop_frame() {
     if (!s_md_follow) return;
     auto* m = s_magdrop.get();

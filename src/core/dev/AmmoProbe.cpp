@@ -866,6 +866,41 @@ void mat_probe_tick(API::UObject* actor) {
             say("mat: CPD[%d] = %.3f -> %s", atoi(key.c_str() + 4), v, cpd_of(c).c_str());
             continue;
         }
+        if (key == "parts") {   // every mesh component of the weapon actor: name, mesh, visible/hidden, world position
+            for (const wchar_t* prop : {L"BlueprintCreatedComponents", L"InstanceComponents"}) {
+                auto* a = actor->get_property_data<MpArr>(prop);
+                if (a == nullptr || a->data == nullptr || a->num <= 0 || a->num > 256) continue;
+                for (int32_t i = 0; i < a->num; ++i) {
+                    auto* pc = static_cast<API::UObject**>(a->data)[i];
+                    if (pc == nullptr || !uobject_slot_valid(pc) || mat_count(pc) <= 0) continue;
+                    std::string mesh = "-";
+                    for (const wchar_t* mp : {L"StaticMesh", L"SkeletalMeshAsset", L"SkeletalMesh"})
+                        if (auto** sm = pc->get_property_data<API::UObject*>(mp)) { if (*sm) mesh = obj_name(*sm); break; }
+                    bool vis = false, hig = false;
+                    mp_obj_bool(pc, L"bVisible", &vis); mp_obj_bool(pc, L"bHiddenInGame", &hig);
+                    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+                    pc->call_function(L"K2_GetComponentLocation", p);
+                    const double* l = reinterpret_cast<const double*>(p);
+                    say("parts: %s [%s] mesh %s visible %d hiddenInGame %d at (%.2f %.2f %.2f)", obj_name(pc).c_str(), nw(class_name_of(pc)).c_str(),
+                        mesh.c_str(), vis, hig, l[0], l[1], l[2]);
+                }
+            }
+            continue;
+        }
+        if (key == "vis") {   // SetVisibility(val, propagate)
+            MpCall k(c, L"SetVisibility"); k.set_bool(L"bNewVisibility", atoi(val.c_str()) != 0); k.set_bool(L"bPropagateToChildren", true);
+            say("mat: %s SetVisibility(%s) %s", obj_name(c).c_str(), val.c_str(), k.run(c) ? "ok" : "FAILED");
+            continue;
+        }
+        if (key == "drop") {   // move the component by (dx,dy,dz) cm in WORLD space (teleport, no sweep)
+            float d[3] = {0, 0, 0}; mp_floats(val, d, 3);
+            MpCall k(c, L"K2_AddWorldOffset");
+            const double dv[3] = {d[0], d[1], d[2]}; k.put(L"DeltaLocation", dv, sizeof(dv));
+            k.set_bool(L"bSweep", false); k.set_bool(L"bTeleport", true);
+            say("mat: %s world offset (%.1f %.1f %.1f) %s", obj_name(c).c_str(), d[0], d[1], d[2], k.run(c) ? "ok" : "FAILED");
+            mp_loc(c);
+            continue;
+        }
         if (key == "cpu") { mp_cpu(c); continue; }
         if (key == "plist") {
             API::UObject* m = val == "mid" ? s_mp_mid.get() : val == "cur" || val.empty() ? mat_at(c, 0)

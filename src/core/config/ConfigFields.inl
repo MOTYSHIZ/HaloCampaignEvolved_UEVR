@@ -1153,6 +1153,10 @@
     // drawn rather than from the tick's read. The push in and the pull out ride the gun mesh the same way (its component
     // read again each frame). 0 = the tick placement alone (dev A/B). DEV KEY reloadheldrender; live.
     bool  reload_held_render = true;
+    // THE GUN'S BODY LOCK AGAIN AT DRAW TIME (reload_body_frame): the posed gun's correction measured from the bones about to
+    // be drawn, so the grab and the let-go of a posed gun no longer jump it for a frame. 0 = the pre-tick lock alone (dev
+    // A/B). DEV KEY reloadbodyrender; live.
+    int   reload_body_render = 1;
     float reload_well_fwd = 0.15f;
     // PER-WEAPON WELL + INSERT MARKER (2026-09-01, from a tester video: testers had no idea
     // where the mag goes). The seat target is now the weapon's own magazine component when one
