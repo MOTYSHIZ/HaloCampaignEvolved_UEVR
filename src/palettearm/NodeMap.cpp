@@ -119,6 +119,32 @@ bool check_arm(const BlamMatrix4x3* palette, std::uint32_t node_count, const Arm
 
 } // namespace
 
+float hand_chirality(const BlamMatrix4x3* palette, const ArmNodes& arm) {
+    const Vec3 w = palette[arm.wrist].position;
+    const Vec3 t = palette[arm.thumb[0]].position - w;
+    const Vec3 bases[4] = {palette[arm.index[0]].position, palette[arm.middle[0]].position,
+                           palette[arm.ring[0]].position,  palette[arm.pinky[0]].position};
+    Vec3 centroid{};
+    for (const Vec3& b : bases) centroid = centroid + b;
+    const Vec3 f = centroid * 0.25f - w;
+    // The knuckle line: the two bases farthest apart, oriented toward the thumb.
+    std::size_t ia = 0, ib = 1;
+    float widest = -1.0f;
+    for (std::size_t i = 0; i < 4; ++i) {
+        for (std::size_t j = i + 1; j < 4; ++j) {
+            const float d = length_squared(bases[i] - bases[j]);
+            if (d > widest) { widest = d; ia = i; ib = j; }
+        }
+    }
+    const Vec3 thumb_at = palette[arm.thumb[0]].position;
+    const bool a_nearer = length_squared(bases[ia] - thumb_at) <= length_squared(bases[ib] - thumb_at);
+    const Vec3 u = a_nearer ? bases[ia] - bases[ib] : bases[ib] - bases[ia];
+    const float scale = length(u) * length(f) * length(t);
+    if (!std::isfinite(scale) || scale <= 1e-12f) return 0.0f;
+    const float s = dot(cross(u, f), t) / scale;
+    return std::isfinite(s) ? s : 0.0f;
+}
+
 const char* nodemap_last_failure() { return s_failure.reason; }
 
 const NodeMapFailure& nodemap_last_failure_site() { return s_failure; }
@@ -175,6 +201,16 @@ bool nodemap_validate(const BlamMatrix4x3* palette, std::uint32_t node_count, co
         kMetresPerBlamUnit;
     if (!std::isfinite(span) || span < kMinWristSpanMetres || span > kMaxWristSpanMetres) {
         return fail("the two wrists are not a plausible distance apart");
+    }
+
+    // Each hand must be the hand its side says. Nothing above knows sides: a map with the hands
+    // swapped has the same bone lengths and the same span, and one passed in the headset
+    // (2026-11-28). A palm is a mirror image of the other hand's, so its handedness is a sign.
+    if (hand_chirality(palette, map.right) <= -kMinChiralityInfo) {
+        return fail_at("the right arm's hand is a LEFT hand (mirrored palm)", true, 4, 0, map.right.thumb[0]);
+    }
+    if (hand_chirality(palette, map.left) >= kMinChiralityInfo) {
+        return fail_at("the left arm's hand is a RIGHT hand (mirrored palm)", false, 4, 0, map.left.thumb[0]);
     }
 
     s_failure = NodeMapFailure{};
