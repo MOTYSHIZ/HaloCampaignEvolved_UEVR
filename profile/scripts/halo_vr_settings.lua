@@ -552,15 +552,15 @@ local MORE_LABELS = {
     scopeframesize = "Aim Frame size (degrees)", scopeframestrength = "Aim Frame zoom strength",
     scopehold = "How the zoom trigger works", zoomtaphold = "Tap to stay zoomed, hold to zoom while held",
     handsmoothline = "Steady two-handed aim (per zoom level)",
-    handsmoothlinestrength = "Steadiness, not zoomed", handsmoothlinezoom1strength = "Steadiness, first zoom",
-    handsmoothlinezoom2strength = "Steadiness, second zoom (sniper, beam rifle)",
-    hudreservescale = "Reserve ammo number size", vrmapping = "Follow the game's controller layout",
+    handsmoothlinestrength = "Steadiness, not zoomed", handsmoothlinezoom1strength = "Steadiness, zoomed once",
+    handsmoothlinezoom2strength = "Steadiness, zoomed twice (sniper, beam rifle)",
+    hudreservescale = "Reserve ammo number size (0 = the game's own)", vrmapping = "Follow the game's controller layout",
     roomscalerecenterjump = "After a jump, bring your view back over Chief",
-    roomscalerecenterjumptime = "...taking this long (seconds)",
+    roomscalerecenterjumptime = "Jump slide time (seconds)",
     roomscalerecenterstart = "When you start walking, bring your view back over Chief",
-    roomscalerecenterstarttime = "...taking this long (seconds)",
+    roomscalerecenterstarttime = "Walk-start slide time (seconds)",
     roomscalerecenterwalk = "While you walk, keep bringing your view back",
-    roomscalerecenterwalkspeed = "...at this speed (cm a second)", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
+    roomscalerecenterwalkspeed = "Walking catch-up speed (cm per second)", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
     snapdeg = "Snap turn angle (degrees)", smoothdps = "Smooth turn speed (degrees a second)",
     heightmode = "How you play", heighttrim = "Nudge your view height (cm)",
     heightcrouch = "Physical crouch: duck to crouch", heightstickcrouch = "Stick crouch lowers your view too",
@@ -723,15 +723,15 @@ end
 -- One short line under each up-front setting, in the secondary colour: what it does for you, not how it works.
 -- The catalog's full text stays in the tooltip. Search reads these too.
 local HELP = {
-    hudreservescale = "The small spare-ammo number beside your rounds, drawn as bright as the rounds and this many times bigger. 0 leaves it as the game draws it.",
+    hudreservescale = "The small spare-ammo number beside your rounds: brightened to match them, and this many times its own size.",
     vrmapping = "The VR controls keep doing the same thing whatever button layout the game is set to (Bumper Jumper, Recon...).",
-    roomscalerecenterjump = "Walking in your room can leave your view beside Chief instead of over him. This slides it back while you jump, when it is hard to notice.",
+    roomscalerecenterjump = "Walking in your room can leave your view beside Chief instead of over him. This slides it back while you jump, when it is hard to notice. Turn it off if the slide feels strange.",
     roomscalerecenterjumptime = "Shorter is quicker; longer is gentler.",
     roomscalerecenterstart = "The same slide back over Chief, as you push the stick to walk.",
     roomscalerecenterstarttime = "Shorter is quicker; longer is gentler.",
     roomscalerecenterwalk = "Keeps closing the gap between your view and Chief for as long as you walk with the stick.",
     roomscalerecenterwalkspeed = "Lower is gentler; higher catches up faster.",
-    handsmoothlinestrength = "Higher is steadier; every 10 more doubles it, and 0 turns it off. A fast swing always gets through.",
+    handsmoothlinestrength = "Higher is steadier (+10 makes it twice as steady); 0 turns it off. Needs Steady my hands on (Comfort).",
     rackeject = "Pulling the charging handle with a round in the chamber throws that round out, as on a real gun. Off: pulling it on a loaded gun does nothing.",
     rackejectlose = "On: a round you throw out is gone. Off: it goes back to your spare ammo.",
     reloadprompts = "Small hints (PULL, MAG, SHELL) over what a stalled reload is waiting for. Each fades once you take hold of it.",
@@ -781,7 +781,8 @@ local HELP = {
     reloadring = "A thin ring round the crosshair fills while the game finishes its reload, so you know when you can fire.",
     reloadhaptic = "A buzz as the magazine drops out and as the new one goes home.",
     reloadhapticamp = "1 as designed, 2 doubles it, 0 turns it off.",
-    reloadholdfire = "The trigger does nothing until the new magazine is in. To fire the round in the chamber meanwhile: Advanced, When the game's own reload starts, At the seat. Off makes the reload for show only.",
+    reloadholdfire = "The trigger does nothing until the new magazine is in. To still fire the round in the chamber, set the choice just below to At the seat. Off makes the reload for show only.",
+    reloadpresspartial = "Only matters when you drop a magazine with a round still in the chamber.",
     reloadhidearms = "With the default arms your hands stay to hold the magazine until you pick a choice here yourself. Pick Never to keep them for good.",
     slidemarker = "Shows every grab zone (slide, magazine, the gun's well) as a see-through sphere, to set them by eye.",
     gripzonemarker = "Shows where your other hand takes the gun two-handed, as a see-through tube.",
@@ -1511,6 +1512,17 @@ local function default_label(entry, hint)
             if nm ~= nil then return nm end
         end
     end
+    if hint ~= nil and (hint.t == "enum" or hint.t == "choice") then
+        local dv = tonumber(entry.default)
+        for i, v in ipairs(hint.values or {}) do
+            if v == dv then return (hint.disp or hint.names or hint.items)[i] or entry.default end
+        end
+        if hint.t == "choice" then
+            for i, v in ipairs(hint.items) do if v == entry.default then return (hint.names or hint.items)[i] end end
+        end
+    elseif hint ~= nil and hint.t == "bool" then
+        return (tonumber(entry.default) or 0) ~= 0 and "on" or "off"
+    end
     return entry.default
 end
 
@@ -1749,15 +1761,6 @@ local function draw_entry(entry, layer, opts)
             tip = tip .. "\n\nneeds: " .. need_names(hint.needs)
         end
         local def = default_label(entry, hint)
-        if hint ~= nil and (hint.t == "enum" or hint.t == "choice") then
-            local dv = tonumber(entry.default)
-            for i, v in ipairs(hint.values or {}) do if v == dv then def = (hint.disp or hint.names or hint.items)[i] or def end end
-            if hint.t == "choice" then
-                for i, v in ipairs(hint.items) do if v == entry.default then def = (hint.names or hint.items)[i] end end
-            end
-        elseif hint ~= nil and hint.t == "bool" then
-            def = (tonumber(entry.default) or 0) ~= 0 and "on" or "off"
-        end
         imgui.set_tooltip((tip ~= "" and (tip .. "\n\n") or "") .. "Default: " .. def)
     end
 
@@ -1771,7 +1774,7 @@ local function draw_entry(entry, layer, opts)
         end
         pop_col(2)
         if imgui.is_item_hovered() then
-            imgui.set_tooltip("Remove your change -> back to the default (" ..
+            imgui.set_tooltip("Remove your change: back to the default (" ..
                 default_label(entry, hint) .. ")")
         end
         -- A setting you changed carries a cyan bar at the page's left edge, so a page shows at a glance
@@ -1816,7 +1819,7 @@ local function draw_height_calibration()
         local hs = height_status:gsub("^absolute head", "standing, head"):gsub("^seated head", "seated, head")
                                 :gsub("^eyes head", "eye height mode, head")
                                 :gsub("needs absolute %+ a floor", "needs Standing and a floor")
-                                :gsub("held by heightleash", "held at the Lowest view limit")
+                                :gsub("held by heightleash", "kept above Chief's eyes (Lowest view, under Advanced)")
         imgui.text("Height: " .. hs)
     else
         imgui.text("Height: no reading yet (this version of the mod may not support the button yet)")
@@ -1830,7 +1833,7 @@ end
 -- ADVANCED grouped by what each setting is about. Every key listed here, and every other setting the plugin lists
 -- under either feature, is drawn there and nowhere else; a setting of theirs not listed lands in Advanced > Other,
 -- so a key added later is never lost from the menu.
-local RELOAD_BASICS  = { "reloadring", "reloadringscale", "reloadringthick", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "rackeject", "rackejectlose", "reloadprompts", "reloadhintstyle", "reloadhintturn", "reloadhidearms" }
+local RELOAD_BASICS  = { "reloadring", "reloadringscale", "reloadringthick", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "reloadpresspartial", "rackeject", "rackejectlose", "reloadprompts", "reloadhintstyle", "reloadhintturn", "reloadhidearms" }
 local RELOAD_MARKERS = { "slidemarker", "gripzonemarker", "slidemarkeralpha" }
 local RELOAD_ADVANCED = {
     { "Magazine", { "reloadseat", "reloadalign", "reloadlift", "reloadslidems", "reloadslidekeep", "reloadmagpick",
@@ -1841,7 +1844,7 @@ local RELOAD_ADVANCED = {
     { "Prompts", { "reloadpromptdelay", "reloadinsertdelay", "reloadpromptwidth", "reloadpromptlift", "reloadpromptalpha", "reloadpromptfade",
                    "reloadpromptfont", "reloadhintthick", "reloadhintalpha", "reloadhintglow", "reloadhintcolor" } },
     { "Feel and sound", { "shotkick", "reloadhapticms", "reloadpumphapticms", "reloadrumblemute", "reloadringalpha", "reloadakmute", "reloadakmimic" } },
-    { "The game's reload underneath", { "reloadpresspartial", "reloadposefreeze", "reloadgunhold", "reloadgunholdms",
+    { "The game's reload underneath", { "reloadposefreeze", "reloadgunhold", "reloadgunholdms",
                     "reloadgunholdramp", "reloadanimrate", "reloadresetholds" } },
     { "Each weapon's reload state", { "reloadstate", "reloadstatesave", "reloadstatehide", "reloadstatewaitms",
                     "reloadstatedrop", "reloadstatedeath", "reloadstatelevel" } },
@@ -3658,7 +3661,7 @@ local PAGES = {
           { "Crosshair art", { "aimwidget", "aimwidgettint" } },
           { "Stand-in ring (when the game's crosshair art cannot be read)", { "xrlayerringradius", "xrlayerringthick",
                                                                             "xrlayerringdot" } },
-          { "Aim ring around the crosshair (not the reload ring)", { "aimmesh", "aimmeshscale", "aimmeshcr", "aimmeshcg", "aimmeshcb", "aimtexfile" } },
+          { "Aim ring around the crosshair", { "aimmesh", "aimmeshscale", "aimmeshcr", "aimmeshcg", "aimmeshcb", "aimtexfile" } },
           { "Notes", { "xrtextdist", "xrtextup", "xrtextright", "xrtextwidth", "xrtextfadein", "xrtexthold",
                        "xrtextfadeout", "xrtextbg" } } } },
     { id = "vehicles", title = "Vehicles",
@@ -4008,7 +4011,7 @@ end
 -- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
-    turnmode = "rotate rotation spin comfort motion sickness nausea", snapdeg = "rotate rotation smaller steps",
+    turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
@@ -4017,7 +4020,7 @@ local KEYWORDS = {
     cutscenesize = "movie video cinema far away distance close big huge", cutsceneup = "movie video", heightcal = "tall short floor",
     heightmode = "sit sitting chair couch sofa standing stand wheelchair", heighttrim = "taller shorter offset raise lower too low too high view height",
     heightcrouch = "duck ducking", aimwidgetscale = "bigger smaller larger reticle reticule dot",
-    aimwidgetgain = "bright dim dark visible glow reticle", aimreticule = "crosshair reticle dot",
+    aimwidgetgain = "bright dim dark visible see glow reticle", aimreticule = "crosshair reticle dot",
     xrlayer = "crisp sharp blurry dim crosshair reticle", hudhide = "hud screen reticle",
     xrlayernav = "objective marker navpoint waypoints", xrtext = "notification notifications message popup popups notice notices",
     twohand = "both hands two hands stock support", scope = "sniper aim", scopehold = "toggle sniper",
@@ -4032,14 +4035,14 @@ local KEYWORDS = {
     gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
     ["act:presets"] = "layout scheme profile default defaults restore reset factory couch sofa load share friend",
     ["act:binds"] = "undo rebind unbind restore button buttons", ["act:devpage"] = "debug developer dev tools",
-    roomscalerecenterjump = "drift dizzy slide recenter recentre", roomscalerecenterstart = "drift slide recenter recentre",
+    roomscalerecenterjump = "drift slide recenter recentre", roomscalerecenterstart = "drift slide recenter recentre",
     roomscalerecenterwalk = "drift slide recenter recentre", hudreservescale = "bullets spare reserve ammo count counter tiny small",
-    reloadpresspartial = "chambered chamber round fire shoot", reloadholdfire = "chambered fire shoot trigger",
-    reloadringscale = "smaller bigger", handsmoothlinezoom2strength = "sniper wobble steady",
+    reloadpresspartial = "chambered chamber round fire shoot reloading while", reloadholdfire = "chambered fire shoot trigger reloading while",
+    reloadringscale = "smaller bigger", reloadhintstyle = "ghost outline glow", reloadhaptic = "vibration vibrate rumble haptics", handsmoothlinezoom2strength = "sniper wobble steady",
     aimmesh = "colour color circle", aimmeshcr = "colour color", aimmeshcg = "colour color", aimmeshcb = "colour color",
     vehmarkercr = "colour color", vehmarkercg = "colour color", vehmarkercb = "colour color",
     grabguider = "colour color", grabguideg = "colour color", grabguideb = "colour color",
-    scopeframesize = "bigger scope sniper", scopeframestrength = "magnification scope sniper",
+    scopeframesize = "bigger scope sniper fov field view", scopeframestrength = "magnification scope sniper",
     meleegrip = "fist", meleeleft = "left hand punch", reloadvr = "magazine mag ammo manual",
 }
 
