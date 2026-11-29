@@ -3,6 +3,7 @@
 #include "Config.hpp"
 #include "Rig.hpp"
 #include "UeObject.hpp"
+#include "WeaponOffset.hpp"   // weapon_offset_current_class(): the equip lookup matches the palette arms'
 // palettearm_weapon_owns(): which driver a capture belongs to. Header only -- this file does not
 // reach into the palette folder's internals, it asks the one ownership question ArmDriver arbitrates.
 #include "palettearm/PaletteArm.hpp"
@@ -10,6 +11,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -193,6 +195,61 @@ bool wpnoff_clear_current() {
     API::get()->log_info("[Halo-CampE-UEVR] WPNCAL: '%s' had no per-weapon pose to clear.",
                          key.c_str());
     return false;
+}
+
+int equip_anim_play_current(std::string* key_out) {
+    const std::string key = weapon_key();
+    if (key_out != nullptr) *key_out = key;
+    if (key.empty()) return -1;
+    // The same lookup the palette arms use (resolve_prefs): the full class, lower case, the FIRST
+    // wpnanim line whose match it contains, its equip field if set, else the global.
+    const char* cls = weapon_offset_current_class();
+    std::string low = (cls != nullptr && cls[0] != 0) ? std::string(cls) : key;
+    for (auto& c : low) c = (char)std::tolower((unsigned char)c);
+    int mode = g_cfg.pa_equip_anim;
+    for (int i = 0; i < g_cfg.wpn_anim_count; ++i) {
+        const WeaponAnim& a = g_cfg.wpn_anim[i];
+        if (a.match[0] == 0) continue;
+        std::string m = a.match;
+        for (auto& c : m) c = (char)std::tolower((unsigned char)c);
+        if (low.find(m) == std::string::npos) continue;
+        if (a.set & 4u) mode = (int)a.equip;
+        break;
+    }
+    return mode != 3 ? 1 : 0;
+}
+
+bool equip_anim_set_current(bool play) {
+    const std::string key = weapon_key();
+    if (key.empty()) {
+        API::get()->log_info("[Halo-CampE-UEVR] EQUIPANIM: nothing changed -- no weapon in hand.");
+        return false;
+    }
+    WeaponAnim* slot = nullptr;
+    for (int i = 0; i < g_cfg.wpn_anim_count; ++i)
+        if (_stricmp(g_cfg.wpn_anim[i].match, key.c_str()) == 0) { slot = &g_cfg.wpn_anim[i]; break; }
+    if (slot == nullptr) {
+        if (!play) return true;   // nothing of this weapon's own: it already follows the global
+        if (g_cfg.wpn_anim_count >= kMaxWeaponAnim) {
+            API::get()->log_info("[Halo-CampE-UEVR] EQUIPANIM: no room for another wpnanim line (%d).",
+                                 kMaxWeaponAnim);
+            return false;
+        }
+        slot = &g_cfg.wpn_anim[g_cfg.wpn_anim_count++];
+        *slot = WeaponAnim{};
+        strncpy_s(slot->match, sizeof(slot->match), key.c_str(), _TRUNCATE);
+    }
+    if (play) { slot->equip = 1.0f; slot->set |= 4u; }
+    else      { slot->equip = 0.0f; slot->set &= ~4u; }
+    // A built-in line the player changed becomes theirs, written with the built-in fields it kept.
+    slot->from_weapons_file = true;
+    slot->builtin = false;
+    wpn_calib_write_file();
+    const int now = equip_anim_play_current(nullptr);
+    API::get()->log_info("[Halo-CampE-UEVR] EQUIPANIM: '%s' %s its equip animation%s.", key.c_str(),
+                         now == 1 ? "plays" : "does not play",
+                         (now == 1) != play ? " (another wpnanim line for it decides; see halo_vr_weapons.cfg)" : "");
+    return true;
 }
 
 bool wpn_calib_held() { return s_held.load(std::memory_order_relaxed); }

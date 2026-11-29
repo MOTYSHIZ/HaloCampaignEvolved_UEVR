@@ -844,7 +844,8 @@ local reload_cal_tgt = 0   -- which animation range mode 7 calibrates
 local reload_wpn = 0       -- the weapon in hand: 0 none, 1 no entry, 2 entry off, 3 on
 local reload_wpn_name = ""
 -- What the weapon in hand has (one table: the main chunk is near Lua's 200-local limit): a cover (the rocket launcher),
--- and a magazine the hand pulls out of the gun.
+-- and a magazine the hand pulls out of the gun. `equip`: the plugin's "<weapon key>|<1 plays its equip animation,
+-- 0 not, -1 no weapon>" report.
 local reload_has = { cover = false, pullmag = false, chamber = false, maggrip = false, magbutton = true, absok = false, absolute = false }
 local reload_engine = 0    -- 1: manual reload runs, so the support grip zone has its live calibration
 local features     = nil   -- feature registry rows, from data/halo_vr_features.txt (plugin-generated)
@@ -1304,6 +1305,7 @@ local function refresh()
     scope_arm  = tonumber(status:match("scopearm=(%d+)") or "0") or 0
     -- Same authority rule as scope_arm: the plugin owns it, because the capture consumes the arm.
     grip_arm   = tonumber(status:match("griparm=(%d+)") or "0") or 0
+    reload_has.equip = status:match("equipanim=([^\r\n]*)")
     -- Same reasoning as scope_arm: the plugin CONSUMES this on capture, so the panel reads it
     -- back rather than trusting its own click. Absent (older plugin) reads 0, which simply shows
     -- the unarmed label instead of claiming a state the plugin does not have.
@@ -3534,6 +3536,38 @@ function JUMP.why_text(fn)
 end
 
 local ACT = {
+    -- PER WEAPON, for the weapon in hand: the plugin reports it (equipanim=) and writes the choice into that
+    -- weapon's wpnanim line. Off by default. The click shows at once and the report catches up on its ~2 s poll.
+    equipanim = { id = "act:equipanim", label = "Play equip animation",
+                  notes = "Whether the weapon in your hand plays its animation as you take it out or put it away.",
+                  draw = (function()
+                      local st = { want = nil, key = nil }
+                      return function()
+                          local key, n = (reload_has.equip or ""):match("^([^|]*)|(%-?%d+)")
+                          n = tonumber(n or "-1") or -1
+                          if key == nil or key == "" or n < 0 then
+                              st.want = nil
+                              dim_block("Play equip animation: hold a weapon to choose for it. Off by default, so a " ..
+                                        "weapon you take out is simply in your hand.")
+                              return
+                          end
+                          if st.key ~= key then st.key, st.want = key, nil end
+                          local on = (n == 1)
+                          if st.want ~= nil then
+                              if st.want == on then st.want = nil else on = st.want end
+                          end
+                          local name = key:gsub("^FP_", ""):gsub("_?WeaponActor_C$", ""):gsub("(%l)(%u)", "%1 %2")
+                          local changed, v = imgui.checkbox("Play equip animation: " .. name .. "##equipanim", on)
+                          if changed then
+                              st.want = v
+                              fire(v and "wpnanim:equip:on" or "wpnanim:equip:off")
+                          end
+                          push_col(COL.Text, C.dim)
+                          print_text_block("For the weapon in your hand only. Off (the default): taking it out or " ..
+                                           "putting it away plays no animation; it is simply in your hand.")
+                          pop_col(1)
+                      end
+                  end)() },
     height = { id = "act:height", label = "Calibrate height", notes = "Measure your standing height again.",
                draw = function() draw_height_calibration() end },
     presets_quick = { id = "act:presets", label = "Controls preset",
@@ -3624,7 +3658,8 @@ local PAGES = {
           { name = "Melee", items = { "meleeswing", { key = "meleegrip", show = when_on("meleeswing") },
                                       { key = "meleeleft", show = when_on("meleeswing") } } },
           { name = "Holsters and grenades", items = { "holster", "holstergren",
-                                                      { key = "holstermarkers", show = when_on("holstergren") } } } },
+                                                      { key = "holstermarkers", show = when_on("holstergren") } } },
+          { name = "Taking out a weapon", items = { ACT.equipanim } } },
       advanced = {
           { "Two-handed aiming", { "twohandgrabms", "twohanddeny", "gripoffsets", "gripfixaim" } },
           { "Two-handed steadiness: let-go speed", { "handsmoothlinebeta", "handsmoothlinezoom1beta", "handsmoothlinezoom2beta" } },
@@ -4033,6 +4068,7 @@ local KEYWORDS = {
     culldist = "view distance fps performance lod", perflog = "stutter lag fps choppy slow framerate frame rate performance hitch", mapbtnlog = "controller buttons report",
     dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run",
     gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
+    ["act:equipanim"] = "equip draw ready take out pull out put away switch weapon animation",
     ["act:presets"] = "layout scheme profile default defaults restore reset factory couch sofa load share friend",
     ["act:binds"] = "undo rebind unbind restore button buttons", ["act:devpage"] = "debug developer dev tools",
     roomscalerecenterjump = "drift slide recenter recentre", roomscalerecenterstart = "drift slide recenter recentre",
