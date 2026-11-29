@@ -145,7 +145,7 @@ struct Rack {
     // the way the game's draw animation does (it lifts the Magnum's 2.14 cm with the slide locked back). 0 = never.
     float chamber_lift = 0.0f;
     float eject_from[3] = {0.0f, 0.0f, 0.0f};
-    float eject_dir[3] = {0.0f, 0.62f, 0.78f};
+    float eject_dir[3] = {0.0f, 0.6222f, 0.7828f};   // (0, 0.62, 0.78) normalised, as the file reader stores it
     float eject_speed = 2.0f;
     // THE GRIP, chosen from the game's own reload (the pose library, "<clip>:<frame>", e.g. "rifle-handle:792"): the
     // fingers and where the hand sits on the part while it works it. Empty = the built-in charging-handle grip.
