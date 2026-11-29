@@ -18,6 +18,8 @@ namespace halo {
 
 // Is the trigger the game's? False means the lens has it, as before this feature.
 bool aimframe_owns_zoom();
+// Is the frame up (the game zoomed and the frame showing it)? Any thread.
+bool aimframe_engaged();
 
 // Game thread, from the on-foot aim site: the ray the shot follows.
 void aimframe_notice_ray(const Vec3& origin, const Vec3& target, uint32_t tick);
