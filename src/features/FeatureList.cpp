@@ -852,6 +852,7 @@ void features_stereo_pre_eye_rendered(int index) {
         for (const FeatureHooks* f : kFeatureList)
             if (f->render_refresh != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_RESTAMP); f->render_refresh(); }
         if (reload_engine_active()) reload_engine_render_held();   // after the registry: it overrides the held magazine's place
+        if (reload_engine_active()) reload_flash_render_trace();   // dev: after every writer, what this frame draws
     }
     for (const FeatureHooks* f : kFeatureList)
         if (f->stereo_pre_eye_meters != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_RENDER); f->stereo_pre_eye_meters(index); }

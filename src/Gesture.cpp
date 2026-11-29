@@ -1,6 +1,7 @@
 #include "Gesture.hpp"
 #include "TwoHandAim.hpp"   // two_hand_latched(): the grip is shared with the barrel hold
 #include "Holster.hpp"      // holster_offhand_busy / holster_offhand_melee_veto: the off-hand melee's stand-downs
+#include "core/reload/ReloadEngine.hpp"   // reload_engine_owns_hands: the manual reload's hold on the off hand
 
 #include "Config.hpp"
 #include "Math.hpp"
@@ -477,6 +478,9 @@ void offhand_melee_update(float dt) {
     const char* job = nullptr;
     if      (s_reload != ReloadState::Idle)  job = "reload in progress";
     else if (two_hand_latched())             job = "two-hand brace";
+    // The manual reload has the off hand: a magazine out or on the gun, the rocket launcher's cover, a charge handle held
+    // (user 2026-11-28: "my left hand can still trigger gesture melee while holding the cover of the rocket launcher").
+    else if (reload_engine_owns_hands())     job = "manual reload (magazine, cover or charge handle)";
     else if (holster_offhand_busy())         job = "grenade in pouch/hand";
     else if (holster_offhand_melee_veto())   job = "holster veto";
     if (job != nullptr) {
