@@ -852,28 +852,83 @@ static_assert(sizeof(FNAME_TOSTRING_SIG) == sizeof(FNAME_TOSTRING_MASK) - 1,
 
 std::atomic<uintptr_t> g_fname_tostring{0};   // absolute address in this process, 0 = unresolved
 
-void fault_names_init() {
-    void* exe = (void*)GetModuleHandleW(nullptr);
-    if (exe == nullptr) return;
+// THE SCAN RUNS OFF THE INIT THREAD. A full read of the exe costs ~150 ms on a warm Steam binary but
+// 1.6 to 7.3 s on a cold Microsoft Store one, and on_initialize is where injection already stalls
+// most easily. A fault before the scan finishes reads 0 here and gets the bare RVA, which is the
+// unresolved path the reporter already handles. The thread calls no UEVR API and logs nothing: the
+// config poll reports its result (fault_names_report).
+//
+// A Win32 thread rather than std::thread: a std::thread still joinable at static destruction calls
+// std::terminate, which a process exit that skips plugin_teardown would otherwise hit.
+enum FaultNamesState : int { FN_IDLE = 0, FN_RUNNING = 1, FN_DONE = 2, FN_REPORTED = 3 };
+HANDLE           g_fn_thread = nullptr;
+std::atomic<int> g_fn_state{FN_IDLE};
+bool             g_fn_background = false;   // written before the scan starts, read after FN_DONE
+uintptr_t        g_fn_exe = 0;               // the same: the base the RVA is reported against
+// Filled by the scan, read by the config poll after it sees FN_DONE (acquire/release on g_fn_state).
+size_t           g_fn_matches = 0;
+double           g_fn_ms = 0.0;
+
+void fault_names_scan() {
     LARGE_INTEGER t0{}, t1{};
     QueryPerformanceCounter(&t0);
     const addrcascade::Signature  sig{FNAME_TOSTRING_SIG, FNAME_TOSTRING_MASK, sizeof(FNAME_TOSTRING_SIG)};
-    const addrcascade::ScanResult hit = addrcascade::scan_signature(exe, sig);
+    const addrcascade::ScanResult hit = addrcascade::scan_signature((void*)g_fn_exe, sig);
     QueryPerformanceCounter(&t1);
-    const double ms = (double)(t1.QuadPart - t0.QuadPart) * perf_tick_ms();
-    if (hit.unique()) {
-        g_fname_tostring.store(hit.address, std::memory_order_relaxed);
+    if (hit.unique()) g_fname_tostring.store(hit.address, std::memory_order_relaxed);
+    g_fn_matches = hit.matches;
+    g_fn_ms      = (double)(t1.QuadPart - t0.QuadPart) * perf_tick_ms();
+    g_fn_state.store(FN_DONE, std::memory_order_release);
+}
+
+DWORD WINAPI fault_names_thread_main(LPVOID) { fault_names_scan(); return 0; }
+
+// Logs the scan's result once it is in. Called from the config poll (game thread); also from
+// fault_names_init when the scan had to run inline.
+void fault_names_report() {
+    int expected = FN_DONE;
+    if (!g_fn_state.compare_exchange_strong(expected, FN_REPORTED, std::memory_order_acq_rel)) return;
+    const char* where = g_fn_background ? " (background thread)" : "";
+    const uintptr_t addr = g_fname_tostring.load(std::memory_order_relaxed);
+    if (addr != 0) {
         API::get()->log_info(
             "[Halo-CampE-UEVR] FAULTNAMES: FName::ToString resolved by signature at +0x%llX "
-            "(unique match, %.1f ms scan). A tick fault landing inside it will say so by name.",
-            (unsigned long long)(hit.address - (uintptr_t)exe), ms);
+            "(unique match, %.1f ms scan)%s. A tick fault landing inside it will say so by name.",
+            (unsigned long long)(addr - g_fn_exe), g_fn_ms, where);
     } else {
         API::get()->log_info(
             "[Halo-CampE-UEVR] FAULTNAMES: FName::ToString NOT resolved -- %s (%zu match(es), "
-            "%.1f ms). Tick faults will carry the bare RVA only, exactly as before.",
-            hit.matches > 1 ? "ambiguous signature, refusing to guess" : "no match on this build",
-            hit.matches, ms);
+            "%.1f ms)%s. Tick faults will carry the bare RVA only, exactly as before.",
+            g_fn_matches > 1 ? "ambiguous signature, refusing to guess" : "no match on this build",
+            g_fn_matches, g_fn_ms, where);
     }
+}
+
+void fault_names_init() {
+    void* exe = (void*)GetModuleHandleW(nullptr);
+    if (exe == nullptr) return;
+    int expected = FN_IDLE;
+    if (!g_fn_state.compare_exchange_strong(expected, FN_RUNNING)) return;
+    g_fn_exe        = (uintptr_t)exe;
+    g_fn_background = true;
+    g_fn_thread = CreateThread(nullptr, 0, fault_names_thread_main, nullptr, 0, nullptr);
+    if (g_fn_thread == nullptr) {
+        // No thread: one hitch at init, as before, rather than no fault names.
+        g_fn_background = false;
+        fault_names_scan();
+        fault_names_report();
+    }
+}
+
+// Teardown: the scan is one uninterruptible read of the exe, so wait for it rather than free
+// anything under it. 10 s is a machine in trouble, not a slow scan.
+void fault_names_shutdown() {
+    if (g_fn_thread == nullptr) return;
+    if (WaitForSingleObject(g_fn_thread, 10000) != WAIT_OBJECT_0) {
+        API::get()->log_info("[Halo-CampE-UEVR] FAULTNAMES: the lookup thread did not finish within 10 s of teardown");
+    }
+    CloseHandle(g_fn_thread);
+    g_fn_thread = nullptr;
 }
 
 // Basename of a module path. Written without a backslash literal on purpose: this file has been
@@ -7312,6 +7367,8 @@ void update() {
         fx_cull_fix_tick();
         // Head-keyed culling (HeadCull.cpp): installs its hooks once the lookup is done, publishes the keys.
         headcull_tick(!g_in_menu.load() && API::get()->get_player_controller(0) != nullptr);
+        // The fault-name lookup (fault_names_init) runs on its own thread; this logs its result once.
+        fault_names_report();
         // Dev builds only (inline no-ops otherwise): the on-change console-command harness, the
         // audio-object survey, and the navpoint/CHUD recon dump. Config-poll rate on purpose --
         // all are edge-triggered on their keys changing, never per-tick work.
@@ -12559,6 +12616,7 @@ public:
 
         // Name-the-fault table: ONE signature scan of the exe, so a TICK FAULT line can say
         // which engine function it landed in without a recorded RVA. See FNAME_TOSTRING_SIG.
+        // Started on a background thread; the config poll logs the result (fault_names_report).
         fault_names_init();
 
         // Config lives beside the UEVR profile so it is where a user would look for it.
@@ -12782,6 +12840,9 @@ public:
         // The head-culling detours run on the game's own threads too: pass-through first, then out.
         stage("headcull_shutdown");
         headcull_shutdown();
+        // The fault-name lookup thread only reads the exe; wait for it so no thread of ours outlives teardown.
+        stage("fault_names_shutdown");
+        fault_names_shutdown();
         stage("aim_watch_shutdown");
         aim_watch_shutdown();
 
