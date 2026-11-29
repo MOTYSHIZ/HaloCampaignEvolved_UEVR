@@ -12,13 +12,15 @@
 // first. See its comment: it does not ask "did the numbers change", it asks "does the thing at
 // index 19 still behave like a wrist".
 //
-// ⚠️ THESE ARE NO LONGER THE SOURCE -- THEY ARE RUNG 2. As of the node-discovery lane
-// (NodeDiscovery.hpp, docs\PALETTEARM-NODEMAP.md) the map that gets used is DERIVED from the
-// palette in front of us, and this table is what we fall back to when derivation cannot decide.
-// That is question 1 of the CLAUDE.md hardcoding section applied to a table of bone indices:
-// resolve it, keep the constant as the fallback. The reason for the change is not theoretical --
-// on the shipped build these indices are REJECTED by the validator below, at the finger-ordering
-// test, which is what made `armdriver=2` do nothing at all.
+// ⚠️ THIS TABLE IS RUNG 1 AGAIN, AND ONLY BECAUSE IT IS GUARDED (2026-11-28). The node-discovery
+// lane (NodeDiscovery.hpp, docs\PALETTEARM-NODEMAP.md) made the DERIVED map rung 1 and this table
+// the fallback -- question 1 of the CLAUDE.md hardcoding section. That order was wrong in the
+// headset: on the first palette after a death or a checkpoint load, discovery passed the validator
+// with finger nodes of the opposite hands as wrists, and the arms stayed crossed until the next
+// weapon change. Every use of this table still has to pass nodemap_validate() on the palette in
+// front of it, so a tag repack still fails it, and discovery then takes over as before.
+// (The validator once rejected this table at a finger-ordering test, which is what made
+// `armdriver=2` do nothing at all; that test was the defect, and it is gone.)
 //
 // Ported from elliotttate's HaloCampaignEvolved-UEVR (main.cpp @ 62ee34f) with permission.
 
