@@ -3720,13 +3720,31 @@ int navw_collect_images_tree(API::UObject* owner, API::UObject** out, int cap,
 // VERIFY-THEN-TRUST dispatch between the two collect lanes, per widget class.
 //
 // First host of a class runs BOTH lanes, serves the array result (ground truth for order), and
-// certifies the tree lane only if the sequences match element-for-element. Every later host of
-// a certified class takes the tree lane -- so the ~10 ms array pass is paid at most ONCE per
-// class per session, and a marker kind whose orders disagree stays on the array lane forever
-// rather than silently re-picking its art. A certified lane that later returns nothing (a
-// future engine's UMG moving the Slots layout, say) demotes itself back to the array walk out
-// loud instead of hosting a blank quad. navwtree=0 forces the array lane everywhere -- the
-// live A/B, and the drill that proves the fallback still works (fallbacks that never run rot).
+// certifies the tree lane if the two return the same images. Every later host of a certified
+// class takes the tree lane -- so the ~10 ms array pass is paid at most once or twice per class
+// per session instead of on every host. A certified lane that later returns nothing, or a
+// different number of images (a future engine's UMG moving the Slots layout, say), demotes
+// itself back to the array walk out loud instead of hosting a blank or re-picked quad.
+// navwtree=0 forces the array lane everywhere -- the live A/B, and the drill that proves the
+// fallback still works (fallbacks that never run rot).
+//
+// SAME IMAGES, DIFFERENT ORDER is the common case, not an edge case: WBP_NavpointWidgetItemHighlight_C
+// (floor weapons) and WBP_TrackedTargetNavpoint_C both certify that way on this game, and they are
+// the two kinds that re-host most. Leaving them on the array walk cost 13-17 ms per re-host on the
+// game thread, several times a minute, against a 72 Hz frame budget of 13.9 ms. So a pure
+// reordering certifies too: the dispatch records which tree index holds each array index and,
+// on later hosts, serves the tree result put back into ARRAY order. navworldimg still indexes
+// the array order, so every player keeps exactly the art they had.
+//
+// A REORDERING NEEDS A SECOND WITNESS before it is trusted. The array lane's order is the order
+// of the widgets' slots in the object array, and the engine hands out freed slots again, so two
+// instances of one class need not land in the same relative order. One instance agreeing proves
+// nothing about the next. The class is held at "confirming": its next host runs both lanes again
+// (pre-certify does that on the following tick, inside the load fade), and only the same
+// permutation twice makes it trusted. A different one means the array order itself varies per
+// instance; that class stays on the array walk and says so.
+constexpr const char* kNavwLanePermConfirming = "array(reordered, confirming)";
+
 int navw_collect_images_hybrid(API::UClass* cls, API::UObject* w, API::UObject** out, int cap,
                                const char** lane) {
     *lane = "array";
@@ -3735,7 +3753,8 @@ int navw_collect_images_hybrid(API::UClass* cls, API::UObject* w, API::UObject**
     // 16 slots: this game ships ~11 navpoint widget classes (incl. image-less bases, which the
     // pre-certify sweep also feeds through here); at 8 the cache filled with bases and the two
     // classes that actually host every mission fell out, re-verifying on every host.
-    struct Cache { wchar_t cls[96]; int8_t tree_ok; };
+    enum : int8_t { TREE_NO = 0, TREE_SAME = 1, TREE_PERM = 2, TREE_PERM_CONFIRMING = 3 };
+    struct Cache { wchar_t cls[96]; int8_t tree_ok; int8_t n; int8_t perm[8]; };
     static Cache s_cache[16] = {};
     static int   s_cache_n = 0;
 
@@ -3746,39 +3765,98 @@ int navw_collect_images_hybrid(API::UClass* cls, API::UObject* w, API::UObject**
     }
     if (cn[0] == L'\0') return navw_collect_images(w, out, cap);
 
+    // Run both lanes; on success fill perm[i] = the tree index holding array image i. Returns the
+    // array count (out[] holds the array result either way). `*verdict` is one of the cache states.
+    auto both_lanes = [&](int8_t* perm, int8_t* verdict, int* n_tree_out, const char** why) -> int {
+        const int n_arr = navw_collect_images(w, out, cap);
+        API::UObject* t[8] = {};
+        const int n_tree = navw_collect_images_tree(w, t, (cap < 8) ? cap : 8, why);
+        *n_tree_out = n_tree;
+        *verdict = TREE_NO;
+        if (n_tree != n_arr || n_arr <= 0 || n_arr > 8) return n_arr;
+        bool same = true, bijective = true;
+        bool used[8] = {};
+        for (int i = 0; i < n_arr; ++i) {
+            if (t[i] != out[i]) same = false;
+            int j = 0;
+            while (j < n_tree && (used[j] || t[j] != out[i])) ++j;
+            if (j == n_tree) { bijective = false; break; }
+            used[j] = true;
+            perm[i] = (int8_t)j;
+        }
+        *verdict = same ? TREE_SAME : (bijective ? TREE_PERM_CONFIRMING : TREE_NO);
+        return n_arr;
+    };
+
     for (int i = 0; i < s_cache_n; ++i) {
-        if (wcscmp(s_cache[i].cls, cn) != 0) continue;
-        if (!s_cache[i].tree_ok) return navw_collect_images(w, out, cap);
-        const int n = navw_collect_images_tree(w, out, cap);
-        if (n > 0) { *lane = "tree"; return n; }
-        s_cache[i].tree_ok = 0;
-        API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: tree lane went EMPTY for %s - demoted "
-                             "back to the array walk", narrow(cn).c_str());
+        Cache& c = s_cache[i];
+        if (wcscmp(c.cls, cn) != 0) continue;
+        if (c.tree_ok == TREE_NO) return navw_collect_images(w, out, cap);
+
+        if (c.tree_ok == TREE_PERM_CONFIRMING) {
+            int8_t perm[8] = {};
+            int8_t verdict = TREE_NO;
+            int n_tree = 0;
+            const char* why = "ok";
+            const int n_arr = both_lanes(perm, &verdict, &n_tree, &why);
+            const bool agrees = (verdict == TREE_PERM_CONFIRMING) && (n_arr == c.n)
+                             && (memcmp(perm, c.perm, (size_t)n_arr) == 0);
+            c.tree_ok = agrees ? TREE_PERM : TREE_NO;
+            API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: tree lane reordering %s for %s "
+                                 "(arr=%d tree=%d why=%s)%s",
+                                 agrees ? "CONFIRMED" : "UNSTABLE", narrow(cn).c_str(), n_arr,
+                                 n_tree, why,
+                                 agrees ? " - later hosts of this class skip the array walk"
+                                        : " - the array order varies per instance; this class "
+                                          "stays on the array walk");
+            *lane = agrees ? "array(reordered, confirmed)" : "array(reorder unstable)";
+            return n_arr;
+        }
+
+        API::UObject* t[8] = {};
+        const int n = navw_collect_images_tree(w, t, (cap < 8) ? cap : 8);
+        const int want = (c.tree_ok == TREE_PERM) ? (int)c.n : n;
+        if (n > 0 && n == want) {
+            for (int k = 0; k < n; ++k) out[k] = t[(c.tree_ok == TREE_PERM) ? c.perm[k] : k];
+            *lane = (c.tree_ok == TREE_PERM) ? "tree(reordered)" : "tree";
+            return n;
+        }
+        c.tree_ok = TREE_NO;
+        API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: tree lane returned %d image(s) for %s "
+                             "(expected %d) - demoted back to the array walk",
+                             n, narrow(cn).c_str(), want);
         *lane = "array(demoted)";
         return navw_collect_images(w, out, cap);
     }
 
-    // First sight of this class: certify. Order must match EXACTLY, not just the counts --
-    // same count with swapped elements is precisely the silent re-pick this exists to prevent.
-    const int n_arr = navw_collect_images(w, out, cap);
-    API::UObject* t[8] = {};
+    // First sight of this class: certify. Same images in the same order is trusted at once; the
+    // same images reordered waits for a second instance (see above). Anything else -- a different
+    // count, or an image one lane has and the other lacks -- stays on the array walk.
+    int8_t perm[8] = {};
+    int8_t verdict = TREE_NO;
+    int n_tree = 0;
     const char* why = "ok";
-    const int n_tree = navw_collect_images_tree(w, t, (cap < 8) ? cap : 8, &why);
-    bool same = (n_tree == n_arr) && (n_arr > 0);
-    for (int i = 0; same && i < n_arr; ++i) same = (t[i] == out[i]);
+    const int n_arr = both_lanes(perm, &verdict, &n_tree, &why);
     if (s_cache_n < 16) {
-        wcscpy_s(s_cache[s_cache_n].cls, cn);
-        s_cache[s_cache_n].tree_ok = same ? 1 : 0;
-        ++s_cache_n;
+        Cache& c = s_cache[s_cache_n++];
+        wcscpy_s(c.cls, cn);
+        c.tree_ok = verdict;
+        c.n = (int8_t)((n_arr > 0 && n_arr <= 8) ? n_arr : 0);
+        memcpy(c.perm, perm, sizeof(perm));
     }
     // "no images" is its own verdict, not a mismatch: the image-less navpoint BASE classes land
     // here, and calling them MISMATCH would read as a tree-lane defect in field logs.
-    const char* verdict = same ? "VERIFIED" : ((n_arr == 0 && n_tree == 0) ? "no images" : "MISMATCH");
+    const char* text = (verdict == TREE_SAME)            ? "VERIFIED"
+                     : (verdict == TREE_PERM_CONFIRMING) ? "REORDERED"
+                     : (n_arr == 0 && n_tree == 0)       ? "no images" : "MISMATCH";
     API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: tree lane %s for %s (arr=%d tree=%d why=%s)%s",
-                         verdict, narrow(cn).c_str(), n_arr, n_tree, why,
-                         same ? " - later hosts of this class skip the array walk"
-                              : " - this class stays on the array walk");
-    *lane = same ? "array(certifying)" : "array(mismatch)";
+                         text, narrow(cn).c_str(), n_arr, n_tree, why,
+                         (verdict == TREE_SAME) ? " - later hosts of this class skip the array walk"
+                         : (verdict == TREE_PERM_CONFIRMING)
+                             ? " - same images in another order; the next instance confirms it"
+                             : " - this class stays on the array walk");
+    *lane = (verdict == TREE_SAME)            ? "array(certifying)"
+          : (verdict == TREE_PERM_CONFIRMING) ? kNavwLanePermConfirming : "array(mismatch)";
     return n_arr;
 }
 
@@ -3820,6 +3898,11 @@ void navw_precertify_tick() {
         // ---- certify exactly ONE class, then yield the frame.
         auto* wbl_cls = API::get()->find_uobject<API::UClass>(L"Class /Script/UMG.WidgetBlueprintLibrary");
         auto* wbl = (wbl_cls != nullptr) ? wbl_cls->get_class_default_object() : nullptr;
+        // A class whose lanes agree only up to a REORDERING needs a second fresh instance before
+        // the tree lane is trusted for it (see navw_collect_images_hybrid). Do that here, on the
+        // next tick, so the confirming array walk also lands inside the load fade rather than on
+        // the class's first real marker.
+        bool again = false;
         if (wbl != nullptr && s_next < s_n_found) {
             alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
             *reinterpret_cast<void**>(p)      = pc0;
@@ -3830,10 +3913,15 @@ void navw_precertify_tick() {
                 API::UObject* imgs[8] = {};
                 const char* lane = "";
                 navw_collect_images_hybrid(s_found[s_next], w, imgs, 8, &lane);
-                ++s_certified;
+                // Once per class at most: with the cache full the confirming state is never
+                // stored, and every pass would ask for another.
+                static int s_repeated = -1;
+                again = (lane == kNavwLanePermConfirming) && (s_repeated != s_next);
+                if (again) s_repeated = s_next;
+                else       ++s_certified;
             }
         }
-        ++s_next;
+        if (!again) ++s_next;
         QueryPerformanceCounter(&t1);
         s_total_ms += (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
         if (s_next >= s_n_found || wbl == nullptr) {
@@ -4091,12 +4179,17 @@ bool navw_host_class(API::UObject* comp, int slot, API::UClass* want_class) {
         // that says whether any of this is working.
         halo::xrlayer_notice_rehost(halo::XRLAYER_SLOT_NAV_BASE + slot);
     }
+    // The hosted widget's OWN name (its designer name in the widget tree) is printed beside its
+    // class: every image here is a HaloUIImage, so the class alone cannot show whether two hosts
+    // of one navpoint kind picked the same art -- which is what the reordered tree lane promises.
+    std::wstring host_name;
+    if (const auto* hfn = host->get_fname()) host_name = hfn->to_string();
     API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: slot %d = %s [kind=%s size x%.2f%s] hosting "
-                         "%s (%s, %d image(s), navworldimg=%d, lane=%s) draw=%.0fpx",
+                         "%s '%s' (%s, %d image(s), navworldimg=%d, lane=%s) draw=%.0fpx",
                          slot, narrow(wcn).c_str(), navw_kind_name(kind), mult,
                          (ov > 0.0f) ? " BY navsizeclass" : "",
-                         narrow(class_name_of(host)).c_str(), which, n_imgs,
-                         g_cfg.nav_world_img, lane, px);
+                         narrow(class_name_of(host)).c_str(), narrow(host_name).c_str(), which,
+                         n_imgs, g_cfg.nav_world_img, lane, px);
     return true;
 }
 
