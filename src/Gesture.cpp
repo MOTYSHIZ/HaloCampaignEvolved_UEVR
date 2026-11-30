@@ -119,7 +119,10 @@ namespace {
 std::atomic<long long>  s_reload_down_at{0};    // when the reload button went down, 0 = up
 std::atomic<bool>       s_reload_passing{false};// hold threshold crossed: stop swallowing
 std::atomic<bool>       s_reload_tap{false};    // a completed tap, waiting for the tick to consume
+std::atomic<long long>  s_mag_trig_at{0};       // the off hand's trigger pressed on a gripped magazine, 0 = none
 }
+
+void reload_note_mag_trigger() { s_mag_trig_at.store(now_ticks(), std::memory_order_relaxed); }
 
 std::atomic<bool> g_reload_weapon_off{false};
 
@@ -233,6 +236,10 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
     // A completed TAP, not a rising edge. The rising edge cannot tell a reload from the start of
     // an Interact hold, and treating them alike is what cost a chapter of vehicles.
     const bool reload_pressed = s_reload_tap.exchange(false, std::memory_order_relaxed);
+    // The off hand's trigger on a magazine gripped in the gun: the same release as the button. Only a fresh press
+    // counts, so one made while this tick did not run cannot release a magazine gripped later.
+    const long long mag_trig_at = s_mag_trig_at.exchange(0, std::memory_order_relaxed);
+    const bool mag_trig_pressed = mag_trig_at != 0 && now_ticks() - mag_trig_at <= ms_to_ticks(250);
     // A reload calibration owns the off hand's grip: it grabs nothing here while one runs.
     const bool grip_held      = !features_off_grip_owned() &&
                                 (features_reload_grip_held() || ((g_cfg.reload_grip_mask != 0) &&
@@ -290,8 +297,9 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
     case ReloadState::MagHeld: {
         // A magazine on the gun under the hand (pulled out or pushed in along the weapon's own animation) is the
         // engine's: 1 = it handled this tick, 2 = the grip is ours as always but the seat is the engine's.
-        // A magazine gripped on the gun but not yet released (magazine.gripBeforeRelease): the reload button releases it.
-        if (reload_pressed && features_reload_ma_grip_release()) break;
+        // A magazine gripped on the gun but not yet released (magazine.gripBeforeRelease): the reload button, or the
+        // off hand's trigger (user 2026-11-29), releases it.
+        if ((reload_pressed || mag_trig_pressed) && features_reload_ma_grip_release()) break;
         const int ma = features_reload_ma_held(grip_held, have_left, hand_l);
         if (ma == 1) break;
         if (!grip_held) {

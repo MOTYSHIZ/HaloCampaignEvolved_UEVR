@@ -14120,7 +14120,17 @@ public:
                 s_grip_prev = gripping;
             }
 
-            if (gripping || !g_cfg.grip_zoom) {
+            // THE OFF HAND HOLDS SOMETHING FOR THE RELOAD (a magazine on the gun or in the hand, a shell, a cover, the
+            // charging handle; user 2026-11-29): its trigger throws no grenade. On a magazine gripped in the gun and
+            // waiting for its release, the press releases it, as the reload button does. The two-handed hold keeps
+            // its zoom: the branch below is only for a hand that is not on the barrel.
+            const bool reload_hand = !gripping && halo::reload_engine_hand_gripping() &&
+                                     !g_in_menu.load() && !g_stick_mode.load();
+            if (reload_hand) {
+                scope_lt_unrouted(state->Gamepad.bLeftTrigger);   // its edge detector keeps following, as below
+                if (lt_press && halo::reload_engine_mag_grip_locked()) halo::reload_note_mag_trigger();
+                state->Gamepad.bLeftTrigger = 0;                 // neither a grenade nor the game's own zoom
+            } else if (gripping || !g_cfg.grip_zoom) {
                 if (scope_handle_lt(state->Gamepad.bLeftTrigger, g_in_menu.load(),
                                     g_stick_mode.load())) {
                     state->Gamepad.bLeftTrigger = 0;

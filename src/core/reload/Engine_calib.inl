@@ -2094,9 +2094,12 @@ bool reload_engine_hand_gripping_now() {
 }
 bool reload_engine_owns_hands() { return s_owns_hands_pub.load(std::memory_order_relaxed); }
 bool reload_engine_hand_gripping() { return s_hand_grip_pub.load(std::memory_order_relaxed); }
+std::atomic<bool> s_mag_grip_lock_pub{false};
+bool reload_engine_mag_grip_locked() { return s_mag_grip_lock_pub.load(std::memory_order_relaxed); }
 void reload_engine_owns_hands_publish() {
     s_owns_hands_pub.store(reload_engine_owns_hands_now(), std::memory_order_relaxed);
     s_hand_grip_pub.store(reload_engine_hand_gripping_now(), std::memory_order_relaxed);
+    s_mag_grip_lock_pub.store(reload_manual_available() && ma_grip_locked(), std::memory_order_relaxed);
 }
 
 bool reload_engine_support_hand_busy() {
