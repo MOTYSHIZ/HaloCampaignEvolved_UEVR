@@ -1182,6 +1182,10 @@ constexpr unsigned char AKSIG_RTPC[] = {0x48,0x83,0xEC,0x48,0x0F,0xB6,0x44,0x24,
 constexpr char AKMASK_RTPC[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 constexpr unsigned char AKSIG_POSITION[] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x41,0x0F,0xB6,0xF8,0x48,0x8B,0xDA,0x48,0x8B,0xF1};
 constexpr char AKMASK_POSITION[] = "xxxxxxxxxxxxxxxxx????xxxxxxxxxxx";
+// The Microsoft Store (WinGDK) build compiles SetPosition differently: a 0x30 frame, the game object range check
+// (cmp rcx,-0x20) before the initialised test. Same function, same arguments (game object, 48-byte transform, flags).
+constexpr unsigned char AKSIG_POSITION_GDK[] = {0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57,0x48,0x83,0xEC,0x30,0x41,0x0F,0xB6,0xF8,0x48,0x8B,0xDA,0x48,0x8B,0xF1,0x48,0x83,0xF9,0xE0,0x73,0x00,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x75,0x15,0xB8,0x66,0x00,0x00,0x00};
+constexpr char AKMASK_POSITION_GDK[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?xx????xxxxxxxx";
 // Register and Unregister open identically; the monitor error code they pass (0x0B / 0x0C) tells them apart.
 constexpr unsigned char AKSIG_REGISTER[] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x48,0x8B,0xD9,0x75,0x0B,0xB8,0x66,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0x48,0x83,0xFB,0xE0,0x72,0x0B,0xB8,0x1F,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0xE8,0x00,0x00,0x00,0x00,0x48,0x8B,0x0D,0x00,0x00,0x00,0x00,0xBA,0x0B,0x00,0x00,0x00};
 constexpr char AKMASK_REGISTER[] = "xxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxx????xxxxx";
@@ -1192,17 +1196,21 @@ static_assert(sizeof(AKSIG_LISTENERS) == sizeof(AKMASK_LISTENERS) - 1, "signatur
 static_assert(sizeof(AKSIG_SWITCH) == sizeof(AKMASK_SWITCH) - 1, "signature and mask must pair up");
 static_assert(sizeof(AKSIG_RTPC) == sizeof(AKMASK_RTPC) - 1, "signature and mask must pair up");
 static_assert(sizeof(AKSIG_POSITION) == sizeof(AKMASK_POSITION) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_POSITION_GDK) == sizeof(AKMASK_POSITION_GDK) - 1, "signature and mask must pair up");
 static_assert(sizeof(AKSIG_REGISTER) == sizeof(AKMASK_REGISTER) - 1, "signature and mask must pair up");
 static_assert(sizeof(AKSIG_UNREGISTER) == sizeof(AKMASK_UNREGISTER) - 1, "signature and mask must pair up");
-struct AkSite { const char* what; addrcascade::Signature sig; };
+// `alt` is a second compile of the same function (another store's binary), tried when `sig` finds nothing. Empty
+// (size 0) where every build matches `sig`.
+struct AkSite { const char* what; addrcascade::Signature sig; addrcascade::Signature alt; };
 const AkSite kAkSites[kAkSiteCount] = {
-    { "PostEvent",         { AKSIG_POST,       AKMASK_POST,       sizeof(AKSIG_POST) } },
-    { "SetListeners",      { AKSIG_LISTENERS,  AKMASK_LISTENERS,  sizeof(AKSIG_LISTENERS) } },
-    { "SetSwitch",         { AKSIG_SWITCH,     AKMASK_SWITCH,     sizeof(AKSIG_SWITCH) } },
-    { "SetRTPCValue",      { AKSIG_RTPC,       AKMASK_RTPC,       sizeof(AKSIG_RTPC) } },
-    { "SetPosition",       { AKSIG_POSITION,   AKMASK_POSITION,   sizeof(AKSIG_POSITION) } },
-    { "RegisterGameObj",   { AKSIG_REGISTER,   AKMASK_REGISTER,   sizeof(AKSIG_REGISTER) } },
-    { "UnregisterGameObj", { AKSIG_UNREGISTER, AKMASK_UNREGISTER, sizeof(AKSIG_UNREGISTER) } },
+    { "PostEvent",         { AKSIG_POST,       AKMASK_POST,       sizeof(AKSIG_POST) },       {} },
+    { "SetListeners",      { AKSIG_LISTENERS,  AKMASK_LISTENERS,  sizeof(AKSIG_LISTENERS) },  {} },
+    { "SetSwitch",         { AKSIG_SWITCH,     AKMASK_SWITCH,     sizeof(AKSIG_SWITCH) },     {} },
+    { "SetRTPCValue",      { AKSIG_RTPC,       AKMASK_RTPC,       sizeof(AKSIG_RTPC) },       {} },
+    { "SetPosition",       { AKSIG_POSITION,   AKMASK_POSITION,   sizeof(AKSIG_POSITION) },
+                           { AKSIG_POSITION_GDK, AKMASK_POSITION_GDK, sizeof(AKSIG_POSITION_GDK) } },
+    { "RegisterGameObj",   { AKSIG_REGISTER,   AKMASK_REGISTER,   sizeof(AKSIG_REGISTER) },   {} },
+    { "UnregisterGameObj", { AKSIG_UNREGISTER, AKMASK_UNREGISTER, sizeof(AKSIG_UNREGISTER) }, {} },
 };
 uintptr_t         s_ak_addr[kAkSiteCount] = {};   // written before s_ak_res_state goes to 2 (release), read after (acquire)
 std::atomic<int>  s_ak_res_state{0};              // 0 not started, 1 scanning, 2 done
@@ -1224,7 +1232,8 @@ bool ak_resolve_ready() {
     for (int i = 0; i < kAkSiteCount; ++i) {
         if (hint[i] == 0 || exe == nullptr) continue;   // 0 = off
         const uint8_t* p = exe + (uintptr_t)(uint32_t)hint[i];
-        if (ak_sig_at(p, kAkSites[i].sig)) s_ak_addr[i] = (uintptr_t)p;
+        const AkSite& site = kAkSites[i];
+        if (ak_sig_at(p, site.sig) || (site.alt.size != 0 && ak_sig_at(p, site.alt))) s_ak_addr[i] = (uintptr_t)p;
         else { scan[i] = true; any = true; }
     }
     if (!any) { s_ak_res_state.store(2, std::memory_order_release); return true; }
@@ -1232,12 +1241,18 @@ bool ak_resolve_ready() {
         for (int i = 0; i < kAkSiteCount; ++i) {
             if (!scan[i]) continue;
             const auto t0 = std::chrono::steady_clock::now();
-            const addrcascade::ScanResult hit = addrcascade::scan_signature((void*)exe, kAkSites[i].sig);
+            addrcascade::ScanResult hit = addrcascade::scan_signature((void*)exe, kAkSites[i].sig);
+            bool alt = false;
+            if (hit.matches == 0 && kAkSites[i].alt.size != 0) {   // another store's compile of the same function
+                hit = addrcascade::scan_signature((void*)exe, kAkSites[i].alt);
+                alt = true;
+            }
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             if (hit.unique()) {
                 s_ak_addr[i] = hit.address;
-                API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s is not at exe+0x%X on this build; found by its signature at exe+0x%llX (%.0f ms)",
-                                     kAkSites[i].what, (unsigned)hint[i], (unsigned long long)(hit.address - (uintptr_t)exe), ms);
+                API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s is not at exe+0x%X on this build; found by its %ssignature at exe+0x%llX (%.0f ms)",
+                                     kAkSites[i].what, (unsigned)hint[i], alt ? "second (WinGDK) " : "",
+                                     (unsigned long long)(hit.address - (uintptr_t)exe), ms);
             } else {
                 API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s not found on this build (%zu signature match(es), %.0f ms) -- not hooked",
                                      kAkSites[i].what, hit.matches, ms);
