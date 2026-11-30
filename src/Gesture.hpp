@@ -64,6 +64,10 @@ extern std::atomic<bool> g_reload_weapon_off;
 // TRUE while the trigger should be swallowed -- the magazine is out.
 bool reload_fire_suppressed();
 
+// The XInput hook: the off hand's trigger was pressed while it grips a magazine waiting for its release
+// (reload_engine_mag_grip_locked). The next reload tick releases it, as a reload tap would. Any thread.
+void reload_note_mag_trigger();
+
 // Deadline for the synthesised reload press, same scheme as melee.
 extern std::atomic<long long> g_reload_hold_until;
 bool reload_press_active();
