@@ -1009,8 +1009,13 @@ struct SavedRest {
     char     cls[96];
     pa::Vec3 pos[3];      // 0 = the stock marker at rest; 1 = the support wrist, 2 = the aim wrist, in its frame
     pa::Mat3 basis[3];
+    std::chrono::steady_clock::time_point saved_at{};   // this session's last re-save; not in the file
 };
 constexpr int kMaxSavedRest = 48;
+// A learned rest keeps refining while the weapon is held, and in play it crosses 5 mm / 3 deg every
+// few seconds: re-saving each time rewrote the file on every config poll (~2 s). A moved rest is
+// re-saved at most this often per weapon; a new one is saved at once.
+constexpr float kRestResaveS = 60.0f;
 SavedRest* s_saved       = nullptr;   // heap, once (a static array of these is .data -- see Taught)
 int        s_saved_n     = 0;
 bool       s_saved_dirty = false;
@@ -1038,7 +1043,7 @@ bool saved_rest_adopt(const char* cls) {
     return s_recoil.have_ref;
 }
 // What the weapon in hand has LEARNED this session (all three rests), kept when it is new or has
-// moved: 5 mm or 3 degrees, so the rest's slow refinement does not rewrite the file every learn.
+// moved: 5 mm or 3 degrees, and no more than once per kRestResaveS for the same weapon.
 void saved_rest_offer(const char* cls) {
     if (cls == nullptr || cls[0] == 0 || std::strlen(cls) >= sizeof(SavedRest::cls)) return;
     if (!rest_marker_plausible(s_recoil.ref_basis)) return;
@@ -1049,12 +1054,15 @@ void saved_rest_offer(const char* cls) {
     if (saved_slots() == nullptr) return;
     SavedRest* r = saved_find_locked(cls);
     bool added = false;
+    const auto now = std::chrono::steady_clock::now();
     if (r == nullptr) {
         if (s_saved_n >= kMaxSavedRest) return;
         r = &s_saved[s_saved_n++];
         strcpy_s(r->cls, sizeof(r->cls), cls);
         added = true;
     } else {
+        if (r->saved_at.time_since_epoch().count() != 0 &&
+            std::chrono::duration<float>(now - r->saved_at).count() < kRestResaveS) return;
         bool moved = false;
         for (int k = 0; k < 3 && !moved; ++k) {
             const float a = (std::min)((std::min)(pa::dot(r->basis[k].forward, b[k].forward), pa::dot(r->basis[k].left, b[k].left)),
@@ -1064,6 +1072,7 @@ void saved_rest_offer(const char* cls) {
         if (!moved) return;
     }
     for (int k = 0; k < 3; ++k) { r->pos[k] = p[k]; r->basis[k] = b[k]; }
+    r->saved_at   = now;
     s_saved_dirty = true;
     API::get()->log_info("[Halo-CampE-UEVR] REST POSES: %s %s -- kept for the next session", cls,
                          added ? "learned" : "learned again (moved)");
@@ -4626,7 +4635,7 @@ void palettearm_rest_poses_poll() {
     FILE* f = nullptr;
     bool ok = fopen_s(&f, tmp, "wb") == 0 && f != nullptr;
     if (ok) { ok = std::fwrite(text.data(), 1, text.size(), f) == text.size(); ok = (std::fclose(f) == 0) && ok; }
-    if (ok) ok = MoveFileExA(tmp, s_saved_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (ok) ok = MoveFileExA(tmp, s_saved_path, MOVEFILE_REPLACE_EXISTING) != 0;   // no WRITE_THROUGH: it waits for the disk on the game thread
     if (!ok) {
         static bool s_said = false;
         if (!s_said) { s_said = true; API::get()->log_info("[Halo-CampE-UEVR] REST POSES: could not write %s -- trying again", s_saved_path); }
