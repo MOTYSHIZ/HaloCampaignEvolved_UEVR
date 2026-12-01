@@ -126,6 +126,7 @@
 #include "XrLayerBridge.hpp" // xrbridge_set_projection_mono (cutscene mono via the API layer)
 #include "AimFrame.hpp"       // the Aim Frame: the eyes look along the aim while it is up
 #include "FrameView.hpp"      // frame-exact view requests to our UEVR build
+#include "core/dev/SwitchTiming.hpp"   // dev-only frame timing around view-count switches
 #include "TransientHeapHold.hpp"
 // For scopelayer_configure_cell_early() only -- the pane's atlas cell must be requested from
 // update() BEFORE xrlayer_tick() builds the atlas. Everything else in the scope lane is reached
@@ -12979,6 +12980,7 @@ public:
 
     void on_pre_engine_tick_body(API::UGameEngine* engine, float delta) {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        halo::switch_timing_tick_begin();   // dev-only timing (a stub in player builds)
         note_tick_thread();
 
         // ---- DID THE PREVIOUS TICK COME BACK? See g_tick_lane. ----
@@ -13609,6 +13611,7 @@ public:
     void on_post_engine_tick(API::UGameEngine* engine, float delta) override {
         (void)engine; (void)delta;
         features_post_engine_tick();
+        halo::switch_timing_tick_end();
         // Same SEH shape as on_pre_engine_tick: no unwinding objects in the __try function, and the
         // filter attributes a fault to its lane (PERF_XRSRC, set by the PerfScope in the body) and
         // starts that lane's cooldown, exactly as when XrSource ran inside update().
@@ -14115,6 +14118,7 @@ public:
 #if HALO_VR_DEV
                 // The other half of the FRAMEVIEW witness (XrLayer.cpp, "FRAMEVIEW presented").
                 if (have_fv) halo::frameview_dev_note_view(fv.frame);
+                if (have_fv) halo::switch_timing_note_setup(fv.mono ? 1 : 0);
                 static bool s_said_afz = false;
                 const bool afz = have_fv && fv.tag == halo::kFrameViewTagAimFrame;
                 if (have_fv && afz != s_said_afz) {

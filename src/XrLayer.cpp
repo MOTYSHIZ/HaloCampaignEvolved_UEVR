@@ -59,6 +59,7 @@
 // same vendored copy, and both sides of the ABI must see one set of struct layouts.
 #include "XrLayerBridge.hpp"
 #include "FrameView.hpp"         // which frame is being presented, on our UEVR build
+#include "core/dev/SwitchTiming.hpp"
 #include "core/WorldScale.hpp"      // cm per metre at the player's own scale, collapse-proof
 #include "core/XrDisplayTime.hpp"
 
@@ -3461,6 +3462,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // is latched. Equal numbers = the switch landed on the frame it was asked for. Also counted: a presented
     // Aim Frame frame that was not rendered as one view while one was asked for, and frame numbers skipped.
     if (fv_frame) {
+        halo::switch_timing_present(g_device, g_queue, presented.mono ? 1 : 0, presented.frame);
         static bool     s_said_eye = false;
         static uint32_t s_last_frame = 0, s_skips = 0, s_wrong = 0;
         static uint32_t s_drawn_agree = 0, s_drawn_disagree = 0, s_drawn_unknown = 0;

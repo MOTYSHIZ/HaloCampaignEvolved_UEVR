@@ -3779,6 +3779,12 @@ struct Config {
     // shape of the doubling (two full copies, a full plus a half, one half) is a fact about a
     // single eye image, and only the pixels can say which. Compiled out of player builds.
     int   cutscene_dump   = 0;
+    // ---- SWITCH TIMING (switchtiming, DEV ONLY) -------------------------------------------------
+    // Frame timing around every switch between one and two rendered views (core/dev/SwitchTiming.hpp).
+    // 1 = per-frame rows (present, game tick, render thread, GPU) for the frames around each switch;
+    // 2 = also sample the render and present threads' stacks for 250 ms after each switch and in steady
+    // stereo, which SUSPENDS those threads every millisecond while it runs. Compiled out of player builds.
+    int   switch_timing   = 0;
     float scope_blit_y    = 0.5f;
 
     // ---- [dev build] THE BLACK-FINAL-COLOUR LEVERS --------------------------------------------
