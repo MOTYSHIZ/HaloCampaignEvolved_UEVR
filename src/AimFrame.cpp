@@ -596,10 +596,28 @@ bool use_frameview() { return frameview_available(); }
 // away; Mono renders one centre-eye view instead, which costs about half. Its render target is the left
 // half of the same double-wide target, so the switch allocates nothing in UEVR.
 //
-// NOT DONE HERE: r.SceneRenderTargetResizeMethod. The plugin API's console-variable object does not match
-// this engine build (a read returned garbage and a write did not take, 2026-12-01), so a write through it
-// may land in the wrong virtual function. If the engine turns out to reallocate on the switch, UEVR's own
-// console-variable code is the place to set it.
+// THE ENGINE DOES REALLOCATE, though: it sizes its scene textures to the views it is asked for, and with
+// r.SceneRenderTargetResizeMethod 0 (the default) it rebuilds them when that size changes. Measured on the
+// Meta XR Simulator, 2026-12-01: the worst frame after switching back to stereo was 82-98 ms against a
+// 45-50 ms normal worst; with 2 (grow, keep the largest) it was 50-67 ms. Zooming in was clean either way.
+// Set once, before the first switch. WRITE ONLY: on this build every console-variable READ through the
+// plugin API returns garbage (r.PostProcessing.PropagateAlpha, set to 1 by the profile, reads 0), while the
+// write takes effect (the measurement above), so there is nothing to read back.
+void frame_mono_prepare() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    auto* cm = API::get()->get_console_manager();
+    auto* var = cm != nullptr ? cm->find_variable(L"r.SceneRenderTargetResizeMethod") : nullptr;
+    if (var == nullptr) {
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: r.SceneRenderTargetResizeMethod not found; switching "
+                             "back to two views may hitch while the engine reallocates");
+        return;
+    }
+    var->set(2);
+    API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: r.SceneRenderTargetResizeMethod set to 2 (grow), so "
+                         "switching between one and two views reallocates nothing");
+}
 
 void disengage(const char* why) {
     if (!s_engaged.exchange(false, std::memory_order_acq_rel)) return;
@@ -832,7 +850,11 @@ void aimframe_tick(uint32_t tick) {
 #if HALO_VR_DEV
     shot_probe_install();
 #endif
-    if (!use_frameview()) aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
+    if (use_frameview()) {
+        if (g_cfg.scope_frame_mono) frame_mono_prepare();
+    } else {
+        aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
+    }
 
     const float fov = forced_fov > 0.0f ? forced_fov : game_fov();
     if (!(fov > 0.0f)) {
