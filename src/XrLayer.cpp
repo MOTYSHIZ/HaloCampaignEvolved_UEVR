@@ -3463,8 +3463,29 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     if (fv_frame) {
         static bool     s_said_eye = false;
         static uint32_t s_last_frame = 0, s_skips = 0, s_wrong = 0;
+        static uint32_t s_drawn_agree = 0, s_drawn_disagree = 0, s_drawn_unknown = 0;
         if (s_last_frame != 0 && presented.frame != s_last_frame && presented.frame != s_last_frame + 1) ++s_skips;
         if (fv_eye_frame && g_cfg.scope_frame_mono && !presented.mono) ++s_wrong;
+        // What the engine actually drew for this frame number: 1 view = mono, 2 = stereo.
+        const int drawn = halo::frameview_dev_views_of(presented.frame);
+        if (drawn < 0) {
+            ++s_drawn_unknown;
+        } else if ((drawn == 1) == presented.mono) {
+            ++s_drawn_agree;
+        } else {
+            if (s_drawn_disagree < 20) {
+                logf("FRAMEVIEW MISMATCH: frame %u presented as %s but the engine drew %d view(s) for it",
+                     presented.frame, presented.mono ? "mono" : "stereo", drawn);
+            }
+            ++s_drawn_disagree;
+        }
+        static uint64_t s_tally_at = 0;
+        const uint64_t tally_now = GetTickCount64();
+        if (tally_now - s_tally_at > 10000) {
+            s_tally_at = tally_now;
+            logf("FRAMEVIEW tally: presented mode agrees with the views drawn %u, DISAGREES %u, no count %u; "
+                 "%u frame-number skips", s_drawn_agree, s_drawn_disagree, s_drawn_unknown, s_skips);
+        }
         if (fv_eye_frame != s_said_eye) {
             s_said_eye = fv_eye_frame;
             logf("FRAMEVIEW presented: frame %u is the first %s (mono %d, zoom tan %.3f); previous presented %u; "

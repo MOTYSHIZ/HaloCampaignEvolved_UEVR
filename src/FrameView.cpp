@@ -78,4 +78,23 @@ bool frameview_presented(FrameViewInfo* out) {
     return resolve() && get(s_presented, out);
 }
 
+namespace {
+// frame << 8 | count, one writer (the game thread), read by the submit. 32 frames is far more than the
+// distance between a frame's draw and its present.
+constexpr uint32_t kViewRing = 32;
+std::atomic<uint64_t> s_views[kViewRing]{};
+} // namespace
+
+void frameview_dev_note_view(uint32_t frame) {
+    std::atomic<uint64_t>& e = s_views[frame % kViewRing];
+    const uint64_t was = e.load(std::memory_order_relaxed);
+    const uint32_t n = ((uint32_t)(was >> 8) == frame) ? (uint32_t)(was & 0xFFu) + 1u : 1u;
+    e.store(((uint64_t)frame << 8) | (n > 255u ? 255u : n), std::memory_order_release);
+}
+
+int frameview_dev_views_of(uint32_t frame) {
+    const uint64_t v = s_views[frame % kViewRing].load(std::memory_order_acquire);
+    return ((uint32_t)(v >> 8) == frame) ? (int)(v & 0xFFu) : -1;
+}
+
 } // namespace halo

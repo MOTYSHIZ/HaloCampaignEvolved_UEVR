@@ -40,4 +40,11 @@ bool frameview_setup(FrameViewInfo* out);
 // Submit thread, inside xrEndFrame: the frame being presented.
 bool frameview_presented(FrameViewInfo* out);
 
+// [dev] AN INDEPENDENT WITNESS: how many views the ENGINE actually computed for a frame, counted from the
+// stereo view callbacks (game thread) under the frame number the backend latched for that draw. The submit
+// checks it against the presented record's mono flag, so "presented as mono" is tested against what was
+// really drawn rather than against the backend's own bookkeeping. -1 = no count for that frame.
+void frameview_dev_note_view(uint32_t frame);
+int  frameview_dev_views_of(uint32_t frame);
+
 } // namespace halo

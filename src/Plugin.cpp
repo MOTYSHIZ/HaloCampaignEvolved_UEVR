@@ -14112,6 +14112,7 @@ public:
                 halo::viewmode_set_frame_mono(have_fv ? (fv.mono ? 1 : 0) : -1);
 #if HALO_VR_DEV
                 // The other half of the FRAMEVIEW witness (XrLayer.cpp, "FRAMEVIEW presented").
+                if (have_fv) halo::frameview_dev_note_view(fv.frame);
                 static bool s_said_afz = false;
                 const bool afz = have_fv && fv.tag == halo::kFrameViewTagAimFrame;
                 if (have_fv && afz != s_said_afz) {
