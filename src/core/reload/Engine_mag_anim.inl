@@ -1394,8 +1394,8 @@ bool ma_hand_follows() { return ma_on_gun(); }
 // off it. The rack takes no grip then (slide_update).
 bool ma_hand_busy() { return s_ma_zone_hot || ma_on_gun() || s_ma == Ma::Open; }
 
-// THE DRAWN MAGAZINE WHILE IT IS ON THE GUN (reload_engine_mag_in_hand): where the animation has the part, eased from or
-// to the hand. False = the hand carries it as always.
+// THE DRAWN MAGAZINE WHILE IT IS ON THE GUN (reload_engine_mag_in_hand): where the animation has the part, eased onto it
+// from the hand as a push begins. False = the hand carries it as always.
 bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Quat* q) {
     const long long nowt = now_ticks();
     auto blend = [](const Vec3& a, const Quat& qa, const Vec3& b, Quat qb, float e, Vec3* p, Quat* r) {
@@ -1587,7 +1587,10 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     // maybe gets a little out of sync with the magazine"). Within 2 cm behind it, so the two never overlap.
     const bool in_front = plen <= 1.0 || d / L2 >= -2.0 / plen;
     if (!s_ma_mouth_armed) {
-        const bool soon = s_ma_rearm_soft && (now_ticks() - s_ma_disarm_at >= ms_to_ticks(700) || (at_mouth && u0 >= 0.25f));
+        // The deep offer waits the same 400 ms as the two tests below: the drawn hand is still easing off the gun after a
+        // push taken back, so the magazine drawn on it reads as offered deep in the path and went straight back on.
+        const bool soon = s_ma_rearm_soft && (now_ticks() - s_ma_disarm_at >= ms_to_ticks(700) ||
+                                              (at_mouth && u0 >= 0.25f && now_ticks() - s_ma_disarm_at >= ms_to_ticks(400)));
         // PUSHED BACK IN ON PURPOSE (user 2026-11-24: pulled just past the end, "I can't reinsert it until I leave ... the
         // zone"): 3 cm along the path toward the well from the shallowest point it has reached since it was let go. Holding
         // it still near the gun never re-arms it, so a magazine just pulled out is not taken again by itself.
