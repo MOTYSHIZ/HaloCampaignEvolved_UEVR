@@ -132,6 +132,14 @@ void cal_tick_hint() {
     Vec3 s0{}; Quat fq{};
     const bool have = hc_frame(&s0, &fq) && s_snap.poses_ok;
     { static bool s_had = false; if (have != s_had) { s_had = have; cal_panel_now(); } }   // the wait ended or began
+#if HALO_VR_DEV
+    // WHY A HINT DOES NOT MOVE (user 2026-12-01: the MAG hint "never moved" in its calibration, the panel not waiting):
+    // each grip press with whether there was a hint to take, and while carried, once a second, the offset and where the
+    // hand puts it against where it is drawn from.
+    if (g_cfg.reload_vr_log && gpress)
+        API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s hint grip: %s (poses %d, belt item read %u ticks ago)", hc_name(s_hc_kind),
+                             have ? "taken" : "NOTHING TO TAKE", (int)s_snap.poses_ok, s_engine_tick - s_pr_belt_mesh_tick);
+#endif
     if (have) {
         Vec3 spot{};
         if (hc_on_gun()) {   // the point on the gun, in the world, then into the room the hands are in
@@ -185,6 +193,19 @@ void cal_tick_hint() {
             s_pr_cal.off[0] = std::clamp(l.x * 100.0f, -60.0f, 60.0f);
             s_pr_cal.off[1] = std::clamp(l.y * 100.0f, -60.0f, 60.0f);
             s_pr_cal.off[2] = std::clamp(l.z * 100.0f, -60.0f, 60.0f);
+#if HALO_VR_DEV
+            if (g_cfg.reload_vr_log) {
+                static long long s_hl_at = 0;
+                if (now_ticks() - s_hl_at > ms_to_ticks(1000)) {
+                    s_hl_at = now_ticks();
+                    const float dx = want.x - spot.x, dy = want.y - spot.y, dz = want.z - spot.z;
+                    API::get()->log_info("[Halo-CampE-UEVR] RELOADCAL %s hint carried: offset (%.1f %.1f %.1f) cm; the hand puts it %.1f cm from "
+                                         "where it was drawn this tick; hand (%.2f %.2f %.2f) m in the room",
+                                         hc_name(s_hc_kind), s_pr_cal.off[0], s_pr_cal.off[1], s_pr_cal.off[2],
+                                         std::sqrt(dx * dx + dy * dy + dz * dz) * 100.0f, s_snap.off.x, s_snap.off.y, s_snap.off.z);
+                }
+            }
+#endif
             // ...and, turned with its part, the hand's turn: the facing it had at the grab, carried by the hand, back
             // into the world and into the part's frame.
             if (s_hc_grab_turn && hc_on_gun()) {
