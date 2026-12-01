@@ -1043,9 +1043,9 @@
 # internal name. A one-handed weapon has no barrel to grab, so a second hand there is
 # just the aim wandering for a reason you cannot see.
 #
-# The default covers Halo's one-handers -- the pistols, the Needler and the sword.
+# The default covers Halo's one-handers -- the pistols, the Needler, the sword and the SMG.
 # Clear it (twohanddeny=) to allow every weapon, or add your own entries.
-#twohanddeny=Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword
+#twohanddeny=Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword,SMG
 
 # ---------------------------------------------------------------- HANDLES THAT ARE NOT ON THE BARREL
 # Without a recorded handle, two-handed aiming expects your support hand ON the barrel line,
