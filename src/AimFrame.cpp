@@ -4,6 +4,7 @@
 #include "Config.hpp"
 #include "DevTools.hpp"
 #include "FrameView.hpp"    // frame-exact Mono + zoom on our UEVR build
+#include "TransientHeapHold.hpp"   // keeps the engine's transient GPU heaps while one view renders
 #include "MotionAimControl.hpp"   // desired_aim_now: the aim the hand asks for at this instant
 #include "Rig.hpp"          // RIG_PARAM_BUF, call_ret_vec3
 #include "WeaponCalib.hpp"  // weapon_key: does the weapon in hand have a second zoom level
@@ -596,14 +597,19 @@ bool use_frameview() { return frameview_available(); }
 // away; Mono renders one centre-eye view instead, which costs about half. Its render target is the left
 // half of the same double-wide target, so the switch allocates nothing in UEVR.
 //
-// THE ENGINE DOES REALLOCATE, though: it sizes its scene textures to the views it is asked for, and with
-// r.SceneRenderTargetResizeMethod 0 (the default) it rebuilds them when that size changes. Measured on the
-// Meta XR Simulator, 2026-12-01: the worst frame after switching back to stereo was 82-98 ms against a
-// 45-50 ms normal worst; with 2 (grow, keep the largest) it was 50-67 ms. Zooming in was clean either way.
-// Set once, before the first switch. WRITE ONLY: on this build every console-variable READ through the
-// plugin API returns garbage (r.PostProcessing.PropagateAlpha, set to 1 by the profile, reads 0), while the
-// write takes effect (the measurement above), so there is nothing to read back.
+// THE ENGINE DOES REALLOCATE, though, in two places, and both costs land on the first two-view frame:
+//   * Its scene textures are sized to the views it is asked for, and with r.SceneRenderTargetResizeMethod 0
+//     (the default) they are rebuilt when that size changes. Measured on the Meta XR Simulator, 2026-12-01:
+//     the worst frame after switching back to stereo was 82-98 ms against a 45-50 ms normal worst; with 2
+//     (grow, keep the largest) it was 50-67 ms. Set once, before the first switch. WRITE ONLY: on this build
+//     every console-variable READ through the plugin API returns garbage (r.PostProcessing.PropagateAlpha,
+//     set to 1 by the profile, reads 0), while the write takes effect (the measurement above).
+//   * The rest was the transient GPU heaps: one view needs less of them, an unused heap is freed after 16
+//     frames, and two views create a new one on the render thread (~25 ms, found by stack sampling).
+//     TransientHeapHold.hpp keeps them while one view renders.
+// Zooming in was clean either way.
 void frame_mono_prepare() {
+    transient_heap_hold_prepare();   // once per session, on a background thread
     static bool done = false;
     if (done) return;
     done = true;
@@ -812,6 +818,8 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
 }
 
 void aimframe_tick(uint32_t tick) {
+    // Above every early return: the hold must also be RELEASED when the frame comes down for any reason.
+    transient_heap_hold_tick(s_engaged.load(std::memory_order_relaxed) && use_frameview() && g_cfg.scope_frame_mono);
     zoom_stage_step();   // above the frame's own early returns: the filter wants the stage with the frame off
     zoom_weapon_step(tick);
 #if HALO_VR_DEV

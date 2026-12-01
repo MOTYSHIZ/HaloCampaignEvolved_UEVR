@@ -126,6 +126,7 @@
 #include "XrLayerBridge.hpp" // xrbridge_set_projection_mono (cutscene mono via the API layer)
 #include "AimFrame.hpp"       // the Aim Frame: the eyes look along the aim while it is up
 #include "FrameView.hpp"      // frame-exact view requests to our UEVR build
+#include "TransientHeapHold.hpp"
 // For scopelayer_configure_cell_early() only -- the pane's atlas cell must be requested from
 // update() BEFORE xrlayer_tick() builds the atlas. Everything else in the scope lane is reached
 // through Scope.hpp.
@@ -12754,6 +12755,7 @@ public:
         API::get()->log_info("[Halo-CampE-UEVR] TEARDOWN (%s): releasing hook, overrides and components", why);
 
         features_teardown_early();
+        halo::transient_heap_hold_shutdown();   // puts back the engine's heap latency and vtable slot
 
         // EVERY STAGE ANNOUNCES ITSELF BEFORE IT RUNS. A teardown that hangs returns no value,
         // throws nothing and leaves no stack: the last line printed IS the diagnosis. A teardown
