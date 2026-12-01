@@ -290,6 +290,11 @@
 #scopeframesize=100.0
 # Zoom strength in the frame. 1 is the flat game's own zoom; higher zooms in further.
 #scopeframestrength=1.0
+# Faster while zoomed. 1 = while the frame is up, the game is drawn once for both eyes instead of twice
+# (both eyes see the same picture on the frame anyway), so zooming costs about half as much to draw. It
+# switches on the exact frames the frame appears and goes away. Needs the UEVR build that ships with this
+# mod and Native Stereo; does nothing otherwise. 0 = both eyes drawn while zoomed.
+#scopeframemono=1
 # How far the game's HUD spreads across the frame, as a multiple of the frame's width. Above 1 moves its
 # elements out toward the sides and past them, and widens the zoom art with them. Live.
 #scopeframehudwidth=1.0

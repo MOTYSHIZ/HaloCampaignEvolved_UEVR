@@ -58,6 +58,9 @@
 // The SHIPPING attachment. Included after the OpenXR headers on purpose: XrLayerAbi.h pulls in the
 // same vendored copy, and both sides of the ABI must see one set of struct layouts.
 #include "XrLayerBridge.hpp"
+#include "FrameView.hpp"         // which frame is being presented, on our UEVR build
+#include "core/dev/SwitchTiming.hpp"
+#include "core/config/CfgRead.hpp"
 #include "core/WorldScale.hpp"      // cm per metre at the player's own scale, collapse-proof
 #include "core/XrDisplayTime.hpp"
 
@@ -223,6 +226,7 @@ bool g_resolve_waiting = false;
 // True once the API layer has accepted our end-frame callback. The hook rung has g_hook_id; this is
 // its counterpart, and remove_hook() must clear whichever one is set.
 bool g_bridge_cb = false;
+std::atomic<bool> g_bridge_cb_live{false};   // the same, for the submit thread to read
 
 const char* tier_name(XrAttachTier t) {
     switch (t) {
@@ -434,6 +438,13 @@ struct Frame {
 
 std::atomic<uint32_t> g_seq{0};
 Frame                 g_frame{};         // guarded by g_seq
+// THE SAME, KEPT PER KIND: [1] the newest made while the Aim Frame was up, [0] the newest made while it
+// was not. On our UEVR build the submit knows which kind of frame it is presenting (FrameView.hpp), and
+// the frame being presented is one or two frames older than the newest snapshot. Around a switch the
+// newest is the other kind, so the submit takes the newest of its own kind: the quads are the ones made
+// for that kind of frame, and nothing is drawn for a frame it does not belong to.
+Frame                 g_frame_kind[2]{};    // guarded by g_seq
+bool                  g_frame_kind_have[2]{};
 std::atomic<uint32_t> g_game_tick{0};
 
 // The TICK-RATE half: which world point, and how big. Written by xrlayer_notice_reticule /
@@ -499,11 +510,13 @@ std::atomic<bool>     g_eye_have[2]{};
 // xrlayermonoflat note in Config.hpp). Written by xrlayer_note_eye, read for the state line.
 std::atomic<bool>     g_mono_flat_active{false};
 
-void publish(const Frame& f) {
+void publish(const Frame& f, int kind) {
     const uint32_t seq = g_seq.load(std::memory_order_relaxed);
     g_seq.store(seq + 1, std::memory_order_release);       // -> odd
     std::atomic_thread_fence(std::memory_order_release);
     g_frame = f;
+    g_frame_kind[kind & 1] = f;
+    g_frame_kind_have[kind & 1] = true;
     std::atomic_thread_fence(std::memory_order_release);
     g_seq.store(seq + 2, std::memory_order_release);       // -> even
 }
@@ -518,6 +531,31 @@ bool read_snapshot(Frame* out) {
         if (g_seq.load(std::memory_order_acquire) == a) return true;
     }
     return false;                                           // contended; skip this frame
+}
+
+// The newest snapshot of one kind (g_frame_kind), or the newest of any kind before one of that kind exists.
+bool read_snapshot_kind(int kind, Frame* out) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const uint32_t a = g_seq.load(std::memory_order_acquire);
+        if ((a & 1u) != 0u) continue;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        *out = g_frame_kind_have[kind & 1] ? g_frame_kind[kind & 1] : g_frame;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (g_seq.load(std::memory_order_acquire) == a) return true;
+    }
+    return false;
+}
+
+// THE LAYER MODE, PER PRESENTED FRAME. The Aim Frame drops the app's layers (mode 7) and shows the eye image
+// on its own quad. Switched from the game thread, mode 7 reached the one or two frames still on their way to
+// present, which were not made for it. On our UEVR build the submit sets it instead, from the frame it is
+// presenting: 7 on the Aim Frame's own frames, otherwise what the game thread asks for (the cutscene modes).
+// One writer: while this runs, the game thread only stores its wish (xrlayer_set_layer_mode_game).
+std::atomic<int> g_layer_mode_game{0};
+int              g_layer_mode_sent = -1;   // submit thread only
+
+bool submit_owns_layer_mode() {
+    return g_bridge_cb_live.load(std::memory_order_acquire) && halo::frameview_available();
 }
 
 // ============================================================================================
@@ -3409,6 +3447,107 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
     if (info == nullptr || out == nullptr) return 0;
 
+    // WHICH FRAME THIS IS, FIRST: the layer mode follows it on every path, including the early returns below.
+    // The API layer reads the mode after this callback returns, so it applies to this very frame.
+    const bool fv_owns = submit_owns_layer_mode();
+    halo::FrameViewInfo presented{};
+    const bool fv_frame = fv_owns && halo::frameview_presented(&presented);
+    const bool fv_eye_frame = fv_frame && presented.tag == halo::kFrameViewTagAimFrame;
+    if (fv_owns) {
+        const int want = fv_eye_frame ? 7 : g_layer_mode_game.load(std::memory_order_relaxed);
+        if (want != g_layer_mode_sent && xrbridge_set_projection_mono(want)) g_layer_mode_sent = want;
+    }
+#if HALO_VR_DEV
+    // THE WITNESS FOR "FRAME-EXACT": the frame number the submit first presents as the Aim Frame's (and first
+    // presents as not), to set against the FRAMEVIEW setup line the view callback writes when the same frame
+    // is latched. Equal numbers = the switch landed on the frame it was asked for. Also counted: a presented
+    // Aim Frame frame that was not rendered as one view while one was asked for, and frame numbers skipped.
+    // Only with switchtiming on: its lines are flushed from this thread on exactly the frames being judged.
+    {
+    CFG_HOOK_READ;   // the submit thread: see core/config/CfgRead.hpp
+    if (fv_frame && g_cfg.switch_timing >= 1) {
+        halo::switch_timing_present(g_device, g_queue, presented.mono ? 1 : 0, presented.frame);
+        static bool     s_said_eye = false;
+        static uint32_t s_last_frame = 0, s_skips = 0, s_wrong = 0;
+        static uint32_t s_drawn_agree = 0, s_drawn_disagree = 0, s_drawn_unknown = 0;
+        if (s_last_frame != 0 && presented.frame != s_last_frame && presented.frame != s_last_frame + 1) ++s_skips;
+        if (fv_eye_frame && g_cfg.scope_frame_mono && !presented.mono) ++s_wrong;
+        // What the engine actually drew for this frame number: 1 view = mono, 2 = stereo.
+        const int drawn = halo::frameview_dev_views_of(presented.frame);
+        if (drawn < 0) {
+            ++s_drawn_unknown;
+        } else if ((drawn == 1) == presented.mono) {
+            ++s_drawn_agree;
+        } else {
+            if (s_drawn_disagree < 20) {
+                logf("FRAMEVIEW MISMATCH: frame %u presented as %s but the engine drew %d view(s) for it",
+                     presented.frame, presented.mono ? "mono" : "stereo", drawn);
+            }
+            ++s_drawn_disagree;
+        }
+        static uint64_t s_tally_at = 0;
+        const uint64_t tally_now = GetTickCount64();
+        if (tally_now - s_tally_at > 10000) {
+            s_tally_at = tally_now;
+            logf("FRAMEVIEW tally: presented mode agrees with the views drawn %u, DISAGREES %u, no count %u; "
+                 "%u frame-number skips", s_drawn_agree, s_drawn_disagree, s_drawn_unknown, s_skips);
+        }
+        // FRAME GAPS: the time between consecutive submits, per kind of frame, and the worst gap in the ten
+        // frames after each switch -- a hitch from the switch (an engine reallocation, a pipeline flush) shows
+        // there and nowhere else.
+        static double   s_qpc_ms = 0.0;
+        static int64_t  s_prev_qpc = 0;
+        static double   s_gap_sum[2] = {0.0, 0.0}, s_gap_max[2] = {0.0, 0.0};
+        static uint32_t s_gap_n[2] = {0, 0};
+        static int      s_after_switch = -1;
+        static double   s_after_max = 0.0;
+        LARGE_INTEGER qpc{};
+        QueryPerformanceCounter(&qpc);
+        if (s_qpc_ms == 0.0) {
+            LARGE_INTEGER f{};
+            QueryPerformanceFrequency(&f);
+            s_qpc_ms = 1000.0 / (double)f.QuadPart;
+        }
+        const double gap = (s_prev_qpc != 0) ? (double)(qpc.QuadPart - s_prev_qpc) * s_qpc_ms : 0.0;
+        s_prev_qpc = qpc.QuadPart;
+        if (fv_eye_frame != s_said_eye) {
+            const int was = s_said_eye ? 1 : 0;
+            if (s_gap_n[was] > 0) {
+                logf("FRAMEVIEW gaps while %s: %u frames, mean %.2f ms, max %.2f ms", was ? "the Aim Frame was up"
+                     : "plain", s_gap_n[was], s_gap_sum[was] / s_gap_n[was], s_gap_max[was]);
+            }
+            s_gap_sum[was] = s_gap_max[was] = 0.0;
+            s_gap_n[was] = 0;
+            s_after_switch = 0;
+            s_after_max = 0.0;
+        }
+        if (gap > 0.0) {
+            const int k = fv_eye_frame ? 1 : 0;
+            if (s_after_switch < 0) {   // the ten frames after a switch are reported on their own
+                s_gap_sum[k] += gap;
+                ++s_gap_n[k];
+                if (gap > s_gap_max[k]) s_gap_max[k] = gap;
+            } else {
+                if (gap > s_after_max) s_after_max = gap;
+                if (++s_after_switch >= 10) {
+                    logf("FRAMEVIEW gaps: worst of the 10 frames after the switch to %s: %.2f ms",
+                         fv_eye_frame ? "the Aim Frame" : "plain", s_after_max);
+                    s_after_switch = -1;
+                }
+            }
+        }
+        if (fv_eye_frame != s_said_eye) {
+            s_said_eye = fv_eye_frame;
+            logf("FRAMEVIEW presented: frame %u is the first %s (mono %d, zoom tan %.3f); previous presented %u; "
+                 "since start: %u frame-number skips, %u Aim Frame frames presented NOT mono", presented.frame,
+                 fv_eye_frame ? "Aim Frame frame -> mode 7 + the frame quad" : "plain frame -> projection",
+                 presented.mono ? 1 : 0, presented.zoom_tan_half_h, s_last_frame, s_skips, s_wrong);
+        }
+        s_last_frame = presented.frame;
+    }
+    }
+#endif
+
     const Mirror m = mirror_load();
     if (!m.enabled) return 0;
 
@@ -3426,7 +3565,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     if (g_pane_fence != nullptr && g_queue != nullptr) pane_submit_pending();
 
     Frame fr{};
-    if (!read_snapshot(&fr)) return 0;
+    if (!(fv_frame ? read_snapshot_kind(fv_eye_frame ? 1 : 0, &fr) : read_snapshot(&fr))) return 0;
 
     const XrSpace space = (m.space == 2) ? g_view_space : g_stage_space;
     if (space == XR_NULL_HANDLE) return 0;
@@ -3450,7 +3589,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const uint64_t hold      = (uint64_t)g_m_hold_ms.load(std::memory_order_relaxed);
     const uint32_t game_tick = g_game_tick.load(std::memory_order_relaxed);
 
-    const bool eye_frame = g_pane_is_eye_image.load(std::memory_order_acquire);
+    const bool eye_frame = fv_frame ? fv_eye_frame : g_pane_is_eye_image.load(std::memory_order_acquire);
     if (eye_frame) frame_match_pane(info, &fr);
 
     struct Draw { int slot; float ang; int prio; };
@@ -4162,6 +4301,7 @@ bool install_bridge_callback() {
         return false;
     }
     g_bridge_cb = true;
+    g_bridge_cb_live.store(true, std::memory_order_release);
     logf("end-frame callback registered with the API layer. REGISTERED IS NOT RUNNING: the layer "
          "counts its own frames, and the watchdog below reads those rather than trusting this line.");
     return true;
@@ -4192,6 +4332,14 @@ void remove_hook() {
             api->set_end_frame_callback(nullptr, nullptr);
         }
         g_bridge_cb = false;
+        g_bridge_cb_live.store(false, std::memory_order_release);
+        // The submit no longer sets the layer mode. It may have left 7 (the app's layers dropped) with no
+        // quad to show the picture; hand back the game thread's wish. No submit is in flight any more: the
+        // clear above waited for it.
+        if (g_layer_mode_sent != -1) {
+            xrbridge_set_projection_mono(g_layer_mode_game.load(std::memory_order_relaxed));
+            g_layer_mode_sent = -1;
+        }
     }
     if (g_hook_id >= 0) {
         auto* p = API::get()->param();
@@ -4527,6 +4675,10 @@ bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
 }
 
 void xrlayer_set_pane_is_eye_image(bool on) { g_pane_is_eye_image.store(on, std::memory_order_release); }
+
+bool xrlayer_layer_mode_per_frame() { return submit_owns_layer_mode(); }
+
+void xrlayer_set_layer_mode_game(int mode) { g_layer_mode_game.store(mode, std::memory_order_relaxed); }
 
 void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm) {
     if (!std::isfinite(dir.x) || !std::isfinite(dir.y) || !std::isfinite(dir.z) || !(dist_cm > 0.0f)) return;
@@ -5146,7 +5298,7 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         const float cm_h = g_tgt_cm_h[s].load(std::memory_order_relaxed);
         sn.size_h_m = (cm_h > 0.0f && cm_w > 0.0f) ? (sn.size_m * (cm_h / cm_w)) : 0.0f;
     }
-    publish(f);
+    publish(f, g_pane_is_eye_image.load(std::memory_order_acquire) ? 1 : 0);
     // This frame's pane and reticule placements, keyed by the head pose they were made against, for the
     // submit to pair with this frame's image (frame_match_pane).
     if (g_pane_is_eye_image.load(std::memory_order_acquire) && f.slot[XRLAYER_SLOT_PANE].valid) {

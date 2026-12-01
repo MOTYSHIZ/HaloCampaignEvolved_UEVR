@@ -120,6 +120,7 @@ std::atomic<float>    g_mono_size{1.f};        // mode 5: picture scale; 1 = as 
 std::atomic<float>    g_mono_up{0.f};          // mode 6: quad shift along head-local UP, metres (- lowers)
 std::atomic<float>    g_mono_pitch{0.f};       // mode 6: quad tilt about local RIGHT, radians (- top toward viewer)
 std::atomic<uint64_t> g_mono_patched{0};
+std::atomic<uint64_t> g_frame_mode_flips{0};   // the Aim Frame's switches to and from mode 7, not logged
 std::atomic<uint64_t> g_batch_refused{0};   // callback returned more than it was offered
 std::atomic<uint64_t> g_runtime_rejects{0}; // runtime refused the frame WITH our layers in it
 std::atomic<uint64_t> g_passthrough_rejects{0}; // refused for a reason that is NOT ours; returned as-is
@@ -264,13 +265,17 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     bool     handled = false;
 
     // MONO is a reason to rebuild the layer list on its own, with or without a plugin callback and
-    // with or without extra quads -- so it is read here, ahead of the callback, and folded into the
-    // same "do we patch this frame" decision the quads use. One rebuild path, not two.
-    const int mono = g_projection_mono.load(std::memory_order_relaxed);
+    // with or without extra quads -- so it is folded into the same "do we patch this frame" decision
+    // the quads use. One rebuild path, not two. READ AFTER THE CALLBACK: the plugin may set it from
+    // inside the callback for the very frame being submitted (the Aim Frame switches per presented
+    // frame), and a load taken before the call would apply that a frame late. Without a callback it
+    // is read once, here, as before.
+    int mono = g_projection_mono.load(std::memory_order_relaxed);
 
     if (info != nullptr && (cb != nullptr || mono != 0)) {
         const XrCompositionLayerBaseHeader* extra[HALOVR_LAYER_MAX_EXTRA_LAYERS];
         const uint32_t n = (cb != nullptr) ? cb(session, info, extra, HALOVR_LAYER_MAX_EXTRA_LAYERS, user) : 0u;
+        mono = g_projection_mono.load(std::memory_order_relaxed);
 
         if (n > HALOVR_LAYER_MAX_EXTRA_LAYERS) {
             // A caller that returned more than it was offered has miscounted, and the array it wrote
@@ -880,7 +885,7 @@ XRAPI_ATTR uint64_t XRAPI_CALL api_layers_appended(void) {
 XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
     _snprintf_s(g_status_line, sizeof(g_status_line), _TRUNCATE,
                 "%s | gate=%s | instance=%p session=%p next_end_frame=%p | frames=%llu "
-                "appended=%llu refused=%llu rejects=%llu | cb=%s | mono=%d patched=%llu",
+                "appended=%llu refused=%llu rejects=%llu | cb=%s | mono=%d patched=%llu frameflips=%llu",
                 g_build_stamp, g_gate_reason,
                 (void*)g_instance.load(), (void*)g_session.load(),
                 (void*)g_next_end_frame.load(),
@@ -890,7 +895,8 @@ XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
                 (unsigned long long)g_runtime_rejects.load(),
                 g_cb.load() != nullptr ? "set" : "none",
                 g_projection_mono.load(std::memory_order_relaxed),
-                (unsigned long long)g_mono_patched.load(std::memory_order_relaxed));
+                (unsigned long long)g_mono_patched.load(std::memory_order_relaxed),
+                (unsigned long long)g_frame_mode_flips.load(std::memory_order_relaxed));
     return g_status_line;
 }
 
@@ -921,7 +927,13 @@ XRAPI_ATTR int XRAPI_CALL api_set_projection_mono(int on) {
     // Say so in the LAYER's log, on change only. The plugin logs what it asked for; this is the
     // record of what the layer actually accepted, plus how many frames it had rewritten up to the
     // flip -- so an OFF line reads as "N frames went mono", not just "switched".
-    if (prev != want) {
+    //
+    // EXCEPT THE AIM FRAME'S OWN SWITCHES (to or from 7): those come from inside xrEndFrame on every
+    // zoom, and the file write here (open, append, close) is not something to do on the submit
+    // thread each time. Counted instead, and the count rides the status line.
+    if (prev != want && (prev == 7 || want == 7)) {
+        g_frame_mode_flips.fetch_add(1, std::memory_order_relaxed);
+    } else if (prev != want) {
         logf("mono projection %s (layers rewritten/dropped so far=%llu)", mono_mode_name(want),
              (unsigned long long)g_mono_patched.load(std::memory_order_relaxed));
     }

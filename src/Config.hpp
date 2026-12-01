@@ -3382,6 +3382,11 @@ struct Config {
     bool  zoom_tap_hold = true;
     float zoom_tap_ms = 250.0f;          // a press shorter than this is a tap
     float scope_frame_size = 100.0f;    // frame width, degrees as seen from the eye
+    // ONE RENDERED VIEW WHILE THE FRAME IS UP (scopeframemono). Both eyes see the same picture on the frame,
+    // so UEVR renders one centre-eye view instead of two while zoomed: about half the GPU work, switched on
+    // the exact frames the frame is shown. Needs our UEVR build (it does nothing on others) and Native Stereo
+    // as the Rendering Method. 0 = both eyes rendered while zoomed, as before.
+    bool  scope_frame_mono = true;
     float scope_frame_strength = 1.0f;  // multiplies the game's zoom; 1 = the flat game's picture
     float scope_frame_hud_width = 1.0f; // the game's HUD across the frame: above 1 moves its elements outward
     // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
@@ -3795,6 +3800,12 @@ struct Config {
     // shape of the doubling (two full copies, a full plus a half, one half) is a fact about a
     // single eye image, and only the pixels can say which. Compiled out of player builds.
     int   cutscene_dump   = 0;
+    // ---- SWITCH TIMING (switchtiming, DEV ONLY) -------------------------------------------------
+    // Frame timing around every switch between one and two rendered views (core/dev/SwitchTiming.hpp).
+    // 1 = per-frame rows (present, game tick, render thread, GPU) for the frames around each switch;
+    // 2 = also sample the render and present threads' stacks for 250 ms after each switch and in steady
+    // stereo, which SUSPENDS those threads every millisecond while it runs. Compiled out of player builds.
+    int   switch_timing   = 0;
     float scope_blit_y    = 0.5f;
 
     // ---- [dev build] THE BLACK-FINAL-COLOUR LEVERS --------------------------------------------

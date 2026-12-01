@@ -126,6 +126,9 @@
 #include "ScopeBlit.hpp"     // cutscene_blit_set_active / scope_blit_register (render-thread blit)
 #include "XrLayerBridge.hpp" // xrbridge_set_projection_mono (cutscene mono via the API layer)
 #include "AimFrame.hpp"       // the Aim Frame: the eyes look along the aim while it is up
+#include "FrameView.hpp"      // frame-exact view requests to our UEVR build
+#include "core/dev/SwitchTiming.hpp"   // dev-only frame timing around view-count switches
+#include "TransientHeapHold.hpp"
 // For scopelayer_configure_cell_early() only -- the pane's atlas cell must be requested from
 // update() BEFORE xrlayer_tick() builds the atlas. Everything else in the scope lane is reached
 // through Scope.hpp.
@@ -7322,7 +7325,12 @@ void update() {
             static int  s_vm_mode     = -1;
             static bool s_vm_flat     = false;
             static int  s_vm_shared   = -1;
-            if (declared != s_vm_declared || (int)vm != s_vm_mode || flat != s_vm_flat || (int)shared != s_vm_shared) {
+            // While the backend drives the mode per frame (the Aim Frame's one view), the mode and the shared
+            // projection flip on every zoom; logging this long line each time would be hundreds a session, so
+            // only the other inputs count then (the backend logs its own first changes).
+            const bool per_frame = halo::frameview_available();
+            if (declared != s_vm_declared || flat != s_vm_flat ||
+                (!per_frame && ((int)vm != s_vm_mode || (int)shared != s_vm_shared))) {
                 s_vm_declared = declared; s_vm_mode = (int)vm; s_vm_flat = flat; s_vm_shared = (int)shared;
                 const char* head_from =
                     vm == halo::ViewMode::Stereo      ? "the midpoint of the two views" :
@@ -8704,9 +8712,23 @@ void update() {
             // the shape of the 2026-08-05 oscillation, so it is not given the chance.
             {
                 static int s_mono_sent = -1;
+                static bool s_per_frame = false;
                 int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
-                if (const int frame_mode = halo::aimframe_layer_mode()) want = frame_mode;
-                if (want != s_mono_sent) {
+                // ON OUR UEVR BUILD THE SUBMIT SETS THE MODE, per presented frame: the Aim Frame's 7 on
+                // exactly its own frames (XrLayer.hpp, xrlayer_layer_mode_per_frame), and this wish on the
+                // rest. One writer, so this only stores it. Elsewhere the Aim Frame's mode is sent from here.
+                const bool per_frame = halo::xrlayer_layer_mode_per_frame();
+                if (per_frame != s_per_frame) { s_per_frame = per_frame; s_mono_sent = -1; }
+                if (per_frame) {
+                    halo::xrlayer_set_layer_mode_game(want);
+                } else if (const int frame_mode = halo::aimframe_layer_mode()) {
+                    want = frame_mode;
+                }
+                if (per_frame && want != s_mono_sent) {
+                    s_mono_sent = want;
+                    API::get()->log_info("[Halo-CampE-UEVR] CUTSCENE MONO -> mode %d (applied per presented frame "
+                                         "by the submit, with the Aim Frame's mode 7 on its own frames)", want);
+                } else if (!per_frame && want != s_mono_sent) {
                     const bool applied = halo::xrbridge_set_projection_mono(want);
                     s_mono_sent = want;
                     // Say what the LAYER did, not what we asked: "applied" means the layer is live
@@ -12903,6 +12925,7 @@ public:
         API::get()->log_info("[Halo-CampE-UEVR] TEARDOWN (%s): releasing hook, overrides and components", why);
 
         features_teardown_early();
+        halo::transient_heap_hold_shutdown();   // puts back the engine's heap latency and vtable slot
 
         // EVERY STAGE ANNOUNCES ITSELF BEFORE IT RUNS. A teardown that hangs returns no value,
         // throws nothing and leaves no stack: the last line printed IS the diagnosis. A teardown
@@ -13129,6 +13152,7 @@ public:
 
     void on_pre_engine_tick_body(API::UGameEngine* engine, float delta) {
         if (g_shutting_down.load(std::memory_order_acquire)) return;
+        halo::switch_timing_tick_begin();   // dev-only timing (a stub in player builds)
         note_tick_thread();
 
         // ---- DID THE PREVIOUS TICK COME BACK? See g_tick_lane. ----
@@ -13759,6 +13783,7 @@ public:
     void on_post_engine_tick(API::UGameEngine* engine, float delta) override {
         (void)engine; (void)delta;
         features_post_engine_tick();
+        halo::switch_timing_tick_end();
         // Same SEH shape as on_pre_engine_tick: no unwinding objects in the __try function, and the
         // filter attributes a fault to its lane (PERF_XRSRC, set by the PerfScope in the body) and
         // starts that lane's cooldown, exactly as when XrSource ran inside update().
@@ -14259,6 +14284,26 @@ public:
             // FIRST: classify which eyes UEVR is rendering this frame (ViewMode.hpp). Both
             // consumers below read the verdict inside this same callback, so this sample has to
             // be counted before either of them runs.
+            {
+                halo::FrameViewInfo fv{};
+                const bool have_fv = halo::frameview_setup(&fv);
+                halo::viewmode_set_frame_mono(have_fv ? (fv.mono ? 1 : 0) : -1);
+#if HALO_VR_DEV
+                // The other half of the FRAMEVIEW witness (XrLayer.cpp, "FRAMEVIEW presented").
+                // Only with switchtiming on, like its other half: a line flushed on a switch frame is a hitch.
+                const bool witness = have_fv && g_cfg.switch_timing >= 1;
+                if (witness) halo::frameview_dev_note_view(fv.frame);
+                if (witness) halo::switch_timing_note_setup(fv.mono ? 1 : 0);
+                static bool s_said_afz = false;
+                const bool afz = have_fv && fv.tag == halo::kFrameViewTagAimFrame;
+                if (witness && afz != s_said_afz) {
+                    s_said_afz = afz;
+                    API::get()->log_info("[Halo-CampE-UEVR] FRAMEVIEW setup: frame %u is the first %s (mono %d, "
+                                         "zoom tan %.3f)", fv.frame, afz ? "Aim Frame frame" : "plain frame",
+                                         fv.mono ? 1 : 0, fv.zoom_tan_half_h);
+                }
+#endif
+            }
             halo::viewmode_note_post(index, ex, ey, ez);
             halo::aim_converge_note_post(index, ex, ey, ez);
             features_stereo_post_eye_rendered(index, ex, ey, ez);
