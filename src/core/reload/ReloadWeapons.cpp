@@ -854,8 +854,9 @@ Table default_table() {
     Weapon fuel = weapon("FuelRodCannon", "Slider_M");
     fuel.match = {"FuelRod"};        // BP_FP_FlakCannon renders it: the mesh stem says fuelrodcannon
     fuel.use_charge_handle = false;
-    // The tester's ranges (2026-11-30): one pull-out for an empty or a full gun (each falls back to the other), and a
-    // full gun's push-in and insert taken from the late part of the fresh pack's drop.
+    // The tester's ranges (2026-11-30): one pull-out for an empty or a full gun (each falls back to the other), a full
+    // gun's push-in from the late part of the fresh pack's drop, and one insert for both (the empty gun falls back to it,
+    // after its own longer push-in).
     fuel.mag.pull_out_full = AnimRange{"A_FuelRod_first_person_reload_empty", 0.7667f, 0.8333f, 1.0f};
     fuel.mag.push_in = AnimRange{"A_FuelRod_first_person_reload_empty", 1.767f, 2.067f, 1.0f};
     fuel.mag.push_in_full = AnimRange{"A_FuelRod_first_person_reload_empty", 1.9667f, 2.0667f, 1.0f};

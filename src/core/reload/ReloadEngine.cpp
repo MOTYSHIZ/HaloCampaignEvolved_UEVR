@@ -2323,7 +2323,10 @@ static void held_render_set(API::UObject* m, API::UObject* frame, int kind, cons
     // Nor does the drawn wrist taking a magazine straight off the gun (a finished pull, a push taken back; drawn on the
     // gun's magazine part, or on the gun mesh where that part cannot be read): the hand was drawn on that magazine, and
     // the tick's place shown meanwhile was a tick behind the hand while moving.
-    const bool off_part = s_hr_on.load(std::memory_order_acquire) && (s_hr.kind == 2 || s_hr.kind == 1) && kind == 0;
+    // Only a hold on the gun still being drawn: after a seat nothing switches the hold off, so a later grab from the belt
+    // would otherwise read as coming straight off the gun and lose the settle it needs.
+    const bool off_part = s_hr_on.load(std::memory_order_acquire) && (s_hr.kind == 2 || s_hr.kind == 1) && kind == 0 &&
+                          GetTickCount64() - s_hr.at_ms < 100ull;
     if (fresh) s_hr.follow_from_ms = GetTickCount64() + (kind == 2 || off_part ? 0ull : 100ull);
     if (s_hr.mag.ptr != m) s_hr.mag.set(m);
     if (s_hr.arms.ptr != frame || s_hr_fn_for != frame || s_hr_kind_for != kind) {
@@ -2416,6 +2419,9 @@ void reload_engine_render_held() {
     const bool have_tplace = s_hr.have_tick_place && s_hr.kind == 0;
     const unsigned long long at = s_hr.at_ms;
     const unsigned long long follow_from = s_hr.follow_from_ms;
+#if HALO_VR_DEV
+    const int hr_kind = s_hr.kind;
+#endif
     if (s_hr_seq.load(std::memory_order_acquire) != s0) return;   // the tick got in: this frame keeps the registry's place
     if (fn == nullptr || GetTickCount64() - at > 100ull) return;   // no fresh hold: the hand let go or the ticks stopped
     if (GetTickCount64() < follow_from) return;                     // just started: the tick's place until it settles
@@ -2445,7 +2451,7 @@ void reload_engine_render_held() {
     {
         static int s_hop_kind = -1; static Vec3 s_hop_p{}; static unsigned long long s_hop_at = 0;
         const unsigned long long now = GetTickCount64();
-        const int k = s_hr.kind;
+        const int k = hr_kind;
         if (g_cfg.reload_vr_log && k == 0 && (s_hop_kind == 1 || s_hop_kind == 2) && now - s_hop_at < 50ull) {
             const float dx = place.x - s_hop_p.x, dy = place.y - s_hop_p.y, dz = place.z - s_hop_p.z;
             API::get()->log_info("[Halo-CampE-UEVR] RELOAD held render: off the %s onto the drawn wrist, the magazine moved %.1f cm in one frame",
