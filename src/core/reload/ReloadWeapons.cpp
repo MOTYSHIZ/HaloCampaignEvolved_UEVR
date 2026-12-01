@@ -854,8 +854,12 @@ Table default_table() {
     Weapon fuel = weapon("FuelRodCannon", "Slider_M");
     fuel.match = {"FuelRod"};        // BP_FP_FlakCannon renders it: the mesh stem says fuelrodcannon
     fuel.use_charge_handle = false;
-    fuel.mag.pull_out = AnimRange{"A_FuelRod_first_person_reload_empty", 0.767f, 0.867f, 1.0f};
+    // The tester's ranges (2026-11-30): one pull-out for an empty or a full gun (each falls back to the other), and a
+    // full gun's push-in and insert taken from the late part of the fresh pack's drop.
+    fuel.mag.pull_out_full = AnimRange{"A_FuelRod_first_person_reload_empty", 0.7667f, 0.8333f, 1.0f};
     fuel.mag.push_in = AnimRange{"A_FuelRod_first_person_reload_empty", 1.767f, 2.067f, 1.0f};
+    fuel.mag.push_in_full = AnimRange{"A_FuelRod_first_person_reload_empty", 1.9667f, 2.0667f, 1.0f};
+    fuel.mag.insert_full = AnimRange{"A_FuelRod_first_person_reload_empty", 2.1f, 2.2333f, 1.0f};
     fuel.mag.have_pull = true;
     // The decoded travel is the game's: in the headset the range moved the magazine 19-20 cm along this line (2 deg off).
     // A headless reading of 12.9 cm had been taken in the same tick as the pose, which lands a tick later.

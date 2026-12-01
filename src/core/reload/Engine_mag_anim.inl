@@ -774,13 +774,11 @@ const char* s_ma_check_what = nullptr;   // the pull's end, measured two ticks o
 unsigned s_ma_check_tick = 0;
 constexpr float kMaDone = 0.9f;       // this far along, a pull is out and a push is home
 bool  s_ma_spent = false;             // the magazine in the hand is the one that came out of the gun
-long long s_ma_blend_at = 0;          // the drawn magazine eases from the hand onto the gun (push) ...
-long long s_ma_unblend_at = 0;        // ... or off it into the hand (a finished pull)
-// Where it last was on the gun, in the frame of the controller carrying it (the same tick's carried place): the ease back
-// into the hand starts there and moves with the hand. Kept as a world point, the start stayed where the gun had been
-// while the player moved, so the magazine was pulled toward it and jumped as the ease ended (user 2026-11-30: the Spike
-// Rifle and Fuel Rod magazines jitter "when the mag switches from pull-out to held").
-Vec3  s_ma_last_rel_p{}; Quat s_ma_last_rel_q{0.0f, 0.0f, 0.0f, 1.0f};
+long long s_ma_blend_at = 0;          // the drawn magazine eases from the hand onto the gun (a push)
+// OFF THE GUN THERE IS NO EASE HERE (user 2026-11-30: the Spike Rifle and Fuel Rod magazines jitter "when the mag
+// switches from pull-out to held", worse while moving). The magazine goes onto the drawn wrist at once and the ARM eases
+// the hand off the gun: it keeps the last gun relation while the follow fades (PaletteArm, place 4), both ends rebuilt
+// as the frame is drawn. An ease worked out here started from the tick's read of the gun, a tick behind while walking.
 bool  s_ma_grip_prev = false;
 float s_ma_disarm_umin = 2.0f;        // the shallowest the magazine has been along the insertion path since it was let go
 // THE HAND ON THE MAGAZINE, NOT YET RELEASED (magazine.gripInWell with pullNeedsRelease): the pull is begun at its first
@@ -802,7 +800,7 @@ void ma_reset(const char* why) {
     ma_unhide_parts();
     ma_release(why);
     if (s_ma != Ma::None && g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM reset from %s (%s)", ma_name(s_ma), why);
-    s_ma = Ma::None; s_ma_spent = false; s_ma_blend_at = 0; s_ma_unblend_at = 0; s_ma_grip_lock = false; s_ma_catch_at = 0;
+    s_ma = Ma::None; s_ma_spent = false; s_ma_blend_at = 0; s_ma_grip_lock = false; s_ma_catch_at = 0;
     s_ma_rest_ok = false; s_ma_weapon.clear(); s_ma_zone_hot = false; s_ma_check_what = nullptr; s_ma_mouth_armed = true;
     s_rk_on = false;   // the release above handed back a rack's posing too: rk_posed() must not keep zeroing the hand's pull
 }
@@ -1045,7 +1043,7 @@ bool ma_pull_begin(const Vec3& hand_w, float from, const char* why, bool locked 
     slide_drop_hold("the hand took the magazine");
     if (!locked) reload_engine_press_accepted();   // whose magazine, and whether the gun was empty as it left
     s_grab_pos = s_snap.off; s_grab_live = true;
-    s_ma_spent = !locked; s_ma_blend_at = 0; s_ma_unblend_at = 0;
+    s_ma_spent = !locked; s_ma_blend_at = 0;
     s_ma_grip_lock = locked; s_ma_catch_at = 0;
     if (!rw_held().grab_sound.empty()) ak_post_event_named(rw_held().grab_sound, "grab");   // as one taken from the belt
     ma_set(Ma::Pull, why);
@@ -1333,7 +1331,7 @@ bool ma_eject_on_drop() {
 void ma_on_seat(bool spent) {
     ma_unhide_parts();
     s_ma_frz_fresh = !spent;   // the spent magazine back in keeps its count until the gun is handed back
-    s_ma_blend_at = 0; s_ma_unblend_at = 0;
+    s_ma_blend_at = 0;
     const auto& m = ma_w();
     const rw::AnimRange& ins = m.insert_for(slide_back_for_anim());   // the empty gun's insert, or the full one's
     if (ins.set() && ma_play(ins, ins.from, ins.to, MaWhy::Insert)) return;
@@ -1389,9 +1387,9 @@ void ma_on_state(ReloadState prev, ReloadState next) {
 
 // The magazine in the hand is on the gun: pulled, pushed, or finishing a push let go part way.
 bool ma_on_gun() { return s_ma == Ma::Pull || s_ma == Ma::Push || (s_ma == Ma::Play && s_ma_why == MaWhy::Finish); }
-// The drawn hand is following the magazine (ma_held_place places it): on the gun, or easing back to the hand after.
+// The drawn hand is following the magazine (ma_held_place places it): on the gun.
 // While it does, the hand the magazine is measured from must be the controller's, not the drawn wrist the follow moves.
-bool ma_hand_follows() { return ma_on_gun() || s_ma_unblend_at != 0; }
+bool ma_hand_follows() { return ma_on_gun(); }
 // The off hand belongs to a magazine: in the grab zone of one it may take (last tick's test), or on one on the gun or just
 // off it. The rack takes no grip then (slide_update).
 bool ma_hand_busy() { return s_ma_zone_hot || ma_on_gun() || s_ma == Ma::Open; }
@@ -1428,20 +1426,6 @@ bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Qu
             if (e >= 1.0f) { e = 1.0f; s_ma_blend_at = 0; }
         }
         blend(carried_p, carried_q, mp, mq, e, place, q);
-        const Quat ci = quat_conj(carried_q);
-        s_ma_last_rel_p = quat_rotate(ci, Vec3{place->x - carried_p.x, place->y - carried_p.y, place->z - carried_p.z});
-        s_ma_last_rel_q = quat_mul(ci, *q);
-        return true;
-    }
-    if (s_ma_unblend_at != 0) {
-        float e = (float)(nowt - s_ma_unblend_at) / (float)ms_to_ticks(120);
-        if (e >= 1.0f) { s_ma_unblend_at = 0; return false; }
-        // From the last place on the gun to the hold, both in the carrying controller's frame, so the hand carries the ease.
-        Vec3 rp{}; Quat rq{};
-        blend(s_ma_last_rel_p, s_ma_last_rel_q, Vec3{0.0f, 0.0f, 0.0f}, Quat{0.0f, 0.0f, 0.0f, 1.0f}, e, &rp, &rq);
-        const Vec3 o = quat_rotate(carried_q, rp);
-        *place = Vec3{carried_p.x + o.x, carried_p.y + o.y, carried_p.z + o.z};
-        *q = quat_mul(carried_q, rq);
         return true;
     }
     return false;
@@ -1524,7 +1508,6 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                 s_ma_u = 1.0f;
                 ma_pose(s_ma_range, s_ma_p1);
                 s_ma_check_what = "pulled out by hand"; s_ma_check_tick = s_engine_tick + 2u;
-                s_ma_unblend_at = now_ticks();
                 s_ma_mouth_armed = false; s_ma_rearm_soft = false; s_ma_disarm_umin = 2.0f; s_ma_disarm_at = now_ticks();
                 ma_set(Ma::Open, "pulled out");
                 reload_haptic_step("pulled", reload_gun_hand() ? 2 : 1, 0.05f, 0.6f);
@@ -1561,7 +1544,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
                 if (g_cfg.reload_vr_log)
                     API::get()->log_info("[Halo-CampE-UEVR] MAGANIM push let go of: the hand %s (%.0f%% along, %.1f cm off the line)",
                                          away ? "left the line" : "drew back off the mouth", d * 100.0f, off);
-                s_ma_unblend_at = now_ticks(); s_ma_blend_at = 0;
+                s_ma_blend_at = 0;
                 ma_pose(s_ma_range, s_ma_p0);
                 s_ma_mouth_armed = false; s_ma_rearm_soft = true; s_ma_disarm_at = now_ticks(); s_ma_disarm_umin = 2.0f;
                 ma_set(Ma::Open, "taken back off the mouth");
@@ -1655,7 +1638,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     if (!ma_line_begin(is, ie, hw, r.from, r.to, u0)) return 2;
     if (!ma_pose(r, r.from + (r.to - r.from) * u0)) return 2;
     s_ma_range = r; s_ma_p0 = r.from; s_ma_p1 = r.to;
-    s_ma_blend_at = now_ticks(); s_ma_unblend_at = 0;
+    s_ma_blend_at = now_ticks();
     s_ma_weapon = weapon_key();
     s_ma_push_dmax = u0;
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] MAGANIM push entered %.0f%% along the insertion path", u0 * 100.0f);
