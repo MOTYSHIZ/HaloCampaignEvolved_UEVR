@@ -14108,7 +14108,19 @@ public:
             // be counted before either of them runs.
             {
                 halo::FrameViewInfo fv{};
-                halo::viewmode_set_frame_mono(halo::frameview_setup(&fv) ? (fv.mono ? 1 : 0) : -1);
+                const bool have_fv = halo::frameview_setup(&fv);
+                halo::viewmode_set_frame_mono(have_fv ? (fv.mono ? 1 : 0) : -1);
+#if HALO_VR_DEV
+                // The other half of the FRAMEVIEW witness (XrLayer.cpp, "FRAMEVIEW presented").
+                static bool s_said_afz = false;
+                const bool afz = have_fv && fv.tag == halo::kFrameViewTagAimFrame;
+                if (have_fv && afz != s_said_afz) {
+                    s_said_afz = afz;
+                    API::get()->log_info("[Halo-CampE-UEVR] FRAMEVIEW setup: frame %u is the first %s (mono %d, "
+                                         "zoom tan %.3f)", fv.frame, afz ? "Aim Frame frame" : "plain frame",
+                                         fv.mono ? 1 : 0, fv.zoom_tan_half_h);
+                }
+#endif
             }
             halo::viewmode_note_post(index, ex, ey, ez);
             halo::aim_converge_note_post(index, ex, ey, ez);

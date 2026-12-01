@@ -3455,6 +3455,26 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         const int want = fv_eye_frame ? 7 : g_layer_mode_game.load(std::memory_order_relaxed);
         if (want != g_layer_mode_sent && xrbridge_set_projection_mono(want)) g_layer_mode_sent = want;
     }
+#if HALO_VR_DEV
+    // THE WITNESS FOR "FRAME-EXACT": the frame number the submit first presents as the Aim Frame's (and first
+    // presents as not), to set against the FRAMEVIEW setup line the view callback writes when the same frame
+    // is latched. Equal numbers = the switch landed on the frame it was asked for. Also counted: a presented
+    // Aim Frame frame that was not rendered as one view while one was asked for, and frame numbers skipped.
+    if (fv_frame) {
+        static bool     s_said_eye = false;
+        static uint32_t s_last_frame = 0, s_skips = 0, s_wrong = 0;
+        if (s_last_frame != 0 && presented.frame != s_last_frame && presented.frame != s_last_frame + 1) ++s_skips;
+        if (fv_eye_frame && g_cfg.scope_frame_mono && !presented.mono) ++s_wrong;
+        if (fv_eye_frame != s_said_eye) {
+            s_said_eye = fv_eye_frame;
+            logf("FRAMEVIEW presented: frame %u is the first %s (mono %d, zoom tan %.3f); previous presented %u; "
+                 "since start: %u frame-number skips, %u Aim Frame frames presented NOT mono", presented.frame,
+                 fv_eye_frame ? "Aim Frame frame -> mode 7 + the frame quad" : "plain frame -> projection",
+                 presented.mono ? 1 : 0, presented.zoom_tan_half_h, s_last_frame, s_skips, s_wrong);
+        }
+        s_last_frame = presented.frame;
+    }
+#endif
 
     const Mirror m = mirror_load();
     if (!m.enabled) return 0;
