@@ -110,6 +110,14 @@ void viewmode_note_post(int view_index, float x, float y, float z);
 // Any thread. The topology as of the last callback.
 ViewMode viewmode_current();
 
+// THE BACKEND'S OWN WORD FOR THIS FRAME, set just before viewmode_note_post in the same callback: 1 = the
+// frame being drawn was latched as one centre-eye view (our UEVR build, FrameView.hpp), 0 = latched as not
+// mono, -1 = no such backend. The view count can change from one frame to the next (the Aim Frame renders
+// one view only while it is up), and the position test needs several frames to notice; the backend knows
+// on the first one. 1 decides Mono outright. Any change resets the position test, so samples from the
+// other topology are never counted.
+void viewmode_set_frame_mono(int latched);
+
 // GAME THREAD. The VR_RenderingMethod UEVR reports on the 2 s poll; -1 = unreadable.
 void viewmode_set_declared(int method);
 int  viewmode_declared();

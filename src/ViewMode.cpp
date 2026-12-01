@@ -20,6 +20,7 @@ std::atomic<int>      g_declared{-1};
 std::atomic<bool>     g_shared_projection{false};
 std::atomic<bool>     g_backend_warps{false};
 std::atomic<bool>     g_extreme_compat{false};
+std::atomic<int>      g_frame_mono{-1};   // viewmode_set_frame_mono
 std::atomic<unsigned> g_samples{0};
 // Diagnostics for the VIEWMODE line: the vote ring as of the last sample, and the largest
 // second difference seen since the poll last read it (in game cm). Relaxed stores; the callback
@@ -35,6 +36,7 @@ uint32_t s_last_seq[2] = {0, 0};
 bool     s_seen[2]     = {false, false};
 float    s_last_pos[2][3] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 bool     s_two_view    = false;   // what the previous sample concluded about the other slot
+int      s_frame_mono_seen = -1;  // the backend's word at the previous sample
 
 // THE ALTERNATION TEST, on the SECOND difference of the same-index position.
 //
@@ -98,6 +100,12 @@ void viewmode_note_post(int view_index, float x, float y, float z) {
     // right if it turns out to be AFR.
     if (s_two_view && !other_fresh) reset_ring();
     s_two_view = other_fresh;
+    // THE BACKEND SAID THE TOPOLOGY CHANGED: the ring's samples are from the other one.
+    const int frame_mono = g_frame_mono.load(std::memory_order_relaxed);
+    if (frame_mono != s_frame_mono_seen) {
+        reset_ring();
+        s_frame_mono_seen = frame_mono;
+    }
 
     if (s_seen[i]) {
         const float d[3] = {x - s_last_pos[i][0], y - s_last_pos[i][1], z - s_last_pos[i][2]};
@@ -134,7 +142,12 @@ void viewmode_note_post(int view_index, float x, float y, float z) {
         extreme || declared == 1 || declared == 2 || (declared == 3 && warps);
 
     ViewMode m;
-    if (other_fresh) {
+    if (frame_mono == 1) {
+        // The backend latched this frame as one centre-eye view. The other slot can still look fresh for
+        // the first few frames after a switch from stereo, which would average the centre eye with a
+        // right eye from before the switch.
+        m = ViewMode::Mono;
+    } else if (other_fresh) {
         m = ViewMode::Stereo;
     } else if (g_shared_projection.load(std::memory_order_relaxed) && declared == 3 && !warps && !extreme) {
         // ONE PROJECTION FOR BOTH EYES, ON THE MONO METHOD OF A BACKEND THAT HAS ONE, SETTLES IT.
@@ -175,6 +188,10 @@ void viewmode_note_post(int view_index, float x, float y, float z) {
 
 ViewMode viewmode_current() {
     return (ViewMode)g_mode.load(std::memory_order_relaxed);
+}
+
+void viewmode_set_frame_mono(int latched) {
+    g_frame_mono.store(latched, std::memory_order_relaxed);
 }
 
 void viewmode_set_declared(int method) {

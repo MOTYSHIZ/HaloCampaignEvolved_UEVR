@@ -3,6 +3,7 @@
 #include "AimFrameProj.hpp"
 #include "Config.hpp"
 #include "DevTools.hpp"
+#include "FrameView.hpp"    // frame-exact Mono + zoom on our UEVR build
 #include "MotionAimControl.hpp"   // desired_aim_now: the aim the hand asks for at this instant
 #include "Rig.hpp"          // RIG_PARAM_BUF, call_ret_vec3
 #include "WeaponCalib.hpp"  // weapon_key: does the weapon in hand have a second zoom level
@@ -583,9 +584,41 @@ void zoom_stage_step() {
 #endif
 }
 
+// FRAME-EXACT ON OUR UEVR BUILD (FrameView.hpp). The zoom, the switch to one rendered view and the tag
+// that tells the submit "this frame belongs to the Aim Frame" are latched by the backend together, for the
+// frame the engine draws next, and travel with that frame to present. So the first frame shown on the
+// frame is already zoomed and already rendered once, and the first frame shown without it is already
+// stereo again: there is no frame where the two disagree. Elsewhere the projection is written into
+// UEVR's memory as before (AimFrameProj.hpp), and the switch to one view does not happen.
+bool use_frameview() { return frameview_available(); }
+
+// ONE VIEW WHILE ZOOMED. Both eyes see the same picture on the frame, so the second eye's render is thrown
+// away; Mono renders one centre-eye view instead, which costs about half. Its render target is the left
+// half of the same double-wide target, so the switch allocates nothing in UEVR. The ENGINE sizes its scene
+// textures to the views it is asked for, though, and by default (r.SceneRenderTargetResizeMethod 0)
+// reallocates them when that size changes; 2 (grow) keeps the largest, so the switch allocates nothing
+// there either. Set once, before the first switch.
+void frame_mono_prepare() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    auto* cm = API::get()->get_console_manager();
+    auto* var = cm != nullptr ? cm->find_variable(L"r.SceneRenderTargetResizeMethod") : nullptr;
+    if (var == nullptr) {
+        API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: r.SceneRenderTargetResizeMethod not found; a switch "
+                             "to one view may reallocate the scene textures");
+        return;
+    }
+    const int was = var->get_int();
+    if (was != 2) var->set(2);
+    API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: r.SceneRenderTargetResizeMethod %d -> %d (grow: the "
+                         "switch to one view reallocates nothing)", was, var->get_int());
+}
+
 void disengage(const char* why) {
     if (!s_engaged.exchange(false, std::memory_order_acq_rel)) return;
-    aimframeproj_set(0.0f);
+    if (use_frameview()) frameview_request(-1, 0.0f, 0);
+    else aimframeproj_set(0.0f);
     s_applied_tan = 0.0f;
     s_off_valid.store(false, std::memory_order_release);
     xrlayer_clear_frame_render_dir();
@@ -601,7 +634,7 @@ bool aimframe_engaged() {
 }
 
 bool aimframe_owns_zoom() {
-    return g_cfg.scope_frame && g_cfg.xr_layer && !aimframeproj_failed();
+    return g_cfg.scope_frame && g_cfg.xr_layer && (use_frameview() || !aimframeproj_failed());
 }
 
 namespace {
@@ -784,7 +817,7 @@ void aimframe_tick(uint32_t tick) {
         disengage("the frame is off or cannot run");
         return;
     }
-    aimframeproj_tick();
+    if (!use_frameview()) aimframeproj_tick();
 
 #if HALO_VR_DEV
     const float forced_fov = g_cfg.scope_frame_force;
@@ -813,7 +846,11 @@ void aimframe_tick(uint32_t tick) {
 #if HALO_VR_DEV
     shot_probe_install();
 #endif
-    aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
+    if (use_frameview()) {
+        if (g_cfg.scope_frame_mono) frame_mono_prepare();
+    } else {
+        aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
+    }
 
     const float fov = forced_fov > 0.0f ? forced_fov : game_fov();
     if (!(fov > 0.0f)) {
@@ -824,7 +861,7 @@ void aimframe_tick(uint32_t tick) {
     const bool up_now = s_engaged.load(std::memory_order_relaxed);
     s_zoomed_ticks = (fov < s_base_fov * kZoomedBelow) ? s_zoomed_ticks + 1 : 0;
     const bool zoomed = up_now ? (fov < s_base_fov * kUnzoomedAbove) : (s_zoomed_ticks >= kZoomedTicks);
-    if ((!zoomed && forced_fov <= 0.0f) || !aimframeproj_ready()) {
+    if ((!zoomed && forced_fov <= 0.0f) || (!use_frameview() && !aimframeproj_ready())) {
         disengage("the game is not zoomed");
         return;
     }
@@ -892,7 +929,20 @@ void aimframe_tick(uint32_t tick) {
 
     const float strength = g_cfg.scope_frame_strength > 0.01f ? g_cfg.scope_frame_strength : 1.0f;
     const float tan_h = std::tan(fov * 0.5f * kDeg2Rad) / strength;
-    if (std::fabs(tan_h - s_applied_tan) > 1e-4f) {
+    if (use_frameview()) {
+        // Every tick while up, so the latch always carries this tick's zoom; a few atomic stores.
+        const int mono = g_cfg.scope_frame_mono ? 1 : -1;
+        const bool mono_ok = frameview_request(mono, tan_h, kFrameViewTagAimFrame);
+        static int s_said = -1;
+        const int said = (mono == 1) ? (mono_ok ? 1 : 0) : 2;
+        if (said != s_said) {
+            s_said = said;
+            API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: frame-exact zoom via UEVR; one view while zoomed: %s",
+                                 said == 1 ? "ON" : said == 0 ? "REFUSED by UEVR in this configuration (see its log)"
+                                                              : "off (scopeframemono=0)");
+        }
+        s_applied_tan = tan_h;
+    } else if (std::fabs(tan_h - s_applied_tan) > 1e-4f) {
         if (!aimframeproj_set(tan_h)) {
             disengage("the projection could not be written");
             return;

@@ -125,6 +125,7 @@
 #include "ScopeBlit.hpp"     // cutscene_blit_set_active / scope_blit_register (render-thread blit)
 #include "XrLayerBridge.hpp" // xrbridge_set_projection_mono (cutscene mono via the API layer)
 #include "AimFrame.hpp"       // the Aim Frame: the eyes look along the aim while it is up
+#include "FrameView.hpp"      // frame-exact view requests to our UEVR build
 // For scopelayer_configure_cell_early() only -- the pane's atlas cell must be requested from
 // update() BEFORE xrlayer_tick() builds the atlas. Everything else in the scope lane is reached
 // through Scope.hpp.
@@ -8547,9 +8548,23 @@ void update() {
             // the shape of the 2026-08-05 oscillation, so it is not given the chance.
             {
                 static int s_mono_sent = -1;
+                static bool s_per_frame = false;
                 int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
-                if (const int frame_mode = halo::aimframe_layer_mode()) want = frame_mode;
-                if (want != s_mono_sent) {
+                // ON OUR UEVR BUILD THE SUBMIT SETS THE MODE, per presented frame: the Aim Frame's 7 on
+                // exactly its own frames (XrLayer.hpp, xrlayer_layer_mode_per_frame), and this wish on the
+                // rest. One writer, so this only stores it. Elsewhere the Aim Frame's mode is sent from here.
+                const bool per_frame = halo::xrlayer_layer_mode_per_frame();
+                if (per_frame != s_per_frame) { s_per_frame = per_frame; s_mono_sent = -1; }
+                if (per_frame) {
+                    halo::xrlayer_set_layer_mode_game(want);
+                } else if (const int frame_mode = halo::aimframe_layer_mode()) {
+                    want = frame_mode;
+                }
+                if (per_frame && want != s_mono_sent) {
+                    s_mono_sent = want;
+                    API::get()->log_info("[Halo-CampE-UEVR] CUTSCENE MONO -> mode %d (applied per presented frame "
+                                         "by the submit, with the Aim Frame's mode 7 on its own frames)", want);
+                } else if (!per_frame && want != s_mono_sent) {
                     const bool applied = halo::xrbridge_set_projection_mono(want);
                     s_mono_sent = want;
                     // Say what the LAYER did, not what we asked: "applied" means the layer is live
@@ -14091,6 +14106,10 @@ public:
             // FIRST: classify which eyes UEVR is rendering this frame (ViewMode.hpp). Both
             // consumers below read the verdict inside this same callback, so this sample has to
             // be counted before either of them runs.
+            {
+                halo::FrameViewInfo fv{};
+                halo::viewmode_set_frame_mono(halo::frameview_setup(&fv) ? (fv.mono ? 1 : 0) : -1);
+            }
             halo::viewmode_note_post(index, ex, ey, ez);
             halo::aim_converge_note_post(index, ex, ey, ez);
             features_stereo_post_eye_rendered(index, ex, ey, ez);

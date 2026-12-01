@@ -3361,6 +3361,11 @@ struct Config {
     bool  zoom_tap_hold = true;
     float zoom_tap_ms = 250.0f;          // a press shorter than this is a tap
     float scope_frame_size = 100.0f;    // frame width, degrees as seen from the eye
+    // ONE RENDERED VIEW WHILE THE FRAME IS UP (scopeframemono). Both eyes see the same picture on the frame,
+    // so UEVR renders one centre-eye view instead of two while zoomed: about half the GPU work, switched on
+    // the exact frames the frame is shown. Needs our UEVR build (it does nothing on others) and Native Stereo
+    // as the Rendering Method. 0 = both eyes rendered while zoomed, as before.
+    bool  scope_frame_mono = true;
     float scope_frame_strength = 1.0f;  // multiplies the game's zoom; 1 = the flat game's picture
     float scope_frame_hud_width = 1.0f; // the game's HUD across the frame: above 1 moves its elements outward
     // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no

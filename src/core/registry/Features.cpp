@@ -211,7 +211,7 @@ const FeatureRow kFeatures[] = {
       "scope", FEATURE_BOOL(scope_lens) },
     { "scopeframe",   1, Tier::Stable, "", "Aim Frame Zoom",
       "Zooming shows the game's own zoom on a large frame on your aim line, instead of the lens on the gun.",
-      "scopeframesize,scopeframestrength,scopeframehudwidth",
+      "scopeframesize,scopeframestrength,scopeframehudwidth,scopeframemono",
       "",
       "xrlayer", FEATURE_BOOL(scope_frame) },
     // MANUAL RELOAD AND THE RACK: Stable and on by default since the manual reload rework (the user's
