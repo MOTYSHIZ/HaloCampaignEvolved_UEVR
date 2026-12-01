@@ -19,8 +19,8 @@ namespace halo {
 // Register the render-thread slate callback. CALL ONCE FROM on_initialize (see cutscene_dump_register).
 void switch_timing_register();
 
-// Game thread, every tick: the kind (1 one view, 0 two) the engine was just set up to render. A change arms
-// the stack sampler (see SwitchTiming.cpp).
+// Game thread, from the stereo view callback (so twice a frame, once per eye): the kind (1 one view, 0 two)
+// the engine was just set up to render. A change arms the stack sampler (see SwitchTiming.cpp).
 void switch_timing_note_setup(int kind);
 
 // Game thread: around the engine tick.

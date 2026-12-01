@@ -7175,7 +7175,12 @@ void update() {
             static int  s_vm_mode     = -1;
             static bool s_vm_flat     = false;
             static int  s_vm_shared   = -1;
-            if (declared != s_vm_declared || (int)vm != s_vm_mode || flat != s_vm_flat || (int)shared != s_vm_shared) {
+            // While the backend drives the mode per frame (the Aim Frame's one view), the mode and the shared
+            // projection flip on every zoom; logging this long line each time would be hundreds a session, so
+            // only the other inputs count then (the backend logs its own first changes).
+            const bool per_frame = halo::frameview_available();
+            if (declared != s_vm_declared || flat != s_vm_flat ||
+                (!per_frame && ((int)vm != s_vm_mode || (int)shared != s_vm_shared))) {
                 s_vm_declared = declared; s_vm_mode = (int)vm; s_vm_flat = flat; s_vm_shared = (int)shared;
                 const char* head_from =
                     vm == halo::ViewMode::Stereo      ? "the midpoint of the two views" :
@@ -14117,11 +14122,13 @@ public:
                 halo::viewmode_set_frame_mono(have_fv ? (fv.mono ? 1 : 0) : -1);
 #if HALO_VR_DEV
                 // The other half of the FRAMEVIEW witness (XrLayer.cpp, "FRAMEVIEW presented").
-                if (have_fv) halo::frameview_dev_note_view(fv.frame);
-                if (have_fv) halo::switch_timing_note_setup(fv.mono ? 1 : 0);
+                // Only with switchtiming on, like its other half: a line flushed on a switch frame is a hitch.
+                const bool witness = have_fv && g_cfg.switch_timing >= 1;
+                if (witness) halo::frameview_dev_note_view(fv.frame);
+                if (witness) halo::switch_timing_note_setup(fv.mono ? 1 : 0);
                 static bool s_said_afz = false;
                 const bool afz = have_fv && fv.tag == halo::kFrameViewTagAimFrame;
-                if (have_fv && afz != s_said_afz) {
+                if (witness && afz != s_said_afz) {
                     s_said_afz = afz;
                     API::get()->log_info("[Halo-CampE-UEVR] FRAMEVIEW setup: frame %u is the first %s (mono %d, "
                                          "zoom tan %.3f)", fv.frame, afz ? "Aim Frame frame" : "plain frame",

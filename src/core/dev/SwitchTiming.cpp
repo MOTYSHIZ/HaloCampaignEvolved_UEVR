@@ -75,6 +75,28 @@ HANDLE             g_arm_event = nullptr;
 std::atomic<int>   g_arm_kind{0};        // 1 to two views, 2 to one view, 3 steady-stereo baseline
 std::atomic<bool>  g_sampling{false};
 
+// THE ONE LOCK THE SAMPLER CANNOT AVOID. Walking a suspended thread's stack takes the loader's function-table
+// lock (shared). If the suspended thread holds it exclusively, or another thread is queued for it, the
+// sampler would wait forever with its target still suspended: a hung render thread. So a watchdog resumes
+// any target the sampler has held for more than 50 ms; a resume of a thread that is already running does
+// nothing, so the sampler's own ResumeThread afterwards is harmless.
+std::atomic<HANDLE>  g_held{nullptr};
+std::atomic<int64_t> g_held_since{0};
+std::atomic<int>     g_rescues{0};
+
+void watchdog() {
+    for (;;) {
+        Sleep(10);
+        const HANDLE h = g_held.load(std::memory_order_acquire);
+        if (h == nullptr) continue;
+        if (qpc_to_ms(qpc_now() - g_held_since.load(std::memory_order_acquire)) > 50.0) {
+            ResumeThread(h);
+            g_rescues.fetch_add(1, std::memory_order_relaxed);
+            g_held.store(nullptr, std::memory_order_release);
+        }
+    }
+}
+
 int unwind_stack(const CONTEXT& start, uint64_t* out) {
     CONTEXT c = start;
     int d = 0;
@@ -163,7 +185,7 @@ void report(int kind) {
 }
 
 void sampler() {
-    timeBeginPeriod(1);
+    std::thread(watchdog).detach();
     HANDLE th[2] = {nullptr, nullptr};
     DWORD th_id[2] = {0, 0};
     for (;;) {
@@ -179,22 +201,32 @@ void sampler() {
             }
         }
         g_sample_n = 0;
+        timeBeginPeriod(1);   // 1 ms sleeps for this window only
         const ULONGLONG until = GetTickCount64() + 250;
         while (GetTickCount64() < until && g_sample_n + 2 <= kMaxSamples) {
             for (int t = 0; t < 2; ++t) {
                 if (th[t] == nullptr) continue;
                 if (SuspendThread(th[t]) == (DWORD)-1) continue;
+                g_held_since.store(qpc_now(), std::memory_order_release);
+                g_held.store(th[t], std::memory_order_release);
                 CONTEXT ctx{};
                 ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
                 Sample& s = g_samples[g_sample_n];
                 s.thread = (uint8_t)t;
                 s.depth = GetThreadContext(th[t], &ctx) ? (uint8_t)unwind_stack(ctx, s.pc) : 0;
+                g_held.store(nullptr, std::memory_order_release);
                 ResumeThread(th[t]);
                 ++g_sample_n;
             }
             Sleep(1);
         }
+        timeEndPeriod(1);
         report(kind);
+        if (const int rescued = g_rescues.exchange(0)) {
+            API::get()->log_info("[Halo-CampE-UEVR] SWITCHSAMPLE: the watchdog resumed a target %d time(s): the "
+                                 "sampler stalled while it was suspended (samples from that window are partial)",
+                                 rescued);
+        }
         g_sampling.store(false, std::memory_order_release);
     }
 }
@@ -238,12 +270,10 @@ bool                  g_fence_failed = false;
 void waiter() {
     uint64_t next = 1;
     for (;;) {
-        if (g_signalled.load(std::memory_order_acquire) < next) {
-            Sleep(1);
-            continue;
-        }
+        // Blocks until the fence reaches `next`, signalled or not yet: SetEventOnCompletion accepts a value
+        // in the future, so nothing polls while timing is off or the game is paused.
         g_fence->SetEventOnCompletion(next, g_event);
-        if (WaitForSingleObject(g_event, 2000) != WAIT_OBJECT_0) continue;
+        if (WaitForSingleObject(g_event, INFINITE) != WAIT_OBJECT_0) continue;
         const int64_t now = qpc_now();
         const uint64_t done = g_fence->GetCompletedValue();
         for (; next <= done; ++next) {

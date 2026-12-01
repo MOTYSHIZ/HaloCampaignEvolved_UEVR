@@ -18,7 +18,8 @@ using uevr::API;
 namespace halo {
 namespace {
 
-// The heap cache's settings block (FRHITransientHeapCache::FInitializer), right after the vtable pointer.
+// The heap cache's settings block (FRHITransientHeapCache::FInitializer) starts right after the vtable
+// pointer, at 0x08 with MinimumFirstHeapSize (not used, not checked); the fields below follow it.
 // ADDR-HYGIENE: guarded -- struct offsets inside the live heap cache, written through only after the
 // object's vtable pointer equals the vtable resolved at runtime AND every field below holds a value of
 // the right shape (cache_looks_right). A layout change fails that check and nothing is written.
@@ -44,10 +45,10 @@ std::atomic<State> g_state{State::idle};
 
 void**             g_slot = nullptr;          // the GarbageCollect vtable slot
 void*              g_vtable = nullptr;        // the vtable it belongs to
-using GcFn = void (*)(void*);
-std::atomic<GcFn>  g_orig_gc{nullptr};
+void*              g_orig_gc = nullptr;      // what the slot held before the swap
 std::atomic<bool>  g_slot_swapped{false};
-std::atomic<void*> g_seen{nullptr};           // the object the detour saw first
+std::atomic<bool>  g_shutdown{false};
+void* volatile*    g_seen_cell = nullptr;     // written by the stub on every call while swapped
 uint8_t*           g_cache = nullptr;         // set by the game thread once the object passed its check
 uint32_t           g_stock_latency = 0;
 ULONGLONG          g_hooked_at = 0;
@@ -189,15 +190,34 @@ bool write_slot(void* value) {
 
 void restore_slot() {
     if (!g_slot_swapped.exchange(false)) return;
-    write_slot((void*)g_orig_gc.load());
+    write_slot(g_orig_gc);
 }
 
-// Runs on the thread that ends the RHI frame, once: notes the object, puts the slot back, carries on.
-void gc_detour(void* self) {
-    void* expected = nullptr;
-    g_seen.compare_exchange_strong(expected, self);
-    restore_slot();
-    g_orig_gc.load()(self);
+// THE STUB THAT LEARNS `this`. Four instructions in a page of its own:
+//     mov rax, <cell>     ; 48 B8 imm64
+//     mov [rax], rcx      ; 48 89 08      -- the object
+//     mov rax, <orig>     ; 48 B8 imm64
+//     jmp rax             ; FF E0         -- a tail jump: the original runs with the caller's frame
+// It touches only rax (volatile, never an argument), so the original receives every register and stack
+// argument exactly as sent, whatever that slot's real signature is: if this build's vtable is laid out
+// differently than expected, the swapped slot still calls the right function correctly. Neither page is
+// ever freed and neither belongs to this DLL, so the stub stays valid even if the slot were still swapped
+// when the plugin goes away. The game thread puts the slot back once the cell is filled.
+void* make_stub(void* orig) {
+    uint8_t* data = (uint8_t*)VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    uint8_t* code = (uint8_t*)VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (data == nullptr || code == nullptr) return nullptr;
+    g_seen_cell = (void* volatile*)data;
+    *g_seen_cell = nullptr;
+    uint8_t* c = code;
+    *c++ = 0x48; *c++ = 0xB8; std::memcpy(c, &data, 8); c += 8;
+    *c++ = 0x48; *c++ = 0x89; *c++ = 0x08;
+    *c++ = 0x48; *c++ = 0xB8; std::memcpy(c, &orig, 8); c += 8;
+    *c++ = 0xFF; *c++ = 0xE0;
+    DWORD old = 0;
+    if (!VirtualProtect(code, 4096, PAGE_EXECUTE_READ, &old)) return nullptr;
+    FlushInstructionCache(GetCurrentProcess(), code, 4096);
+    return code;
 }
 
 void resolve() {
@@ -217,9 +237,13 @@ void resolve() {
         g_state = State::failed;
         return;
     }
-    g_orig_gc = (GcFn)gc;
-    if (!write_slot((void*)&gc_detour)) { log("failed: the vtable could not be made writable"); g_state = State::failed; return; }
+    g_orig_gc = (void*)gc;
+    void* stub = make_stub(g_orig_gc);
+    if (stub == nullptr) { log("failed: no memory for the stub"); g_state = State::failed; return; }
+    if (g_shutdown.load()) { g_state = State::failed; return; }   // the plugin is going away: touch nothing
+    if (!write_slot(stub)) { log("failed: the vtable could not be made writable"); g_state = State::failed; return; }
     g_slot_swapped = true;
+    if (g_shutdown.load()) { restore_slot(); g_state = State::failed; return; }   // shutdown raced the swap
     g_hooked_at = GetTickCount64();
     char where[64];
     snprintf(where, sizeof(where), "exe+0x%llx", (unsigned long long)((uintptr_t)g_vtable - (uintptr_t)exe));
@@ -239,7 +263,8 @@ void transient_heap_hold_prepare() {
 void transient_heap_hold_tick(bool hold) {
     const State st = g_state.load();
     if (st == State::hooked) {
-        void* seen = g_seen.load();
+        void* seen = *g_seen_cell;
+        if (seen != nullptr) restore_slot();   // learned; the engine calls its own function again from here
         if (seen == nullptr) {
             if (GetTickCount64() - g_hooked_at > 10000) {
                 restore_slot();
@@ -287,6 +312,7 @@ void transient_heap_hold_tick(bool hold) {
 }
 
 void transient_heap_hold_shutdown() {
+    g_shutdown = true;
     restore_slot();
     if (g_state.load() == State::ready && g_cache != nullptr) *(volatile uint32_t*)(g_cache + kLatencyOFF) = g_stock_latency;
 }

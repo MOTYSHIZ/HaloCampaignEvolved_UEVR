@@ -60,6 +60,7 @@
 #include "XrLayerBridge.hpp"
 #include "FrameView.hpp"         // which frame is being presented, on our UEVR build
 #include "core/dev/SwitchTiming.hpp"
+#include "core/config/CfgRead.hpp"
 #include "core/WorldScale.hpp"      // cm per metre at the player's own scale, collapse-proof
 #include "core/XrDisplayTime.hpp"
 
@@ -3461,7 +3462,10 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // presents as not), to set against the FRAMEVIEW setup line the view callback writes when the same frame
     // is latched. Equal numbers = the switch landed on the frame it was asked for. Also counted: a presented
     // Aim Frame frame that was not rendered as one view while one was asked for, and frame numbers skipped.
-    if (fv_frame) {
+    // Only with switchtiming on: its lines are flushed from this thread on exactly the frames being judged.
+    {
+    CFG_HOOK_READ;   // the submit thread: see core/config/CfgRead.hpp
+    if (fv_frame && g_cfg.switch_timing >= 1) {
         halo::switch_timing_present(g_device, g_queue, presented.mono ? 1 : 0, presented.frame);
         static bool     s_said_eye = false;
         static uint32_t s_last_frame = 0, s_skips = 0, s_wrong = 0;
@@ -3540,6 +3544,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                  presented.mono ? 1 : 0, presented.zoom_tan_half_h, s_last_frame, s_skips, s_wrong);
         }
         s_last_frame = presented.frame;
+    }
     }
 #endif
 

@@ -1,5 +1,6 @@
 // How and why: FrameView.hpp.
 #include "FrameView.hpp"
+#include "DevTools.hpp"
 
 #include <Windows.h>
 
@@ -23,6 +24,11 @@ using RequestFn   = int32_t (*)(int32_t, float, uint32_t);
 using GetFn       = int32_t (*)(UEVRX_FrameView*);
 
 std::atomic<int> s_state{0};   // 0 unresolved, 1 available, 2 absent
+// The exports existing is not enough: the backend latches the view in its UGameViewportClient::Draw
+// hook, and that hook can fail to install on a build it cannot read. Then nothing is ever latched, and
+// a plugin that had already left the old route would raise the frame over an unzoomed picture. So the
+// route counts as available only once one latched frame has been seen.
+std::atomic<bool> s_latch_seen{false};
 RequestFn s_request = nullptr;
 GetFn     s_setup = nullptr;
 GetFn     s_presented = nullptr;
@@ -63,7 +69,7 @@ bool get(GetFn fn, FrameViewInfo* out) {
 
 } // namespace
 
-bool frameview_available() { return resolve(); }
+bool frameview_available() { return resolve() && s_latch_seen.load(std::memory_order_acquire); }
 
 bool frameview_request(int mono, float zoom_tan_half_h, uint32_t tag) {
     if (!resolve()) return false;
@@ -71,13 +77,16 @@ bool frameview_request(int mono, float zoom_tan_half_h, uint32_t tag) {
 }
 
 bool frameview_setup(FrameViewInfo* out) {
-    return resolve() && get(s_setup, out);
+    if (!resolve() || !get(s_setup, out)) return false;
+    if (!s_latch_seen.load(std::memory_order_relaxed)) s_latch_seen.store(true, std::memory_order_release);
+    return true;
 }
 
 bool frameview_presented(FrameViewInfo* out) {
     return resolve() && get(s_presented, out);
 }
 
+#if HALO_VR_DEV
 namespace {
 // frame << 8 | count, one writer (the game thread), read by the submit. 32 frames is far more than the
 // distance between a frame's draw and its present.
@@ -96,5 +105,9 @@ int frameview_dev_views_of(uint32_t frame) {
     const uint64_t v = s_views[frame % kViewRing].load(std::memory_order_acquire);
     return ((uint32_t)(v >> 8) == frame) ? (int)(v & 0xFFu) : -1;
 }
+#else
+void frameview_dev_note_view(uint32_t) {}
+int frameview_dev_views_of(uint32_t) { return -1; }
+#endif
 
 } // namespace halo

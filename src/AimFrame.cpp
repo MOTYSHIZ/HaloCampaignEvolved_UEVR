@@ -608,8 +608,9 @@ bool use_frameview() { return frameview_available(); }
 //     frames, and two views create a new one on the render thread (~25 ms, found by stack sampling).
 //     TransientHeapHold.hpp keeps them while one view renders.
 // Zooming in was clean either way.
+// Set the first time UEVR honours a one-view request, not before: on a build that refuses it the engine's
+// own resize behaviour is left alone.
 void frame_mono_prepare() {
-    transient_heap_hold_prepare();   // once per session, on a background thread
     static bool done = false;
     if (done) return;
     done = true;
@@ -859,7 +860,7 @@ void aimframe_tick(uint32_t tick) {
     shot_probe_install();
 #endif
     if (use_frameview()) {
-        if (g_cfg.scope_frame_mono) frame_mono_prepare();
+        if (g_cfg.scope_frame_mono) transient_heap_hold_prepare();   // once per session, on a background thread
     } else {
         aimframeproj_request();   // ahead of the first zoom: it costs a worker thread about two seconds, once
     }
@@ -945,6 +946,7 @@ void aimframe_tick(uint32_t tick) {
         // Every tick while up, so the latch always carries this tick's zoom; a few atomic stores.
         const int mono = g_cfg.scope_frame_mono ? 1 : -1;
         const bool mono_ok = frameview_request(mono, tan_h, kFrameViewTagAimFrame);
+        if (mono == 1 && mono_ok) frame_mono_prepare();
         static int s_said = -1;
         const int said = (mono == 1) ? (mono_ok ? 1 : 0) : 2;
         if (said != s_said) {
