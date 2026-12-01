@@ -2312,7 +2312,7 @@ int                   s_hr_kind_for = -1;
 }
 // kind 0: the hold h is in the frame of `frame`'s Wrist_L socket; kind 1: in `frame`'s own component frame.
 static void held_render_set(API::UObject* m, API::UObject* frame, int kind, const float h[7], const Vec3& tick_pos,
-                            const Vec3* tick_place = nullptr) {
+                            const Vec3* tick_place = nullptr, bool settle = true) {
     // A FOLLOW THAT HAS JUST STARTED, or moved to another frame (a grab on the gun, the hand to the gun and back): the
     // frame's render-time read and the tick's disagree for the first frames while the gun is posed onto its reload
     // animation (47-79 cm on the grab, log 2026-11-25), which drew the magazine somewhere else for a frame (user
@@ -2320,7 +2320,7 @@ static void held_render_set(API::UObject* m, API::UObject* frame, int kind, cons
     // Kind 2, the gun's own magazine part, has no such wait: read as the frame is drawn, it IS the drawn magazine.
     const bool fresh = !s_hr_on.load(std::memory_order_acquire) || s_hr.kind != kind || s_hr.arms.ptr != frame;
     s_hr_seq.fetch_add(1, std::memory_order_acq_rel);
-    if (fresh) s_hr.follow_from_ms = GetTickCount64() + (kind == 2 ? 0ull : 100ull);
+    if (fresh) s_hr.follow_from_ms = GetTickCount64() + (kind == 2 || !settle ? 0ull : 100ull);
     if (s_hr.mag.ptr != m) s_hr.mag.set(m);
     if (s_hr.arms.ptr != frame || s_hr_fn_for != frame || s_hr_kind_for != kind) {
         s_hr.arms.set(frame);
@@ -2536,7 +2536,13 @@ bool reload_engine_mag_in_hand(API::UObject* m, const Vec3& gpos, const Vec3& hp
             holster_marker_place_rot(m, mp, p2, y2, r2);
             marker_render_anchor_rot(m, held_anchor_room(mp, hpos), p2, y2, r2);
             if (in_drawn_hand) hand_follow_publish(carried_p, carried_q, mp, mq, ma_on_gun());
-            held_render_note_part(m, mp, mq);
+            if (ma_on_gun()) held_render_note_part(m, mp, mq);
+            // OFF THE GUN, EASING INTO THE HAND: the drawn hand follows the magazine in the controller's frame now, so the
+            // magazine rides the drawn wrist on its hold (the follow keeps it exactly there). Left on the gun's magazine
+            // part, it went wherever the game's own reload took that part once the pull ended, and the change of frame
+            // at the ease's end then drew the tick's place for 100 ms. The wrist was already being drawn, so no settling.
+            else if (in_drawn_hand && s_hh_arms != nullptr && g_cfg.reload_held_render) held_render_set(m, s_hh_arms, 0, s_hh_h, s_hh_wrist, nullptr, false);
+            else held_render_off();
             return true;
         }
     }

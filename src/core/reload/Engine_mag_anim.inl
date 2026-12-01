@@ -776,7 +776,11 @@ constexpr float kMaDone = 0.9f;       // this far along, a pull is out and a pus
 bool  s_ma_spent = false;             // the magazine in the hand is the one that came out of the gun
 long long s_ma_blend_at = 0;          // the drawn magazine eases from the hand onto the gun (push) ...
 long long s_ma_unblend_at = 0;        // ... or off it into the hand (a finished pull)
-Vec3  s_ma_last_p{}; Quat s_ma_last_q{0.0f, 0.0f, 0.0f, 1.0f};   // where it last was on the gun
+// Where it last was on the gun, in the frame of the controller carrying it (the same tick's carried place): the ease back
+// into the hand starts there and moves with the hand. Kept as a world point, the start stayed where the gun had been
+// while the player moved, so the magazine was pulled toward it and jumped as the ease ended (user 2026-11-30: the Spike
+// Rifle and Fuel Rod magazines jitter "when the mag switches from pull-out to held").
+Vec3  s_ma_last_rel_p{}; Quat s_ma_last_rel_q{0.0f, 0.0f, 0.0f, 1.0f};
 bool  s_ma_grip_prev = false;
 float s_ma_disarm_umin = 2.0f;        // the shallowest the magazine has been along the insertion path since it was let go
 // THE HAND ON THE MAGAZINE, NOT YET RELEASED (magazine.gripInWell with pullNeedsRelease): the pull is begun at its first
@@ -1418,19 +1422,26 @@ bool ma_held_place(const Vec3& carried_p, const Quat& carried_q, Vec3* place, Qu
             if (!ma_line_point(u, &mp)) return false;
             mq = carried_q;
         }
-        s_ma_last_p = mp; s_ma_last_q = mq;
         float e = 1.0f;
         if (s_ma_blend_at != 0) {
             e = (float)(nowt - s_ma_blend_at) / (float)ms_to_ticks(120);
             if (e >= 1.0f) { e = 1.0f; s_ma_blend_at = 0; }
         }
         blend(carried_p, carried_q, mp, mq, e, place, q);
+        const Quat ci = quat_conj(carried_q);
+        s_ma_last_rel_p = quat_rotate(ci, Vec3{place->x - carried_p.x, place->y - carried_p.y, place->z - carried_p.z});
+        s_ma_last_rel_q = quat_mul(ci, *q);
         return true;
     }
     if (s_ma_unblend_at != 0) {
         float e = (float)(nowt - s_ma_unblend_at) / (float)ms_to_ticks(120);
         if (e >= 1.0f) { s_ma_unblend_at = 0; return false; }
-        blend(s_ma_last_p, s_ma_last_q, carried_p, carried_q, e, place, q);
+        // From the last place on the gun to the hold, both in the carrying controller's frame, so the hand carries the ease.
+        Vec3 rp{}; Quat rq{};
+        blend(s_ma_last_rel_p, s_ma_last_rel_q, Vec3{0.0f, 0.0f, 0.0f}, Quat{0.0f, 0.0f, 0.0f, 1.0f}, e, &rp, &rq);
+        const Vec3 o = quat_rotate(carried_q, rp);
+        *place = Vec3{carried_p.x + o.x, carried_p.y + o.y, carried_p.z + o.z};
+        *q = quat_mul(carried_q, rq);
         return true;
     }
     return false;
