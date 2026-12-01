@@ -4741,7 +4741,7 @@ struct Config {
     //
     // A one-handed weapon held with a second hand on a barrel it does not have is not a feature,
     // it is the aim wandering off for no reason the player can see. Halo's one-handers are the
-    // pistols, the Needler and the sword.
+    // pistols, the Needler, the sword and the SMG.
     //
     // ?????? THESE NAMES ARE UNVERIFIED against this title's actual class names -- they are the
     // obvious spellings, not measured ones. Check them with a weapon in hand (the per-weapon
@@ -4751,7 +4751,7 @@ struct Config {
     //
     // Substrings are chosen not to collide: "PlasmaRifle" rather than "Rifle", which would also
     // deny the Assault Rifle.
-    char  two_hand_deny[256] = "Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword";
+    char  two_hand_deny[256] = "Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword,SMG";
 
     // THE NEAR EDGE OF THE GRAB ZONE FOR ONE-HANDED WEAPONS, in metres along the aim ray.
     //
