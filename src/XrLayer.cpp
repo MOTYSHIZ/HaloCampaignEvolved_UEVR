@@ -3486,6 +3486,50 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
             logf("FRAMEVIEW tally: presented mode agrees with the views drawn %u, DISAGREES %u, no count %u; "
                  "%u frame-number skips", s_drawn_agree, s_drawn_disagree, s_drawn_unknown, s_skips);
         }
+        // FRAME GAPS: the time between consecutive submits, per kind of frame, and the worst gap in the ten
+        // frames after each switch -- a hitch from the switch (an engine reallocation, a pipeline flush) shows
+        // there and nowhere else.
+        static double   s_qpc_ms = 0.0;
+        static int64_t  s_prev_qpc = 0;
+        static double   s_gap_sum[2] = {0.0, 0.0}, s_gap_max[2] = {0.0, 0.0};
+        static uint32_t s_gap_n[2] = {0, 0};
+        static int      s_after_switch = -1;
+        static double   s_after_max = 0.0;
+        LARGE_INTEGER qpc{};
+        QueryPerformanceCounter(&qpc);
+        if (s_qpc_ms == 0.0) {
+            LARGE_INTEGER f{};
+            QueryPerformanceFrequency(&f);
+            s_qpc_ms = 1000.0 / (double)f.QuadPart;
+        }
+        const double gap = (s_prev_qpc != 0) ? (double)(qpc.QuadPart - s_prev_qpc) * s_qpc_ms : 0.0;
+        s_prev_qpc = qpc.QuadPart;
+        if (fv_eye_frame != s_said_eye) {
+            const int was = s_said_eye ? 1 : 0;
+            if (s_gap_n[was] > 0) {
+                logf("FRAMEVIEW gaps while %s: %u frames, mean %.2f ms, max %.2f ms", was ? "the Aim Frame was up"
+                     : "plain", s_gap_n[was], s_gap_sum[was] / s_gap_n[was], s_gap_max[was]);
+            }
+            s_gap_sum[was] = s_gap_max[was] = 0.0;
+            s_gap_n[was] = 0;
+            s_after_switch = 0;
+            s_after_max = 0.0;
+        }
+        if (gap > 0.0) {
+            const int k = fv_eye_frame ? 1 : 0;
+            if (s_after_switch < 0) {   // the ten frames after a switch are reported on their own
+                s_gap_sum[k] += gap;
+                ++s_gap_n[k];
+                if (gap > s_gap_max[k]) s_gap_max[k] = gap;
+            } else {
+                if (gap > s_after_max) s_after_max = gap;
+                if (++s_after_switch >= 10) {
+                    logf("FRAMEVIEW gaps: worst of the 10 frames after the switch to %s: %.2f ms",
+                         fv_eye_frame ? "the Aim Frame" : "plain", s_after_max);
+                    s_after_switch = -1;
+                }
+            }
+        }
         if (fv_eye_frame != s_said_eye) {
             s_said_eye = fv_eye_frame;
             logf("FRAMEVIEW presented: frame %u is the first %s (mono %d, zoom tan %.3f); previous presented %u; "
