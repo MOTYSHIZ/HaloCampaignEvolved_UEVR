@@ -845,7 +845,6 @@ Table default_table() {
     set3(br.mag.pull, -0.7578f, 0.1885f, -20.0159f);
     br.mag.pull_out = AnimRange{"A_BattleRifle_first_person_reload_empty", 0.4333f, 0.4667f, 1.0f};
     br.prompt[0] = hint(-1.5543f, 0.9716f, -2.3602f, 1.455f, kChevronOwn, -10.282f, 2.9917f, -1.6861f);
-    br.prompt[1] = hint(1.0165f, -17.7586f, 1.5836f, 1.0f);
     t.weapons.push_back(br);
     // THE FUEL ROD (user 2026-11-13): nothing racks; the rods are taken out of the top and put back by hand. Read off its
     // own empty reload (decoded off disk, 30 frames a second): the pack lifts out of its slot over frames 23-26, ~21 cm up
