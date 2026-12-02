@@ -823,7 +823,7 @@ void aimframe_tick(uint32_t tick) {
     transient_heap_hold_tick(s_engaged.load(std::memory_order_relaxed) && use_frameview() && g_cfg.scope_frame_mono);
     zoom_stage_step();   // above the frame's own early returns: the filter wants the stage with the frame off
     // Above the early returns too: plain frames carry the parked quads, so it is set with the frame down.
-    xrlayer_set_frame_keep_places(g_cfg.scope_frame_keep_places && aimframe_owns_zoom(), kFrameHeightOverWidth);
+    xrlayer_set_frame_keep_places(aimframe_owns_zoom() ? g_cfg.scope_frame_keep_places : 0, kFrameHeightOverWidth);
     zoom_weapon_step(tick);
 #if HALO_VR_DEV
     if (g_cfg.scope_frame) retwidget_probe(tick, s_engaged.load(std::memory_order_relaxed));

@@ -3374,17 +3374,20 @@ struct Config {
     // so the frame's first frame showed a marker's icon across the whole frame. 1 = plain frames carry the
     // frame's picture and HUD as parked quads and Aim Frame frames carry the plain frame's quads parked, so
     // each place holds the same picture on both sides of the switch. Costs the runtime two more full-size
-    // pictures per plain frame (no cost was felt in a headset). 0 = the list as before.
-    bool  scope_frame_keep_places = true;
+    // pictures per plain frame (no cost was felt in a headset, none measured), so only where it is needed:
+    // 1 = on SteamVR's runtime only (an unknown runtime counts as SteamVR), 2 = on every runtime,
+    // 0 = the list as before.
+    int   scope_frame_keep_places = 1;
     // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
     // on-foot aim, so the plane, the layers and the HUD can be seen headless. 0 = off.
     float scope_frame_force = 0.0f;
     // ALTERNATING RENDERING (AFR, PureDark's AFW). Kill switches for the two rules that keep the frame's
     // picture steady there; both stay compiled in release. See frame_show_eye_image in XrLayer.cpp.
     // scopeframeeye: which eye image the frame shows when the two eyes are on separate swapchains.
-    // 0 = the one the application released FIRST for this submit (under AFW the really rendered eye, never
-    // the frame warper's), 1 = always view 0 (the behaviour before the rule), 2 = always view 1,
-    // 3 = the one released LAST.
+    // 0 = the newest real picture: under AFW the eye released FIRST for this submit (the rendered one, never
+    // the frame warper's), under AFR / Synchronized the one released LAST (the eye rendered on the newer
+    // frame); 1 = always view 0 (the behaviour before the rule), 2 = always view 1, 3 = always the one
+    // released first, 4 = always the one released last.
     int   scope_frame_eye = 0;
     // scopeframecentre: while the frame is up under an alternating method, every view is rendered from the
     // head's centre, so the frames shown by turns do not jump an IPD sideways. 0 = each eye's own position.
