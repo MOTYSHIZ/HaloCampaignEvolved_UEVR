@@ -1,0 +1,11 @@
+halo_vr_brand_icons.ttf
+
+The platform logos on the settings menu's Support page (Discord, Patreon, Ko-fi, YouTube), as a
+four-glyph font the menu loads through UEVR (glyphs U+E000 to U+E003).
+
+The glyphs are from Simple Icons (https://simpleicons.org), version 16.39.0, released under CC0 1.0.
+The logos themselves are trademarks of their owners, used here only to link to the mod author's own
+pages on those platforms.
+
+Rebuild or add a platform with scripts/make-brand-font.py. Without this file the badges show
+names only.

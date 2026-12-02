@@ -920,7 +920,12 @@ local function ensure_fonts()
         -- profile ships no font file. Each size is loaded once; UEVR rebuilds its atlas on the next frame.
         local okt, t = pcall(function() return imgui.load_font(nil, math.floor(base * 1.45 + 0.5), nil) end)
         local okh, h = pcall(function() return imgui.load_font(nil, math.floor(base * 1.2 + 0.5), nil) end)
-        fonts = { size = base, title = okt and t or nil, head = okh and h or nil }
+        -- The Support page's platform logos: a four-glyph font shipped in the profile's fonts\ folder
+        -- (halo_vr_brand_icons.ttf, glyphs U+E000-E003). Without the file UEVR loads its own font
+        -- instead, which has no such glyphs; the badges measure for that and drop the logo. The range also asks
+        -- for "?" (0x3F): a font built with NO glyphs at all crashes ImGui, which is what a missing file would give.
+        local oki, ic = pcall(function() return imgui.load_font("halo_vr_brand_icons.ttf", base, { 0x3F, 0x3F, 0xE000, 0xE003, 0 }) end)
+        fonts = { size = base, title = okt and t or nil, head = okh and h or nil, icons = oki and ic or nil }
     end
     local s = base / 16
     UI.base, UI.s = base, s
@@ -3407,18 +3412,58 @@ local ACT = {
     -- compiled into it (src\features\supportlinks\SupportLinks.cpp), so add a page there AND here.
     thanks = (function() local me; me = { id = "act:thanks", label = "From the developer: feedback and support links",
                notes = "Where to report bugs and send feedback, and how to support the mod.",
-               links = { { name = "discord", label = "Flat2VR Discord",
+               -- glyph: the platform's logo in halo_vr_brand_icons.ttf (Simple Icons, CC0); col: its brand colour
+               links = { { name = "discord", label = "Flat2VR Discord", glyph = "\238\128\128", col = 0x5865F2,
                            url = "discord.com/channels/747967102895390741/1513840962546434158" },
-                         { name = "patreon", label = "Patreon", url = "patreon.com/cw/NitsuJack" },
-                         { name = "kofi",    label = "Ko-fi",   url = "ko-fi.com/nitsujack" },
-                         { name = "youtube", label = "YouTube", url = "youtube.com/@nitsujack7720" } },
+                         { name = "patreon", label = "Patreon", glyph = "\238\128\129", col = 0x000000,
+                           url = "patreon.com/cw/NitsuJack" },
+                         { name = "kofi",    label = "Ko-fi",   glyph = "\238\128\130", col = 0xFF6433,
+                           url = "ko-fi.com/nitsujack" },
+                         { name = "youtube", label = "YouTube", glyph = "\238\128\131", col = 0xFF0000,
+                           url = "youtube.com/@nitsujack7720" } },
                draw = function()
+                   me.hover, me.hover_now = me.hover_now, nil
+                   -- A badge: the platform's colour, its logo and its name, over one invisible button.
                    local function link(l)
-                       if imgui.button(l.label .. "##link_" .. l.name) then
+                       local h = math.floor(UI.base * 1.9 + 0.5)
+                       local pad, gap = UI.pad_x, math.floor(7 * UI.s + 0.5)
+                       local icon_w = 0
+                       if fonts ~= nil and fonts.icons ~= nil then
+                           push_font(fonts.icons)
+                           local sz = imgui.calc_text_size(l.glyph)
+                           pop_font(fonts.icons)
+                           -- the logos are square; UEVR's own font (file missing) draws a narrow "?"
+                           if sz.x >= UI.base * 0.8 then icon_w = sz.x end
+                       end
+                       local tw = imgui.calc_text_size(l.label).x
+                       local w = pad * 2 + tw + (icon_w > 0 and (icon_w + gap) or 0)
+                       local p0 = imgui.get_cursor_screen_pos()
+                       local hov = (me.hover == l.name)
+                       stroke(p0.x, p0.y + h / 2, p0.x + w, p0.y + h / 2, rgba(l.col, hov and 1.0 or 0.88), h)
+                       -- an edge, so the black Patreon badge still reads on the dark panel
+                       local edge = hov and C.hairline_bright or C.hairline
+                       stroke(p0.x, p0.y, p0.x + w, p0.y, edge, 1);         stroke(p0.x, p0.y + h, p0.x + w, p0.y + h, edge, 1)
+                       stroke(p0.x, p0.y, p0.x, p0.y + h, edge, 1);         stroke(p0.x + w, p0.y, p0.x + w, p0.y + h, edge, 1)
+                       local white = rgba(0xFFFFFF, 1)
+                       local x = p0.x + pad
+                       if icon_w > 0 then
+                           push_font(fonts.icons)
+                           imgui.set_cursor_screen_pos({ x, p0.y + (h - icon_w) / 2 })
+                           imgui.text_colored(l.glyph, white)
+                           pop_font(fonts.icons)
+                           x = x + icon_w + gap
+                       end
+                       imgui.set_cursor_screen_pos({ x, p0.y + (h - UI.base) / 2 })
+                       imgui.text_colored(l.label, white)
+                       imgui.set_cursor_screen_pos({ p0.x, p0.y })
+                       if imgui.invisible_button("##link_" .. l.name, { w, h }) then
                            fire("open:" .. l.name)
                            me.opened, me.opened_until = l, frame + 900
                        end
-                       if imgui.is_item_hovered() then imgui.set_tooltip("Opens " .. l.url .. " in your browser on the desktop") end
+                       if imgui.is_item_hovered() then
+                           me.hover_now = l.name
+                           imgui.set_tooltip("Opens " .. l.url .. " in your browser on the desktop")
+                       end
                    end
                    print_text_block("Thanks so much for trying this mod! I've wanted to bring Halo into VR for nearly " ..
                                     "as long as I've been a VR game developer, and I hope the care and hundreds of " ..
@@ -3434,8 +3479,8 @@ local ACT = {
                    pop_col(1)
                    link(me.links[2]); imgui.same_line(); link(me.links[3]); imgui.same_line(); link(me.links[4])
                    if me.opened ~= nil and frame < (me.opened_until or 0) then
-                       dim_block("Opened " .. me.opened.url .. " in your browser on the desktop. The game keeps your " ..
-                                 "controls; the page will be there when you take the headset off.")
+                       dim_block("Opened in your browser on the desktop: " .. me.opened.url)
+                       dim_block("The game keeps your controls. The page will be there when you take the headset off.")
                    end
                end }; return me end)(),
 }
