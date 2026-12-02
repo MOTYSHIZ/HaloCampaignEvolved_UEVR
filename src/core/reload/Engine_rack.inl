@@ -2710,7 +2710,7 @@ bool sp_spawn(API::UObject* actor, API::UObject* src) {
 // scaled. A just-spawned magazine's K2_GetComponentBounds read (0,0,0) with no size at every drop (log 2026-11-24), so
 // its physics box was a 2 cm cube on the mesh's pivot and the magazine tumbled about a point off its body ("they flop
 // through the air a bit oddly"). False when the asset has no usable box: the caller keeps the component's bounds.
-bool sp_mesh_box(API::UObject* m, const XformD& cw, double centre[3], double half[3]) {
+bool sp_mesh_box(API::UObject* m, const XformD& cw, double centre[3], double half[3], bool quiet = false) {
     if (m == nullptr) return false;
     auto** pm = m->get_property_data<API::UObject*>(L"StaticMesh");
     if (pm == nullptr || IsBadReadPtr(pm, sizeof(void*)) || *pm == nullptr || IsBadReadPtr(*pm, sizeof(void*))) return false;
@@ -2733,7 +2733,7 @@ bool sp_mesh_box(API::UObject* m, const XformD& cw, double centre[3], double hal
     double r[3]; qd_rot(QD{cw.qx, cw.qy, cw.qz, cw.qw}, sl, r);
     centre[0] = cw.tx + r[0]; centre[1] = cw.ty + r[1]; centre[2] = cw.tz + r[2];
     half[0] = h[0] * std::fabs(cw.sx); half[1] = h[1] * std::fabs(cw.sy); half[2] = h[2] * std::fabs(cw.sz);
-    if (g_cfg.reload_vr_log)
+    if (g_cfg.reload_vr_log && !quiet)
         API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop box from the mesh asset: centre (%.1f %.1f %.1f) cm from the pivot (mesh frame), half-size (%.1f %.1f %.1f) cm",
                              mid[0], mid[1], mid[2], half[0], half[1], half[2]);
     return true;

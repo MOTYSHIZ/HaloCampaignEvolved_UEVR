@@ -43,10 +43,49 @@ bool      s_pr_shell_prev = false;
 #if HALO_VR_DEV
 float s_pr_top_o[3] = {0.0f, 0.0f, 0.0f}, s_pr_top_e[3] = {0.0f, 0.0f, 0.0f};   // the last bounds read, for the log
 #endif
+// THE MESH'S OWN BOX, the fallback: K2_GetComponentBounds reads (0,0,0) with no size on the magazine marker (log
+// 2026-12-01: every MAG hint frame refused, so the hint rode the body's frame and drifted off the belt magazine; the drop
+// box met the same on 2026-11-24). The asset's box through the component's transform, its top as the world's up sees it.
+bool prompt_mesh_top_asset(API::UObject* m, Vec3* out) {
+    XformD cw{};
+    if (m == nullptr || !sc_component_world(m, &cw)) return false;
+    if (std::fabs(cw.tx) + std::fabs(cw.ty) + std::fabs(cw.tz) < 1e-3) return false;   // never placed: at the map origin
+    // The asset's box, kept per marker and mesh in the component's own frame (unscaled): this runs every rendered frame
+    // while the hint shows, so the asset is asked once, not each frame.
+    static API::UObject* s_box_m = nullptr; static API::UObject* s_box_mesh = nullptr;
+    static double s_box_mid[3] = {0, 0, 0}, s_box_half[3] = {0, 0, 0};
+    auto** pm = m->get_property_data<API::UObject*>(L"StaticMesh");
+    API::UObject* mesh = (pm != nullptr && !IsBadReadPtr(pm, sizeof(void*))) ? *pm : nullptr;
+    if (mesh == nullptr) return false;
+    const QD q{cw.qx, cw.qy, cw.qz, cw.qw};
+    const double sc[3] = {std::fabs(cw.sx) > 1e-6 ? cw.sx : 1.0, std::fabs(cw.sy) > 1e-6 ? cw.sy : 1.0, std::fabs(cw.sz) > 1e-6 ? cw.sz : 1.0};
+    if (m != s_box_m || mesh != s_box_mesh) {
+        double wc[3], wh[3];
+        if (!sp_mesh_box(m, cw, wc, wh, /*quiet=*/true)) return false;
+        const double d[3] = {wc[0] - cw.tx, wc[1] - cw.ty, wc[2] - cw.tz};
+        double l[3]; qd_rot(qd_conj(q), d, l);
+        for (int i = 0; i < 3; ++i) { s_box_mid[i] = l[i] / sc[i]; s_box_half[i] = wh[i] / std::fabs(sc[i]); }
+        s_box_m = m; s_box_mesh = mesh;
+    }
+    const double sl[3] = {s_box_mid[0] * sc[0], s_box_mid[1] * sc[1], s_box_mid[2] * sc[2]};
+    double r0[3]; qd_rot(q, sl, r0);
+    const double c[3] = {cw.tx + r0[0], cw.ty + r0[1], cw.tz + r0[2]};
+    const double h[3] = {s_box_half[0] * std::fabs(sc[0]), s_box_half[1] * std::fabs(sc[1]), s_box_half[2] * std::fabs(sc[2])};
+    double up = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        double e[3] = {0.0, 0.0, 0.0}, r[3];
+        e[i] = 1.0;
+        qd_rot(q, e, r);
+        up += std::fabs(r[2]) * h[i];
+    }
+    if (!std::isfinite(up) || up > 50.0) return false;
+    *out = Vec3{(float)c[0], (float)c[1], (float)(c[2] + up)};
+    return std::isfinite(out->x) && std::isfinite(out->y) && std::isfinite(out->z);
+}
 bool prompt_mesh_top(API::UObject* m, Vec3* out) {
     auto* cls = m != nullptr ? m->get_class() : nullptr;
     auto* fn = cls != nullptr ? cls->find_function(L"K2_GetComponentBounds") : nullptr;
-    if (fn == nullptr) return false;
+    if (fn == nullptr) return prompt_mesh_top_asset(m, out);
     auto* po = fn->find_property(L"Origin");
     auto* pe = fn->find_property(L"BoxExtent");
     alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
@@ -60,7 +99,7 @@ bool prompt_mesh_top(API::UObject* m, Vec3* out) {
     for (int i = 0; i < 3; ++i) { s_pr_top_o[i] = (float)o[i]; s_pr_top_e[i] = (float)e[i]; }
 #endif
     for (int i = 0; i < 3; ++i) if (!std::isfinite(o[i]) || !std::isfinite(e[i])) return false;
-    if (std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]) < 1e-3 || e[2] < 0.0 || e[2] > 50.0) return false;
+    if (std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]) < 1e-3 || e[2] <= 0.0 || e[2] > 50.0) return prompt_mesh_top_asset(m, out);
     *out = Vec3{(float)o[0], (float)o[1], (float)(o[2] + e[2])};
     return true;
 }
