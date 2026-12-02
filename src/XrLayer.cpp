@@ -5188,8 +5188,9 @@ void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm) {
 void xrlayer_clear_frame_render_dir() { g_frd_at_ms.store(0, std::memory_order_release); }
 void xrlayer_set_frame_hud_width(float multiple) { g_frame_hud_width.store(multiple, std::memory_order_relaxed); }
 void xrlayer_set_frame_keep_places(int mode, float height_over_width) {
-    // 1 = SteamVR only: the workaround is for its per-place picture copies, and elsewhere the parked quads are
-    // cost for nothing. An unknown runtime keeps it, the behaviour that was tested.
+    // 2 (the default) = every runtime. 1 = SteamVR only: the flash was seen there (its per-place picture copies),
+    // so 1 drops the parked quads elsewhere once a runtime is shown not to need them. An unknown runtime keeps
+    // them, the behaviour that was tested.
     const int steamvr = g_runtime_steamvr.load(std::memory_order_relaxed);
     const bool on = mode >= 2 || (mode == 1 && steamvr != 0);
     g_frame_keep_aspect.store(height_over_width, std::memory_order_relaxed);
