@@ -3374,11 +3374,15 @@ struct Config {
     // so the frame's first frame showed a marker's icon across the whole frame. 1 = plain frames carry the
     // frame's picture and HUD as parked quads and Aim Frame frames carry the plain frame's quads parked, so
     // each place holds the same picture on both sides of the switch. Costs the runtime two more full-size
-    // pictures per plain frame (no cost was felt in a headset, none measured). 2 = on every runtime (the
-    // default: other runtimes, Virtual Desktop's above all, are not tested without it, and every runtime ran
-    // with it until the SteamVR check started working), 1 = on SteamVR's runtime only (an unknown runtime
-    // counts as SteamVR), 0 = the list as before.
-    int   scope_frame_keep_places = 2;
+    // pictures per plain frame (no cost was felt in a headset, none measured). 1 = on SteamVR's runtime only
+    // (the default; an unknown runtime counts as SteamVR), 2 = on every runtime, 0 = the list as before.
+    // NOT EVERY RUNTIME, and Virtual Desktop's (VDXR) is the case that decided it, read from its source: it
+    // keeps no per-place copies (it resolves each swapchain once per frame), so there is no flash to prevent;
+    // it runs an alpha-clear compute pass over every opaque quad above the first layer, and the parked frame
+    // quad is one, over the eye image, on every plain frame; and with its upscaling or sharpening on it skips
+    // committing the eye swapchain for the projection, so a quad that shares that swapchain is handed an
+    // image that was never committed.
+    int   scope_frame_keep_places = 1;
     // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
     // on-foot aim, so the plane, the layers and the HUD can be seen headless. 0 = off.
     float scope_frame_force = 0.0f;
