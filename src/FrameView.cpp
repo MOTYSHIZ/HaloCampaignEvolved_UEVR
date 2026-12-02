@@ -70,6 +70,7 @@ bool get(GetFn fn, FrameViewInfo* out) {
 } // namespace
 
 bool frameview_available() { return resolve() && s_latch_seen.load(std::memory_order_acquire); }
+bool frameview_exports_present() { return resolve(); }
 
 bool frameview_request(int mono, float zoom_tan_half_h, uint32_t tag) {
     if (!resolve()) return false;

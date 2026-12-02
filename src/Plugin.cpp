@@ -7271,15 +7271,20 @@ void update() {
                     const bool by_name    = names_afw(tag) || names_afw(branch);
                     const bool by_setting = afw_mode[0] != '\0';
                     const bool afw = by_name || by_setting;
-                    halo::viewmode_set_backend_warps(afw);
+                    // WHICH METHOD NUMBER IS AFW: 3 in PureDark's builds; 4 in ours (afw-afz), which keep 3 as
+                    // Mono. Only our builds carry the frame-view exports, so they tell the two apart.
+                    const int afw_method = !afw ? -1 : halo::frameview_exports_present() ? 4 : 3;
+                    halo::viewmode_set_afw_method(afw_method);
                     s_settled = afw || declared >= 0;
                     if (afw) {
                         API::get()->log_info("[Halo-CampE-UEVR] VIEWMODE: AFW backend (tag=%s branch=%s; named AFW: %s, "
-                                             "has VR_AFW_FramewarpMode: %s) -- VR_RenderingMethod=3 there renders the "
+                                             "has VR_AFW_FramewarpMode: %s; %s) -- VR_RenderingMethod=%d there renders the "
                                              "eyes by turns (the other is warped), so it is never treated as mono and "
                                              "the quads are never flattened.",
                                              tag != nullptr ? tag : "?", branch != nullptr ? branch : "?",
-                                             by_name ? "yes" : "no", by_setting ? "yes" : "no");
+                                             by_name ? "yes" : "no", by_setting ? "yes" : "no",
+                                             afw_method == 4 ? "our build: 3 stays Mono" : "PureDark's numbering",
+                                             afw_method);
                     }
                 }
             }
@@ -7346,7 +7351,7 @@ void update() {
                                      shared ? "IDENTICAL (one frustum for both eyes: real mono, a symmetric projection override, or symmetric lenses)" : "differ (a stereo pair)",
                                      head_from,
                                      flat ? "FLATTENED to infinity to match the mono image"
-                                          : (declared == 3 && halo::viewmode_backend_warps())
+                                          : halo::viewmode_backend_warps()
                                                 ? "at their real depth (AFW renders the eyes by turns: never flattened)"
                                                 : "at their real depth",
                                      g_cfg.xr_layer_mono_flat, halo::viewmode_samples(), ring, swing);
