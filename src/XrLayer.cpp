@@ -3625,6 +3625,14 @@ XrCompositionLayerQuad g_keep_app[2];                 // the app's quads, parked
 XrCompositionLayerQuad g_keep_mark[XRLAYER_SLOTS];    // Aim Frame frames: the last plain frame's markers, parked
 int      g_keep_mark_slot[XRLAYER_SLOTS];             // submit thread only: those markers' slots, in list order
 uint32_t g_keep_mark_n = 0;
+// THE MARKER PLACES ARE PADDED TO A FIXED COUNT, so the reticule after them keeps ITS place too. Markers come
+// and go during play (a waypoint appears, an ally leaves the view), and without this every change moved the
+// reticule one place up or down the list: SteamVR then rebuilt that place for the reticule's bigger picture
+// and could show a marker's icon in the reticule for a frame (its log: 128x128 <-> 256x256 resizes with no
+// zoom anywhere near). The unused marker places carry a marker cell's picture, parked, so a marker arriving
+// in one changes nothing but its pose. The Aim Frame frame mirrors pads and markers alike.
+XrCompositionLayerQuad g_keep_pad[XRLAYER_NAV_COUNT];   // plain frames: the unused marker places, parked
+uint32_t g_keep_pad_n = 0;                              // submit thread only: how many this frame
 
 void park_quad(XrCompositionLayerQuad* q) {
     q->pose.orientation = XrQuaternionf{0.0f, 0.0f, 0.0f, 1.0f};
@@ -4103,6 +4111,19 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         }
     }
     if (!keep && !eye_frame) g_keep_mark_n = 0;   // this plain frame parks nothing, so there is nothing to mirror
+    // The marker places' padding (g_keep_pad above): what the budget leaves of the fixed count. A frame short of
+    // room pads less, which moves the reticule on that frame only; the list is otherwise as decided.
+    g_keep_pad_n = 0;
+    if (keep && !eye_frame && g_cell[XRLAYER_SLOT_NAV_BASE].dim > 0) {
+        uint32_t n_marks = 0;
+        for (uint32_t k = 0; k < n_use; ++k) {
+            n_marks += (draw[k].slot != XRLAYER_SLOT_RETICULE && draw[k].slot != XRLAYER_SLOT_PANE) ? 1u : 0u;
+        }
+        const uint32_t used = n_use + 1 + app_quad_count(info);
+        const uint32_t room = budget > used ? budget - used : 0;
+        const uint32_t want = n_marks < (uint32_t)XRLAYER_NAV_COUNT ? (uint32_t)XRLAYER_NAV_COUNT - n_marks : 0;
+        g_keep_pad_n = want < room ? want : room;
+    }
 
     // ---- acquire / wait / blit / release ----
     uint32_t idx = 0;
@@ -4298,6 +4319,23 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         if (s == XRLAYER_SLOT_PANE)     { k_pane = k; continue; }
         if (keep && !eye_frame && g_keep_mark_n < XRLAYER_SLOTS) g_keep_mark_slot[g_keep_mark_n++] = s;
         emit_slot(k);
+    }
+    // The unused marker places, parked with a marker cell's picture (g_keep_pad above), ahead of the reticule.
+    for (uint32_t i = 0; keep && !eye_frame && i < g_keep_pad_n; ++i) {
+        if (n_ours + (k_ret >= 0 ? 1u : 0u) >= out_capacity || g_keep_mark_n >= XRLAYER_SLOTS) break;
+        const Cell& c = g_cell[XRLAYER_SLOT_NAV_BASE];
+        XrCompositionLayerQuad& q = g_keep_pad[i];
+        q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags    = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        q.space         = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.subImage.swapchain        = g_swapchain;
+        q.subImage.imageRect.offset = {c.x, c.y};
+        q.subImage.imageRect.extent = {c.dim, cell_h(c)};
+        q.subImage.imageArrayIndex  = 0;
+        park_quad(&q);
+        out[n_ours++] = (const XrCompositionLayerBaseHeader*)&q;
+        g_keep_mark_slot[g_keep_mark_n++] = XRLAYER_SLOT_NAV_BASE;   // the Aim Frame frame mirrors it as a marker
     }
     if (k_pane >= 0) {
         // The app's quads, parked, in the places the app's own hold on a plain frame.
