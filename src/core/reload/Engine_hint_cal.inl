@@ -28,8 +28,10 @@ std::string s_hc_panel_last;     // the instructions shown last (cal_panel_hint)
 Vec3  s_hc_pc{};                 // PULL: the rack part's world centre this tick
 Quat  s_hc_pq{};                 // ...and the part's world rotation (the frame its offset is in)
 int s_hc_kind_shown() { return s_hc_kind; }
-// Every hint is placed against a drawn part in the world now: PULL / INSERT the gun's, MAG / SHELL the belt item.
-bool hc_on_gun() { return s_hc_kind >= 0 && s_hc_kind < rw::kPromptKinds; }
+// This tick's frame is a drawn part in the world: PULL / INSERT the gun's, MAG / SHELL the belt item. False = MAG / SHELL
+// in the body's frame at the belt, where the belt item cannot be read -- as the hint is then drawn (Engine_prompt.inl).
+bool s_hc_part = false;
+bool hc_on_gun() { return s_hc_part; }
 bool hc_gun_kind() { return s_hc_kind == 0 || s_hc_kind == 3; }
 bool s_hc_stick_x_prev = false;   // the off stick held left/right last tick (the chevron turns once per push)
 // TURNED WITH ITS PART (reloadhintturn): the hint's facing and up in the carrying hand's frame at the grab (room), so it
@@ -65,13 +67,18 @@ const char* hc_name(int k) { return k == 0 ? "PULL" : k == 1 ? "MAG" : k == 2 ? 
 
 // The spot the hint marks with no offset at all, in the room, and the frame its offset is in. False = not there now.
 bool hc_frame(Vec3* spot0, Quat* frame_q) {
-    if (hc_on_gun()) {
-        // The drawn gun's part, in the WORLD: PULL / INSERT is placed there in the part's own frame (see the tick below).
-        if (!prompt_part_frame(s_hc_kind, &s_hc_pc, &s_hc_pq)) return false;
+    // The drawn part, in the WORLD: the hint is placed there in the part's own frame (see the tick below).
+    if (prompt_part_frame(s_hc_kind, &s_hc_pc, &s_hc_pq)) {
+        s_hc_part = true;
         *spot0 = reload_world_room(s_hc_pc, s_snap.head);
-        *frame_q = s_hc_pq;   // a WORLD rotation, for kind 0 only
+        *frame_q = s_hc_pq;   // a WORLD rotation
         return true;
     }
+    s_hc_part = false;
+    // MAG / SHELL WITH THE BELT ITEM UNREADABLE: the body's frame at the belt, the frame the hint is drawn in then. With
+    // only the part frame here, the drawn hint could not be taken at all (user 2026-12-01: "NOTHING TO TAKE" on every
+    // grip, the belt item read the tick before).
+    if (hc_gun_kind()) return false;
     if (!s_belt_seen || s_engine_tick - s_belt_tick > 2u) return false;
     *spot0 = prompt_belt_spot();
     // The body's yaw about room up (the belt's frame): room = R(yaw) * body.
@@ -157,7 +164,7 @@ void cal_tick_hint() {
             s_hc_held = true;
             // TURNED WITH ITS PART: the hint's world facing now (its own rotation, or the default the gun hints start
             // from), into the room, into the hand's frame.
-            s_hc_grab_turn = g_cfg.reload_hint_turn;
+            s_hc_grab_turn = g_cfg.reload_hint_turn && s_hc_part;
             if (s_hc_grab_turn) {
                 float r[3] = {s_pr_cal.rot[0], s_pr_cal.rot[1], s_pr_cal.rot[2]};
                 if (!s_pr_cal.has_rot) prompt_default_rot(r);

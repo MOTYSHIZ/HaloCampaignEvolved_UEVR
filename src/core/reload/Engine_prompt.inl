@@ -40,6 +40,9 @@ bool      s_pr_shell_prev = false;
 
 // THE TOP OF THE DRAWN BELT MAGAZINE (or shell), world cm: the centre of its bounds raised to their top. The belt spot
 // itself is the mesh's pivot, which sat to one side of a magazine and below a shell (user 2026-11-23).
+#if HALO_VR_DEV
+float s_pr_top_o[3] = {0.0f, 0.0f, 0.0f}, s_pr_top_e[3] = {0.0f, 0.0f, 0.0f};   // the last bounds read, for the log
+#endif
 bool prompt_mesh_top(API::UObject* m, Vec3* out) {
     auto* cls = m != nullptr ? m->get_class() : nullptr;
     auto* fn = cls != nullptr ? cls->find_function(L"K2_GetComponentBounds") : nullptr;
@@ -53,6 +56,9 @@ bool prompt_mesh_top(API::UObject* m, Vec3* out) {
     m->process_event(fn, p);
     const double* o = reinterpret_cast<const double*>(p + oo);
     const double* e = reinterpret_cast<const double*>(p + oe);
+#if HALO_VR_DEV
+    for (int i = 0; i < 3; ++i) { s_pr_top_o[i] = (float)o[i]; s_pr_top_e[i] = (float)e[i]; }
+#endif
     for (int i = 0; i < 3; ++i) if (!std::isfinite(o[i]) || !std::isfinite(e[i])) return false;
     if (std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]) < 1e-3 || e[2] < 0.0 || e[2] > 50.0) return false;
     *out = Vec3{(float)o[0], (float)o[1], (float)(o[2] + e[2])};
@@ -125,8 +131,22 @@ bool prompt_part_frame(int kind, Vec3* centre, Quat* q) {
     Vec3 rot{};
     if (kind == 1 || kind == 2) {
         auto* bm = s_pr_belt_mesh.get();
-        if (bm == nullptr || s_engine_tick - s_pr_belt_mesh_tick > 30u || !prompt_mesh_top(bm, centre)) return false;
-        if (!call_ret_vec3(bm, L"K2_GetComponentRotation", &rot)) return false;
+        const bool fresh = bm != nullptr && s_engine_tick - s_pr_belt_mesh_tick <= 30u;
+        const bool top = fresh && prompt_mesh_top(bm, centre);
+        const bool turned = top && call_ret_vec3(bm, L"K2_GetComponentRotation", &rot);
+#if HALO_VR_DEV
+        // WHY THE BELT ITEM'S FRAME IS NOT READ (the MAG hint then rides the body's frame instead), every 5 s at most.
+        if (!turned && g_cfg.reload_vr_log) {
+            static long long s_said = 0;
+            if (now_ticks() - s_said > ms_to_ticks(5000)) {
+                s_said = now_ticks();
+                API::get()->log_info("[Halo-CampE-UEVR] PROMPT belt item frame unread: %s (bounds origin %.1f %.1f %.1f, extent %.1f %.1f %.1f)",
+                                     bm == nullptr ? "no belt mesh" : !fresh ? "belt mesh stale" : !top ? "mesh top refused" : "rotation unread",
+                                     s_pr_top_o[0], s_pr_top_o[1], s_pr_top_o[2], s_pr_top_e[0], s_pr_top_e[1], s_pr_top_e[2]);
+            }
+        }
+#endif
+        if (!turned) return false;
     } else if (kind == 3 && rw_held().have_port) {
         Vec3 home{}; QD qm{}, qh{};
         if (!port_world(rw_held(), centre, &home, &qm, &qh)) return false;
