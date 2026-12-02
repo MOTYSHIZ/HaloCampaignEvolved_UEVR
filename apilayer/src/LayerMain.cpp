@@ -72,6 +72,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -266,6 +267,125 @@ bool gate_ok() {
 }
 
 // ============================================================================================
+// Frame timing (dev builds only)
+// ============================================================================================
+//
+// HOW OLD IS EACH PICTURE WHEN IT IS SUBMITTED. xrWaitFrame tells the app "the frame you are about to
+// make will be shown at predictedDisplayTime D"; the app renders for the head pose at D and submits it
+// with xrEndFrame(displayTime = D). If the submit comes later than the runtime planned for, the picture
+// is shown after D and the runtime rotates it to the newer head pose: the picture's EDGE then lags the
+// head (black borders trailing a head turn). Measured with this machine's own clock, so no OpenXR
+// time-conversion extension is needed: per submitted frame, the time from the xrWaitFrame that returned
+// its D to its xrEndFrame, in display periods. Also the runtime's newest prediction minus D, in periods
+// (how many frames the app is behind the runtime's newest frame). One summary line every ~5 s.
+// Compiled out of player builds: the wait wrapper is not even handed out.
+#if HALO_VR_DEV
+std::atomic<PFN_xrWaitFrame> g_next_wait_frame{nullptr};
+
+struct WaitStamp { int64_t predicted; int64_t period; int64_t qpc; };
+constexpr uint32_t kWaitRing = 32;
+WaitStamp        g_wait_ring[kWaitRing];
+uint32_t         g_wait_head = 0;               // next slot to write
+std::atomic_flag g_wait_lock = ATOMIC_FLAG_INIT;
+
+struct TimingWindow {
+    int64_t  start_qpc = 0;
+    uint32_t frames = 0, matched = 0, unmatched = 0, repeats = 0;
+    double   age_sum = 0, age_min = 1e9, age_max = -1e9;     // wait -> end, in periods
+    double   behind_sum = 0;                                // newest prediction - D, in periods
+    uint32_t age_bucket[4] = {};                            // <1, 1-2, 2-3, >=3 periods
+    int64_t  last_display = 0;
+    int64_t  period = 0;
+};
+TimingWindow g_tw;   // touched only on the submit thread (xrEndFrame)
+
+int64_t qpc_now() { LARGE_INTEGER v; QueryPerformanceCounter(&v); return v.QuadPart; }
+double  qpc_ms(int64_t ticks) {
+    static const double s_freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return (double)f.QuadPart; }();
+    return (double)ticks * 1000.0 / s_freq;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrWaitFrame(XrSession session, const XrFrameWaitInfo* wait_info,
+                                                 XrFrameState* state) {
+    PFN_xrWaitFrame next = g_next_wait_frame.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(session, wait_info, state);
+    if (XR_SUCCEEDED(r) && state != nullptr) {
+        const int64_t now = qpc_now();
+        while (g_wait_lock.test_and_set(std::memory_order_acquire)) {}
+        g_wait_ring[g_wait_head % kWaitRing] = {(int64_t)state->predictedDisplayTime,
+                                                (int64_t)state->predictedDisplayPeriod, now};
+        ++g_wait_head;
+        g_wait_lock.clear(std::memory_order_release);
+    }
+    return r;
+}
+
+// Submit thread. The wait whose prediction this frame was made for: an exact match, else the nearest
+// within half a period (UEVR moves a frame's time on by whole periods when the game thread runs ahead).
+void timing_on_end_frame(const XrFrameEndInfo* info) {
+    if (info == nullptr) return;
+    const int64_t now = qpc_now();
+    const int64_t D   = (int64_t)info->displayTime;
+    WaitStamp match{}, newest{};
+    bool found = false;
+    while (g_wait_lock.test_and_set(std::memory_order_acquire)) {}
+    const uint32_t n = g_wait_head < kWaitRing ? g_wait_head : kWaitRing;
+    if (n > 0) newest = g_wait_ring[(g_wait_head - 1) % kWaitRing];
+    int64_t best = INT64_MAX;
+    for (uint32_t i = 0; i < n; ++i) {
+        const WaitStamp& w = g_wait_ring[(g_wait_head - 1 - i) % kWaitRing];
+        const int64_t d = w.predicted > D ? w.predicted - D : D - w.predicted;
+        if (d < best) { best = d; match = w; }
+    }
+    g_wait_lock.clear(std::memory_order_release);
+    if (n > 0 && match.period > 0 && best * 2 <= match.period) found = true;
+
+    TimingWindow& t = g_tw;
+    if (t.start_qpc == 0) t.start_qpc = now;
+    ++t.frames;
+    if (D == t.last_display) ++t.repeats;
+    t.last_display = D;
+    if (newest.period > 0) {
+        t.period = newest.period;
+        t.behind_sum += (double)(newest.predicted - D) / (double)newest.period;
+    }
+    if (found) {
+        ++t.matched;
+        const double age = qpc_ms(now - match.qpc) / ((double)match.period / 1.0e6);
+        t.age_sum += age;
+        if (age < t.age_min) t.age_min = age;
+        if (age > t.age_max) t.age_max = age;
+        ++t.age_bucket[age < 1.0 ? 0 : age < 2.0 ? 1 : age < 3.0 ? 2 : 3];
+    } else {
+        ++t.unmatched;
+    }
+
+    const double window_ms = qpc_ms(now - t.start_qpc);
+    if (window_ms >= 5000.0) {
+        const double period_ms = (double)t.period / 1.0e6;
+        if (t.matched > 0) {
+            logf("timing: %u frames in %.1f s (%.1f submits/s), display period %.2f ms (%.1f Hz); "
+                 "wait->submit %.2f periods avg (min %.2f, max %.2f) [<1:%u 1-2:%u 2-3:%u >=3:%u]; "
+                 "newest prediction - submitted time %.2f periods avg; unmatched %u, repeated times %u",
+                 t.frames, window_ms / 1000.0, t.frames * 1000.0 / window_ms, period_ms,
+                 period_ms > 0 ? 1000.0 / period_ms : 0.0,
+                 t.age_sum / t.matched, t.age_min, t.age_max,
+                 t.age_bucket[0], t.age_bucket[1], t.age_bucket[2], t.age_bucket[3],
+                 t.frames ? t.behind_sum / t.frames : 0.0, t.unmatched, t.repeats);
+        } else {
+            logf("timing: %u frames in %.1f s, none matched a recent xrWaitFrame prediction (unmatched %u)",
+                 t.frames, window_ms / 1000.0, t.unmatched);
+        }
+        const int64_t keep_last = t.last_display;
+        t = TimingWindow{};
+        t.start_qpc = now;
+        t.last_display = keep_last;
+    }
+}
+#endif
+
+// ============================================================================================
 // Wrapped entry points
 // ============================================================================================
 
@@ -274,6 +394,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;   // cannot happen; not a crash if it does
 
     g_frames_seen.fetch_add(1, std::memory_order_relaxed);
+#if HALO_VR_DEV
+    timing_on_end_frame(info);
+#endif
 
     // INCREMENT BEFORE LOADING THE CALLBACK, not after. The clearing side stores null and then spins
     // until this counter reaches zero; if we loaded first and incremented second, a clear could slip
@@ -834,6 +957,12 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, 
         *function = (PFN_xrVoidFunction)layer_xrEndFrame;
         return XR_SUCCESS;
     }
+#if HALO_VR_DEV
+    if (strcmp(name, "xrWaitFrame") == 0 && g_next_wait_frame.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrWaitFrame;
+        return XR_SUCCESS;
+    }
+#endif
     if (strcmp(name, "xrCreateSession") == 0) {
         *function = (PFN_xrVoidFunction)layer_xrCreateSession;
         return XR_SUCCESS;
@@ -921,6 +1050,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCr
     g_next_destroy_swapchain.store((PFN_xrDestroySwapchain)resolve("xrDestroySwapchain"), std::memory_order_release);
     g_next_release_swapchain_image.store((PFN_xrReleaseSwapchainImage)resolve("xrReleaseSwapchainImage"),
                                          std::memory_order_release);
+#if HALO_VR_DEV
+    g_next_wait_frame.store((PFN_xrWaitFrame)resolve("xrWaitFrame"), std::memory_order_release);
+#endif
 
     const uint64_t prev = g_instance.exchange((uint64_t)*instance, std::memory_order_acq_rel);
 
