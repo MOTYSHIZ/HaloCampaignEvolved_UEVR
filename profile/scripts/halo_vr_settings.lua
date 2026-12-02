@@ -3394,15 +3394,6 @@ local ACT = {
     binds = { id = "act:binds", label = "Action buttons",
               notes = "Rebind crouch, melee, reload, zoom, equipment, grenade, the d-pad shift and menu Back.",
               draw = function() draw_controls() end, live = false },
-    devpage = { id = "act:devpage", label = "Show the Developer page (for testing)",
-                notes = "Internal research settings. Wrong values can break aim or cost frame rate.",
-                draw = function()
-                    local c, v = imgui.checkbox("Show the Developer page (for testing)", mstate.devpage)
-                    if c then mstate.devpage = v; save_state() end
-                    push_col(COL.Text, C.dim)
-                    print_text_block("Internal research settings. Wrong values can break aim or cost frame rate.")
-                    pop_col(1)
-                end },
     -- Advice, not settings: the headset app's own sliders decide most of the frame rate, then the
     -- Rendering Method trades picture for speed. Measured by the developer on Virtual Desktop's OpenXR
     -- runtime (VDXR), 2026-12-02; through SteamVR it is untested, and the text says so.
@@ -3440,6 +3431,15 @@ local ACT = {
                                "above still decide your ceiling. This mod's own draw distance setting is on the " ..
                                "Graphics and performance page.")
                  end },
+    devpage = { id = "act:devpage", label = "Show the Developer page (for testing)",
+                notes = "Internal research settings. Wrong values can break aim or cost frame rate.",
+                draw = function()
+                    local c, v = imgui.checkbox("Show the Developer page (for testing)", mstate.devpage)
+                    if c then mstate.devpage = v; save_state() end
+                    push_col(COL.Text, C.dim)
+                    print_text_block("Internal research settings. Wrong values can break aim or cost frame rate.")
+                    pop_col(1)
+                end },
 }
 
 
@@ -3891,10 +3891,10 @@ end
 -- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
-    ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
-                       "godlike ultra quality resolution afw alternate frame warping mono rendering method",
     turnmode = "rotate rotation spin comfort motion sickness nausea", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
+    ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
+                       "godlike ultra quality resolution afw alternate frame warping mono rendering method",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
     hmdleash = "leash drift recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
