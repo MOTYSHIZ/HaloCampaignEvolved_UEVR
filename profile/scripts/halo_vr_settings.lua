@@ -948,22 +948,29 @@ local function end_child() ui_close("child") end
 
 -- Sizes follow UEVR's own Font Size setting: `s` is 1 at the default 16 px.
 local UI = { base = 16, s = 1, pad_x = 10, pad_y = 6, gap_x = 10, gap_y = 8, win_pad = 14, scroll_w = 16 }
-local fonts = nil   -- { size, title, head }: UEVR's built-in Roboto, loaded larger for the title and headings
+local fonts = nil   -- { size, title, head, icons }: loaded by UI.load_fonts, never while UEVR's menu is drawn
+-- FONTS ARE NEVER LOADED WHILE THE MENU IS ON SCREEN. A load makes UEVR rebuild its font atlas, and on D3D12 UEVR
+-- frees the old font texture, pipeline and vertex buffers at once (ImGui_ImplDX12_InvalidateDeviceObjects) without
+-- waiting for the GPU, which may still be drawing earlier frames of the menu with them. That is a GPU
+-- use-after-free; it can fault the driver, and UEVR then crashes uploading the new atlas. So the page only measures
+-- here; the loads happen from the game tick, once UEVR's menu has been closed for a while (see the bottom of this
+-- file). Until then the page draws in UEVR's own font, and the badges without logos.
+UI.load_fonts = function(base)
+    -- load_font with no file falls back to the font UEVR already draws with, at the size asked for. Each size is
+    -- loaded once; UEVR rebuilds its atlas on the next frame.
+    local okt, t = pcall(function() return imgui.load_font(nil, math.floor(base * 1.45 + 0.5), nil) end)
+    local okh, h = pcall(function() return imgui.load_font(nil, math.floor(base * 1.2 + 0.5), nil) end)
+    -- The Support page's platform logos: a four-glyph font shipped in the profile's fonts\ folder
+    -- (halo_vr_brand_icons.ttf, glyphs U+E000-E003). Without the file UEVR loads its own font
+    -- instead, which has no such glyphs; the badges measure for that and drop the logo. The range also asks
+    -- for "?" (0x3F): a font built with NO glyphs at all crashes ImGui, which is what a missing file would give.
+    local oki, ic = pcall(function() return imgui.load_font("halo_vr_brand_icons.ttf", base, { 0x3F, 0x3F, 0xE000, 0xE003, 0 }) end)
+    fonts = { size = base, title = okt and t or nil, head = okh and h or nil, icons = oki and ic or nil }
+end
 local function ensure_fonts()
     local ok, base = pcall(function() return imgui.get_default_font_size() end)
     if not ok or type(base) ~= "number" or base < 8 then base = 16 end
-    if fonts == nil or fonts.size ~= base then
-        -- load_font with no file falls back to the font UEVR already draws with, at the size asked for, so the
-        -- profile ships no font file. Each size is loaded once; UEVR rebuilds its atlas on the next frame.
-        local okt, t = pcall(function() return imgui.load_font(nil, math.floor(base * 1.45 + 0.5), nil) end)
-        local okh, h = pcall(function() return imgui.load_font(nil, math.floor(base * 1.2 + 0.5), nil) end)
-        -- The Support page's platform logos: a four-glyph font shipped in the profile's fonts\ folder
-        -- (halo_vr_brand_icons.ttf, glyphs U+E000-E003). Without the file UEVR loads its own font
-        -- instead, which has no such glyphs; the badges measure for that and drop the logo. The range also asks
-        -- for "?" (0x3F): a font built with NO glyphs at all crashes ImGui, which is what a missing file would give.
-        local oki, ic = pcall(function() return imgui.load_font("halo_vr_brand_icons.ttf", base, { 0x3F, 0x3F, 0xE000, 0xE003, 0 }) end)
-        fonts = { size = base, title = okt and t or nil, head = okh and h or nil, icons = oki and ic or nil }
-    end
+    UI.want_font_size = base   -- the tick loads fonts at this size (again, if UEVR's font size changes)
     local s = base / 16
     UI.base, UI.s = base, s
     UI.pad_x, UI.pad_y = math.floor(10 * s + 0.5), math.floor(6 * s + 0.5)
@@ -4623,3 +4630,25 @@ if not page_registered then
         draw_page(math.floor(560 * UI.s))
     end)
 end
+
+-- THE FONT LOADER (see UI.load_fonts): from the game tick, only after UEVR's menu has been off screen for
+-- FONT_CLOSED_TICKS ticks in a row, so no frame still on the GPU was drawing the menu when UEVR frees the old atlas.
+-- A UEVR that cannot say whether its menu is open gets no extra fonts at all: the menu works in UEVR's own font.
+;(function()   -- a function, not a do-block: its locals must not count against the main chunk's 200
+    local FONT_CLOSED_TICKS = 90
+    local closed = 0
+    pcall(ensure_fonts)   -- the size to load at, before the page is ever drawn
+    pcall(function()
+        uevr.sdk.callbacks.on_pre_engine_tick(function()
+            local want = UI.want_font_size
+            if want == nil or (fonts ~= nil and fonts.size == want) then return end
+            local ok, drawing = pcall(function() return uevr.params.functions.is_drawing_ui() end)
+            if not ok or drawing ~= false then closed = 0; return end
+            closed = closed + 1
+            if closed >= FONT_CLOSED_TICKS then
+                closed = 0
+                UI.load_fonts(want)
+            end
+        end)
+    end)
+end)()
