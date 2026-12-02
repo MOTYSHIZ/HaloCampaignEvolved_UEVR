@@ -8714,9 +8714,9 @@ void update() {
                 static int s_mono_sent = -1;
                 static bool s_per_frame = false;
                 int want = cine_signal ? g_cfg.cutscene_mono : 0;   // 0 off, 1 left, 2 right
-                // ON OUR UEVR BUILD THE SUBMIT SETS THE MODE, per presented frame: the Aim Frame's 7 on
-                // exactly its own frames (XrLayer.hpp, xrlayer_layer_mode_per_frame), and this wish on the
-                // rest. One writer, so this only stores it. Elsewhere the Aim Frame's mode is sent from here.
+                // WHILE OUR LAYER CALLS BACK, THE SUBMIT SETS THE MODE, per presented frame: the Aim Frame's 7
+                // on its own frames (XrLayer.hpp, xrlayer_layer_mode_per_frame), and this wish on the rest. One
+                // writer, so this only stores it. On an old layer the Aim Frame's mode is sent from here.
                 const bool per_frame = halo::xrlayer_layer_mode_per_frame();
                 if (per_frame != s_per_frame) { s_per_frame = per_frame; s_mono_sent = -1; }
                 if (per_frame) {

@@ -397,8 +397,9 @@ void xrlayer_note_rig(const Vec3& pos, const Vec3& fwd, const Vec3& right, const
 // THE AIM FRAME. While on, the pane slot shows the frame's own eye image and the app's HUD instead of its
 // atlas cell, and no marker is drawn. xrlayer_rig_frame reads the rig as last noted, from any thread.
 void xrlayer_set_pane_is_eye_image(bool on);
-// LAYER MODE PER PRESENTED FRAME (our UEVR build, FrameView.hpp). True while the submit sets the API layer's
-// projection mode itself, from the frame it is presenting: 7 on the Aim Frame's frames, otherwise the mode the
+// LAYER MODE PER PRESENTED FRAME. True while our layer calls back into the submit, which then sets the API
+// layer's projection mode itself, from the frame it is presenting (exactly on our UEVR build, FrameView.hpp;
+// from the Aim Frame's flag elsewhere): 7 on the Aim Frame's frames, otherwise the mode the
 // game thread last stored with xrlayer_set_layer_mode_game. While true the game thread must not call
 // xrbridge_set_projection_mono itself; one writer.
 bool xrlayer_layer_mode_per_frame();

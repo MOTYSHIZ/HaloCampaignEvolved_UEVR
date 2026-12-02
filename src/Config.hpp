@@ -3397,8 +3397,8 @@ struct Config {
     // so the frame's first frame showed a marker's icon across the whole frame. 1 = plain frames carry the
     // frame's picture and HUD as parked quads and Aim Frame frames carry the plain frame's quads parked, so
     // each place holds the same picture on both sides of the switch. Costs the runtime two more full-size
-    // pictures per plain frame, which is why it is off until that is measured. 0 = the list as before.
-    bool  scope_frame_keep_places = false;
+    // pictures per plain frame (no cost was felt in a headset). 0 = the list as before.
+    bool  scope_frame_keep_places = true;
     // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
     // on-foot aim, so the plane, the layers and the HUD can be seen headless. 0 = off.
     float scope_frame_force = 0.0f;
