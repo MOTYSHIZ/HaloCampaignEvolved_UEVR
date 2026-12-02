@@ -3669,7 +3669,7 @@ local ACT = {
                    imgui.indent(bp)
                    imgui.spacing()
                    print_text_block("For most of this mod's life it has had no donations at all, and that was fine " ..
-                                    "while I was employed. I was recently caught up in mass layoffs, and the hours " ..
+                                    "while I was employed. However, I was recently caught up in mass layoffs, and the hours " ..
                                     "this mod takes to build and test are hard to keep up without an income. I'd " ..
                                     "love to keep doing work like this because it's honestly the most fulfilling " ..
                                     "work I do.")
