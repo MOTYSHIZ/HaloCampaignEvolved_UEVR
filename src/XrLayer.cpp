@@ -522,9 +522,11 @@ void publish(const Frame& f, int kind) {
 }
 
 bool read_snapshot(Frame* out) {
-    for (int attempt = 0; attempt < 4; ++attempt) {
+    // 32 tries with a pause: the writer's window is two ~800-byte copies, and giving up drops every quad
+    // for this frame, so it is worth waiting the few hundred nanoseconds out.
+    for (int attempt = 0; attempt < 32; ++attempt) {
         const uint32_t a = g_seq.load(std::memory_order_acquire);
-        if ((a & 1u) != 0u) continue;                       // writer mid-update
+        if ((a & 1u) != 0u) { YieldProcessor(); continue; }   // writer mid-update
         std::atomic_thread_fence(std::memory_order_acquire);
         *out = g_frame;
         std::atomic_thread_fence(std::memory_order_acquire);
@@ -535,9 +537,9 @@ bool read_snapshot(Frame* out) {
 
 // The newest snapshot of one kind (g_frame_kind), or the newest of any kind before one of that kind exists.
 bool read_snapshot_kind(int kind, Frame* out) {
-    for (int attempt = 0; attempt < 4; ++attempt) {
+    for (int attempt = 0; attempt < 32; ++attempt) {   // as read_snapshot
         const uint32_t a = g_seq.load(std::memory_order_acquire);
-        if ((a & 1u) != 0u) continue;
+        if ((a & 1u) != 0u) { YieldProcessor(); continue; }
         std::atomic_thread_fence(std::memory_order_acquire);
         *out = g_frame_kind_have[kind & 1] ? g_frame_kind[kind & 1] : g_frame;
         std::atomic_thread_fence(std::memory_order_acquire);
@@ -3201,14 +3203,23 @@ struct FramePair {
     XrPosef  head{};
     Snapshot pane{}, ret{};
     uint64_t at_ms = 0;
+    uint32_t frame = 0;        // the engine frame being set up when this was placed (our UEVR build only)
+    bool     has_frame = false;
 };
-constexpr uint32_t    kPairRing = 4;
+// Eight: the view callback publishes once per rendered eye, so a stereo frame takes two entries, and the
+// image presented can be two frames older than the newest placement.
+constexpr uint32_t    kPairRing = 8;
 FramePair             g_pair[kPairRing];
 std::atomic<uint32_t> g_pair_seq[kPairRing]{};   // per entry: odd = being written, 0 = never written
 std::atomic<uint32_t> g_pair_next{0};
+#if HALO_VR_DEV
+int g_dev_quad_window = 0;   // submit thread only: frames left in the FRAMEQUADS window
+std::atomic<uint32_t> g_pair_exact{0}, g_pair_exact_miss{0};
+std::atomic<uint32_t> g_pair_exact_age[4]{};   // which placement the presented frame number found, by age
+#endif
 
 // Game thread (the view callback).
-void pair_publish(const XrPosef& head, const Snapshot& pane, const Snapshot& ret) {
+void pair_publish(const XrPosef& head, const Snapshot& pane, const Snapshot& ret, uint32_t frame, bool has_frame) {
     const uint32_t n = g_pair_next.load(std::memory_order_relaxed);
     const uint32_t i = n % kPairRing;
     const uint32_t seq = g_pair_seq[i].load(std::memory_order_relaxed);
@@ -3218,6 +3229,8 @@ void pair_publish(const XrPosef& head, const Snapshot& pane, const Snapshot& ret
     g_pair[i].pane = pane;
     g_pair[i].ret = ret;
     g_pair[i].at_ms = GetTickCount64();
+    g_pair[i].frame = frame;
+    g_pair[i].has_frame = has_frame;
     std::atomic_thread_fence(std::memory_order_release);
     g_pair_seq[i].store(seq + 2, std::memory_order_release);
     g_pair_next.store(n + 1, std::memory_order_release);
@@ -3264,7 +3277,44 @@ bool head_pose_layer_space(XrPosef* out) {
 
 // Submit thread: replace the pane's and the reticule's placements with the ones made for the frame this
 // image was rendered in. No match close enough leaves the newest, as before.
-void frame_match_pane(const XrFrameEndInfo* info, Frame* fr) {
+// WHICH PLACEMENT GOES WITH THIS IMAGE. On our UEVR build the presented frame's engine number is known, and
+// every placement carries the number of the frame it was made for: take that one, exactly. Matching by
+// head pose (below) is the fallback, and it cannot tell frames apart while the head is still and only the
+// hand moves -- every recent placement then has the same head, the newest wins the tie, and the frame
+// is drawn where the hand is now around an image rendered where it was a frame or two ago: the border
+// leads the picture while sweeping and agrees the moment the hand stops.
+void frame_match_pane(const XrFrameEndInfo* info, Frame* fr, const halo::FrameViewInfo* presented) {
+    if (presented != nullptr) {
+        const uint64_t now_ms = GetTickCount64();
+#if HALO_VR_DEV
+        // Which placement each presented frame got, by age (0 = the newest), every ~5 s while the frame is up.
+        static uint64_t s_exact_said = 0;
+        if (s_exact_said == 0) s_exact_said = now_ms;
+        if (now_ms - s_exact_said > 5000) {
+            s_exact_said = now_ms;
+            logf("AIM FRAME pairing by frame number: %u exact (age 0:%u 1:%u 2:%u 3+:%u), %u not found",
+                 g_pair_exact.exchange(0), g_pair_exact_age[0].exchange(0), g_pair_exact_age[1].exchange(0),
+                 g_pair_exact_age[2].exchange(0), g_pair_exact_age[3].exchange(0), g_pair_exact_miss.exchange(0));
+        }
+#endif
+        const uint32_t next_e = g_pair_next.load(std::memory_order_acquire);
+        for (uint32_t age = 0; age < kPairRing && age < next_e; ++age) {
+            FramePair e{};
+            if (!pair_read((next_e - 1u - age) % kPairRing, &e) || now_ms - e.at_ms > 200) continue;
+            if (!e.has_frame || e.frame != presented->frame) continue;
+            // The newest entry for that frame: under stereo the second eye's, whose head has both eyes.
+            if (e.pane.valid) fr->slot[XRLAYER_SLOT_PANE] = e.pane;
+            if (e.ret.valid) fr->slot[XRLAYER_SLOT_RETICULE] = e.ret;
+#if HALO_VR_DEV
+            g_pair_exact.fetch_add(1, std::memory_order_relaxed);
+            g_pair_exact_age[age < 4 ? age : 3].fetch_add(1, std::memory_order_relaxed);
+#endif
+            return;
+        }
+#if HALO_VR_DEV
+        g_pair_exact_miss.fetch_add(1, std::memory_order_relaxed);
+#endif
+    }
     const XrCompositionLayerProjection* proj = eye_projection(info);
     if (proj == nullptr) return;
     // The image's head: the views' midpoint, and their orientations averaged (equal unless the panels
@@ -3590,7 +3640,42 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const uint32_t game_tick = g_game_tick.load(std::memory_order_relaxed);
 
     const bool eye_frame = fv_frame ? fv_eye_frame : g_pane_is_eye_image.load(std::memory_order_acquire);
-    if (eye_frame) frame_match_pane(info, &fr);
+    if (eye_frame) frame_match_pane(info, &fr, fv_frame ? &presented : nullptr);
+#if HALO_VR_DEV
+    // THE QUADS AROUND A SWITCH (switchtiming >= 1): the frame and the reticule as submitted, for the frame
+    // before each switch and the three after it -- to catch a quad that is the wrong size for one frame.
+    {
+        CFG_HOOK_READ;
+        static int  s_last_kind = -1, s_after = 99;
+        static bool s_have_prev = false;
+        static char s_prev[320];
+        if (fv_frame && g_cfg.switch_timing >= 1) {
+            const int kind = fv_eye_frame ? 1 : 0;
+            if (s_last_kind != -1 && kind != s_last_kind) {
+                s_after = 0;
+                if (s_have_prev) logf("FRAMEQUADS before: %s", s_prev);
+            }
+            s_last_kind = kind;
+            uint32_t n_quad = 0;
+            for (uint32_t i = 0; i < info->layerCount; ++i) {
+                if (info->layers[i] != nullptr && info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD) ++n_quad;
+            }
+            const Snapshot& p = fr.slot[XRLAYER_SLOT_PANE];
+            const Snapshot& r = fr.slot[XRLAYER_SLOT_RETICULE];
+            char line[320];
+            _snprintf_s(line, sizeof(line), _TRUNCATE,
+                        "frame %u %s: pane %s %.2f m %.1f deg at (%.2f %.2f %.2f) tick %u; reticule %s %.3f m %.2f deg "
+                        "at (%.2f %.2f %.2f) tick %u; app quads %u; game tick %u",
+                        presented.frame, kind ? "AIM FRAME" : "plain", p.valid ? "on" : "off", p.size_m,
+                        p.ang * 57.29578f, p.pose.position.x, p.pose.position.y, p.pose.position.z, p.tick,
+                        r.valid ? "on" : "off", r.size_m, r.ang * 57.29578f, r.pose.position.x, r.pose.position.y,
+                        r.pose.position.z, r.tick, n_quad, g_game_tick.load(std::memory_order_relaxed));
+            if (s_after < 3) { logf("FRAMEQUADS +%d: %s", s_after, line); ++s_after; g_dev_quad_window = 1; }
+            memcpy(s_prev, line, sizeof(s_prev));
+            s_have_prev = true;
+        }
+    }
+#endif
 
     struct Draw { int slot; float ang; int prio; };
     Draw draw[XRLAYER_SLOTS];
@@ -3924,6 +4009,18 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         q.subImage.imageRect.extent = {c.dim, cell_h(c)};
         q.subImage.imageArrayIndex  = 0;
         if (s == XRLAYER_SLOT_PANE && eye_frame) frame_show_eye_image(info, fr.slot[s], &q.subImage);
+#if HALO_VR_DEV
+        // WHAT THE FRAME'S QUAD SHOWED on the frames FRAMEQUADS just logged: the eye image, or its own atlas
+        // cell (opaque, so a reticule or ring in that corner of the atlas fills the frame).
+        if (s == XRLAYER_SLOT_PANE && g_dev_quad_window > 0) {
+            g_dev_quad_window = 0;
+            logf("FRAMEQUADS   pane quad: %s, eye_frame %d, swapchain %p rect (%d,%d %dx%d), cell dim %d, %s",
+                 q.subImage.swapchain == g_swapchain ? "OUR ATLAS CELL" : "the eye image", eye_frame ? 1 : 0,
+                 (void*)q.subImage.swapchain, q.subImage.imageRect.offset.x, q.subImage.imageRect.offset.y,
+                 q.subImage.imageRect.extent.width, q.subImage.imageRect.extent.height, c.dim,
+                 q.layerFlags ? "alpha-blended" : "OPAQUE");
+        }
+#endif
         q.pose = fr.slot[s].pose;
         // Non-square when the caller asked for it (the grab guide); square otherwise, which is
         // every other slot and is what size_h_m == 0 means.
@@ -5303,7 +5400,11 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
     // submit to pair with this frame's image (frame_match_pane).
     if (g_pane_is_eye_image.load(std::memory_order_acquire) && f.slot[XRLAYER_SLOT_PANE].valid) {
         XrPosef head{};
-        if (head_pose_layer_space(&head)) pair_publish(head, f.slot[XRLAYER_SLOT_PANE], f.slot[XRLAYER_SLOT_RETICULE]);
+        halo::FrameViewInfo setup{};
+        const bool has_frame = halo::frameview_available() && halo::frameview_setup(&setup);
+        if (head_pose_layer_space(&head)) {
+            pair_publish(head, f.slot[XRLAYER_SLOT_PANE], f.slot[XRLAYER_SLOT_RETICULE], setup.frame, has_frame);
+        }
     }
 }
 
