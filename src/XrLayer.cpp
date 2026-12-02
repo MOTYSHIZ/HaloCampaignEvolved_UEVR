@@ -550,14 +550,17 @@ bool read_snapshot_kind(int kind, Frame* out) {
 
 // THE LAYER MODE, PER PRESENTED FRAME. The Aim Frame drops the app's layers (mode 7) and shows the eye image
 // on its own quad. Switched from the game thread, mode 7 reached the one or two frames still on their way to
-// present, which were not made for it. On our UEVR build the submit sets it instead, from the frame it is
-// presenting: 7 on the Aim Frame's own frames, otherwise what the game thread asks for (the cutscene modes).
-// One writer: while this runs, the game thread only stores its wish (xrlayer_set_layer_mode_game).
+// present, which were not made for it. While our layer calls back into the submit, the submit sets it
+// instead, on the same frames it submits the Aim Frame's list: 7 on the Aim Frame's own frames, otherwise what
+// the game thread asks for (the cutscene modes). On our UEVR build "the Aim Frame's frames" is exact (the frame
+// view tags each presented frame); on any other backend (PureDark's AFW, stock) it is the frame's flag as the
+// submit reads it, so the mode and the list still change on the same frame. One writer: while this runs, the
+// game thread only stores its wish (xrlayer_set_layer_mode_game).
 std::atomic<int> g_layer_mode_game{0};
 int              g_layer_mode_sent = -1;   // submit thread only
 
 bool submit_owns_layer_mode() {
-    return g_bridge_cb_live.load(std::memory_order_acquire) && halo::frameview_available();
+    return g_bridge_cb_live.load(std::memory_order_acquire);
 }
 
 // ============================================================================================
@@ -3717,12 +3720,14 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
 
     // WHICH FRAME THIS IS, FIRST: the layer mode follows it on every path, including the early returns below.
     // The API layer reads the mode after this callback returns, so it applies to this very frame.
-    const bool fv_owns = submit_owns_layer_mode();
+    // Read once: the mode sent here and the list built below must agree on what this frame is.
+    const bool owns_mode = submit_owns_layer_mode();
     halo::FrameViewInfo presented{};
-    const bool fv_frame = fv_owns && halo::frameview_presented(&presented);
+    const bool fv_frame = owns_mode && halo::frameview_presented(&presented);
     const bool fv_eye_frame = fv_frame && presented.tag == halo::kFrameViewTagAimFrame;
-    if (fv_owns) {
-        const int want = fv_eye_frame ? 7 : g_layer_mode_game.load(std::memory_order_relaxed);
+    const bool eye_frame = fv_frame ? fv_eye_frame : g_pane_is_eye_image.load(std::memory_order_acquire);
+    if (owns_mode) {
+        const int want = eye_frame ? 7 : g_layer_mode_game.load(std::memory_order_relaxed);
         if (want != g_layer_mode_sent && xrbridge_set_projection_mono(want)) g_layer_mode_sent = want;
     }
 #if HALO_VR_DEV
@@ -3857,7 +3862,6 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const uint64_t hold      = (uint64_t)g_m_hold_ms.load(std::memory_order_relaxed);
     const uint32_t game_tick = g_game_tick.load(std::memory_order_relaxed);
 
-    const bool eye_frame = fv_frame ? fv_eye_frame : g_pane_is_eye_image.load(std::memory_order_acquire);
     if (eye_frame) frame_match_pane(info, &fr, fv_frame ? &presented : nullptr);
 #if HALO_VR_DEV
     // THE QUADS AROUND A SWITCH (switchtiming >= 1): the frame and the reticule as submitted, for the frame
@@ -4095,7 +4099,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // budget: a frame without room for its parked quads submits the list as before.
     bool keep = false;
     XrSwapchainSubImage keep_sub{};
-    if (fv_frame && g_frame_keep_places.load(std::memory_order_relaxed)) {
+    if (owns_mode && g_frame_keep_places.load(std::memory_order_relaxed)) {
         bool pane_listed = false;
         for (uint32_t k = 0; k < n_use; ++k) pane_listed = pane_listed || draw[k].slot == XRLAYER_SLOT_PANE;
         const uint32_t n_app = app_quad_count(info);
