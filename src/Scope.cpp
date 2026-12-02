@@ -3065,7 +3065,8 @@ void dev_test_object(API::UObject* cap) {
 // with scopeeat=0 it also verifies native zoom engaging underneath us. Full-array walk, so it is
 // dev-compiled only and throttled to ~2 s, and it matches by class pointer, never by name string.
 void dev_blam_zoom_probe(uint32_t tick) {
-    if ((tick % 64) != 17) return;   // ~2 s, offset off the config-reload tick
+    if (!g_cfg.blam_zoom_probe) return;   // a full object-array walk: off unless asked for
+    if ((tick % 64) != 17) return;   // every 64 ticks (~1 s at a per-frame tick), off the config-reload tick
     static API::UClass* unit_cls = nullptr;
     static bool tried = false;
     if (!tried) {

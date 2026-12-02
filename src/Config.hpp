@@ -2725,7 +2725,9 @@ struct Config {
     // report prints both plus the record's read-back at one instant. Default 4000 (~1.5 s at the
     // getter's ~2600 calls/sec) because the fault is intermittent and per-session -- waiting to
     // enable it after noticing means reproducing it again.
-    int   blam_ctl_log = 4000;
+    // 0 (was 4000) since 2026-12-01: dev builds are what gets played, and the aim drive runs 10,000+ times a
+    // second, so every-4000th was 3-4 synchronously flushed lines a second in normal play.
+    int   blam_ctl_log = 0;
 
     // Yaw sign for the above. The record stores BLAM yaw, the negation of the UE-convention yaw
     // that desired_aim_now() returns, so this defaults to -1. Separate knob so it can be flipped
@@ -3806,6 +3808,15 @@ struct Config {
     // 2 = also sample the render and present threads' stacks for 250 ms after each switch and in steady
     // stereo, which SUSPENDS those threads every millisecond while it runs. Compiled out of player builds.
     int   switch_timing   = 0;
+    // ---- DEV DIAGNOSTIC COSTS, OFF UNLESS ASKED FOR (2026-12-01) ---------------------------------------
+    // Dev builds are what gets played, so diagnostics that run on their own cost frame time in normal play.
+    // diaglog: the periodic state lines (SCOPEDEV, HMDLEASH, SIGHTLINE, RIGTRACK, MESHDOWN, HITWHAT, the
+    //   Aim Frame aim/follow lines). Each is a synchronous log flush; together ~10 a second.
+    // blamzoomprobe: the Blam zoom probe, a walk of the whole UObject array (~296k objects) every 64 ticks.
+    // retwidgetprobe: the Aim Frame reticule-widget probe (reflection every 8 ticks, picture dumps).
+    int   diag_log        = 0;
+    int   blam_zoom_probe = 0;
+    int   retwidget_probe = 0;
     float scope_blit_y    = 0.5f;
 
     // ---- [dev build] THE BLACK-FINAL-COLOUR LEVERS --------------------------------------------

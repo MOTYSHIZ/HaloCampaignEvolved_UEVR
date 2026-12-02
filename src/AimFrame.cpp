@@ -824,7 +824,7 @@ void aimframe_tick(uint32_t tick) {
     zoom_stage_step();   // above the frame's own early returns: the filter wants the stage with the frame off
     zoom_weapon_step(tick);
 #if HALO_VR_DEV
-    if (g_cfg.scope_frame) retwidget_probe(tick, s_engaged.load(std::memory_order_relaxed));
+    if (g_cfg.scope_frame && g_cfg.retwidget_probe) retwidget_probe(tick, s_engaged.load(std::memory_order_relaxed));
 #endif
     if (!aimframe_owns_zoom()) {
         disengage("the frame is off or cannot run");
@@ -907,7 +907,7 @@ void aimframe_tick(uint32_t tick) {
     }
 #endif
 #if HALO_VR_DEV
-    if ((tick % 32) == 0) {
+    if (g_cfg.diag_log && (tick % 32) == 0) {
         const float dx = s_focus.x - eye.x, dy = s_focus.y - eye.y, dz = s_focus.z - eye.z;
         const float c = dot3(look, s_dir);
         API::get()->log_info("[Halo-CampE-UEVR] Aim Frame aim: look is %.2f deg off the aim ray, hit %.0f cm from "

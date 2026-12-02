@@ -473,6 +473,7 @@ void hit_trace_dev_shield_probe() {
 // shows up here when the ray is on one, the mod can warn about a shield it cannot draw. If the
 // ray reports only the biped, detection has to come from somewhere else.
 void hit_trace_dev_report() {
+    if (!g_cfg.diag_log) return;   // HITWHAT: dev builds, off unless asked for
     auto* comp = g_last_hit_component;
     // The capture above reads this out of the object array, so it was live THEN. This runs on a
     // later tick and dereferences it (class_name_of, get_fname), so a teardown in between makes it
