@@ -3660,11 +3660,31 @@ local ACT = {
                    print_text_block("Please report bugs and send any feedback you have here:")
                    link(me.links[1])
                    imgui.spacing()
-                   push_col(COL.Text, C.accent)
-                   print_text_block("I was recently caught up in mass layoffs, and I could use any help I can get. " ..
-                                    "If I can get enough support for my mods, I can keep them high on my priority " ..
-                                    "list. Please consider supporting me at any of the links below!")
-                   pop_col(1)
+                   -- THE CALLOUT, boxed so it stands out (meant to be temporary; the links stay outside it). The box
+                   -- is drawn after the text, so its fill is a faint wash; its right edge sits one padding past the
+                   -- text's wrap width, in the gutter before the scrollbar.
+                   local bp = UI.pad_x
+                   local b0 = imgui.get_cursor_screen_pos()
+                   local bw = avail_w() + bp
+                   imgui.indent(bp)
+                   imgui.spacing()
+                   print_text_block("For most of this mod's life it has had no donations at all, and that was fine " ..
+                                    "while I was employed. I was recently caught up in mass layoffs, and the hours " ..
+                                    "this mod takes to build and test are hard to keep up without an income. It's " ..
+                                    "honestly the most fulfilling work I do.")
+                   imgui.spacing()
+                   print_text_block("The mod is free and always will be, with nothing locked behind a tip. If it's " ..
+                                    "given you a good time and you'd like to help, any support goes straight into " ..
+                                    "making time for it. Thank you!")
+                   imgui.spacing()
+                   imgui.unindent(bp)
+                   local by = imgui.get_cursor_screen_pos().y
+                   stroke(b0.x, (b0.y + by) / 2, b0.x + bw, (b0.y + by) / 2, rgba(0x2BD9EE, 0.07), by - b0.y)
+                   stroke(b0.x, b0.y, b0.x + bw, b0.y, C.hairline_bright, 1)
+                   stroke(b0.x, by, b0.x + bw, by, C.hairline_bright, 1)
+                   stroke(b0.x + bw, b0.y, b0.x + bw, by, C.hairline_bright, 1)
+                   stroke(b0.x + 1.5 * UI.s, b0.y, b0.x + 1.5 * UI.s, by, C.accent, 3 * UI.s)
+                   imgui.spacing()
                    link(me.links[2]); imgui.same_line(); link(me.links[3]); imgui.same_line(); link(me.links[4])
                    if me.opened ~= nil and frame < (me.opened_until or 0) then
                        dim_block("Opened in your browser on the desktop: " .. me.opened.url)
