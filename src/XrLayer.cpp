@@ -209,6 +209,9 @@ struct XrFns {
     // OPTIONAL -- where the head is at the frame's display time, for the reticule front clamp
     // (xrlayerreticlefront). Without it the clamp stays off and says so once; nothing else uses it.
     PFN_xrLocateSpace              locate_space           = nullptr;
+    // OPTIONAL -- the runtime's name, for the one rule that is a SteamVR workaround (keep places). Without
+    // it the runtime counts as unknown.
+    PFN_xrGetInstanceProperties    get_instance_props     = nullptr;
     bool ok = false;
 };
 XrFns g_xr;
@@ -350,6 +353,7 @@ bool resolve_openxr() {
     // dispatch table. Nothing here is added to `all` -- see the struct.
     g_xr.get_system         = (PFN_xrGetSystem)          get("xrGetSystem");
     g_xr.get_system_props   = (PFN_xrGetSystemProperties)get("xrGetSystemProperties");
+    g_xr.get_instance_props = (PFN_xrGetInstanceProperties)get("xrGetInstanceProperties");
     // xrLocateSpace is NOT resolved through get(): get() marks the whole set MIXED when any one
     // answer comes from another tier, and an optional helper must never be able to refuse this rung.
     // It is taken only from the tier everything else came from, and dropped otherwise.
@@ -556,11 +560,27 @@ bool read_snapshot_kind(int kind, Frame* out) {
 // view tags each presented frame); on any other backend (PureDark's AFW, stock) it is the frame's flag as the
 // submit reads it, so the mode and the list still change on the same frame. One writer: while this runs, the
 // game thread only stores its wish (xrlayer_set_layer_mode_game).
-std::atomic<int> g_layer_mode_game{0};
-int              g_layer_mode_sent = -1;   // submit thread only
+//
+// REGISTERED IS NOT RUNNING. The game thread hands the mode over only while the submit has actually called
+// back recently (kSubmitFreshMs), not merely while the callback is registered: a layer that stops calling it
+// (a session ending, a runtime that skips our layer) would otherwise leave nobody sending the mode, and a
+// cutscene would stay in stereo. When the submit comes back after such a gap it forgets what it last sent,
+// because the game thread may have sent something else meanwhile.
+std::atomic<int>      g_layer_mode_game{0};
+int                   g_layer_mode_sent = -1;   // submit thread only
+std::atomic<uint64_t> g_submit_seen_ms{0};      // GetTickCount64 of the submit's last call, 0 = never
+constexpr uint64_t    kSubmitFreshMs = 250;
 
+// The submit thread's own question: it is running, so it owns the mode whenever the callback is registered.
 bool submit_owns_layer_mode() {
     return g_bridge_cb_live.load(std::memory_order_acquire);
+}
+
+// Any thread: is the submit calling back often enough to be trusted with the mode?
+bool submit_owns_layer_mode_now() {
+    if (!g_bridge_cb_live.load(std::memory_order_acquire)) return false;
+    const uint64_t seen = g_submit_seen_ms.load(std::memory_order_acquire);
+    return seen != 0 && GetTickCount64() - seen < kSubmitFreshMs;
 }
 
 // ============================================================================================
@@ -706,6 +726,8 @@ std::atomic<float> g_slot_up_x[XRLAYER_SLOTS]{},  g_slot_up_y[XRLAYER_SLOTS]{}, 
 // HOW MANY COMPOSITION LAYERS THE RUNTIME WILL ACCEPT, from xrGetSystemProperties. 0 = not queried
 // (fall back to XR_MIN_COMPOSITION_LAYERS_SUPPORTED, never to "unlimited").
 uint32_t g_max_layers = 0;
+// Whether the OpenXR runtime is SteamVR's: -1 unknown (not asked yet, or the query failed), 0 no, 1 yes.
+std::atomic<int> g_runtime_steamvr{-1};
 // The format the RUNTIME chose, and the two things that have to follow from it. Neither may be
 // assumed: a B8G8R8A8 bitmap copied into an R8G8B8A8 image is not a colour bug, it is an invalid
 // copy (the two are different DXGI families and CopyTextureRegion requires a shared typeless
@@ -2932,6 +2954,25 @@ void query_max_layers() {
     g_max_layers = sp.graphicsProperties.maxLayerCount;
 }
 
+// WHICH RUNTIME. Only for workarounds of one runtime's behaviour (keep places is SteamVR's); nothing else may
+// branch on it. GAME THREAD, at bring-up, next to the layer budget and through the same resolved entry point.
+void query_runtime_name() {
+    if (g_xr.get_instance_props == nullptr) return;
+    auto* p = API::get()->param();
+    if (p == nullptr || p->openxr == nullptr) return;
+    const XrInstance inst = (XrInstance)p->openxr->get_xr_instance();
+    if (inst == XR_NULL_HANDLE) return;
+    XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES};
+    if (XR_FAILED(g_xr.get_instance_props(inst, &ip))) {
+        logf("xrGetInstanceProperties failed -- the runtime counts as unknown");
+        return;
+    }
+    ip.runtimeName[XR_MAX_RUNTIME_NAME_SIZE - 1] = 0;
+    const bool steamvr = strstr(ip.runtimeName, "SteamVR") != nullptr;
+    g_runtime_steamvr.store(steamvr ? 1 : 0, std::memory_order_relaxed);
+    logf("OpenXR runtime: \"%s\" (SteamVR: %s)", ip.runtimeName, steamvr ? "yes" : "no");
+}
+
 // The budget for OUR layers on this frame: what the runtime accepts, minus what UEVR already put in
 // the frame. UEVR's own usage is READ FROM THE FRAME every time rather than assumed -- it is the
 // half of this arithmetic most likely to change under us.
@@ -3010,6 +3051,7 @@ bool bring_up(const Mirror& m) {
     // dependency outright. A source is still checked against the real number in xrlayer_set_source().
     build_atlas_layout();
     query_max_layers();
+    query_runtime_name();
 
     // SWAPCHAIN FIRST, then the bitmap. The runtime picks the format, and the format decides both
     // the channel order the bitmap must be written in and the footprint format the copy must use.
@@ -3397,11 +3439,15 @@ void frame_match_pane(const XrFrameEndInfo* info, Frame* fr, const halo::FrameVi
 // Synchronized Sequential, PureDark's AFW). Only one of the two holds a picture rendered for the frame being
 // submitted: under AFW the other is the frame warper's synthesised eye, which while zoomed is the aim-locked
 // picture reprojected toward the head, i.e. garbage; under AFR it is a frame older. The application copies
-// the rendered eye into its swapchain first and the other second (AFW: the warper's output; AFR: the eye
-// rendered next), so the API layer's release order says which is which, for this exact submit, on any
-// method, with no game-thread pairing. Released first since the last submit wins (scopeframeeye picks
-// another rule for an A/B); neither released keeps the last choice; an older layer without swapchain_info
-// keeps view 0, the behaviour before the rule.
+// the eyes in an order the API layer's release counter sees, for this exact submit, with no game-thread
+// pairing. The order means opposite things on the two families:
+//   AFW (viewmode_backend_warps): every frame is submitted; the rendered eye is copied first, the warper's
+//     second. The FIRST released is the rendered one.
+//   AFR / Synchronized: one submit per pair of frames; the left eye is copied on its frame, the right on the
+//     next, then the submit. Both are released since the last submit, so the LAST released is the newer one.
+// scopeframeeye=0 picks by that rule; 3 / 4 force first / last for an A/B. Only one released keeps that one;
+// neither released keeps the last choice; an older layer without swapchain_info keeps view 0, the behaviour
+// before the rule.
 struct FrameEyePick {
     uint32_t view = 0;
     int      mode = 0;
@@ -3441,7 +3487,8 @@ FrameEyePick frame_pick_eye(const XrCompositionLayerProjection* proj) {
         const bool fresh0 = p.seq[0] > p.mark, fresh1 = p.seq[1] > p.mark;
         if (fresh0 && fresh1) {
             const bool first0 = p.seq[0] < p.seq[1];
-            p.view = (p.mode == 3) ? (first0 ? 1u : 0u) : (first0 ? 0u : 1u);
+            const bool want_first = (p.mode == 3) ? true : (p.mode == 4) ? false : viewmode_backend_warps();
+            p.view = (first0 == want_first) ? 0u : 1u;
             why = (int)p.view;
         } else if (fresh0 || fresh1) {
             p.view = fresh0 ? 0u : 1u;
@@ -3632,10 +3679,16 @@ uint32_t g_keep_mark_n = 0;
 // and go during play (a waypoint appears, an ally leaves the view), and without this every change moved the
 // reticule one place up or down the list: SteamVR then rebuilt that place for the reticule's bigger picture
 // and could show a marker's icon in the reticule for a frame (its log: 128x128 <-> 256x256 resizes with no
-// zoom anywhere near). The unused marker places carry a marker cell's picture, parked, so a marker arriving
-// in one changes nothing but its pose. The Aim Frame frame mirrors pads and markers alike.
-XrCompositionLayerQuad g_keep_pad[XRLAYER_NAV_COUNT];   // plain frames: the unused marker places, parked
-uint32_t g_keep_pad_n = 0;                              // submit thread only: how many this frame
+// zoom anywhere near). The places are every slot but the reticule and the frame, so no quad coming or going
+// (a marker, the text panel, a prompt, a holster marker) changes the count. An unused place carries, parked,
+// the picture of the quad that last held it (a marker cell's until anything has), so a quad leaving changes
+// nothing in its place but the pose, and one arriving changes only the pose when it is the kind that held
+// the place before. The Aim Frame frame mirrors pads and quads alike.
+constexpr uint32_t kKeepPlaces = (uint32_t)XRLAYER_SLOTS - 2u;
+XrCompositionLayerQuad g_keep_pad[kKeepPlaces];   // plain frames: the unused places, parked
+uint32_t g_keep_pad_n = 0;                        // submit thread only: how many this frame
+int      g_keep_place_slot[kKeepPlaces] = {};     // submit thread only: the slot that last held each place,
+                                                  // 0 (the reticule's, never a place) = none yet
 
 void park_quad(XrCompositionLayerQuad* q) {
     q->pose.orientation = XrQuaternionf{0.0f, 0.0f, 0.0f, 1.0f};
@@ -3722,6 +3775,12 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // The API layer reads the mode after this callback returns, so it applies to this very frame.
     // Read once: the mode sent here and the list built below must agree on what this frame is.
     const bool owns_mode = submit_owns_layer_mode();
+    if (owns_mode) {
+        const uint64_t now_ms = GetTickCount64();
+        const uint64_t seen = g_submit_seen_ms.load(std::memory_order_relaxed);
+        if (seen == 0 || now_ms - seen >= kSubmitFreshMs) g_layer_mode_sent = -1;   // the game thread had it
+        g_submit_seen_ms.store(now_ms, std::memory_order_release);
+    }
     halo::FrameViewInfo presented{};
     const bool fv_frame = owns_mode && halo::frameview_presented(&presented);
     const bool fv_eye_frame = fv_frame && presented.tag == halo::kFrameViewTagAimFrame;
@@ -4115,17 +4174,20 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         }
     }
     if (!keep && !eye_frame) g_keep_mark_n = 0;   // this plain frame parks nothing, so there is nothing to mirror
-    // The marker places' padding (g_keep_pad above): what the budget leaves of the fixed count. A frame short of
-    // room pads less, which moves the reticule on that frame only; the list is otherwise as decided.
+    // The places' padding (g_keep_pad above): what the budget leaves of the fixed count. The room keeps back the
+    // n_app more quads an Aim Frame frame lists (the app's parked AND the HUD copies) so the mirror of this
+    // frame always fits there. Where the budget is the limit the count is still fixed (the budget is), so
+    // nothing coming or going moves the reticule either way.
     g_keep_pad_n = 0;
     if (keep && !eye_frame && g_cell[XRLAYER_SLOT_NAV_BASE].dim > 0) {
         uint32_t n_marks = 0;
         for (uint32_t k = 0; k < n_use; ++k) {
             n_marks += (draw[k].slot != XRLAYER_SLOT_RETICULE && draw[k].slot != XRLAYER_SLOT_PANE) ? 1u : 0u;
         }
-        const uint32_t used = n_use + 1 + app_quad_count(info);
+        const uint32_t n_app = app_quad_count(info);
+        const uint32_t used = n_use + 1 + 2 * n_app;
         const uint32_t room = budget > used ? budget - used : 0;
-        const uint32_t want = n_marks < (uint32_t)XRLAYER_NAV_COUNT ? (uint32_t)XRLAYER_NAV_COUNT - n_marks : 0;
+        const uint32_t want = n_marks < kKeepPlaces ? kKeepPlaces - n_marks : 0;
         g_keep_pad_n = want < room ? want : room;
     }
 
@@ -4321,13 +4383,19 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         const int s = draw[k].slot;
         if (s == XRLAYER_SLOT_RETICULE) { k_ret  = k; continue; }
         if (s == XRLAYER_SLOT_PANE)     { k_pane = k; continue; }
-        if (keep && !eye_frame && g_keep_mark_n < XRLAYER_SLOTS) g_keep_mark_slot[g_keep_mark_n++] = s;
+        if (keep && !eye_frame && g_keep_mark_n < XRLAYER_SLOTS) {
+            if (g_keep_mark_n < kKeepPlaces) g_keep_place_slot[g_keep_mark_n] = s;
+            g_keep_mark_slot[g_keep_mark_n++] = s;
+        }
         emit_slot(k);
     }
-    // The unused marker places, parked with a marker cell's picture (g_keep_pad above), ahead of the reticule.
+    // The unused places, parked with the picture of the quad that last held each (g_keep_pad above), ahead of
+    // the reticule.
     for (uint32_t i = 0; keep && !eye_frame && i < g_keep_pad_n; ++i) {
         if (n_ours + (k_ret >= 0 ? 1u : 0u) >= out_capacity || g_keep_mark_n >= XRLAYER_SLOTS) break;
-        const Cell& c = g_cell[XRLAYER_SLOT_NAV_BASE];
+        int ps = g_keep_mark_n < kKeepPlaces ? g_keep_place_slot[g_keep_mark_n] : 0;
+        if (ps <= 0 || ps >= XRLAYER_SLOTS || g_cell[ps].dim <= 0) ps = XRLAYER_SLOT_NAV_BASE;
+        const Cell& c = g_cell[ps];
         XrCompositionLayerQuad& q = g_keep_pad[i];
         q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         q.layerFlags    = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -4339,7 +4407,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         q.subImage.imageArrayIndex  = 0;
         park_quad(&q);
         out[n_ours++] = (const XrCompositionLayerBaseHeader*)&q;
-        g_keep_mark_slot[g_keep_mark_n++] = XRLAYER_SLOT_NAV_BASE;   // the Aim Frame frame mirrors it as a marker
+        g_keep_mark_slot[g_keep_mark_n++] = ps;   // the Aim Frame frame mirrors it with the same picture
     }
     if (k_pane >= 0) {
         // The app's quads, parked, in the places the app's own hold on a plain frame.
@@ -4756,6 +4824,7 @@ void remove_hook() {
         }
         g_bridge_cb = false;
         g_bridge_cb_live.store(false, std::memory_order_release);
+        g_submit_seen_ms.store(0, std::memory_order_release);
         // The submit no longer sets the layer mode. It may have left 7 (the app's layers dropped) with no
         // quad to show the picture; hand back the game thread's wish. No submit is in flight any more: the
         // clear above waited for it.
@@ -5099,7 +5168,7 @@ bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
 
 void xrlayer_set_pane_is_eye_image(bool on) { g_pane_is_eye_image.store(on, std::memory_order_release); }
 
-bool xrlayer_layer_mode_per_frame() { return submit_owns_layer_mode(); }
+bool xrlayer_layer_mode_per_frame() { return submit_owns_layer_mode_now(); }
 
 void xrlayer_set_layer_mode_game(int mode) { g_layer_mode_game.store(mode, std::memory_order_relaxed); }
 
@@ -5114,7 +5183,11 @@ void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm) {
 
 void xrlayer_clear_frame_render_dir() { g_frd_at_ms.store(0, std::memory_order_release); }
 void xrlayer_set_frame_hud_width(float multiple) { g_frame_hud_width.store(multiple, std::memory_order_relaxed); }
-void xrlayer_set_frame_keep_places(bool on, float height_over_width) {
+void xrlayer_set_frame_keep_places(int mode, float height_over_width) {
+    // 1 = SteamVR only: the workaround is for its per-place picture copies, and elsewhere the parked quads are
+    // cost for nothing. An unknown runtime keeps it, the behaviour that was tested.
+    const int steamvr = g_runtime_steamvr.load(std::memory_order_relaxed);
+    const bool on = mode >= 2 || (mode == 1 && steamvr != 0);
     g_frame_keep_aspect.store(height_over_width, std::memory_order_relaxed);
     g_frame_keep_places.store(on, std::memory_order_relaxed);
 }

@@ -67,7 +67,7 @@ static bool parse_scope_key(const char* key, double v) {
     else if (_stricmp(key, "scopeframeforce") == 0) g_cfg.scope_frame_force = clampf((float)v, 0.0f, 120.0f);
     else if (_stricmp(key, "scopeframetrace") == 0) g_cfg.scope_frame_trace = (int)clampf((float)v, 0.0f, 20000.0f);
     else if (_stricmp(key, "scopeframehudwidth") == 0) g_cfg.scope_frame_hud_width = clampf((float)v, 0.5f, 2.0f);
-    else if (_stricmp(key, "scopeframekeepplaces") == 0) g_cfg.scope_frame_keep_places = (v != 0.0);
+    else if (_stricmp(key, "scopeframekeepplaces") == 0) g_cfg.scope_frame_keep_places = (int)clampf((float)v, 0.0f, 2.0f);
     else if (_stricmp(key, "scopeframesize") == 0) g_cfg.scope_frame_size = clampf((float)v, 10.0f, 170.0f);
     else if (_stricmp(key, "scopeframestrength") == 0) g_cfg.scope_frame_strength = clampf((float)v, 0.25f, 8.0f);
     else if (_stricmp(key, "scoperes")    == 0) g_cfg.scope_rt_size  = (int)clampf((float)v, 128.0f, 2048.0f);
@@ -1720,7 +1720,7 @@ void parse_config_key_2(const char* key, const char* val, double v) {
         if (_stricmp(key, "aimmovelead")       == 0) { g_cfg.aim_move_lead = (v != 0.0); return; }
         if (_stricmp(key, "zoomtaphold")       == 0) { g_cfg.zoom_tap_hold = (v != 0.0); return; }
         if (_stricmp(key, "scopeframemono")    == 0) { g_cfg.scope_frame_mono = (v != 0.0); return; }
-        if (_stricmp(key, "scopeframeeye")     == 0) { g_cfg.scope_frame_eye = (int)clampf((float)v, 0.0f, 3.0f); return; }
+        if (_stricmp(key, "scopeframeeye")     == 0) { g_cfg.scope_frame_eye = (int)clampf((float)v, 0.0f, 4.0f); return; }
         if (_stricmp(key, "scopeframecentre")  == 0) { g_cfg.scope_frame_centre = (v != 0.0); return; }
         if (_stricmp(key, "zoomtapms")         == 0) { g_cfg.zoom_tap_ms = clampf((float)v, 80.0f, 1000.0f); return; }
         if (_stricmp(key, "aimmoveleadms")     == 0) { g_cfg.aim_move_lead_ms = clampf((float)v, -1.0f, 200.0f); return; }

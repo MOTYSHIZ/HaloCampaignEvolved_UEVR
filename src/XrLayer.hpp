@@ -397,7 +397,8 @@ void xrlayer_note_rig(const Vec3& pos, const Vec3& fwd, const Vec3& right, const
 // THE AIM FRAME. While on, the pane slot shows the frame's own eye image and the app's HUD instead of its
 // atlas cell, and no marker is drawn. xrlayer_rig_frame reads the rig as last noted, from any thread.
 void xrlayer_set_pane_is_eye_image(bool on);
-// LAYER MODE PER PRESENTED FRAME. True while our layer calls back into the submit, which then sets the API
+// LAYER MODE PER PRESENTED FRAME. True while our layer is calling back into the submit (it has, within the
+// last quarter second; registered alone is not enough), which then sets the API
 // layer's projection mode itself, from the frame it is presenting (exactly on our UEVR build, FrameView.hpp;
 // from the Aim Frame's flag elsewhere): 7 on the Aim Frame's frames, otherwise the mode the
 // game thread last stored with xrlayer_set_layer_mode_game. While true the game thread must not call
@@ -413,9 +414,9 @@ void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm);
 void xrlayer_clear_frame_render_dir();
 void xrlayer_set_frame_hud_width(float multiple);
 // Any thread: whether plain frames and Aim Frame frames submit the same list of quads (scopeframekeepplaces,
-// see PLACES IN THE LAYER LIST in XrLayer.cpp), and the frame's height over its width, which sizes the
-// picture a plain frame parks for it.
-void xrlayer_set_frame_keep_places(bool on, float height_over_width);
+// see PLACES IN THE LAYER LIST in XrLayer.cpp: 0 off, 1 on SteamVR's runtime only, 2 on every runtime), and
+// the frame's height over its width, which sizes the picture a plain frame parks for it.
+void xrlayer_set_frame_keep_places(int mode, float height_over_width);
 bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up);
 
 void xrlayer_set_quad_rig_relative(int slot, bool on, const Vec3& rig_pos, const Vec3& rig_fwd,
