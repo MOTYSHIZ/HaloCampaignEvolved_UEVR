@@ -3403,6 +3403,41 @@ local ACT = {
                     print_text_block("Internal research settings. Wrong values can break aim or cost frame rate.")
                     pop_col(1)
                 end },
+    -- The developer's note and links. A button sends `open:<name>`; the plugin opens only the addresses
+    -- compiled into it (src\features\supportlinks\SupportLinks.cpp), so add a page there AND here.
+    thanks = (function() local me; me = { id = "act:thanks", label = "From the developer: feedback and support links",
+               notes = "Where to report bugs and send feedback, and how to support the mod.",
+               links = { { name = "discord", label = "Flat2VR Discord",
+                           url = "discord.com/channels/747967102895390741/1513840962546434158" },
+                         { name = "patreon", label = "Patreon", url = "patreon.com/cw/NitsuJack" },
+                         { name = "kofi",    label = "Ko-fi",   url = "ko-fi.com/nitsujack" },
+                         { name = "youtube", label = "YouTube", url = "youtube.com/@nitsujack7720" } },
+               draw = function()
+                   local function link(l)
+                       if imgui.button(l.label .. "##link_" .. l.name) then
+                           fire("open:" .. l.name)
+                           me.opened, me.opened_until = l, frame + 900
+                       end
+                       if imgui.is_item_hovered() then imgui.set_tooltip("Opens " .. l.url .. " in your browser on the desktop") end
+                   end
+                   print_text_block("Thanks so much for trying this mod! I've wanted to bring Halo into VR for nearly " ..
+                                    "as long as I've been a VR game developer, and I hope the care and hundreds of " ..
+                                    "hours I've put into this shows.")
+                   imgui.spacing()
+                   print_text_block("Please report bugs and send any feedback you have here:")
+                   link(me.links[1])
+                   imgui.spacing()
+                   push_col(COL.Text, C.accent)
+                   print_text_block("I was recently caught up in mass layoffs, and I could use any help I can get. " ..
+                                    "If I can get enough support for my mods, I can keep them high on my priority " ..
+                                    "list. Please consider supporting me at any of the links below!")
+                   pop_col(1)
+                   link(me.links[2]); imgui.same_line(); link(me.links[3]); imgui.same_line(); link(me.links[4])
+                   if me.opened ~= nil and frame < (me.opened_until or 0) then
+                       dim_block("Opened " .. me.opened.url .. " in your browser on the desktop. The game keeps your " ..
+                                 "controls; the page will be there when you take the headset off.")
+                   end
+               end }; return me end)(),
 }
 
 
@@ -3532,8 +3567,9 @@ local PAGES = {
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
     { id = "support", title = "Support",
-      blurb = "Logs for a bug report, and the Developer page.",
-      sections = { { items = { "perflog", "mapbtnlog", ACT.devpage } } },
+      blurb = "Feedback and support links, logs for a bug report, and the Developer page.",
+      sections = { { name = "From the developer", items = { ACT.thanks } },
+                   { name = "Bug reports", items = { "perflog", "mapbtnlog", ACT.devpage } } },
       advanced = { { "Diagnostics", { "rigfast", "stabilityfixes" } } }, leftovers = true },
     { id = "dev", title = "Developer",
       blurb = "Internal research settings.",
@@ -3851,6 +3887,7 @@ end
 -- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
+    ["act:thanks"] = "donate donation tip tips ko-fi kofi patreon youtube discord flat2vr feedback bug report thanks developer",
     turnmode = "rotate rotation spin comfort motion sickness nausea", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
