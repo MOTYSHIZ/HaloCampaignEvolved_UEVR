@@ -1112,6 +1112,60 @@ std::atomic<uint64_t> g_ak_adopted{0};          // mode 7: the sim emitter we ho
 std::atomic<uint64_t> g_ak_newest{0};           // the newest sim emitter seen posting (candidate)
 std::atomic<uint64_t> g_ak_listener{0};         // the sim's listener id (from its SetListeners calls)
 uint8_t  g_ak_head_pos[48] = {0}; std::atomic<bool> g_ak_head_pos_ok{false};
+// THE PLAYER'S OWN WEAPON SOUNDS, by Wwise id: every loaded event named for the player's weapon animations
+// (weaanim_player_*, and the shotgun / spike rifle / fuel rod tokens without "nonplayer"). Reloadakmimic 7 takes over
+// only an emitter that has just played one of these, so it carries the player's mix. Only the reload events used to
+// qualify, and those play only once the game's own (hidden) reload has run: every step sound before that was dropped.
+// The draw and fire sounds qualify too, so an emitter is held from the first shot or weapon draw. Append-only: the
+// game thread adds ids, the audio threads read them.
+std::atomic<uint32_t> g_ak_player_ids[256];
+std::atomic<int> g_ak_player_n{0};
+bool ak_is_player_event(uint32_t id) {
+    if (id == 0) return false;
+    const int n = g_ak_player_n.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i) if (g_ak_player_ids[i].load(std::memory_order_relaxed) == id) return true;
+    return false;
+}
+// The names are read off the loaded AkAudioEvent objects a slice per tick (3000 objects, ~0.2 ms), never the whole
+// object array in one tick. A pass runs at start and again when the array has changed size by more than 5 % since the
+// last one ended (a level load brings in other events).
+void ak_player_ids_tick() {
+    if (g_cfg.ak_mimic != 7 || g_cfg.ak_adopt_any) return;
+    auto* arr = API::get()->get_uobject_array(); if (arr == nullptr) return;
+    const int32_t nn = arr->get_object_count();
+    static int32_t s_next = -1, s_count_after = 0, s_ticks = 0, s_added = 0;
+    static double s_ms = 0.0;
+    if (s_next < 0) {
+        if (s_count_after != 0 && (long long)std::abs(nn - s_count_after) * 20 < (long long)s_count_after) return;
+        s_next = 0; s_ticks = 0; s_added = 0; s_ms = 0.0;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    const int32_t end = (std::min)(nn, s_next + 3000);
+    for (int32_t i = s_next; i < end; ++i) {
+        auto* o = static_cast<API::UObject*>(arr->get_object(i));
+        if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
+        if (!walk_is(o, s_wc_ak_event)) continue;
+        const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
+        std::wstring lo = fnm->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
+        const bool player = lo.find(L"weaanim_player_") != std::wstring::npos
+            || ((lo.find(L"wep_fol_shotgun_") != std::wstring::npos || lo.find(L"wep_spikerifle_reload") != std::wstring::npos
+                 || lo.find(L"fuelrodgun_reload") != std::wstring::npos) && lo.find(L"nonplayer") == std::wstring::npos);
+        if (!player) continue;
+        uint32_t* idp = ak_event_id_ptr(o); if (idp == nullptr || *idp == 0 || ak_is_player_event(*idp)) continue;
+        const int n = g_ak_player_n.load(std::memory_order_relaxed);
+        if (n >= 256) continue;
+        g_ak_player_ids[n].store(*idp, std::memory_order_relaxed);
+        g_ak_player_n.store(n + 1, std::memory_order_release);
+        ++s_added;
+    }
+    s_next = end; ++s_ticks; s_ms += walk_ms_since(t0);
+    if (s_next >= nn) {
+        s_count_after = nn; s_next = -1;
+        if (g_cfg.reload_vr_log || g_cfg.ak_log)
+            API::get()->log_info("[Halo-CampE-UEVR] WWISE player weapon sounds: %d known (+%d), pass over %d objects in %d ticks, %.1f ms in all",
+                                 g_ak_player_n.load(std::memory_order_relaxed), s_added, nn, s_ticks, s_ms);
+    }
+}
 bool ak_window_open() { const long long u = g_ak_win_until.load(std::memory_order_relaxed); return u != 0 && now_ticks() < u; }
 int ak_setlisteners_detour(uint64_t go, const uint64_t* ids, uint32_t n) {
     if (!t_ak_our_post && ids != nullptr && n >= 1 && !IsBadReadPtr(ids, 8)) g_ak_listener.store(ids[0], std::memory_order_relaxed);
@@ -1309,9 +1363,10 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
         if (auto* r = ak_recipe_for(go, false)) { s_ak_template = *r; s_ak_template_ok = true; }
     }
     if (t_ak_our_post && go > 0xFFFFFFull) g_ak_our_go.store(go, std::memory_order_relaxed);
-    // THE EMITTER MODE 7 MAY TAKE OVER (akadoptany): one that just played the player's own reload sound, so its mix is the
-    // player's. Any emitter at all used to qualify, and the hand's pump sometimes played muffled on an enemy's.
-    if (!t_ak_our_post && go != 0 && go < 0xFFFFFFull && (muted || g_cfg.ak_adopt_any)) g_ak_newest.store(go, std::memory_order_relaxed);
+    // THE EMITTER MODE 7 MAY TAKE OVER (akadoptany): one that just played one of the player's own weapon sounds, so its mix
+    // is the player's. Any emitter at all used to qualify, and the hand's pump sometimes played muffled on an enemy's.
+    const bool player_post = muted || ak_is_player_event(id);
+    if (!t_ak_our_post && go != 0 && go < 0xFFFFFFull && (player_post || g_cfg.ak_adopt_any)) g_ak_newest.store(go, std::memory_order_relaxed);
     if (in_window && g_cfg.ak_log && s_ak_log_left.fetch_sub(1) > 0) {
         // WHO posted: the return address as an exe offset (the sim's bridge vs the UE integration),
         // and the emitter kind (a small integer is the sim's own numbering, a pointer-sized value
@@ -1340,7 +1395,7 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
     }
     // Mode 7's parked sound rides only the player's own reload emitter (akadoptany), for the same reason as the adoption.
     if (!t_ak_our_post && (in_window || g_cfg.ak_mimic == 7) && (g_cfg.ak_mimic == 5 || g_cfg.ak_mimic == 6 || g_cfg.ak_mimic == 7)
-        && (g_cfg.ak_mimic != 7 || muted || g_cfg.ak_adopt_any)) {
+        && (g_cfg.ak_mimic != 7 || player_post || g_cfg.ak_adopt_any)) {
         const uint32_t pend = g_ak_pending_id.load(std::memory_order_relaxed);
         if (pend != 0 && now_ticks() - g_ak_pending_at.load(std::memory_order_relaxed) < ms_to_ticks(1500)) {
             g_ak_pending_id.store(0, std::memory_order_relaxed);
@@ -1620,6 +1675,7 @@ void ak_mute_begin() {
 }
 void ak_mute_tick() {
     if (g_cfg.ak_mimic != 0 || g_cfg.reload_ak_mute == 4 || g_cfg.ak_log) { ak_hook_install(); if (g_cfg.ak_mimic != 0) ak_recipe_hooks_install(); }
+    ak_player_ids_tick();
     ak_dump_after_press_tick();
     ak_ours_tick();
     if (s_akm_until == 0) return;
@@ -1799,6 +1855,10 @@ void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* ste
             if (g_cfg.reload_vr_log || g_cfg.ak_log) API::get()->log_info("[Halo-CampE-UEVR] AKMIMIC7 step %s: '%s' has no loaded object, posted by hash %u on 0x%llX -> playing %u", step, ev.c_str(), evid, (unsigned long long)go, pl);
             return;
         }
+        // No emitter held yet either: parked by hash for the player's next weapon sound, as a loaded one is.
+        g_ak_pending_id.store(evid, std::memory_order_relaxed); g_ak_pending_at.store(now_ticks(), std::memory_order_relaxed);
+        if (g_cfg.reload_vr_log || g_cfg.ak_log) API::get()->log_info("[Halo-CampE-UEVR] AKMIMIC7 step %s: '%s' has no loaded object and nothing is adopted yet, parked by hash %u", step, ev.c_str(), evid);
+        return;
     }
     if (evo == nullptr || wpn == nullptr || fn == nullptr || cdo == nullptr) {
         // Said once per event and reason, not on every step.
