@@ -957,7 +957,12 @@ local function ensure_fonts()
         -- profile ships no font file. Each size is loaded once; UEVR rebuilds its atlas on the next frame.
         local okt, t = pcall(function() return imgui.load_font(nil, math.floor(base * 1.45 + 0.5), nil) end)
         local okh, h = pcall(function() return imgui.load_font(nil, math.floor(base * 1.2 + 0.5), nil) end)
-        fonts = { size = base, title = okt and t or nil, head = okh and h or nil }
+        -- The Support page's platform logos: a four-glyph font shipped in the profile's fonts\ folder
+        -- (halo_vr_brand_icons.ttf, glyphs U+E000-E003). Without the file UEVR loads its own font
+        -- instead, which has no such glyphs; the badges measure for that and drop the logo. The range also asks
+        -- for "?" (0x3F): a font built with NO glyphs at all crashes ImGui, which is what a missing file would give.
+        local oki, ic = pcall(function() return imgui.load_font("halo_vr_brand_icons.ttf", base, { 0x3F, 0x3F, 0xE000, 0xE003, 0 }) end)
+        fonts = { size = base, title = okt and t or nil, head = okh and h or nil, icons = oki and ic or nil }
     end
     local s = base / 16
     UI.base, UI.s = base, s
@@ -3591,6 +3596,81 @@ local ACT = {
                     print_text_block("Internal research settings. Wrong values can break aim or cost frame rate.")
                     pop_col(1)
                 end },
+    -- The developer's note and links. A button sends `open:<name>`; the plugin opens only the addresses
+    -- compiled into it (src\features\supportlinks\SupportLinks.cpp), so add a page there AND here.
+    thanks = (function() local me; me = { id = "act:thanks", label = "From the developer: feedback and support links",
+               notes = "Where to report bugs and send feedback, and how to support the mod.",
+               -- glyph: the platform's logo in halo_vr_brand_icons.ttf (Simple Icons, CC0); col: its brand colour
+               links = { { name = "discord", label = "Flat2VR Discord", glyph = "\238\128\128", col = 0x5865F2,
+                           url = "discord.com/channels/747967102895390741/1513840962546434158" },
+                         { name = "patreon", label = "Patreon", glyph = "\238\128\129", col = 0x000000,
+                           url = "patreon.com/cw/NitsuJack" },
+                         { name = "kofi",    label = "Ko-fi",   glyph = "\238\128\130", col = 0xFF6433,
+                           url = "ko-fi.com/nitsujack" },
+                         { name = "youtube", label = "YouTube", glyph = "\238\128\131", col = 0xFF0000,
+                           url = "youtube.com/@nitsujack7720" } },
+               draw = function()
+                   me.hover, me.hover_now = me.hover_now, nil
+                   -- A badge: the platform's colour, its logo and its name, over one invisible button.
+                   local function link(l)
+                       local h = math.floor(UI.base * 1.9 + 0.5)
+                       local pad, gap = UI.pad_x, math.floor(7 * UI.s + 0.5)
+                       local icon_w = 0
+                       if fonts ~= nil and fonts.icons ~= nil then
+                           push_font(fonts.icons)
+                           local sz = imgui.calc_text_size(l.glyph)
+                           pop_font(fonts.icons)
+                           -- the logos are square; UEVR's own font (file missing) draws a narrow "?"
+                           if sz.x >= UI.base * 0.8 then icon_w = sz.x end
+                       end
+                       local tw = imgui.calc_text_size(l.label).x
+                       local w = pad * 2 + tw + (icon_w > 0 and (icon_w + gap) or 0)
+                       local p0 = imgui.get_cursor_screen_pos()
+                       local hov = (me.hover == l.name)
+                       stroke(p0.x, p0.y + h / 2, p0.x + w, p0.y + h / 2, rgba(l.col, hov and 1.0 or 0.88), h)
+                       -- an edge, so the black Patreon badge still reads on the dark panel
+                       local edge = hov and C.hairline_bright or C.hairline
+                       stroke(p0.x, p0.y, p0.x + w, p0.y, edge, 1);         stroke(p0.x, p0.y + h, p0.x + w, p0.y + h, edge, 1)
+                       stroke(p0.x, p0.y, p0.x, p0.y + h, edge, 1);         stroke(p0.x + w, p0.y, p0.x + w, p0.y + h, edge, 1)
+                       local white = rgba(0xFFFFFF, 1)
+                       local x = p0.x + pad
+                       if icon_w > 0 then
+                           push_font(fonts.icons)
+                           imgui.set_cursor_screen_pos({ x, p0.y + (h - icon_w) / 2 })
+                           imgui.text_colored(l.glyph, white)
+                           pop_font(fonts.icons)
+                           x = x + icon_w + gap
+                       end
+                       imgui.set_cursor_screen_pos({ x, p0.y + (h - UI.base) / 2 })
+                       imgui.text_colored(l.label, white)
+                       imgui.set_cursor_screen_pos({ p0.x, p0.y })
+                       if imgui.invisible_button("##link_" .. l.name, { w, h }) then
+                           fire("open:" .. l.name)
+                           me.opened, me.opened_until = l, frame + 900
+                       end
+                       if imgui.is_item_hovered() then
+                           me.hover_now = l.name
+                           imgui.set_tooltip("Opens " .. l.url .. " in your browser on the desktop")
+                       end
+                   end
+                   print_text_block("Thanks so much for trying this mod! I've wanted to bring Halo into VR for nearly " ..
+                                    "as long as I've been a VR game developer, and I hope the care and hundreds of " ..
+                                    "hours I've put into this shows.")
+                   imgui.spacing()
+                   print_text_block("Please report bugs and send any feedback you have here:")
+                   link(me.links[1])
+                   imgui.spacing()
+                   push_col(COL.Text, C.accent)
+                   print_text_block("I was recently caught up in mass layoffs, and I could use any help I can get. " ..
+                                    "If I can get enough support for my mods, I can keep them high on my priority " ..
+                                    "list. Please consider supporting me at any of the links below!")
+                   pop_col(1)
+                   link(me.links[2]); imgui.same_line(); link(me.links[3]); imgui.same_line(); link(me.links[4])
+                   if me.opened ~= nil and frame < (me.opened_until or 0) then
+                       dim_block("Opened in your browser on the desktop: " .. me.opened.url)
+                       dim_block("The game keeps your controls. The page will be there when you take the headset off.")
+                   end
+               end }; return me end)(),
 }
 
 
@@ -3724,8 +3804,9 @@ local PAGES = {
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
     { id = "support", title = "Support",
-      blurb = "Logs for a bug report, and the Developer page.",
-      sections = { { items = { "perflog", "mapbtnlog", ACT.devpage } } },
+      blurb = "Feedback and support links, logs for a bug report, and the Developer page.",
+      sections = { { name = "From the developer", items = { ACT.thanks } },
+                   { name = "Bug reports", items = { "perflog", "mapbtnlog", ACT.devpage } } },
       advanced = { { "Diagnostics", { "rigfast", "stabilityfixes" } } }, leftovers = true },
     { id = "dev", title = "Developer",
       blurb = "Internal research settings.",
@@ -4050,6 +4131,7 @@ end
 -- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
+    ["act:thanks"] = "donate donation tip tips ko-fi kofi patreon youtube discord flat2vr feedback bug report thanks developer",
     turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
