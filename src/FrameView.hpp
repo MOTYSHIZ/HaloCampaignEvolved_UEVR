@@ -31,6 +31,9 @@ struct FrameViewInfo {
 
 // Resolves the exports once (cheap after that). Any thread.
 bool frameview_available();
+// Whether the backend carries the frame-view exports at all (our UEVR builds only), whether or not a frame
+// has been latched yet. Any thread.
+bool frameview_exports_present();
 // Game thread, before the engine draws (on_pre_engine_tick). mono: -1 follow the configured method,
 // 0 stereo, 1 mono. Returns whether the mono part will be honoured (false = the backend refused it
 // in this configuration, or no backend support). Cheap: a few atomic stores.

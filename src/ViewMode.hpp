@@ -49,7 +49,7 @@
 //   3. BOTH EYES REPORT THE SAME PROJECTION MATRIX (get_ue_projection_matrix per eye, also read on
 //      the poll): the monofix mono path gives every eye the union-FOV projection, so left and
 //      right come back identical. NECESSARY, NOT SUFFICIENT -- see below;
-//   4. the backend is not PureDark's AFW, where method 3 means something else entirely;
+//   4. method 3 is not AFW on this backend (it is in PureDark's own builds, see below);
 //   5. Extreme Compatibility Mode is off: it forces the alternating plumbing under every method,
 //      and our own Mono yields to it (review of 2026-10-05, from the monofix source).
 //
@@ -78,7 +78,9 @@
 //   v0.6.1  read the same log as "one centre view warped into a stereo pair" WITHOUT reading the
 //           source, and only stopped the flattening. The head still hopped between the eyes each
 //           frame, so the reticule stayed doubled (the player's second log, 2026-10-05).
-// The backend is identified from UEVR's own tag and branch ("AFW" in either).
+// The backend is identified from UEVR's own tag and branch ("AFW" in either), or AFW's own setting.
+// WHICH NUMBER IS AFW differs: 3 in PureDark's builds, 4 in ours (afw-afz, where 3 stays Mono). Ours is
+// told apart by the frame-view exports, which only our builds carry (FrameView.hpp).
 //
 // HEADLESS CAVEAT: under the SimVR/OpenVR harness the runtime reports no HMD, UEVR's eye offsets
 // are zero, and AFR is indistinguishable from Mono by construction -- an AFR arm reading "mono"
@@ -128,11 +130,12 @@ int  viewmode_declared();
 void viewmode_set_shared_projection(bool shared);
 bool viewmode_shared_projection();
 
-// GAME THREAD, on the same poll: whether the backend is PureDark's AFW build (its UEVR tag or branch
-// names AFW). There, method 3 is Alternate Frame Warping -- the eyes render by turns -- so neither
-// the Mono shortcut nor the flattening may ever apply (see the header comment). False until the
-// poll has looked.
-void viewmode_set_backend_warps(bool warps);
+// GAME THREAD, on the same poll: the Rendering Method number that is Alternate Frame Warping on this
+// backend (3 on PureDark's AFW builds, 4 on ours), or -1 for a backend without AFW. -1 until the poll has
+// looked.
+void viewmode_set_afw_method(int method);
+// Whether the DECLARED method is AFW on this backend: the eyes render by turns (the other is warped), so
+// neither the Mono shortcut nor the flattening may apply (see the header comment).
 bool viewmode_backend_warps();
 
 // GAME THREAD, on the same poll: UEVR's VR_ExtremeCompatibilityMode. It forces the alternating

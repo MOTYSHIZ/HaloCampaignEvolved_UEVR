@@ -18,7 +18,7 @@ namespace {
 std::atomic<int>      g_mode{(int)ViewMode::Unknown};
 std::atomic<int>      g_declared{-1};
 std::atomic<bool>     g_shared_projection{false};
-std::atomic<bool>     g_backend_warps{false};
+std::atomic<int>      g_afw_method{-1};   // viewmode_set_afw_method
 std::atomic<bool>     g_extreme_compat{false};
 std::atomic<int>      g_frame_mono{-1};   // viewmode_set_frame_mono
 std::atomic<unsigned> g_samples{0};
@@ -136,10 +136,11 @@ void viewmode_note_post(int view_index, float x, float y, float z) {
     // Extreme Compatibility Mode forces the alternating plumbing under EVERY method (is_using_afr()
     // in UEVR's VR.hpp), and our own Mono yields to it (is_mono_rendering()).
     const int  declared = g_declared.load(std::memory_order_relaxed);
-    const bool warps    = g_backend_warps.load(std::memory_order_relaxed);
+    const int  afw      = g_afw_method.load(std::memory_order_relaxed);
+    const bool warps    = afw >= 0 && declared == afw;   // the declared method is AFW here
     const bool extreme  = g_extreme_compat.load(std::memory_order_relaxed);
     const bool declared_alternating =
-        extreme || declared == 1 || declared == 2 || (declared == 3 && warps);
+        extreme || declared == 1 || declared == 2 || warps;
 
     ViewMode m;
     if (frame_mono == 1) {
@@ -210,12 +211,13 @@ bool viewmode_shared_projection() {
     return g_shared_projection.load(std::memory_order_relaxed);
 }
 
-void viewmode_set_backend_warps(bool warps) {
-    g_backend_warps.store(warps, std::memory_order_relaxed);
+void viewmode_set_afw_method(int method) {
+    g_afw_method.store(method, std::memory_order_relaxed);
 }
 
 bool viewmode_backend_warps() {
-    return g_backend_warps.load(std::memory_order_relaxed);
+    const int afw = g_afw_method.load(std::memory_order_relaxed);
+    return afw >= 0 && g_declared.load(std::memory_order_relaxed) == afw;
 }
 
 void viewmode_set_extreme_compat(bool on) {
@@ -254,9 +256,12 @@ const char* viewmode_method_name(int declared_method) {
     case 0:  return "Native Stereo";
     case 1:  return "Synchronized Sequential";
     case 2:  return "Alternating/AFR";
-    case 3:  return viewmode_backend_warps()
+    case 3:  return g_afw_method.load(std::memory_order_relaxed) == 3
                         ? "Alternate Frame Warping on this AFW backend: the eyes render by turns, the other is warped"
                         : "Mono on the monofix backend";
+    case 4:  return g_afw_method.load(std::memory_order_relaxed) == 4
+                        ? "Alternate Frame Warping on our AFW backend: the eyes render by turns, the other is warped"
+                        : "unknown value";
     case -1: return "unreadable";
     default: return "unknown value";
     }
