@@ -1677,6 +1677,8 @@ void parse_config_key_2(const char* key, const char* val, double v) {
         if (_stricmp(key, "aimmovelead")       == 0) { g_cfg.aim_move_lead = (v != 0.0); return; }
         if (_stricmp(key, "zoomtaphold")       == 0) { g_cfg.zoom_tap_hold = (v != 0.0); return; }
         if (_stricmp(key, "scopeframemono")    == 0) { g_cfg.scope_frame_mono = (v != 0.0); return; }
+        if (_stricmp(key, "scopeframeeye")     == 0) { g_cfg.scope_frame_eye = (int)clampf((float)v, 0.0f, 3.0f); return; }
+        if (_stricmp(key, "scopeframecentre")  == 0) { g_cfg.scope_frame_centre = (v != 0.0); return; }
         if (_stricmp(key, "zoomtapms")         == 0) { g_cfg.zoom_tap_ms = clampf((float)v, 80.0f, 1000.0f); return; }
         if (_stricmp(key, "aimmoveleadms")     == 0) { g_cfg.aim_move_lead_ms = clampf((float)v, -1.0f, 200.0f); return; }
         if (_stricmp(key, "aimmoveleadstepms") == 0) { g_cfg.aim_move_lead_step_ms = clampf((float)v, 0.0f, 100.0f); return; }

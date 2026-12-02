@@ -3168,9 +3168,12 @@ void pane_submit_pending() {
 // crop of it (left eye x 0..0.805 on a headset with outward-biased lenses). The frustum's centre is the image's
 // centre, not the crop's, and showing the crop put the real aim point about 12% of the frame's width off to one
 // side. Double-wide: the eyes' rectangles run from the left half's start to the right half's end, so half that
-// span is one eye. Separate swapchains: the same width from the frustum, taken from the wider tangent of the view.
-// The left image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below). If no
-// projection arrives the cell stays, which is at worst a frame of the scope's old art.
+// span is one eye. Separate swapchains (the alternating methods): the whole swapchain of the view chosen by
+// frame_pick_eye, the one really rendered for this submit; without the layer's sizes, the width from the
+// frustum's wider tangent, kept inside the views' own rectangles.
+// One image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below): the left on
+// a double-wide swapchain, the rendered one on separate swapchains. If no projection arrives the cell stays,
+// which is at worst a frame of the scope's old art.
 // THE LARGEST projection layer is the eye image. UEVR can submit a second one first, a few pixels of
 // dummy swapchain for Virtual Desktop and SteamVR's overlay; the first one there gave a black frame.
 const XrCompositionLayerProjection* eye_projection(const XrFrameEndInfo* info) {
@@ -3383,6 +3386,73 @@ void frame_match_pane(const XrFrameEndInfo* info, Frame* fr, const halo::FrameVi
 #endif
 }
 
+// WHICH EYE'S IMAGE, WHEN THE EYES ARE ON TWO SWAPCHAINS (the alternating methods: UEVR's AFR and
+// Synchronized Sequential, PureDark's AFW). Only one of the two holds a picture rendered for the frame being
+// submitted: under AFW the other is the frame warper's synthesised eye, which while zoomed is the aim-locked
+// picture reprojected toward the head, i.e. garbage; under AFR it is a frame older. The application copies
+// the rendered eye into its swapchain first and the other second (AFW: the warper's output; AFR: the eye
+// rendered next), so the API layer's release order says which is which, for this exact submit, on any
+// method, with no game-thread pairing. Released first since the last submit wins (scopeframeeye picks
+// another rule for an A/B); neither released keeps the last choice; an older layer without swapchain_info
+// keeps view 0, the behaviour before the rule.
+struct FrameEyePick {
+    uint32_t view = 0;
+    int      mode = 0;
+    bool     info = false;
+    uint32_t width[2] = {0, 0}, height[2] = {0, 0};
+    uint64_t seq[2] = {0, 0}, mark = 0;
+};
+#if HALO_VR_DEV
+std::atomic<uint32_t> g_pick_n[4]{};   // chose view 0, chose view 1, neither released, info unavailable
+#endif
+
+FrameEyePick frame_pick_eye(const XrCompositionLayerProjection* proj) {
+    CFG_HOOK_READ;   // the submit thread
+    static uint32_t s_last = 0;
+    FrameEyePick p{};
+    p.mode = g_cfg.scope_frame_eye;
+    uint64_t mark1 = 0;
+    p.info = xrbridge_swapchain_info(proj->views[0].subImage.swapchain, &p.width[0], &p.height[0], &p.seq[0], &p.mark) &&
+             xrbridge_swapchain_info(proj->views[1].subImage.swapchain, &p.width[1], &p.height[1], &p.seq[1], &mark1);
+    int why = 3;
+    if (p.mode == 1) {
+        p.view = 0;
+        why = 0;
+    } else if (p.mode == 2) {
+        p.view = 1;
+        why = 1;
+    } else if (!p.info) {
+        p.view = 0;
+        p.width[0] = p.width[1] = 0;   // a half-answered pair is not trusted for the rectangle either
+        static bool s_said = false;
+        if (!s_said) {
+            s_said = true;
+            logf("AIM FRAME: the API layer cannot say which eye was rendered (swapchain_info unavailable: an "
+                 "older layer, or a swapchain it did not see created); the frame shows view 0");
+        }
+    } else {
+        const bool fresh0 = p.seq[0] > p.mark, fresh1 = p.seq[1] > p.mark;
+        if (fresh0 && fresh1) {
+            const bool first0 = p.seq[0] < p.seq[1];
+            p.view = (p.mode == 3) ? (first0 ? 1u : 0u) : (first0 ? 0u : 1u);
+            why = (int)p.view;
+        } else if (fresh0 || fresh1) {
+            p.view = fresh0 ? 0u : 1u;
+            why = (int)p.view;
+        } else {
+            p.view = s_last;
+            why = 2;
+        }
+    }
+    s_last = p.view;
+#if HALO_VR_DEV
+    g_pick_n[why].fetch_add(1, std::memory_order_relaxed);
+#else
+    (void)why;
+#endif
+    return p;
+}
+
 void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub) {
 #if HALO_VR_DEV
     // WHAT THE FRAME'S QUAD IS GIVEN, about every 2 s while it is up: the answer when the frame is black.
@@ -3404,13 +3474,21 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
 #endif
     const XrCompositionLayerProjection* proj = eye_projection(info);
     if (proj != nullptr) {
-        XrSwapchainSubImage out = proj->views[0].subImage;
-        if (proj->viewCount >= 2 && proj->views[1].subImage.swapchain == out.swapchain) {
+        const bool separate = proj->viewCount >= 2 && proj->views[1].subImage.swapchain != proj->views[0].subImage.swapchain;
+        FrameEyePick pick{};
+        if (separate) pick = frame_pick_eye(proj);
+        const uint32_t k = pick.view;
+        XrSwapchainSubImage out = proj->views[k].subImage;
+        if (proj->viewCount >= 2 && !separate) {
             const XrRect2Di r = proj->views[1].subImage.imageRect;
             const int32_t span = r.offset.x + r.extent.width - out.imageRect.offset.x;
             if (span >= out.imageRect.extent.width) out.imageRect.extent.width = span / 2;
+        } else if (separate && pick.width[k] > 0) {
+            // The whole swapchain: the zoomed frustum is symmetric and fills it, the view's rectangle is its crop.
+            out.imageRect.offset.x = 0;
+            out.imageRect.extent.width = (int32_t)pick.width[k];
         } else {
-            const XrFovf f = proj->views[0].fov;
+            const XrFovf f = proj->views[k].fov;
             const float tl = tanf(f.angleLeft), tr = tanf(f.angleRight);
             const float wider = -tl > tr ? -tl : tr;
             if (tr - tl > 0.0f) {
@@ -3418,6 +3496,17 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
                 const int32_t x = out.imageRect.offset.x + (int32_t)((-tl - wider) * px);
                 out.imageRect.offset.x = x > 0 ? x : 0;
                 out.imageRect.extent.width = (int32_t)(2.0f * wider * px + 0.5f);
+                if (separate) {
+                    // Size unknown (older layer): never past the furthest edge either view covers, or the runtime
+                    // refuses the rectangle and the frame falls back to the app's raw projection.
+                    const XrRect2Di& r0 = proj->views[0].subImage.imageRect;
+                    const XrRect2Di& r1 = proj->views[1].subImage.imageRect;
+                    const int32_t e0 = r0.offset.x + r0.extent.width, e1 = r1.offset.x + r1.extent.width;
+                    const int32_t edge = e0 > e1 ? e0 : e1;
+                    if (out.imageRect.offset.x + out.imageRect.extent.width > edge) {
+                        out.imageRect.extent.width = edge - out.imageRect.offset.x;
+                    }
+                }
             }
         }
         // PIXELS ARE NOT SQUARE IN ANGLE. The runtime sizes the eye image for its own panel, so a pixel can
@@ -3427,8 +3516,8 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
         // The submitted view's own FOV and rectangle give the ratio, for either swapchain layout.
         float tall = 1.0f;
         {
-            const XrFovf f = proj->views[0].fov;
-            const XrExtent2Di e = proj->views[0].subImage.imageRect.extent;
+            const XrFovf f = proj->views[k].fov;
+            const XrExtent2Di e = proj->views[k].subImage.imageRect.extent;
             const float span_x = tanf(f.angleRight) - tanf(f.angleLeft);
             const float span_y = tanf(f.angleUp) - tanf(f.angleDown);
             if (span_x > 0.0f && span_y > 0.0f && e.width > 0 && e.height > 0) {
@@ -3456,6 +3545,16 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
                  b ? b->imageRect.offset.x : 0, b ? b->imageRect.offset.y : 0, b ? b->imageRect.extent.width : 0,
                  b ? b->imageRect.extent.height : 0, out.imageRect.offset.x, out.imageRect.offset.y,
                  out.imageRect.extent.width, out.imageRect.extent.height, tall, sn.size_m, sn.size_h_m);
+            if (separate) {
+                logf("AIM FRAME picture: separate swapchains, showing view %u (scopeframeeye=%d); swapchain sizes "
+                     "%ux%u / %ux%u; released since the last submit: view0 %lld, view1 %lld (seq - mark; <= 0 = not "
+                     "this submit); since last line: chose0 %u chose1 %u neither %u info-unavailable %u",
+                     k, pick.mode, pick.width[0], pick.height[0], pick.width[1], pick.height[1],
+                     pick.info ? (long long)(pick.seq[0] - pick.mark) : -999LL,
+                     pick.info ? (long long)(pick.seq[1] - pick.mark) : -999LL,
+                     g_pick_n[0].exchange(0), g_pick_n[1].exchange(0), g_pick_n[2].exchange(0),
+                     g_pick_n[3].exchange(0));
+            }
         }
 #endif
         *sub = out;
