@@ -183,6 +183,17 @@ bool xrbridge_set_mono_place(float up_m, float pitch_rad) {
     return api->set_mono_place(up_m, pitch_rad) == 1;
 }
 
+bool xrbridge_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height, uint64_t* seq,
+                             uint64_t* mark) {
+    const HaloVrLayerApi* api = xrbridge_api();
+    if (api == nullptr) return false;
+    // Fourth append. A layer built before it ends at set_mono_place: false, and the caller keeps view 0.
+    constexpr size_t kNeed = offsetof(HaloVrLayerApi, swapchain_info)
+                           + sizeof(((HaloVrLayerApi*)nullptr)->swapchain_info);
+    if (api->struct_size < kNeed || api->swapchain_info == nullptr) return false;
+    return api->swapchain_info(swapchain, width, height, seq, mark) == 1;
+}
+
 const char* xrbridge_status() {
     if (g_state.load(std::memory_order_acquire) < 0) return "not probed";
     if (g_api != nullptr && g_api->status != nullptr) {

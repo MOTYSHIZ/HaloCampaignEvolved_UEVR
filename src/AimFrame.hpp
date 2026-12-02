@@ -10,6 +10,13 @@
 //
 // The world around the frame is not drawn while it is up. When anything needed is missing the frame
 // does not take the zoom and the ordinary lens stays (aimframe_owns_zoom).
+//
+// THE PICTURE MUST BE ONE REALLY RENDERED FOR THE FRAME SUBMITTED, AND ALWAYS FROM ONE POINT. Native
+// Stereo and Mono meet both by construction. The alternating methods (AFR, PureDark's AFW) render one
+// eye per frame: the quad then shows the eye released first for that submit, never a warped or
+// stale one (XrLayer.cpp frame_pick_eye), and every view is rendered from the head's centre while the
+// frame is up, so the eyes shown by turns do not jump an IPD apart (Plugin.cpp, after
+// xrlayer_note_eye). Kill switches: scopeframeeye, scopeframecentre.
 #pragma once
 
 #include "Math.hpp"

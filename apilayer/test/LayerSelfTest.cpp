@@ -112,6 +112,18 @@ XRAPI_ATTR XrResult XRAPI_CALL destroy_instance(XrInstance) { return XR_SUCCESS;
 // A function the layer does NOT wrap, used to prove pass-through reaches the bottom of the chain.
 XRAPI_ATTR XrResult XRAPI_CALL request_exit_session(XrSession) { return XR_SUCCESS; }
 
+// Swapchains: handles handed out in order; a release of the handle in `fail_release_of` fails.
+uintptr_t next_swapchain = 0x5C000;
+uintptr_t fail_release_of = 0;
+XRAPI_ATTR XrResult XRAPI_CALL create_swapchain(XrSession, const XrSwapchainCreateInfo*, XrSwapchain* sc) {
+    *sc = (XrSwapchain)(next_swapchain += 0x10);
+    return XR_SUCCESS;
+}
+XRAPI_ATTR XrResult XRAPI_CALL destroy_swapchain(XrSwapchain) { return XR_SUCCESS; }
+XRAPI_ATTR XrResult XRAPI_CALL release_swapchain_image(XrSwapchain sc, const XrSwapchainImageReleaseInfo*) {
+    return ((uintptr_t)sc == fail_release_of) ? XR_ERROR_CALL_ORDER_INVALID : XR_SUCCESS;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn) {
     if (name == nullptr || fn == nullptr) return XR_ERROR_VALIDATION_FAILURE;
     if (strcmp(name, "xrEndFrame") == 0)          { *fn = (PFN_xrVoidFunction)end_frame;           return XR_SUCCESS; }
@@ -119,6 +131,9 @@ XRAPI_ATTR XrResult XRAPI_CALL gipa(XrInstance, const char* name, PFN_xrVoidFunc
     if (strcmp(name, "xrDestroySession") == 0)    { *fn = (PFN_xrVoidFunction)destroy_session;     return XR_SUCCESS; }
     if (strcmp(name, "xrDestroyInstance") == 0)   { *fn = (PFN_xrVoidFunction)destroy_instance;    return XR_SUCCESS; }
     if (strcmp(name, "xrRequestExitSession") == 0){ *fn = (PFN_xrVoidFunction)request_exit_session; return XR_SUCCESS; }
+    if (strcmp(name, "xrCreateSwapchain") == 0)   { *fn = (PFN_xrVoidFunction)create_swapchain;     return XR_SUCCESS; }
+    if (strcmp(name, "xrDestroySwapchain") == 0)  { *fn = (PFN_xrVoidFunction)destroy_swapchain;    return XR_SUCCESS; }
+    if (strcmp(name, "xrReleaseSwapchainImage") == 0) { *fn = (PFN_xrVoidFunction)release_swapchain_image; return XR_SUCCESS; }
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
 }
@@ -293,6 +308,12 @@ int main(int argc, char** argv) {
               "GATED: xrEndFrame is NOT wrapped - the chain below is returned verbatim");
         check(get_api(HALOVR_LAYER_ABI_VERSION) == nullptr,
               "GATED: halovr_layer_get_api refuses, so the plugin cannot arm a layer that is inert");
+        PFN_xrVoidFunction gated_rel = nullptr, gated_cs = nullptr;
+        req.getInstanceProcAddr(instance, "xrReleaseSwapchainImage", &gated_rel);
+        req.getInstanceProcAddr(instance, "xrCreateSwapchain", &gated_cs);
+        check(gated_rel == (PFN_xrVoidFunction)stub::release_swapchain_image &&
+              gated_cs == (PFN_xrVoidFunction)stub::create_swapchain,
+              "GATED: the swapchain functions are NOT wrapped either");
 
         printf("----------------------------------------------------------------\n");
         printf("%d checks, %d failures\n", g_checks, g_failures);
@@ -396,6 +417,62 @@ int main(int argc, char** argv) {
         layer_end_frame(session, &f);
         check(plugin::g_callback_hits == hits_before, "cleared: the plugin callback no longer runs");
         check(stub::last_layer_count == 1, "cleared: the runtime sees the untouched frame again");
+    }
+
+    // (f) THE SWAPCHAIN RELEASE ORDER (swapchain_info): which eye image was released first for a submit.
+    {
+        PFN_xrVoidFunction f_cs = nullptr, f_ds = nullptr, f_rel = nullptr;
+        req.getInstanceProcAddr(instance, "xrCreateSwapchain", &f_cs);
+        req.getInstanceProcAddr(instance, "xrDestroySwapchain", &f_ds);
+        req.getInstanceProcAddr(instance, "xrReleaseSwapchainImage", &f_rel);
+        check(f_rel != nullptr && f_rel != (PFN_xrVoidFunction)stub::release_swapchain_image,
+              "ACTIVE: xrReleaseSwapchainImage IS wrapped by the layer");
+        check(api->get_proc("xrReleaseSwapchainImage") == (PFN_xrVoidFunction)stub::release_swapchain_image,
+              "get_proc's xrReleaseSwapchainImage is BELOW the layer: the plugin's own releases are not counted");
+        auto sc_create = (PFN_xrCreateSwapchain)f_cs;
+        auto sc_destroy = (PFN_xrDestroySwapchain)f_ds;
+        auto sc_release = (PFN_xrReleaseSwapchainImage)f_rel;
+        XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        XrSwapchain left = XR_NULL_HANDLE, right = XR_NULL_HANDLE;
+        ci.width = 1800; ci.height = 1900;
+        sc_create(session, &ci, &left);
+        ci.width = 1700; ci.height = 1800;
+        sc_create(session, &ci, &right);
+        uint32_t w = 0, h = 0;
+        uint64_t sl = 0, sr = 0, mark = 0, mark2 = 0;
+        check(api->swapchain_info(left, &w, &h, &sl, &mark) == 1 && w == 1800 && h == 1900 && sl == 0,
+              "swapchain_info knows a created swapchain and its size; never released = seq 0");
+        XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        // Frame 1: left released first (a left-eye frame under AFW: rendered eye, then the warper's).
+        sc_release(left, &ri);
+        sc_release(right, &ri);
+        api->swapchain_info(left, nullptr, nullptr, &sl, &mark);
+        api->swapchain_info(right, nullptr, nullptr, &sr, &mark2);
+        check(sl > mark && sr > mark && sl < sr, "frame 1: both released since the mark, left first");
+        stub::reset();
+        XrFrameEndInfo f = make_frame(app_layers, 1);
+        layer_end_frame(session, &f);
+        api->swapchain_info(left, nullptr, nullptr, &sl, &mark);
+        api->swapchain_info(right, nullptr, nullptr, &sr, &mark2);
+        check(sl <= mark && sr <= mark, "after xrEndFrame the mark passes both: neither belongs to the next submit");
+        // Frame 2: right first.
+        sc_release(right, &ri);
+        sc_release(left, &ri);
+        api->swapchain_info(left, nullptr, nullptr, &sl, &mark);
+        api->swapchain_info(right, nullptr, nullptr, &sr, &mark2);
+        check(sl > mark && sr > mark && sr < sl, "frame 2: right released first");
+        // A failed release is not counted.
+        const uint64_t before = sl;
+        stub::fail_release_of = (uintptr_t)left;
+        check(sc_release(left, &ri) != XR_SUCCESS, "a failed release returns the runtime's error untouched");
+        stub::fail_release_of = 0;
+        api->swapchain_info(left, nullptr, nullptr, &sl, &mark);
+        check(sl == before, "a failed release does not move the swapchain's seq");
+        check(api->swapchain_info((XrSwapchain)(uintptr_t)0xDEAD0, &w, &h, &sl, &mark) == 0,
+              "an unknown swapchain answers 0");
+        sc_destroy(left);
+        check(api->swapchain_info(left, &w, &h, &sl, &mark) == 0, "a destroyed swapchain is forgotten");
+        sc_destroy(right);
     }
 
     // ---- teardown -------------------------------------------------------------------------------

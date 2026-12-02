@@ -79,6 +79,11 @@ bool xrbridge_set_mono_screen(float meters, float size);
 // The mode-6 quad placement: vertical shift (metres, head-local up; - lowers) and pitch (radians,
 // local right; - top toward viewer). Both 0 = shipped placement. Same append-and-size-check story.
 bool xrbridge_set_mono_place(float up_m, float pitch_rad);
+// One of the application's swapchains: its created size, the release count at its last release, and the
+// count when the previous xrEndFrame returned (see HaloVrLayerApi::swapchain_info). false = layer absent,
+// too old to know the call, or the swapchain is not in its table. Callable from the end-frame callback.
+bool xrbridge_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height, uint64_t* seq,
+                             uint64_t* mark);
 
 // One line for the log: whether the layer was found, which build, and what its own status says.
 // Never null, always safe to print.
