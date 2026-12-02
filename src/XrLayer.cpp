@@ -306,6 +306,7 @@ bool resolve_openxr() {
             f.get_system        = (PFN_xrGetSystem)                lget("xrGetSystem");
             f.get_system_props  = (PFN_xrGetSystemProperties)      lget("xrGetSystemProperties");
             f.locate_space      = (PFN_xrLocateSpace)              lget("xrLocateSpace");
+            f.get_instance_props = (PFN_xrGetInstanceProperties)   lget("xrGetInstanceProperties");
 
             // NOTE WHAT IS DELIBERATELY NOT REQUIRED: xrEndFrame. On this rung the LAYER owns that
             // call and we never make it, so demanding it would fail the shipping route over a
@@ -2957,7 +2958,10 @@ void query_max_layers() {
 // WHICH RUNTIME. Only for workarounds of one runtime's behaviour (keep places is SteamVR's); nothing else may
 // branch on it. GAME THREAD, at bring-up, next to the layer budget and through the same resolved entry point.
 void query_runtime_name() {
-    if (g_xr.get_instance_props == nullptr) return;
+    if (g_xr.get_instance_props == nullptr) {
+        logf("xrGetInstanceProperties did not resolve -- the runtime counts as unknown");
+        return;
+    }
     auto* p = API::get()->param();
     if (p == nullptr || p->openxr == nullptr) return;
     const XrInstance inst = (XrInstance)p->openxr->get_xr_instance();
