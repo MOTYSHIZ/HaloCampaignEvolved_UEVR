@@ -569,6 +569,8 @@ bool read_snapshot_kind(int kind, Frame* out) {
 // because the game thread may have sent something else meanwhile.
 std::atomic<int>      g_layer_mode_game{0};
 int                   g_layer_mode_sent = -1;   // submit thread only
+// Aim Frame frames submitted without the frame quad, so with the app's picture kept (produce_layers).
+std::atomic<uint32_t> g_frame_no_quad{0};
 std::atomic<uint64_t> g_submit_seen_ms{0};      // GetTickCount64 of the submit's last call, 0 = never
 constexpr uint64_t    kSubmitFreshMs = 250;
 
@@ -3775,9 +3777,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
     if (info == nullptr || out == nullptr) return 0;
 
-    // WHICH FRAME THIS IS, FIRST: the layer mode follows it on every path, including the early returns below.
-    // The API layer reads the mode after this callback returns, so it applies to this very frame.
-    // Read once: the mode sent here and the list built below must agree on what this frame is.
+    // WHICH FRAME THIS IS, FIRST. Read once: the mode sent on return and the list built below must agree on
+    // what this frame is.
     const bool owns_mode = submit_owns_layer_mode();
     if (owns_mode) {
         const uint64_t now_ms = GetTickCount64();
@@ -3789,10 +3790,32 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const bool fv_frame = owns_mode && halo::frameview_presented(&presented);
     const bool fv_eye_frame = fv_frame && presented.tag == halo::kFrameViewTagAimFrame;
     const bool eye_frame = fv_frame ? fv_eye_frame : g_pane_is_eye_image.load(std::memory_order_acquire);
-    if (owns_mode) {
-        const int want = eye_frame ? 7 : g_layer_mode_game.load(std::memory_order_relaxed);
-        if (want != g_layer_mode_sent && xrbridge_set_projection_mono(want)) g_layer_mode_sent = want;
-    }
+    // THE LAYER MODE GOES OUT ON RETURN, from what this frame really submits. The API layer reads it after this
+    // callback returns, so it still applies to this very frame, on every path. Mode 7 drops the app's layers,
+    // so it is sent only when the frame quad really carries the eye image; an Aim Frame frame that could not
+    // draw it (an early return below, a pane snapshot gone stale in a hitch, no projection to show, a session
+    // rebuilt under us) shows the app's own one-view picture instead: a flat, full-view zoom for that frame
+    // rather than a black one, and a usable picture rather than a black zoom if the cause persists.
+    bool frame_quad_out = false;
+    struct ModeOnReturn {
+        bool owns, eye;
+        const bool* quad_out;
+        ~ModeOnReturn() {
+            if (!owns) return;
+            const bool drop_app = eye && *quad_out;
+            const int want = drop_app ? 7 : g_layer_mode_game.load(std::memory_order_relaxed);
+            if (want != g_layer_mode_sent && xrbridge_set_projection_mono(want)) g_layer_mode_sent = want;
+            if (eye && !drop_app) {
+                static uint32_t s_said = 0;
+                const uint32_t n = g_frame_no_quad.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (s_said < 5 && (n == 1 || n % 100 == 0)) {
+                    ++s_said;
+                    logf("Aim Frame frame without its frame quad (%u so far): showed the app's own picture for it "
+                         "instead of dropping it", n);
+                }
+            }
+        }
+    } mode_on_return{owns_mode, eye_frame, &frame_quad_out};
 #if HALO_VR_DEV
     // THE WITNESS FOR "FRAME-EXACT": the frame number the submit first presents as the Aim Frame's (and first
     // presents as not), to set against the FRAMEVIEW setup line the view callback writes when the same frame
@@ -4417,6 +4440,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         // The app's quads, parked, in the places the app's own hold on a plain frame.
         if (keep && eye_frame) n_ours += keep_emit_app(info, space, out + n_ours, out_capacity - n_ours);
         const XrCompositionLayerQuad& pane_q = emit_slot(k_pane);
+        // The eye image, not our atlas cell (what the quad keeps when no projection was found to show).
+        if (eye_frame) frame_quad_out = pane_q.subImage.swapchain != g_swapchain;
         if (eye_frame) n_ours += frame_emit_hud(info, pane_q, space, out + n_ours, out_capacity - n_ours);
         // The last plain frame's markers, parked, so the reticule keeps its place too.
         for (uint32_t i = 0; keep && eye_frame && i < g_keep_mark_n; ++i) {
