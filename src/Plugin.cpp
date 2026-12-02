@@ -14422,9 +14422,11 @@ public:
         features_stereo_post_eye_publish(index);
         // THE AIM FRAME: the eye looks along the aim. Last, after everything above has read the true
         // view, because the compositor's placement needs the head's rotation, not this one.
+        bool frame_view = false;
         {
             float frame_pitch = 0.0f, frame_yaw = 0.0f;
             if (halo::aimframe_view_rotation(&frame_pitch, &frame_yaw)) {
+                frame_view = true;
                 if (is_double) {
                     auto* r = reinterpret_cast<UEVR_Rotatord*>(rotation);
                     r->pitch = frame_pitch; r->yaw = frame_yaw; r->roll = 0.0;
@@ -14444,6 +14446,46 @@ public:
                                    Vec3{g_eye_pos_x.load(), g_eye_pos_y.load(), g_eye_pos_z.load()},
                                    Vec3{g_view_pos_x.load(), g_view_pos_y.load(), g_view_pos_z.load()},
                                    g_render_view_yaw.load(), g_render_view_pitch.load(), view_roll);
+        }
+        // THE AIM FRAME UNDER AN ALTERNATING METHOD (AFR, AFW): one eye is rendered per frame, by turns, and
+        // the frame shows whichever was rendered for the submit. From each eye's own position the picture
+        // would jump an IPD sideways every frame; from the head's centre, which xrlayer_note_eye has just
+        // computed for this frame and AimFrame already aims from, every frame is taken from one point.
+        // Native Stereo is left alone: the frame shows its left eye only, from the left eye, as tested.
+        // Last in the callback: everything above has read the eye UEVR gave.
+        if (frame_view && position != nullptr && g_cfg.scope_frame_centre &&
+            halo::viewmode_current() != halo::ViewMode::Stereo) {
+            Vec3 head{};
+            if (halo::xrlayer_head_pos(&head)) {
+#if HALO_VR_DEV
+                {
+                    // How far each view was moved, every ~2 s: about half an IPD in world units when it works.
+                    static uint32_t s_moved = 0;
+                    static float    s_max_cm = 0.0f;
+                    static uint64_t s_said = 0;
+                    const float dx = head.x - g_eye_pos_x.load(), dy = head.y - g_eye_pos_y.load(),
+                                dz = head.z - g_eye_pos_z.load();
+                    const float cm = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    ++s_moved;
+                    if (cm > s_max_cm) s_max_cm = cm;
+                    const uint64_t now = GetTickCount64();
+                    if (now - s_said > 2000) {
+                        s_said = now;
+                        API::get()->log_info("[Halo-CampE-UEVR] AIM FRAME centre: %u views rendered from the head's "
+                                             "centre since the last line, largest move %.2f world cm (view mode %d)",
+                                             s_moved, s_max_cm, (int)halo::viewmode_current());
+                        s_moved = 0;
+                        s_max_cm = 0.0f;
+                    }
+                }
+#endif
+                if (is_double) {
+                    auto* p = reinterpret_cast<UEVR_Vector3d*>(position);
+                    p->x = head.x; p->y = head.y; p->z = head.z;
+                } else {
+                    position->x = head.x; position->y = head.y; position->z = head.z;
+                }
+            }
         }
     }
 

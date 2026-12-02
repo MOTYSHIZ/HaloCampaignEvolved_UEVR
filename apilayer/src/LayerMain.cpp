@@ -100,6 +100,27 @@ std::atomic<PFN_xrEndFrame>            g_next_end_frame{nullptr};
 std::atomic<PFN_xrDestroyInstance>     g_next_destroy_instance{nullptr};
 std::atomic<PFN_xrCreateSession>       g_next_create_session{nullptr};
 std::atomic<PFN_xrDestroySession>      g_next_destroy_session{nullptr};
+std::atomic<PFN_xrCreateSwapchain>      g_next_create_swapchain{nullptr};
+std::atomic<PFN_xrDestroySwapchain>     g_next_destroy_swapchain{nullptr};
+std::atomic<PFN_xrReleaseSwapchainImage> g_next_release_swapchain_image{nullptr};
+
+// THE APPLICATION'S SWAPCHAINS AND THEIR RELEASE ORDER (see swapchain_info in XrLayerAbi.h). A fixed
+// table: UEVR makes a handful of swapchains (eyes, depth, UI quads) and 32 is far past that. Create and
+// destroy take the spinlock; the release path only scans the handles, without it. A full table or an
+// unknown handle is passed through untouched -- this bookkeeping never fails an application call.
+// Zero-initialised atomics: constant initialisation, so nothing runs at load in a foreign process.
+constexpr uint32_t kSwapchainSlots = 32;
+struct SwapchainSlot {
+    std::atomic<uint64_t> handle{0};
+    std::atomic<uint32_t> width{0};
+    std::atomic<uint32_t> height{0};
+    std::atomic<uint64_t> seq{0};      // g_release_count at this swapchain's last release; 0 = never
+};
+SwapchainSlot         g_swapchains[kSwapchainSlots];
+std::atomic_flag      g_swapchains_lock = ATOMIC_FLAG_INIT;
+std::atomic<uint64_t> g_release_count{0};   // every successful release of a tracked swapchain
+std::atomic<uint64_t> g_release_mark{0};    // g_release_count when the previous xrEndFrame returned
+std::atomic<uint64_t> g_swapchains_untracked{0};   // created while the table was full
 
 // The plugin's per-frame callback, plus the in-flight count that makes clearing it safe. See
 // set_end_frame_callback() for the ordering argument -- it is the interesting part.
@@ -659,8 +680,75 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
 
     g_cb_inflight.fetch_sub(1, std::memory_order_release);
 
-    if (handled) return result;
-    return next(session, info);
+    if (!handled) result = next(session, info);
+    // Every release counted from here on belongs to the NEXT submit (swapchain_info). Same thread as the
+    // application's copies, which come after this returns.
+    g_release_mark.store(g_release_count.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return result;
+}
+
+// ---- the swapchain table ------------------------------------------------------------------------
+
+SwapchainSlot* swapchain_find(uint64_t handle) {
+    if (handle == 0) return nullptr;
+    for (SwapchainSlot& s : g_swapchains) {
+        if (s.handle.load(std::memory_order_acquire) == handle) return &s;
+    }
+    return nullptr;
+}
+
+struct SwapchainLock {
+    SwapchainLock() { while (g_swapchains_lock.test_and_set(std::memory_order_acquire)) { Sleep(0); } }
+    ~SwapchainLock() { g_swapchains_lock.clear(std::memory_order_release); }
+};
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateSwapchain(XrSession session, const XrSwapchainCreateInfo* create_info,
+                                                       XrSwapchain* swapchain) {
+    PFN_xrCreateSwapchain next = g_next_create_swapchain.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(session, create_info, swapchain);
+    if (XR_SUCCEEDED(r) && swapchain != nullptr && create_info != nullptr) {
+        const uint64_t h = (uint64_t)*swapchain;
+        SwapchainLock lock;
+        SwapchainSlot* free_slot = nullptr;
+        for (SwapchainSlot& s : g_swapchains) {
+            if (s.handle.load(std::memory_order_relaxed) == 0) { free_slot = &s; break; }
+        }
+        if (free_slot != nullptr && h != 0) {
+            free_slot->width.store(create_info->width, std::memory_order_relaxed);
+            free_slot->height.store(create_info->height, std::memory_order_relaxed);
+            free_slot->seq.store(0, std::memory_order_relaxed);
+            free_slot->handle.store(h, std::memory_order_release);   // last: a reader never sees it half-filled
+        } else {
+            g_swapchains_untracked.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    return r;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroySwapchain(XrSwapchain swapchain) {
+    PFN_xrDestroySwapchain next = g_next_destroy_swapchain.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    {
+        // Forgotten BEFORE the runtime destroys it, so the handle value can be reused by the runtime at once.
+        SwapchainLock lock;
+        if (SwapchainSlot* s = swapchain_find((uint64_t)swapchain)) s->handle.store(0, std::memory_order_release);
+    }
+    return next(swapchain);
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrReleaseSwapchainImage(XrSwapchain swapchain,
+                                                             const XrSwapchainImageReleaseInfo* release_info) {
+    PFN_xrReleaseSwapchainImage next = g_next_release_swapchain_image.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(swapchain, release_info);
+    // Counted only once the runtime has accepted it: a failed release left no new picture behind.
+    if (XR_SUCCEEDED(r)) {
+        if (SwapchainSlot* s = swapchain_find((uint64_t)swapchain)) {
+            s->seq.store(g_release_count.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        }
+    }
+    return r;
 }
 
 XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateSession(XrInstance instance,
@@ -707,7 +795,12 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroyInstance(XrInstance instance) {
         g_next_end_frame.store(nullptr, std::memory_order_release);
         g_next_create_session.store(nullptr, std::memory_order_release);
         g_next_destroy_session.store(nullptr, std::memory_order_release);
+        g_next_create_swapchain.store(nullptr, std::memory_order_release);
+        g_next_destroy_swapchain.store(nullptr, std::memory_order_release);
+        g_next_release_swapchain_image.store(nullptr, std::memory_order_release);
         g_next_gipa.store(nullptr, std::memory_order_release);
+        SwapchainLock lock;
+        for (SwapchainSlot& s : g_swapchains) s.handle.store(0, std::memory_order_release);
     }
     logf("instance destroyed (%p) -- frames_seen=%llu layers_appended=%llu mono_patched=%llu",
          (void*)instance,
@@ -752,6 +845,21 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, 
     }
     if (strcmp(name, "xrGetInstanceProcAddr") == 0) {
         *function = (PFN_xrVoidFunction)layer_xrGetInstanceProcAddr;
+        return XR_SUCCESS;
+    }
+    // The swapchain table (swapchain_info). Handed out only when the function below us resolved; a
+    // runtime without it gets its own answer, untouched.
+    if (strcmp(name, "xrCreateSwapchain") == 0 && g_next_create_swapchain.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrCreateSwapchain;
+        return XR_SUCCESS;
+    }
+    if (strcmp(name, "xrDestroySwapchain") == 0 && g_next_destroy_swapchain.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrDestroySwapchain;
+        return XR_SUCCESS;
+    }
+    if (strcmp(name, "xrReleaseSwapchainImage") == 0 &&
+        g_next_release_swapchain_image.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrReleaseSwapchainImage;
         return XR_SUCCESS;
     }
     return next(instance, name, function);
@@ -806,6 +914,10 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCr
     g_next_create_session.store  ((PFN_xrCreateSession)  resolve("xrCreateSession"),  std::memory_order_release);
     g_next_destroy_session.store ((PFN_xrDestroySession) resolve("xrDestroySession"), std::memory_order_release);
     g_next_destroy_instance.store((PFN_xrDestroyInstance)resolve("xrDestroyInstance"),std::memory_order_release);
+    g_next_create_swapchain.store((PFN_xrCreateSwapchain)resolve("xrCreateSwapchain"), std::memory_order_release);
+    g_next_destroy_swapchain.store((PFN_xrDestroySwapchain)resolve("xrDestroySwapchain"), std::memory_order_release);
+    g_next_release_swapchain_image.store((PFN_xrReleaseSwapchainImage)resolve("xrReleaseSwapchainImage"),
+                                         std::memory_order_release);
 
     const uint64_t prev = g_instance.exchange((uint64_t)*instance, std::memory_order_acq_rel);
 
@@ -883,9 +995,12 @@ XRAPI_ATTR uint64_t XRAPI_CALL api_layers_appended(void) {
 }
 
 XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
+    uint32_t tracked = 0;
+    for (const SwapchainSlot& s : g_swapchains) tracked += s.handle.load(std::memory_order_relaxed) != 0 ? 1u : 0u;
     _snprintf_s(g_status_line, sizeof(g_status_line), _TRUNCATE,
                 "%s | gate=%s | instance=%p session=%p next_end_frame=%p | frames=%llu "
-                "appended=%llu refused=%llu rejects=%llu | cb=%s | mono=%d patched=%llu frameflips=%llu",
+                "appended=%llu refused=%llu rejects=%llu passthrough=%llu | cb=%s | mono=%d patched=%llu "
+                "frameflips=%llu | swapchains=%u untracked=%llu releases=%llu",
                 g_build_stamp, g_gate_reason,
                 (void*)g_instance.load(), (void*)g_session.load(),
                 (void*)g_next_end_frame.load(),
@@ -893,10 +1008,13 @@ XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
                 (unsigned long long)g_layers_appended.load(),
                 (unsigned long long)g_batch_refused.load(),
                 (unsigned long long)g_runtime_rejects.load(),
+                (unsigned long long)g_passthrough_rejects.load(),
                 g_cb.load() != nullptr ? "set" : "none",
                 g_projection_mono.load(std::memory_order_relaxed),
                 (unsigned long long)g_mono_patched.load(std::memory_order_relaxed),
-                (unsigned long long)g_frame_mode_flips.load(std::memory_order_relaxed));
+                (unsigned long long)g_frame_mode_flips.load(std::memory_order_relaxed),
+                tracked, (unsigned long long)g_swapchains_untracked.load(std::memory_order_relaxed),
+                (unsigned long long)g_release_count.load(std::memory_order_relaxed));
     return g_status_line;
 }
 
@@ -966,6 +1084,18 @@ XRAPI_ATTR int XRAPI_CALL api_set_mono_place(float up_m, float pitch_rad) {
     return 1;
 }
 
+XRAPI_ATTR int XRAPI_CALL api_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height,
+                                             uint64_t* seq, uint64_t* mark) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    const SwapchainSlot* s = swapchain_find((uint64_t)swapchain);
+    if (s == nullptr) return 0;
+    if (width != nullptr) *width = s->width.load(std::memory_order_relaxed);
+    if (height != nullptr) *height = s->height.load(std::memory_order_relaxed);
+    if (seq != nullptr) *seq = s->seq.load(std::memory_order_relaxed);
+    if (mark != nullptr) *mark = g_release_mark.load(std::memory_order_relaxed);
+    return 1;
+}
+
 const HaloVrLayerApi g_api = {
     (uint32_t)sizeof(HaloVrLayerApi),
     HALOVR_LAYER_ABI_VERSION,
@@ -980,6 +1110,7 @@ const HaloVrLayerApi g_api = {
     api_set_projection_mono,   // appended after ABI 1; callers size-check before use
     api_set_mono_screen,       // second append; same discipline
     api_set_mono_place,        // third append; same discipline
+    api_swapchain_info,        // fourth append; same discipline
 };
 
 }   // namespace

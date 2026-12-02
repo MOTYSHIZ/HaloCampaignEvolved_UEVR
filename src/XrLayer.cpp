@@ -1152,6 +1152,8 @@ bool frame_render_dir(Vec3* dir, float* dist_cm) {
     return *dist_cm > 0.0f;
 }
 std::atomic<float> g_frame_hud_width{1.0f};      // xrlayer_set_frame_hud_width
+std::atomic<bool>  g_frame_keep_places{false};   // xrlayer_set_frame_keep_places
+std::atomic<float> g_frame_keep_aspect{0.5625f};
 std::atomic<float> g_slot_rig_fx[XRLAYER_SLOTS]{}, g_slot_rig_fy[XRLAYER_SLOTS]{}, g_slot_rig_fz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_rx[XRLAYER_SLOTS]{}, g_slot_rig_ry[XRLAYER_SLOTS]{}, g_slot_rig_rz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_ux[XRLAYER_SLOTS]{}, g_slot_rig_uy[XRLAYER_SLOTS]{}, g_slot_rig_uz[XRLAYER_SLOTS]{};
@@ -3168,9 +3170,12 @@ void pane_submit_pending() {
 // crop of it (left eye x 0..0.805 on a headset with outward-biased lenses). The frustum's centre is the image's
 // centre, not the crop's, and showing the crop put the real aim point about 12% of the frame's width off to one
 // side. Double-wide: the eyes' rectangles run from the left half's start to the right half's end, so half that
-// span is one eye. Separate swapchains: the same width from the frustum, taken from the wider tangent of the view.
-// The left image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below). If no
-// projection arrives the cell stays, which is at worst a frame of the scope's old art.
+// span is one eye. Separate swapchains (the alternating methods): the whole swapchain of the view chosen by
+// frame_pick_eye, the one really rendered for this submit; without the layer's sizes, the width from the
+// frustum's wider tangent, kept inside the views' own rectangles.
+// One image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below): the left on
+// a double-wide swapchain, the rendered one on separate swapchains. If no projection arrives the cell stays,
+// which is at worst a frame of the scope's old art.
 // THE LARGEST projection layer is the eye image. UEVR can submit a second one first, a few pixels of
 // dummy swapchain for Virtual Desktop and SteamVR's overlay; the first one there gave a black frame.
 const XrCompositionLayerProjection* eye_projection(const XrFrameEndInfo* info) {
@@ -3214,6 +3219,8 @@ std::atomic<uint32_t> g_pair_seq[kPairRing]{};   // per entry: odd = being writt
 std::atomic<uint32_t> g_pair_next{0};
 #if HALO_VR_DEV
 int g_dev_quad_window = 0;   // submit thread only: frames left in the FRAMEQUADS window
+bool g_dev_list_track = false;   // submit thread only: FRAMEQUADS is on, so the submitted list is kept
+int  g_dev_list_say = 0;         // submit thread only: 1 = log this frame's list, 2 = and the one before
 std::atomic<uint32_t> g_pair_exact{0}, g_pair_exact_miss{0};
 std::atomic<uint32_t> g_pair_exact_age[4]{};   // which placement the presented frame number found, by age
 #endif
@@ -3383,12 +3390,83 @@ void frame_match_pane(const XrFrameEndInfo* info, Frame* fr, const halo::FrameVi
 #endif
 }
 
-void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub) {
+// WHICH EYE'S IMAGE, WHEN THE EYES ARE ON TWO SWAPCHAINS (the alternating methods: UEVR's AFR and
+// Synchronized Sequential, PureDark's AFW). Only one of the two holds a picture rendered for the frame being
+// submitted: under AFW the other is the frame warper's synthesised eye, which while zoomed is the aim-locked
+// picture reprojected toward the head, i.e. garbage; under AFR it is a frame older. The application copies
+// the rendered eye into its swapchain first and the other second (AFW: the warper's output; AFR: the eye
+// rendered next), so the API layer's release order says which is which, for this exact submit, on any
+// method, with no game-thread pairing. Released first since the last submit wins (scopeframeeye picks
+// another rule for an A/B); neither released keeps the last choice; an older layer without swapchain_info
+// keeps view 0, the behaviour before the rule.
+struct FrameEyePick {
+    uint32_t view = 0;
+    int      mode = 0;
+    bool     info = false;
+    uint32_t width[2] = {0, 0}, height[2] = {0, 0};
+    uint64_t seq[2] = {0, 0}, mark = 0;
+};
+#if HALO_VR_DEV
+std::atomic<uint32_t> g_pick_n[4]{};   // chose view 0, chose view 1, neither released, info unavailable
+#endif
+
+FrameEyePick frame_pick_eye(const XrCompositionLayerProjection* proj) {
+    CFG_HOOK_READ;   // the submit thread
+    static uint32_t s_last = 0;
+    FrameEyePick p{};
+    p.mode = g_cfg.scope_frame_eye;
+    uint64_t mark1 = 0;
+    p.info = xrbridge_swapchain_info(proj->views[0].subImage.swapchain, &p.width[0], &p.height[0], &p.seq[0], &p.mark) &&
+             xrbridge_swapchain_info(proj->views[1].subImage.swapchain, &p.width[1], &p.height[1], &p.seq[1], &mark1);
+    int why = 3;
+    if (p.mode == 1) {
+        p.view = 0;
+        why = 0;
+    } else if (p.mode == 2) {
+        p.view = 1;
+        why = 1;
+    } else if (!p.info) {
+        p.view = 0;
+        p.width[0] = p.width[1] = 0;   // a half-answered pair is not trusted for the rectangle either
+        static bool s_said = false;
+        if (!s_said) {
+            s_said = true;
+            logf("AIM FRAME: the API layer cannot say which eye was rendered (swapchain_info unavailable: an "
+                 "older layer, or a swapchain it did not see created); the frame shows view 0");
+        }
+    } else {
+        const bool fresh0 = p.seq[0] > p.mark, fresh1 = p.seq[1] > p.mark;
+        if (fresh0 && fresh1) {
+            const bool first0 = p.seq[0] < p.seq[1];
+            p.view = (p.mode == 3) ? (first0 ? 1u : 0u) : (first0 ? 0u : 1u);
+            why = (int)p.view;
+        } else if (fresh0 || fresh1) {
+            p.view = fresh0 ? 0u : 1u;
+            why = (int)p.view;
+        } else {
+            p.view = s_last;
+            why = 2;
+        }
+    }
+    s_last = p.view;
+#if HALO_VR_DEV
+    g_pick_n[why].fetch_add(1, std::memory_order_relaxed);
+#else
+    (void)why;
+#endif
+    return p;
+}
+
+
+// `quiet`: no log lines, for the copy a plain frame parks (PLACES IN THE LAYER LIST).
+void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub,
+                          bool quiet = false) {
+    (void)quiet;
 #if HALO_VR_DEV
     // WHAT THE FRAME'S QUAD IS GIVEN, about every 2 s while it is up: the answer when the frame is black.
     static uint64_t s_said_at = 0;
     const uint64_t now_ms = GetTickCount64();
-    const bool say = now_ms - s_said_at > 2000;
+    const bool say = !quiet && now_ms - s_said_at > 2000;
     if (say) s_said_at = now_ms;
     if (say) {
         char kinds[96] = {0};
@@ -3404,13 +3482,21 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
 #endif
     const XrCompositionLayerProjection* proj = eye_projection(info);
     if (proj != nullptr) {
-        XrSwapchainSubImage out = proj->views[0].subImage;
-        if (proj->viewCount >= 2 && proj->views[1].subImage.swapchain == out.swapchain) {
+        const bool separate = proj->viewCount >= 2 && proj->views[1].subImage.swapchain != proj->views[0].subImage.swapchain;
+        FrameEyePick pick{};
+        if (separate) pick = frame_pick_eye(proj);
+        const uint32_t k = pick.view;
+        XrSwapchainSubImage out = proj->views[k].subImage;
+        if (proj->viewCount >= 2 && !separate) {
             const XrRect2Di r = proj->views[1].subImage.imageRect;
             const int32_t span = r.offset.x + r.extent.width - out.imageRect.offset.x;
             if (span >= out.imageRect.extent.width) out.imageRect.extent.width = span / 2;
+        } else if (separate && pick.width[k] > 0) {
+            // The whole swapchain: the zoomed frustum is symmetric and fills it, the view's rectangle is its crop.
+            out.imageRect.offset.x = 0;
+            out.imageRect.extent.width = (int32_t)pick.width[k];
         } else {
-            const XrFovf f = proj->views[0].fov;
+            const XrFovf f = proj->views[k].fov;
             const float tl = tanf(f.angleLeft), tr = tanf(f.angleRight);
             const float wider = -tl > tr ? -tl : tr;
             if (tr - tl > 0.0f) {
@@ -3418,6 +3504,17 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
                 const int32_t x = out.imageRect.offset.x + (int32_t)((-tl - wider) * px);
                 out.imageRect.offset.x = x > 0 ? x : 0;
                 out.imageRect.extent.width = (int32_t)(2.0f * wider * px + 0.5f);
+                if (separate) {
+                    // Size unknown (older layer): never past the furthest edge either view covers, or the runtime
+                    // refuses the rectangle and the frame falls back to the app's raw projection.
+                    const XrRect2Di& r0 = proj->views[0].subImage.imageRect;
+                    const XrRect2Di& r1 = proj->views[1].subImage.imageRect;
+                    const int32_t e0 = r0.offset.x + r0.extent.width, e1 = r1.offset.x + r1.extent.width;
+                    const int32_t edge = e0 > e1 ? e0 : e1;
+                    if (out.imageRect.offset.x + out.imageRect.extent.width > edge) {
+                        out.imageRect.extent.width = edge - out.imageRect.offset.x;
+                    }
+                }
             }
         }
         // PIXELS ARE NOT SQUARE IN ANGLE. The runtime sizes the eye image for its own panel, so a pixel can
@@ -3427,8 +3524,8 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
         // The submitted view's own FOV and rectangle give the ratio, for either swapchain layout.
         float tall = 1.0f;
         {
-            const XrFovf f = proj->views[0].fov;
-            const XrExtent2Di e = proj->views[0].subImage.imageRect.extent;
+            const XrFovf f = proj->views[k].fov;
+            const XrExtent2Di e = proj->views[k].subImage.imageRect.extent;
             const float span_x = tanf(f.angleRight) - tanf(f.angleLeft);
             const float span_y = tanf(f.angleUp) - tanf(f.angleDown);
             if (span_x > 0.0f && span_y > 0.0f && e.width > 0 && e.height > 0) {
@@ -3456,6 +3553,16 @@ void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwap
                  b ? b->imageRect.offset.x : 0, b ? b->imageRect.offset.y : 0, b ? b->imageRect.extent.width : 0,
                  b ? b->imageRect.extent.height : 0, out.imageRect.offset.x, out.imageRect.offset.y,
                  out.imageRect.extent.width, out.imageRect.extent.height, tall, sn.size_m, sn.size_h_m);
+            if (separate) {
+                logf("AIM FRAME picture: separate swapchains, showing view %u (scopeframeeye=%d); swapchain sizes "
+                     "%ux%u / %ux%u; released since the last submit: view0 %lld, view1 %lld (seq - mark; <= 0 = not "
+                     "this submit); since last line: chose0 %u chose1 %u neither %u info-unavailable %u",
+                     k, pick.mode, pick.width[0], pick.height[0], pick.width[1], pick.height[1],
+                     pick.info ? (long long)(pick.seq[0] - pick.mark) : -999LL,
+                     pick.info ? (long long)(pick.seq[1] - pick.mark) : -999LL,
+                     g_pick_n[0].exchange(0), g_pick_n[1].exchange(0), g_pick_n[2].exchange(0),
+                     g_pick_n[3].exchange(0));
+            }
         }
 #endif
         *sub = out;
@@ -3492,6 +3599,109 @@ uint32_t frame_emit_hud(const XrFrameEndInfo* info, const XrCompositionLayerQuad
     }
     return n;
 }
+
+// PLACES IN THE LAYER LIST THAT KEEP THEIR PICTURE (scopeframekeepplaces).
+//
+// SteamVR's OpenXR runtime copies each quad's picture into shared textures it keeps per quad, numbered by
+// the quad's PLACE in the submitted list, and rebuilds a place's textures when the picture submitted there
+// changes size (its client log: "Created shared texture 'Scene resize ...'", three per place, at every
+// switch). On the frame it rebuilds them it shows the place's PREVIOUS picture on the new quad. Going into
+// the Aim Frame changed what every place held: the place of the app's HUD quad took the frame, the first
+// marker's took the HUD copy and the next one's took the reticule. So for one frame the frame showed the
+// HUD on black, the HUD copy showed a marker's icon across the whole frame, and a marker sat on the
+// reticule.
+//
+// With this on both kinds of frame submit the same list, place for place:
+//
+//   plain frame       app HUD quad         | frame picture, parked | HUD copy, parked | markers         | reticule
+//   Aim Frame frame   app HUD quad, parked | the frame             | HUD copy         | markers, parked | reticule
+//
+// (the API layer drops the app's own quads on an Aim Frame frame, so the parked copy there is ours). Each
+// place then holds the same picture at the same size on both sides of the switch, and only poses and
+// sizes change. A parked quad is a millimetre across and far below the floor: it keeps its place and its
+// picture and covers no pixel. List order is unchanged for a runtime that composites in list order.
+XrCompositionLayerQuad g_keep_pane;                   // plain frames: the frame's picture, parked
+XrCompositionLayerQuad g_keep_app[2];                 // the app's quads, parked
+XrCompositionLayerQuad g_keep_mark[XRLAYER_SLOTS];    // Aim Frame frames: the last plain frame's markers, parked
+int      g_keep_mark_slot[XRLAYER_SLOTS];             // submit thread only: those markers' slots, in list order
+uint32_t g_keep_mark_n = 0;
+
+void park_quad(XrCompositionLayerQuad* q) {
+    q->pose.orientation = XrQuaternionf{0.0f, 0.0f, 0.0f, 1.0f};
+    q->pose.position = XrVector3f{0.0f, -20.0f, 0.0f};
+    q->size = XrExtent2Df{0.001f, 0.001f};
+}
+
+uint32_t app_quad_count(const XrFrameEndInfo* info) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < info->layerCount && n < 2; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base != nullptr && base->type == XR_TYPE_COMPOSITION_LAYER_QUAD) ++n;
+    }
+    return n;
+}
+
+// The same quads frame_emit_hud copies, in the same order, parked.
+uint32_t keep_emit_app(const XrFrameEndInfo* info, XrSpace space, const XrCompositionLayerBaseHeader** out,
+                       uint32_t room) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < info->layerCount && n < room && n < 2; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
+        XrCompositionLayerQuad& q = g_keep_app[n];
+        q = *reinterpret_cast<const XrCompositionLayerQuad*>(base);
+        q.next = nullptr;
+        q.space = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        park_quad(&q);
+        out[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+    }
+    return n;
+}
+
+#if HALO_VR_DEV
+// THE WHOLE LIST AROUND A SWITCH (switchtiming >= 1): every quad of the frame before a switch and the three
+// after it, in the order submitted, with the picture each one shows. A place whose picture or picture size
+// differs between the "before" list and the first "after" list is one SteamVR rebuilds on the switch.
+struct DevQuad { bool app; void* sc; int32_t x, y, w, h; float sw, sh; uint64_t flags; };
+constexpr uint32_t kDevQuads = 24;
+DevQuad  g_dev_list_prev[kDevQuads];
+uint32_t g_dev_list_prev_n = 0, g_dev_list_prev_frame = 0;
+
+void dev_list_say(const char* when, uint32_t frame, bool eye, const DevQuad* list, uint32_t n) {
+    logf("FRAMEQUADS list %s: frame %u %s, %u quad(s) in list order%s", when, frame, eye ? "AIM FRAME" : "plain", n,
+         eye ? " (the API layer drops the app's own)" : "");
+    for (uint32_t i = 0; i < n; ++i) {
+        const DevQuad& d = list[i];
+        logf("FRAMEQUADS   [%u] %s swapchain %p rect (%d,%d %dx%d) quad %.3f x %.3f m %s", i, d.app ? "app " : "ours",
+             d.sc, d.x, d.y, d.w, d.h, d.sw, d.sh, d.flags ? "alpha-blended" : "OPAQUE");
+    }
+}
+
+void dev_list_note(const XrFrameEndInfo* info, const XrCompositionLayerBaseHeader* const* ours, uint32_t n_ours,
+                   uint32_t frame, bool eye) {
+    DevQuad  cur[kDevQuads];
+    uint32_t n = 0;
+    auto add = [&](const XrCompositionLayerBaseHeader* base, bool app) {
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_QUAD || n >= kDevQuads) return;
+        const auto* q = reinterpret_cast<const XrCompositionLayerQuad*>(base);
+        cur[n++] = DevQuad{app, (void*)q->subImage.swapchain, q->subImage.imageRect.offset.x,
+                           q->subImage.imageRect.offset.y, q->subImage.imageRect.extent.width,
+                           q->subImage.imageRect.extent.height, q->size.width, q->size.height,
+                           (uint64_t)q->layerFlags};
+    };
+    for (uint32_t i = 0; i < info->layerCount; ++i) add(info->layers[i], true);
+    for (uint32_t i = 0; i < n_ours; ++i) add(ours[i], false);
+    if ((g_dev_list_say & 2) != 0 && g_dev_list_prev_n > 0) {
+        dev_list_say("before", g_dev_list_prev_frame, !eye, g_dev_list_prev, g_dev_list_prev_n);
+    }
+    if (g_dev_list_say != 0) dev_list_say("after", frame, eye, cur, n);
+    g_dev_list_say = 0;
+    memcpy(g_dev_list_prev, cur, sizeof(DevQuad) * n);
+    g_dev_list_prev_n = n;
+    g_dev_list_prev_frame = frame;
+}
+#endif
 
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
@@ -3649,11 +3859,13 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         static int  s_last_kind = -1, s_after = 99;
         static bool s_have_prev = false;
         static char s_prev[320];
+        g_dev_list_track = fv_frame && g_cfg.switch_timing >= 1;
         if (fv_frame && g_cfg.switch_timing >= 1) {
             const int kind = fv_eye_frame ? 1 : 0;
             if (s_last_kind != -1 && kind != s_last_kind) {
                 s_after = 0;
                 if (s_have_prev) logf("FRAMEQUADS before: %s", s_prev);
+                g_dev_list_say |= 2;
             }
             s_last_kind = kind;
             uint32_t n_quad = 0, n_proj = 0;
@@ -3681,7 +3893,12 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         p.ang * 57.29578f, p.pose.position.x, p.pose.position.y, p.pose.position.z, p.tick,
                         r.valid ? "on" : "off", r.size_m, r.ang * 57.29578f, r.pose.position.x, r.pose.position.y,
                         r.pose.position.z, r.tick, n_quad, n_proj, pw, ph, pvc, g_game_tick.load(std::memory_order_relaxed));
-            if (s_after < 3) { logf("FRAMEQUADS +%d: %s", s_after, line); ++s_after; g_dev_quad_window = 1; }
+            if (s_after < 3) {
+                logf("FRAMEQUADS +%d: %s", s_after, line);
+                ++s_after;
+                g_dev_quad_window = 1;
+                g_dev_list_say |= 1;
+            }
             memcpy(s_prev, line, sizeof(s_prev));
             s_have_prev = true;
         }
@@ -3866,6 +4083,27 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         n_use = budget;
     }
 
+    // PLACES IN THE LAYER LIST (above produce_layers). Decided here, before the swapchain is touched, like the
+    // budget: a frame without room for its parked quads submits the list as before.
+    bool keep = false;
+    XrSwapchainSubImage keep_sub{};
+    if (fv_frame && g_frame_keep_places.load(std::memory_order_relaxed)) {
+        bool pane_listed = false;
+        for (uint32_t k = 0; k < n_use; ++k) pane_listed = pane_listed || draw[k].slot == XRLAYER_SLOT_PANE;
+        const uint32_t n_app = app_quad_count(info);
+        if (eye_frame) {
+            // The frame and the reticule, the HUD copies, the app's quads parked, the markers parked.
+            keep = pane_listed && n_use + 2 * n_app + g_keep_mark_n <= budget;
+        } else if (!pane_listed && g_layer_mode_game.load(std::memory_order_relaxed) == 0) {
+            Snapshot shape{};
+            shape.size_m = 1.0f;
+            shape.size_h_m = g_frame_keep_aspect.load(std::memory_order_relaxed);
+            frame_show_eye_image(info, shape, &keep_sub, true);
+            keep = keep_sub.swapchain != XR_NULL_HANDLE && n_use + 1 + n_app <= budget;
+        }
+    }
+    if (!keep && !eye_frame) g_keep_mark_n = 0;   // this plain frame parks nothing, so there is nothing to mirror
+
     // ---- acquire / wait / blit / release ----
     uint32_t idx = 0;
     XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -4041,15 +4279,47 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         return q;
     };
     int k_ret = -1, k_pane = -1;
+    if (keep && !eye_frame) {
+        // The frame's picture and the HUD copy, parked in the places they take while the frame is up.
+        XrCompositionLayerQuad& q = g_keep_pane;
+        q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags    = 0;   // as the frame's own quad
+        q.space         = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.subImage      = keep_sub;
+        park_quad(&q);
+        out[n_ours++] = (const XrCompositionLayerBaseHeader*)&q;
+        n_ours += keep_emit_app(info, space, out + n_ours, out_capacity - n_ours);
+        g_keep_mark_n = 0;
+    }
     for (int k = (int)n_use - 1; k >= 0; --k) {
         const int s = draw[k].slot;
         if (s == XRLAYER_SLOT_RETICULE) { k_ret  = k; continue; }
         if (s == XRLAYER_SLOT_PANE)     { k_pane = k; continue; }
+        if (keep && !eye_frame && g_keep_mark_n < XRLAYER_SLOTS) g_keep_mark_slot[g_keep_mark_n++] = s;
         emit_slot(k);
     }
     if (k_pane >= 0) {
+        // The app's quads, parked, in the places the app's own hold on a plain frame.
+        if (keep && eye_frame) n_ours += keep_emit_app(info, space, out + n_ours, out_capacity - n_ours);
         const XrCompositionLayerQuad& pane_q = emit_slot(k_pane);
         if (eye_frame) n_ours += frame_emit_hud(info, pane_q, space, out + n_ours, out_capacity - n_ours);
+        // The last plain frame's markers, parked, so the reticule keeps its place too.
+        for (uint32_t i = 0; keep && eye_frame && i < g_keep_mark_n; ++i) {
+            if (n_ours + (k_ret >= 0 ? 1u : 0u) >= out_capacity) break;
+            const Cell& c = g_cell[g_keep_mark_slot[i]];
+            XrCompositionLayerQuad& q = g_keep_mark[i];
+            q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+            q.layerFlags    = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            q.space         = space;
+            q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            q.subImage.swapchain        = g_swapchain;
+            q.subImage.imageRect.offset = {c.x, c.y};
+            q.subImage.imageRect.extent = {c.dim, cell_h(c)};
+            q.subImage.imageArrayIndex  = 0;
+            park_quad(&q);
+            out[n_ours++] = (const XrCompositionLayerBaseHeader*)&q;
+        }
     }
 
     // ---- SCOPE PANE RETICULE -------------------------------------------------------------------
@@ -4273,6 +4543,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // was left for it.
     if (k_ret >= 0) reticule_front_clamp(emit_slot(k_ret), space, info->displayTime);
 
+#if HALO_VR_DEV
+    if (g_dev_list_track) dev_list_note(info, out, n_ours, presented.frame, fv_eye_frame);
+#endif
     return n_ours;
 }
 
@@ -4799,6 +5072,10 @@ void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm) {
 
 void xrlayer_clear_frame_render_dir() { g_frd_at_ms.store(0, std::memory_order_release); }
 void xrlayer_set_frame_hud_width(float multiple) { g_frame_hud_width.store(multiple, std::memory_order_relaxed); }
+void xrlayer_set_frame_keep_places(bool on, float height_over_width) {
+    g_frame_keep_aspect.store(height_over_width, std::memory_order_relaxed);
+    g_frame_keep_places.store(on, std::memory_order_relaxed);
+}
 
 bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up) {
     if (!g_rig_have.load(std::memory_order_acquire)) return false;

@@ -411,6 +411,10 @@ void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm);
 // Any thread: forget it (the frame came down).
 void xrlayer_clear_frame_render_dir();
 void xrlayer_set_frame_hud_width(float multiple);
+// Any thread: whether plain frames and Aim Frame frames submit the same list of quads (scopeframekeepplaces,
+// see PLACES IN THE LAYER LIST in XrLayer.cpp), and the frame's height over its width, which sizes the
+// picture a plain frame parks for it.
+void xrlayer_set_frame_keep_places(bool on, float height_over_width);
 bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up);
 
 void xrlayer_set_quad_rig_relative(int slot, bool on, const Vec3& rig_pos, const Vec3& rig_fwd,

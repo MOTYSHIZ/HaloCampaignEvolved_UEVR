@@ -211,6 +211,21 @@ typedef struct HaloVrLayerApi {
     // struct_size discipline -- call through XrLayerBridge.cpp: xrbridge_set_mono_place.
     // Returns 1 when accepted, 0 when the layer is gated off.
     int (XRAPI_PTR *set_mono_place)(float up_m, float pitch_rad);
+    // WHICH EYE IMAGE WAS REALLY RENDERED FOR THIS SUBMIT. Under the alternating methods (AFR, and
+    // PureDark's AFW) the projection layer's two views sit on two swapchains, and only one of them
+    // holds a picture rendered for the frame being submitted: under AFW the other is the frame
+    // warper's synthesised eye, under AFR it is a frame older. The layer counts every swapchain
+    // image the application releases, so the order tells them apart.
+    //   width/height: the swapchain's size as created. seq: the global release count at this
+    //   swapchain's last release (0 = never released). mark: the count when the previous
+    //   xrEndFrame returned. A swapchain with seq > mark was released for the frame now being
+    //   submitted. Only the application's swapchains are counted; anything created through
+    //   get_proc is below the layer and invisible to it.
+    // Returns 1 when the swapchain is known, 0 otherwise (unknown handle, gated off, table full).
+    // Fourth append after ABI 1, same struct_size discipline -- call through XrLayerBridge.cpp:
+    // xrbridge_swapchain_info. Callable from the end-frame callback.
+    int (XRAPI_PTR *swapchain_info)(XrSwapchain swapchain, uint32_t* width, uint32_t* height,
+                                    uint64_t* seq, uint64_t* mark);
 } HaloVrLayerApi;
 
 // THE SIZE ABI 1 SHIPPED WITH -- every field above the append line. A layer reporting at least

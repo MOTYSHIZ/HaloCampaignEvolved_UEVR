@@ -3391,9 +3391,27 @@ struct Config {
     bool  scope_frame_mono = true;
     float scope_frame_strength = 1.0f;  // multiplies the game's zoom; 1 = the flat game's picture
     float scope_frame_hud_width = 1.0f; // the game's HUD across the frame: above 1 moves its elements outward
+    // THE LAYER LIST KEEPS ITS SHAPE ACROSS THE SWITCH (scopeframekeepplaces). SteamVR's OpenXR runtime keeps
+    // its copy of each quad's picture by the quad's place in the submitted list, and for one frame shows a
+    // place's previous picture on a quad that took it over. Going into the Aim Frame every place changed hands,
+    // so the frame's first frame showed a marker's icon across the whole frame. 1 = plain frames carry the
+    // frame's picture and HUD as parked quads and Aim Frame frames carry the plain frame's quads parked, so
+    // each place holds the same picture on both sides of the switch. Costs the runtime two more full-size
+    // pictures per plain frame, which is why it is off until that is measured. 0 = the list as before.
+    bool  scope_frame_keep_places = false;
     // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
     // on-foot aim, so the plane, the layers and the HUD can be seen headless. 0 = off.
     float scope_frame_force = 0.0f;
+    // ALTERNATING RENDERING (AFR, PureDark's AFW). Kill switches for the two rules that keep the frame's
+    // picture steady there; both stay compiled in release. See frame_show_eye_image in XrLayer.cpp.
+    // scopeframeeye: which eye image the frame shows when the two eyes are on separate swapchains.
+    // 0 = the one the application released FIRST for this submit (under AFW the really rendered eye, never
+    // the frame warper's), 1 = always view 0 (the behaviour before the rule), 2 = always view 1,
+    // 3 = the one released LAST.
+    int   scope_frame_eye = 0;
+    // scopeframecentre: while the frame is up under an alternating method, every view is rendered from the
+    // head's centre, so the frames shown by turns do not jump an IPD sideways. 0 = each eye's own position.
+    bool  scope_frame_centre = true;
     // [dev build] Records the frame's placement for this many rendered frames while it is up, then writes
     // aimframe_trace_frames.csv / aimframe_trace_ticks.csv to the profile folder. 0 = off.
     int   scope_frame_trace = 0;
