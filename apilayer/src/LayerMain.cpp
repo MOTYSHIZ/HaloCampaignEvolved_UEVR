@@ -105,8 +105,10 @@ std::atomic<PFN_xrDestroySwapchain>     g_next_destroy_swapchain{nullptr};
 std::atomic<PFN_xrReleaseSwapchainImage> g_next_release_swapchain_image{nullptr};
 
 // THE APPLICATION'S SWAPCHAINS AND THEIR RELEASE ORDER (see swapchain_info in XrLayerAbi.h). A fixed
-// table: UEVR makes a handful of swapchains (eyes, depth, UI quads) and 32 is far past that. Create and
-// destroy take the spinlock; the release path only scans the handles, without it. A full table or an
+// table: UEVR makes a handful of swapchains (eyes, depth, UI quads) and 32 is far past that. Create, destroy
+// and the release count take the spinlock (uncontended but for a swapchain being made or destroyed, a few
+// times a session), so a release racing a destroy can never stamp the slot a new swapchain just took. Only
+// the plugin's read (swapchain_info) scans without it. A full table or an
 // unknown handle is passed through untouched -- this bookkeeping never fails an application call.
 // Zero-initialised atomics: constant initialisation, so nothing runs at load in a foreign process.
 constexpr uint32_t kSwapchainSlots = 32;
@@ -744,6 +746,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrReleaseSwapchainImage(XrSwapchain swapcha
     const XrResult r = next(swapchain, release_info);
     // Counted only once the runtime has accepted it: a failed release left no new picture behind.
     if (XR_SUCCEEDED(r)) {
+        SwapchainLock lock;
         if (SwapchainSlot* s = swapchain_find((uint64_t)swapchain)) {
             s->seq.store(g_release_count.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         }
