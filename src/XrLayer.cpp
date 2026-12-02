@@ -3656,20 +3656,31 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                 if (s_have_prev) logf("FRAMEQUADS before: %s", s_prev);
             }
             s_last_kind = kind;
-            uint32_t n_quad = 0;
+            uint32_t n_quad = 0, n_proj = 0;
+            int32_t pw = -1, ph = -1, pvc = 0;   // the first projection layer's view 0 rectangle
             for (uint32_t i = 0; i < info->layerCount; ++i) {
-                if (info->layers[i] != nullptr && info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD) ++n_quad;
+                const XrCompositionLayerBaseHeader* lb = info->layers[i];
+                if (lb == nullptr) continue;
+                if (lb->type == XR_TYPE_COMPOSITION_LAYER_QUAD) ++n_quad;
+                if (lb->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+                    const auto* pl = reinterpret_cast<const XrCompositionLayerProjection*>(lb);
+                    if (n_proj++ == 0 && pl->views != nullptr && pl->viewCount > 0) {
+                        pw = pl->views[0].subImage.imageRect.extent.width;
+                        ph = pl->views[0].subImage.imageRect.extent.height;
+                        pvc = (int32_t)pl->viewCount;
+                    }
+                }
             }
             const Snapshot& p = fr.slot[XRLAYER_SLOT_PANE];
             const Snapshot& r = fr.slot[XRLAYER_SLOT_RETICULE];
             char line[320];
             _snprintf_s(line, sizeof(line), _TRUNCATE,
                         "frame %u %s: pane %s %.2f m %.1f deg at (%.2f %.2f %.2f) tick %u; reticule %s %.3f m %.2f deg "
-                        "at (%.2f %.2f %.2f) tick %u; app quads %u; game tick %u",
+                        "at (%.2f %.2f %.2f) tick %u; app quads %u; app projections %u (view 0 %dx%d, %d views); game tick %u",
                         presented.frame, kind ? "AIM FRAME" : "plain", p.valid ? "on" : "off", p.size_m,
                         p.ang * 57.29578f, p.pose.position.x, p.pose.position.y, p.pose.position.z, p.tick,
                         r.valid ? "on" : "off", r.size_m, r.ang * 57.29578f, r.pose.position.x, r.pose.position.y,
-                        r.pose.position.z, r.tick, n_quad, g_game_tick.load(std::memory_order_relaxed));
+                        r.pose.position.z, r.tick, n_quad, n_proj, pw, ph, pvc, g_game_tick.load(std::memory_order_relaxed));
             if (s_after < 3) { logf("FRAMEQUADS +%d: %s", s_after, line); ++s_after; g_dev_quad_window = 1; }
             memcpy(s_prev, line, sizeof(s_prev));
             s_have_prev = true;
