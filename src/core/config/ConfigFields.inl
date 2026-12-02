@@ -2110,6 +2110,9 @@
     float reload_hint_alpha = 1.0f;        // reloadhintalpha: times the material's own opacity
     int   reload_insert_delay_ms = 2500;   // reloadinsertdelay: the INSERT hint, this long after a magazine is in the hand and not pushed in
     bool  reload_hint_turn = true;         // reloadhintturn: hints on the gun turn with it (else they face you)
+    // reloadhintbeltitem (dev, experimental): the MAG / SHELL hint anchored on the drawn belt item, its top read from the
+    // mesh asset and its offset in that item's frame. Off = the body's frame at the belt, as calibrated hints were saved.
+    bool  reload_hint_belt_item = false;
     float reload_hint_glow = 0.1f;         // reloadhintglow: times the look's own emissive strength (0.1: blue, see-through; FA 2026-11-24)
     char  reload_hint_color[48] = "0.3,0.75,1";   // reloadhintcolor: the outline's colour, r,g,b (the HUD's blue)
     int   reload_prompt_font = 0;          // reloadpromptfont: 0 the game's Oxanium, 1 the game's Normative Pro, 2 Windows' Bahnschrift

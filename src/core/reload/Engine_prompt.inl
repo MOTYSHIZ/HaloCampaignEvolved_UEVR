@@ -85,7 +85,7 @@ bool prompt_mesh_top_asset(API::UObject* m, Vec3* out) {
 bool prompt_mesh_top(API::UObject* m, Vec3* out) {
     auto* cls = m != nullptr ? m->get_class() : nullptr;
     auto* fn = cls != nullptr ? cls->find_function(L"K2_GetComponentBounds") : nullptr;
-    if (fn == nullptr) return prompt_mesh_top_asset(m, out);
+    if (fn == nullptr) return g_cfg.reload_hint_belt_item && prompt_mesh_top_asset(m, out);
     auto* po = fn->find_property(L"Origin");
     auto* pe = fn->find_property(L"BoxExtent");
     alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
@@ -99,7 +99,7 @@ bool prompt_mesh_top(API::UObject* m, Vec3* out) {
     for (int i = 0; i < 3; ++i) { s_pr_top_o[i] = (float)o[i]; s_pr_top_e[i] = (float)e[i]; }
 #endif
     for (int i = 0; i < 3; ++i) if (!std::isfinite(o[i]) || !std::isfinite(e[i])) return false;
-    if (std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]) < 1e-3 || e[2] <= 0.0 || e[2] > 50.0) return prompt_mesh_top_asset(m, out);
+    if (std::fabs(o[0]) + std::fabs(o[1]) + std::fabs(o[2]) < 1e-3 || e[2] <= 0.0 || e[2] > 50.0) return g_cfg.reload_hint_belt_item && prompt_mesh_top_asset(m, out);
     *out = Vec3{(float)o[0], (float)o[1], (float)(o[2] + e[2])};
     return true;
 }
@@ -169,6 +169,8 @@ void prompt_default_rot(float rot[3]) { rot[0] = 0.0f; rot[1] = g_cfg.aim_left_h
 bool prompt_part_frame(int kind, Vec3* centre, Quat* q) {
     Vec3 rot{};
     if (kind == 1 || kind == 2) {
+        // Off by default (reloadhintbeltitem): MAG / SHELL stay in the body's frame at the belt, where saved hints were placed.
+        if (!g_cfg.reload_hint_belt_item) return false;
         auto* bm = s_pr_belt_mesh.get();
         const bool fresh = bm != nullptr && s_engine_tick - s_pr_belt_mesh_tick <= 30u;
         const bool top = fresh && prompt_mesh_top(bm, centre);
