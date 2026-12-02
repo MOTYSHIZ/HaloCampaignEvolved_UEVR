@@ -7483,7 +7483,7 @@ void update() {
 #if HALO_VR_DEV
     // SCOPEDEV state line, ~2 s: every input the scope's gates consume, so a dead pane is
     // explainable from the log alone (the aim-servo `blocked(reason)` idea, applied here).
-    if ((tick % 64) == 33) {
+    if (g_cfg.diag_log && (tick % 64) == 33) {
         API::get()->log_info("[Halo-CampE-UEVR] SCOPEDEV state: active=%d edges=%u ltmax=%u "
                              "captures=%u havevp=%d inmenu=%d stick=%d devray=%d scope=%d",
                              (int)g_scope_active.load(), g_scope_lt_edges.load(),
@@ -7713,7 +7713,7 @@ void update() {
                 API::VR::set_standing_origin(n);
 #if HALO_VR_DEV
                 static uint32_t last = 0;
-                if (tick - last >= 60) {
+                if (g_cfg.diag_log && tick - last >= 60) {
                     last = tick;
                     // WHAT MOVED vs WHAT WAS MEASURED. This used to print the head's drift as "absorbed",
                     // which is only true when the leash itself did the moving. Auto height moves Y alone
@@ -9088,7 +9088,7 @@ void update() {
         // IS the error source, and `swing` converts it to the angle it costs. Under mode 0 both
         // should stay flat while you walk. If they do not differ between modes, the two origins are
         // not in the space this assumes and the whole sightline needs re-deriving, not tuning.
-        {
+        if (g_cfg.diag_log) {   // the SIGHTLINE line (dev builds; diaglog)
             static uint32_t last = 0;
             if (tick - last >= 60) {
                 last = tick;
@@ -10168,7 +10168,7 @@ void update() {
             }
 #if HALO_VR_DEV
             // Does the mesh keep following its parent with no writes from us? Read, never assume.
-            if (mesh_standdown && (tick % 64u) == 0u && g_rig_parent != nullptr) {
+            if (g_cfg.diag_log && mesh_standdown && (tick % 64u) == 0u && g_rig_parent != nullptr) {
                 Vec3 prot{}, rrot{}, ploc{}, rloc{};
                 if (call_ret_vec3(g_rig_parent, L"K2_GetComponentRotation", &prot) &&
                     call_ret_vec3(rig, L"K2_GetComponentRotation", &rrot) &&
@@ -10577,7 +10577,7 @@ void update() {
             // it, game-space hand, the parent it is made relative to, the relative value actually
             // written, and the world rotation that composes out. Whichever column stops tracking
             // the controller is the bug.
-            if ((tick % 45) == 0) {
+            if (g_cfg.diag_log && (tick % 45) == 0) {
                 float gp = 0.0f, gy = 0.0f, gr = 0.0f, hp = 0.0f, hy = 0.0f, hr = 0.0f;
                 quat_to_rotator(q_gun.x,  q_gun.y,  q_gun.z,  q_gun.w,  &gp, &gy, &gr);
                 quat_to_rotator(q_ctrl.x, q_ctrl.y, q_ctrl.z, q_ctrl.w, &hp, &hy, &hr);
