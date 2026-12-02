@@ -221,6 +221,9 @@ void* make_stub(void* orig) {
 }
 
 void resolve() {
+    // A one-off read of the whole executable: below normal priority, so it never competes with the game's
+    // own threads for a core at mission start.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     HMODULE exe = GetModuleHandleW(nullptr);
     const ULONGLONG t0 = GetTickCount64();
     const uintptr_t str = find_wide_string(exe, kHeapName);
