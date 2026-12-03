@@ -194,6 +194,16 @@ bool xrbridge_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* h
     return api->swapchain_info(swapchain, width, height, seq, mark) == 1;
 }
 
+XrSpace xrbridge_hand_space(uint32_t hand, uint32_t kind) {
+    const HaloVrLayerApi* api = xrbridge_api();
+    if (api == nullptr) return XR_NULL_HANDLE;
+    // Fifth append. A layer built before it ends at swapchain_info: no space, and the quads stay where they are.
+    constexpr size_t kNeed = offsetof(HaloVrLayerApi, hand_space)
+                           + sizeof(((HaloVrLayerApi*)nullptr)->hand_space);
+    if (api->struct_size < kNeed || api->hand_space == nullptr) return XR_NULL_HANDLE;
+    return api->hand_space(hand, kind);
+}
+
 const char* xrbridge_status() {
     if (g_state.load(std::memory_order_acquire) < 0) return "not probed";
     if (g_api != nullptr && g_api->status != nullptr) {

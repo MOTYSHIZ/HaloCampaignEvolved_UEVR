@@ -2070,6 +2070,13 @@ struct Config {
     // 1500 sits between the two with room on both sides. It was a hardcoded 250 ms, which is BELOW
     // this title's worst hitch, so every hitch flashed the ring. Lower it only to reproduce that.
     int   xr_layer_hold_ms = 1500;
+    // HAND-BORNE QUADS IN THE CONTROLLER'S OWN SPACE (xrlayerhandspace). 0 = every quad in the stage
+    // space, as always. 1 = the reticule, the scope/Aim Frame pane and the pane's crosshair are handed
+    // to the runtime as an offset from the aiming controller's aim space, so the runtime re-places them
+    // from that controller on every frame it composites -- including the in-between frames Virtual
+    // Desktop's Synchronous Spacewarp makes, where a stage-space quad stays put and shows doubled.
+    // Experimental, off by default: needs the API layer that reports the controller spaces.
+    int   xr_layer_hand_space = 0;
     // WHEN IN THE GAME FRAME THE COMPOSITOR ATLAS IS COPIED (xrsrcphase). 1 = at the END of the
     // engine tick (on_post_engine_tick), 0 = at its START (inside update(), the old place).
     // WHY IT MATTERS: a scene capture clears its target and writes the image at the end of its own

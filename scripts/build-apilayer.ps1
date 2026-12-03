@@ -29,7 +29,10 @@
 [CmdletBinding()]
 param(
     [string]$OutDir,
-    [switch]$Deploy
+    [switch]$Deploy,
+    # Compile in the layer's dev-only diagnostics (HALO_VR_DEV=1), as the plugin's dev build does.
+    # Never for a player build: package.ps1 and CI call this without it.
+    [switch]$Dev
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,6 +80,7 @@ if (-not (Test-Path $objDir)) { New-Item -ItemType Directory -Path $objDir -Forc
 
 $clArgs = @(
     '/nologo', '/LD', '/MT', '/O2', '/EHsc', '/std:c++20', '/W4', '/WX',
+    $(if ($Dev) { '/DHALO_VR_DEV=1' } else { '' }),
     "/I`"$pluginSrc`"",
     "/I`"$pluginSrc\thirdparty`"",
     $srcArgs,

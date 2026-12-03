@@ -226,6 +226,18 @@ typedef struct HaloVrLayerApi {
     // xrbridge_swapchain_info. Callable from the end-frame callback.
     int (XRAPI_PTR *swapchain_info)(XrSwapchain swapchain, uint32_t* width, uint32_t* height,
                                     uint64_t* seq, uint64_t* mark);
+    // THE APPLICATION'S CONTROLLER SPACES. The layer watches the application create its pose actions
+    // and their action spaces, and remembers which space tracks which hand. A composition layer
+    // submitted IN such a space is placed by the runtime from that controller's pose on every frame
+    // it composites, including frames a streamer synthesises between the application's own (Virtual
+    // Desktop's Synchronous Spacewarp): a quad placed in the stage space only moves when the
+    // application submits.
+    //   hand: 0 = left, 1 = right. kind: 0 = aim pose, 1 = grip pose. The action is classified from
+    //   its name: "grip" in it = grip; "aim" in it, or exactly "pose" (UEVR's), = aim.
+    // Returns XR_NULL_HANDLE when no such space exists (not created yet, destroyed, gated off).
+    // Fifth append after ABI 1, same struct_size discipline -- call through XrLayerBridge.cpp:
+    // xrbridge_hand_space. Callable from the end-frame callback.
+    XrSpace (XRAPI_PTR *hand_space)(uint32_t hand, uint32_t kind);
 } HaloVrLayerApi;
 
 // THE SIZE ABI 1 SHIPPED WITH -- every field above the append line. A layer reporting at least

@@ -84,6 +84,10 @@ bool xrbridge_set_mono_place(float up_m, float pitch_rad);
 // too old to know the call, or the swapchain is not in its table. Callable from the end-frame callback.
 bool xrbridge_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height, uint64_t* seq,
                              uint64_t* mark);
+// The application's action space for one controller (hand 0 = left, 1 = right; kind 0 = aim, 1 = grip),
+// see HaloVrLayerApi::hand_space. XR_NULL_HANDLE = layer absent, too old to know the call, or no such space.
+// Callable from the end-frame callback.
+XrSpace xrbridge_hand_space(uint32_t hand, uint32_t kind);
 
 // One line for the log: whether the layer was found, which build, and what its own status says.
 // Never null, always safe to print.
