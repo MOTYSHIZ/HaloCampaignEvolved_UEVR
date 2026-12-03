@@ -1446,6 +1446,8 @@ static bool parse_xrlayer_key(const char* key, double v) {
     // Lower bound is the fixed 1 m near clamp -- below that the quad is uncomfortable to fuse, and
     // a clamp that lets a setting reach an unusable value is a setting that looks broken.
     if (_stricmp(key, "xrlayernavdist")  == 0) { g_cfg.xr_layer_nav_dist  = clampf((float)v, 100.0f, 20000.0f); return true; }
+    if (_stricmp(key, "xrlayernavtrace") == 0) { g_cfg.xr_layer_nav_trace = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "xrlayernavtracesurf") == 0) { g_cfg.xr_layer_nav_trace_surf = clampf((float)v, 0.0f, 200.0f); return true; }
     // Upper bound is the local layer-array bound in hooked_end_frame. Forcing a budget ABOVE what
     // the runtime accepts would just make xrEndFrame reject the frame, which is a worse way to
     // learn the number than reading the ARMED line.
