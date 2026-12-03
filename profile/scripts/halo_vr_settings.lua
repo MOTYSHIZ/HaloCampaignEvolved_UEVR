@@ -3478,8 +3478,8 @@ local ACT = {
                                       "about half as much. The most frame rate. The cost: no 3D depth, so the world no " ..
                                       "longer feels life-size around you.")
                      print_text_block("- Mono and SSW together: Mono is light enough to hold the headset's full frame " ..
-                                      "rate even at a high Virtual Desktop quality setting (in our test, a solid 90 at " ..
-                                      "high quality), with SSW on Automatic to cover the heavy moments. A sharp, very " ..
+                                      "rate at a good Virtual Desktop quality setting (in our test, a steady 90 at " ..
+                                      "Medium), with SSW on Automatic to cover the heavy moments. A sharp, very " ..
                                       "steady picture. The cost: Mono's (no 3D depth), plus SSW's whenever it steps in.")
                      imgui.spacing()
                      print_text_block("One example, the developer's own setup: an RTX 4090 with a Ryzen 7 7800X3D runs " ..
