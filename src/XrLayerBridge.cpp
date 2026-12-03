@@ -204,6 +204,26 @@ XrSpace xrbridge_hand_space(uint32_t hand, uint32_t kind) {
     return api->hand_space(hand, kind);
 }
 
+uint32_t xrbridge_issue_flags() {
+    const HaloVrLayerApi* api = xrbridge_api();
+    if (api == nullptr) return 0;
+    // Sixth append. A layer built before it ends at hand_space: no flags, so no warning box.
+    constexpr size_t kNeed = offsetof(HaloVrLayerApi, issue_flags)
+                           + sizeof(((HaloVrLayerApi*)nullptr)->issue_flags);
+    if (api->struct_size < kNeed || api->issue_flags == nullptr) return 0;
+    return api->issue_flags();
+}
+
+bool xrbridge_set_vd_fix_drop(bool on) {
+    const HaloVrLayerApi* api = xrbridge_api();
+    if (api == nullptr) return false;
+    // Seventh append. A layer built before it ends at issue_flags and never drops the fix.
+    constexpr size_t kNeed = offsetof(HaloVrLayerApi, set_vd_fix_drop)
+                           + sizeof(((HaloVrLayerApi*)nullptr)->set_vd_fix_drop);
+    if (api->struct_size < kNeed || api->set_vd_fix_drop == nullptr) return false;
+    return api->set_vd_fix_drop(on ? 1 : 0) == 1;
+}
+
 const char* xrbridge_status() {
     if (g_state.load(std::memory_order_acquire) < 0) return "not probed";
     if (g_api != nullptr && g_api->status != nullptr) {

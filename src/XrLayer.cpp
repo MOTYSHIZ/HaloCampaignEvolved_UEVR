@@ -6136,6 +6136,17 @@ void xrlayer_tick() {
         }
         g_m_aim_left.store(g_cfg.aim_left_hand, std::memory_order_relaxed);
     }
+    {
+        // UEVR'S VIRTUAL DESKTOP FIX ON STEAMVR (xrlayervdfixdrop): handed to the API layer on change,
+        // and retried until a layer that knows the call takes it (it may come up after the first poll).
+        static int s_vd_drop_applied = -1;
+        const int want = g_cfg.xr_layer_vd_fix_drop != 0 ? 1 : 0;
+        if (want != s_vd_drop_applied && xrbridge_set_vd_fix_drop(want != 0)) {
+            s_vd_drop_applied = want;
+            logf("Virtual Desktop Fix on SteamVR: %s (xrlayervdfixdrop=%d)",
+                 want ? "dropped from the frame whenever UEVR turns it on" : "kept as UEVR sets it", want);
+        }
+    }
 
     // THE RETICULE FRONT CLAMP -> real metres for the submit thread. Auto (-1) sits 30 cm inside
     // UEVR's UI quad. UI_Distance is a UEVR setting the player moves by hand, so it is re-read every

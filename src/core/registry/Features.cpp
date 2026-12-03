@@ -10,6 +10,7 @@
 #include "core/config/KeyAlias.hpp"
 #include "core/fixes/HostFixes.hpp"   // stability_log_off_parity
 #include "core/WorldScale.hpp"        // world_scale_resolve_config: rig_scale, the reload's last write
+#include "XrLayerBridge.hpp"          // xrbridge_issue_flags: setup problems for the menu's warning box
 #include "uevr/API.hpp"
 
 #include <windows.h>
@@ -671,6 +672,10 @@ static void publish_effective_values() {
 
 namespace {
 int s_last_ref = -1, s_last_dev = -1;   // the menu status extras as last written
+// The setup-problem bits the menu's warning box shows (HALOVR_ISSUE_*), as last written. Checked on
+// every poll whether or not the menu is open: they change rarely, and a box that only caught up on
+// hover would show a problem the player had already fixed.
+int s_last_issues = -1;
 std::string s_last_height;
 void publish_feature_list(const char* data_dir);
 } // namespace
@@ -697,6 +702,7 @@ bool features_menu_status_changed() {
     const int ref_missing = (GetFileAttributesA(g_user_ref_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     const int dev_missing = (GetFileAttributesA(g_dev_cfg_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     if (ref_missing != s_last_ref || dev_missing != s_last_dev) return true;
+    if ((int)xrbridge_issue_flags() != s_last_issues) return true;
     auto* p = uevr::API::get()->param();
     const bool menu_open = p != nullptr && p->functions != nullptr && p->functions->is_drawing_ui != nullptr &&
                            p->functions->is_drawing_ui();
@@ -706,10 +712,14 @@ std::string features_menu_status_text(const char* status) {
     const int ref_missing = (GetFileAttributesA(g_user_ref_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     const int dev_missing = (GetFileAttributesA(g_dev_cfg_path) == INVALID_FILE_ATTRIBUTES) ? 1 : 0;
     const std::string height_line = features_menu_status_line();
-    char extra[64];
-    sprintf_s(extra, sizeof(extra), "refmissing=%d\r\ndevmissing=%d\r\n", ref_missing, dev_missing);
+    const uint32_t issues = xrbridge_issue_flags();
+    char extra[96];
+    // One line per problem the warning box knows; absent = not detected (an older plugin writes none).
+    sprintf_s(extra, sizeof(extra), "refmissing=%d\r\ndevmissing=%d\r\nissue_vdfix=%d\r\n", ref_missing,
+              dev_missing, (issues & HALOVR_ISSUE_VD_FIX) ? 1 : 0);
     s_last_ref = ref_missing;
     s_last_dev = dev_missing;
+    s_last_issues = (int)issues;
     s_last_height = height_line;
     std::string status_text = status;
     status_text += extra;
