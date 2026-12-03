@@ -3512,6 +3512,10 @@ end
 -- takes focus from the menu, and is not drawn at all when it would run off the screen.
 UI.credits.window = function()
     UI.credits.shown = false
+    -- Our own UEVR build draws this panel beside its window itself, for every page, while its NitsuJack style is
+    -- on. Stock UEVR has no such key and answers "".
+    local okb, brand = pcall(function() return uevr.params.vr:get_mod_value("FrameworkConfig_NitsuJackStyle") end)
+    if okb and brand == "true" then UI.credits.shown = true return end
     local ok, pos, size, disp = pcall(function()
         return imgui.get_window_pos(), imgui.get_window_size(), imgui.get_display_size()
     end)
