@@ -821,10 +821,10 @@ local subkey_owner = {}    -- sub-setting key -> row of the feature it belongs t
 local frame       = 0
 
 -- ---------------------------------------------------------------- the look
--- One palette for the whole page, shared with the sibling Halo VR mods: cool steel on blue-black, one bright
--- cyan, and amber/green only where they mean something (armed, running). Colours are written 0xRRGGBB and
--- packed for ImGui as 0xAABBGGRR with arithmetic rather than bit operators, so the file stays plain Lua 5.1
--- syntax for the syntax check.
+-- The NitsuJack brand's dark mode (its brand bible, section 2): neutral blue-greys on "night", one accent, NitsuJack
+-- blue, and amber/green only where they mean something (armed, running). Square corners: the brand's shapes are
+-- rings and straight-edged pieces, never rounded rectangles. Colours are written 0xRRGGBB and packed for ImGui as
+-- 0xAABBGGRR with arithmetic rather than bit operators, so the file stays plain Lua 5.1 syntax for the syntax check.
 local function rgba(hex, a)
     local r = math.floor(hex / 65536) % 256
     local g = math.floor(hex / 256) % 256
@@ -835,18 +835,21 @@ local function rgba(hex, a)
     return math.floor(al * 16777216 + b * 65536 + g * 256 + r)
 end
 local C = {
-    panel = rgba(0x0D1622), column = rgba(0x161C22), pane = rgba(0x0D161C),
-    frame = rgba(0x1C2632), frame_hover = rgba(0x263946), frame_held = rgba(0x2F4A5A),
-    hairline = rgba(0x3D4F5E), hairline_bright = rgba(0x62798C),
-    text = rgba(0xE1E9F0), dim = rgba(0xA0B2C0),
-    accent = rgba(0x2BD9EE), grab = rgba(0x12788C), grab_held = rgba(0x1790A5),
-    accent_deep = rgba(0x12707F), wash = rgba(0x12343F),
+    -- brand tokens: night (ground), panel (plates), raised (a second level), line (rules), snow / mist (text)
+    panel = rgba(0x0E1217), pane = rgba(0x0E1217), column = rgba(0x161C23),
+    frame = rgba(0x1F2630), frame_hover = rgba(0x29323E), frame_held = rgba(0x33404E),
+    hairline = rgba(0x2C3540), hairline_bright = rgba(0x4A5866),
+    text = rgba(0xE9EDF0), dim = rgba(0xA9B4BC),
+    -- blue for shapes and fills; blue bright for small blue text; blue deep for fills under white text
+    accent = rgba(0x2F9ECF), accent_text = rgba(0x4CB5E4), accent_deep = rgba(0x1E6F94),
+    grab = rgba(0x1E6F94), grab_held = rgba(0x2F9ECF),
+    wash = rgba(0x142B38),                -- blue at ~18% over night: the selected row, a header's fill
     warn = rgba(0xF4C552), good = rgba(0x7FE39A),
     armed = rgba(0x8A6414),               -- a button that is waiting on you (a calibration or capture is armed)
-    clear = 0, row_alt = rgba(0xFFFFFF, 0.03),
+    clear = 0, row_alt = rgba(0xFFFFFF, 0.025),
 }
 -- Indices into the ImGui (1.89.9) that UEVR builds with: ImGuiCol_*, ImGuiStyleVar_*, and the flags used here.
-local COL = { Text = 0, TextDisabled = 1, ChildBg = 3, PopupBg = 4, Border = 5, BorderShadow = 6,
+local COL = { Text = 0, TextDisabled = 1, WindowBg = 2, ChildBg = 3, PopupBg = 4, Border = 5, BorderShadow = 6,
     FrameBg = 7, FrameBgHovered = 8, FrameBgActive = 9, ScrollbarBg = 14, ScrollbarGrab = 15,
     ScrollbarGrabHovered = 16, ScrollbarGrabActive = 17, CheckMark = 18, SliderGrab = 19,
     SliderGrabActive = 20, Button = 21, ButtonHovered = 22, ButtonActive = 23, Header = 24,
@@ -872,6 +875,7 @@ local CLOSE = {
     var   = function() imgui.pop_style_var(1) end,
     font  = function() imgui.pop_font() end,
     child = function() imgui.end_child_window() end,
+    window = function() imgui.end_window() end,
     table = function() imgui.end_table() end,
 }
 local function ui_open(kind) ui_stack[#ui_stack + 1] = kind end
@@ -1033,7 +1037,7 @@ local function nav_row(id, label, selected, note, w, note_col)
         local after = imgui.get_cursor_screen_pos()
         local tw = imgui.calc_text_size(note).x
         imgui.set_cursor_screen_pos({ p0.x + w - tw - UI.pad_x * 2, p0.y + (h - UI.base) / 2 })
-        imgui.text_colored(note, note_col or C.accent)
+        imgui.text_colored(note, note_col or C.accent_text)
         imgui.set_cursor_screen_pos({ after.x, after.y })
     end
     return clicked
@@ -1519,7 +1523,7 @@ local function jump_after(id, p0)
     local wx, ww = imgui.get_window_pos().x, imgui.get_window_size().x
     local h = math.max(4, p1.y - p0.y - UI.gap_y * 0.5)
     local fade = (jump.until_frame - frame) / 150
-    stroke(wx + 2, p0.y + h / 2, wx + ww - 2, p0.y + h / 2, rgba(0x2BD9EE, 0.18 * fade), h)
+    stroke(wx + 2, p0.y + h / 2, wx + ww - 2, p0.y + h / 2, rgba(0x2F9ECF, 0.18 * fade), h)
     stroke(wx + 4 * UI.s, p0.y, wx + 4 * UI.s, p0.y + h, C.accent, 4 * UI.s)
 end
 
@@ -3394,6 +3398,79 @@ local function when_on(key) return function() local v = num_of(key); return v ==
 -- The lens's hold/toggle choice does nothing while the Aim Frame has the zoom (it has its own, zoomtaphold).
 local function when_off(key) return function() local v = num_of(key); return v ~= nil and v == 0 end end
 
+-- ---------------------------------------------------------------- credits
+-- The people behind the mod, in a panel at the right of UEVR's window, as Halo MCC VR's menu has them. A short form
+-- of the README's Credits section: when someone is added there, add them here too. Where the screen has no room
+-- beside UEVR's window, the Support page lists them instead.
+UI.credits = {   -- in UI, not a local of its own: the main chunk is at Lua's 200-local limit
+    intro = "This mod is built on the work, reports and help of these people. Thank you!",
+    list = {
+        { name = "NitsuJack", what = "Created and maintains the mod." },
+        { name = "blindcowboy24", what = "The main contributor: per-weapon calibration, directional melee (left hand " ..
+          "too) and the over-the-shoulder holster. The vehicle cameras build on his seat detection, body hider and " ..
+          "seat camera." },
+        { name = "elliotttate", what = "Hosts the Flat2VR community. His CutsceneDetectionPlugin shaped the mod's " ..
+          "cutscene handling, he started its Player IK, and he found why the crosshair rendered black." },
+        { name = "praydog", what = "UEVR itself, the fix that got this game rendering in VR within days of release, " ..
+          "and the plugin SDK the mod is written against." },
+        { name = "Pande4360 and deterministicj", what = "Welcomed me into the Flat2VR community as a modder and " ..
+          "shared learning resources." },
+        { name = "pancreations", what = "Halo-MCC-VR: the approach to aim, the scope design and much of the arm " ..
+          "work behind Player IK." },
+        { name = "LunchAndVR", what = "The community UEVR profile this one descends from, and the microstutter " ..
+          "report fixed in 0.1.2." },
+        { name = "ShadowNK", what = "The movement report and logs that led to game addresses that survive updates." },
+        { name = "Players in the Flat2VR Discord", what = "For the bug reports, logs and feedback." },
+        { section = "Mods this one learned from" },
+        { name = "HaloCampaignEvolved-UEVR (elliotttate)", what = "A separate Halo: Campaign Evolved UEVR project, " ..
+          "studied with his permission." },
+        { name = "OblivionVR (Pande4360)", what = "How to build a widget so the mod can host the game's own crosshair." },
+        { name = "uevrlib (jbusfield)", what = "The model for the world-space reticule. Its own credits: Pande4360, " ..
+          "qwizdek, markmon, DJ, Mutar, CJ117, Ashok, Rusty Gere, lobotomy, letmein and Lukasblaster." },
+        { name = "Dead Island 2 VR, SH2R-UEVR, stalker2-uevr, AtomicHeart-UEVR", what = "Models for putting a VR " ..
+          "mod together, getting aim right, testing without the game, and comfort options." },
+    },
+    shown = false,   -- the panel is beside UEVR's window this frame
+}
+UI.credits.draw_list = function()
+    for _, c in ipairs(UI.credits.list) do
+        if c.section ~= nil then
+            imgui.spacing()
+            heading(c.section)
+        else
+            imgui.text_colored(c.name, C.accent_text)
+            dim_block(c.what)
+            imgui.spacing()
+        end
+    end
+end
+-- The panel. Called inside our page before any child of ours opens, so the current window is UEVR's right-hand
+-- pane: the panel takes that pane's top and height, and starts just past UEVR's window. Square, unmovable, never
+-- takes focus from the menu, and is not drawn at all when it would run off the screen.
+UI.credits.window = function()
+    UI.credits.shown = false
+    local ok, pos, size, disp = pcall(function()
+        return imgui.get_window_pos(), imgui.get_window_size(), imgui.get_display_size()
+    end)
+    if not ok or pos == nil or size == nil or disp == nil then return end
+    local w = math.floor(330 * UI.s + 0.5)
+    local x = pos.x + size.x + math.floor(16 * UI.s + 0.5)   -- past UEVR's own window padding and border
+    if x + w > disp.x - 4 or size.y < 200 * UI.s then return end
+    UI.credits.shown = true
+    imgui.set_next_window_pos({ x, pos.y }, 1)   -- ImGuiCond_Always: it follows UEVR's window
+    imgui.set_next_window_size({ w, size.y }, 1)
+    push_col(COL.WindowBg, C.panel)
+    -- NoTitleBar, NoResize, NoMove, NoCollapse, NoSavedSettings, NoFocusOnAppearing, NoBringToFrontOnFocus, NoNav
+    imgui.begin_window("Halo VR credits##halovr_credits", nil, 1 + 2 + 4 + 32 + 256 + 4096 + 8192 + 262144 + 524288)
+    ui_open("window")   -- End is owed whatever Begin returned
+    heading("Credits")
+    dim_block(UI.credits.intro)
+    imgui.spacing()
+    UI.credits.draw_list()
+    ui_close("window")
+    pop_col(1)
+end
+
 local ACT = {
     height = { id = "act:height", label = "Calibrate height", notes = "Measure your standing height again.",
                draw = function() draw_height_calibration() end },
@@ -3406,6 +3483,16 @@ local ACT = {
     binds = { id = "act:binds", label = "Action buttons",
               notes = "Rebind crouch, melee, reload, zoom, equipment, grenade, the d-pad shift and menu Back.",
               draw = function() draw_controls() end, live = false },
+    credits = { id = "act:credits", label = "Credits", notes = "The people behind the mod.",
+                draw = function()
+                    if UI.credits.shown then
+                        dim_block("The people behind the mod are listed in the panel at the right of this window.")
+                    else
+                        dim_block(UI.credits.intro)
+                        imgui.spacing()
+                        UI.credits.draw_list()
+                    end
+                end },
     devpage = { id = "act:devpage", label = "Show the Developer page (for testing)",
                 notes = "Internal research settings. Wrong values can break aim or cost frame rate.",
                 draw = function()
@@ -3499,7 +3586,7 @@ local ACT = {
                    imgui.spacing()
                    imgui.unindent(bp)
                    local by = imgui.get_cursor_screen_pos().y
-                   stroke(b0.x, (b0.y + by) / 2, b0.x + bw, (b0.y + by) / 2, rgba(0x2BD9EE, 0.07), by - b0.y)
+                   stroke(b0.x, (b0.y + by) / 2, b0.x + bw, (b0.y + by) / 2, rgba(0x2F9ECF, 0.07), by - b0.y)
                    stroke(b0.x, b0.y, b0.x + bw, b0.y, C.hairline_bright, 1)
                    stroke(b0.x, by, b0.x + bw, by, C.hairline_bright, 1)
                    stroke(b0.x + bw, b0.y, b0.x + bw, by, C.hairline_bright, 1)
@@ -3640,8 +3727,9 @@ local PAGES = {
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
     { id = "support", title = "Support",
-      blurb = "Feedback and support links, logs for a bug report, and the Developer page.",
+      blurb = "Feedback and support links, the credits, logs for a bug report, and the Developer page.",
       sections = { { name = "From the developer", items = { ACT.thanks } },
+                   { name = "Credits", items = { ACT.credits } },
                    { name = "Bug reports", items = { "perflog", "mapbtnlog", ACT.devpage } } },
       advanced = { { "Diagnostics", { "rigfast", "stabilityfixes" } } }, leftovers = true },
     { id = "dev", title = "Developer",
@@ -3734,7 +3822,7 @@ end
 
 local function section_title(name)
     imgui.spacing()
-    imgui.text_colored(name, C.accent)
+    imgui.text_colored(name, C.accent_text)
     local p = imgui.get_cursor_screen_pos()
     stroke(p.x, p.y - 2 * UI.s, p.x + avail_w(), p.y - 2 * UI.s, C.hairline, 1)
 end
@@ -3960,6 +4048,7 @@ end
 -- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
+    ["act:credits"] = "credits thanks contributors contributor authors author people who made made by",
     ["act:thanks"] = "donate donation tip tips ko-fi kofi patreon youtube discord flat2vr feedback bug report thanks developer",
     turnmode = "rotate rotation spin comfort motion sickness nausea", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
@@ -4155,7 +4244,7 @@ local function draw_search_results()
         local grp = (e.section == e.page.title) and e.page.title or (e.page.title .. "  " .. RAQUO .. "  " .. e.section)
         if grp ~= last then
             imgui.spacing()
-            imgui.text_colored(grp, C.accent)
+            imgui.text_colored(grp, C.accent_text)
             last = grp
         end
         imgui.push_id("hit" .. i)
@@ -4222,7 +4311,7 @@ local function page_note(p)
         return nil
     end
     local n = page_changed(p)
-    if n > 0 then return n .. " changed", C.accent end
+    if n > 0 then return n .. " changed", C.accent_text end
     return nil
 end
 
@@ -4271,8 +4360,14 @@ local function open_page(id)
 end
 
 local function draw_header(w)
+    -- The brand's blue piece, cut on the 45-degree line, ahead of the title: the header's one accent.
     push_font(fonts and fonts.title)
-    imgui.text_colored("HALO VR", C.accent)
+    local t0 = imgui.get_cursor_screen_pos()
+    local th = imgui.calc_text_size("H").y
+    local tick = th * 0.62
+    stroke(t0.x + 2 * UI.s, t0.y + th * 0.81, t0.x + 2 * UI.s + tick, t0.y + th * 0.81 - tick, C.accent, 5 * UI.s)
+    imgui.set_cursor_screen_pos({ t0.x + tick + 12 * UI.s, t0.y })
+    imgui.text_colored("HALO VR", C.text)
     pop_font(fonts and fonts.title)
     imgui.same_line()
     imgui.text_colored("Campaign Evolved", C.dim)
@@ -4380,6 +4475,7 @@ local function draw_page(body_h)
         refresh()
         ensure_fonts()
         push_theme()
+        if body_h == 0 then UI.credits.window() else UI.credits.shown = false end   -- beside UEVR's window: our own page only
         local w = avail_w() + UI.scroll_w   -- the header never scrolls
         push_col(COL.ChildBg, C.panel)
         begin_child("##halovr_header", 0, header_h or math.floor(UI.base * 6.5), WF_NO_SCROLLBAR + WF_NO_SCROLL_MOUSE + WF_PADDING)
