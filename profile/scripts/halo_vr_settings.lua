@@ -3675,7 +3675,7 @@ local ACT = {
     -- Rendering Method trades picture for speed. Measured by the developer on Virtual Desktop's OpenXR
     -- runtime (VDXR), 2026-12-02; through SteamVR it is untested, and the text says so.
     perftips = { id = "act:perftips", label = "VR performance tips",
-                 notes = "More frame rate: your headset app's quality settings first, then SSW, AFW or Mono.",
+                 notes = "More frame rate: your headset app's quality settings first, then SSW, AFW, Mono, or Mono with SSW.",
                  draw = function()
                      heading("Your headset app sets the ceiling")
                      print_text_block("Most of your frame rate is decided before this mod does anything: by how many " ..
@@ -3695,7 +3695,7 @@ local ACT = {
                                "apps (Steam Link, Quest Link) have resolution settings of their own that work the same way.")
                      heading("Then trade something for smoothness, if you need more")
                      print_text_block("Native Stereo (UEVR's Rendering Method) draws both eyes every frame: the best " ..
-                                      "picture, and the most work. There are three ways to get more, each with its own " ..
+                                      "picture, and the most work. There are four ways to get more, each with its own " ..
                                       "cost:")
                      imgui.spacing()
                      print_text_block("- Synchronous Spacewarp (SSW), a Virtual Desktop setting, with Native Stereo: the " ..
@@ -3711,6 +3711,10 @@ local ACT = {
                      print_text_block("- Mono, a UEVR Rendering Method: one picture for both eyes, so the game draws " ..
                                       "about half as much. The most frame rate. The cost: no 3D depth, so the world no " ..
                                       "longer feels life-size around you.")
+                     print_text_block("- Mono and SSW together: Mono is light enough to hold the headset's full frame " ..
+                                      "rate even at a high Virtual Desktop quality setting (in our test, a solid 90 at " ..
+                                      "high quality), with SSW on Automatic to cover the heavy moments. A sharp, very " ..
+                                      "steady picture. The cost: Mono's (no 3D depth), plus SSW's whenever it steps in.")
                      imgui.spacing()
                      dim_block("AFW and Mono need a UEVR build that offers them. Whichever you pick, the headset app " ..
                                "settings above still decide your ceiling. This mod's own draw distance setting is on " ..
