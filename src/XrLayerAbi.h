@@ -238,7 +238,18 @@ typedef struct HaloVrLayerApi {
     // Fifth append after ABI 1, same struct_size discipline -- call through XrLayerBridge.cpp:
     // xrbridge_hand_space. Callable from the end-frame callback.
     XrSpace (XRAPI_PTR *hand_space)(uint32_t hand, uint32_t kind);
+    // SETUP PROBLEMS THE LAYER CAN SEE IN THE APPLICATION'S OWN FRAMES, for the settings menu's
+    // warning box. A bit is set while the problem was seen within the last ~2 seconds of frames.
+    //   HALOVR_ISSUE_VD_FIX: UEVR's "Virtual Desktop Fix" is on. It puts a tiny dummy projection
+    //   layer (a 4x4 swapchain, 2x4 per eye) first in every frame. With current Virtual Desktop it
+    //   makes head turns judder when the game runs through SteamVR, and on Virtual Desktop's own
+    //   runtime it is never needed.
+    // Sixth append after ABI 1, same struct_size discipline -- call through XrLayerBridge.cpp:
+    // xrbridge_issue_flags. Callable from any thread.
+    uint32_t (XRAPI_PTR *issue_flags)(void);
 } HaloVrLayerApi;
+
+#define HALOVR_ISSUE_VD_FIX 0x1u
 
 // THE SIZE ABI 1 SHIPPED WITH -- every field above the append line. A layer reporting at least
 // this much carries every v1 field; each APPENDED field is size-checked at its own call site

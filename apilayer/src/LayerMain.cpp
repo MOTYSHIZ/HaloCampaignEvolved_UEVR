@@ -160,6 +160,11 @@ std::atomic<uint32_t>              g_cb_inflight{0};
 // Watchdog counters. "Installed is not running" -- these are how the plugin proves the difference.
 std::atomic<uint64_t> g_frames_seen{0};
 std::atomic<uint64_t> g_layers_appended{0};
+// UEVR'S VIRTUAL DESKTOP FIX (see issue_flags in XrLayerAbi.h): g_frames_seen at the last frame that
+// carried its dummy projection layer, 0 = never. Written on the submit thread, read by the plugin's
+// status poll; a frame's staleness either way is invisible to a box that refreshes every 2 s.
+std::atomic<uint64_t> g_vd_fix_frame{0};
+bool                  g_vd_fix_logged = false;   // submit thread only
 // MONO PROJECTION (see XrLayerAbi.h, set_projection_mono). Set by the plugin on the game thread,
 // read here on the app's render/submit thread; relaxed is enough because a frame late is invisible
 // and there is nothing to order against. g_mono_patched counts projection layers actually rewritten
@@ -419,10 +424,35 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     PFN_xrEndFrame next = g_next_end_frame.load(std::memory_order_acquire);
     if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;   // cannot happen; not a crash if it does
 
-    g_frames_seen.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t frame_no = g_frames_seen.fetch_add(1, std::memory_order_relaxed) + 1;
 #if HALO_VR_DEV
     timing_on_end_frame(info);
 #endif
+
+    // UEVR'S VIRTUAL DESKTOP FIX, recognised by its dummy layer: a projection whose views are a few
+    // pixels across (UEVR's DUMMY_VIRTUAL_DESKTOP swapchain is 4x4, 2x4 per eye). No game draws a
+    // real view that small. Read from the APPLICATION's list before anything below rewrites it, and
+    // only the first few layers: UEVR pushes the dummy first.
+    if (info != nullptr && info->layers != nullptr) {
+        const uint32_t scan = info->layerCount < 4u ? info->layerCount : 4u;
+        for (uint32_t i = 0; i < scan; ++i) {
+            const XrCompositionLayerBaseHeader* base = info->layers[i];
+            if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+            const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+            if (p->viewCount == 0 || p->views == nullptr) continue;
+            const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
+            if (e.width > 0 && e.width <= 8 && e.height > 0 && e.height <= 8) {
+                g_vd_fix_frame.store(frame_no, std::memory_order_relaxed);
+                if (!g_vd_fix_logged) {
+                    g_vd_fix_logged = true;
+                    logf("UEVR's Virtual Desktop Fix is ON (its %dx%d dummy projection layer is in the frame). "
+                         "With current Virtual Desktop it makes head turns judder; untick it in UEVR's Runtime "
+                         "menu and tick Ignore Virtual Desktop Checks.", e.width, e.height);
+                }
+                break;
+            }
+        }
+    }
 
     // INCREMENT BEFORE LOADING THE CALLBACK, not after. The clearing side stores null and then spins
     // until this counter reaches zero; if we loaded first and incremented second, a clear could slip
@@ -1286,6 +1316,15 @@ XRAPI_ATTR uint64_t XRAPI_CALL api_frames_seen(void) {
     return g_frames_seen.load(std::memory_order_relaxed);
 }
 
+XRAPI_ATTR uint32_t XRAPI_CALL api_issue_flags(void) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    uint32_t flags = 0;
+    const uint64_t seen = g_vd_fix_frame.load(std::memory_order_relaxed);
+    // ~2 s at 90 Hz. Unticking the fix clears the box once that many frames pass without the layer.
+    if (seen != 0 && g_frames_seen.load(std::memory_order_relaxed) - seen < 180) flags |= HALOVR_ISSUE_VD_FIX;
+    return flags;
+}
+
 XRAPI_ATTR uint64_t XRAPI_CALL api_layers_appended(void) {
     return g_layers_appended.load(std::memory_order_relaxed);
 }
@@ -1421,6 +1460,7 @@ const HaloVrLayerApi g_api = {
     api_set_mono_place,        // third append; same discipline
     api_swapchain_info,        // fourth append; same discipline
     api_hand_space,            // fifth append; same discipline
+    api_issue_flags,           // sixth append; same discipline
 };
 
 }   // namespace
