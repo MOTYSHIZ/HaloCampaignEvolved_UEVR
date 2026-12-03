@@ -3594,6 +3594,43 @@ local ACT = {
     binds = { id = "act:binds", label = "Action buttons",
               notes = "Rebind crouch, melee, reload, zoom, equipment, grenade, the d-pad shift and menu Back.",
               draw = function() draw_controls() end, live = false },
+    -- Advice, not settings: the headset app's own sliders decide most of the frame rate, then the
+    -- Rendering Method trades picture for speed. Measured by the developer on Virtual Desktop's OpenXR
+    -- runtime (VDXR), 2026-12-02; through SteamVR it is untested, and the text says so.
+    perftips = { id = "act:perftips", label = "VR performance tips",
+                 notes = "More frame rate: your headset app's quality settings first, then AFW or Mono.",
+                 draw = function()
+                     heading("Your headset app sets the ceiling")
+                     print_text_block("Most of your frame rate is decided before this mod does anything: by how many " ..
+                                      "pixels your headset app asks the game to draw, and how often.")
+                     imgui.spacing()
+                     print_text_block("Virtual Desktop: in its settings in the headset, VR Graphics Quality sets the " ..
+                                      "resolution the game draws at, and VR Frame Rate sets how many frames a second " ..
+                                      "it asks for. These two make the biggest difference. Godlike asks for far more " ..
+                                      "than most PCs can draw in this game. Start at Medium, then raise it while the " ..
+                                      "game stays smooth.")
+                     imgui.spacing()
+                     print_text_block("Turn on Virtual Desktop's performance overlay to see your real frame rate and " ..
+                                      "where the delay comes from. If Game latency is the big number, lower the quality.")
+                     imgui.spacing()
+                     dim_block("Tested with Virtual Desktop's own OpenXR runtime (VDXR). Through SteamVR it is not " ..
+                               "tested yet, and SteamVR's own render resolution setting applies as well. Other headset " ..
+                               "apps (Steam Link, Quest Link) have resolution settings of their own that work the same way.")
+                     heading("Then trade picture for speed, if you need more")
+                     print_text_block("Pick a Rendering Method in UEVR's own menu. Native Stereo draws both eyes every " ..
+                                      "frame: the best picture, and the most work. For more frame rate there are two " ..
+                                      "directions:")
+                     imgui.spacing()
+                     print_text_block("- Alternate Frame Warping (AFW): the eyes take turns, and the other eye is filled " ..
+                                      "in from the last frame. You keep full 3D. In our test it gave about 20 more frames " ..
+                                      "a second. Keep DLSS on in the game's graphics settings: AFW uses its motion data.")
+                     print_text_block("- Mono: one picture for both eyes, so the game draws about half as much. The most " ..
+                                      "frame rate, but the world loses its 3D depth.")
+                     imgui.spacing()
+                     dim_block("Both need a UEVR build that offers them. Whichever you pick, the headset app settings " ..
+                               "above still decide your ceiling. This mod's own draw distance setting is on the " ..
+                               "Graphics and performance page.")
+                 end },
     devpage = { id = "act:devpage", label = "Show the Developer page (for testing)",
                 notes = "Internal research settings. Wrong values can break aim or cost frame rate.",
                 draw = function()
@@ -3828,6 +3865,9 @@ local PAGES = {
     { id = "graphics", title = "Graphics and performance",
       blurb = "Draw distance and what it costs.",
       sections = { { items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
+    { id = "perftips", title = "VR performance tips", no_reset = true,
+      blurb = "Where your frame rate comes from, and how to get more.",
+      sections = { { items = { ACT.perftips } } } },
     { id = "exp", title = "Experimental", blurb_list_only = true,
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
@@ -4162,6 +4202,8 @@ local KEYWORDS = {
     ["act:thanks"] = "donate donation tip tips ko-fi kofi patreon youtube discord flat2vr feedback bug report thanks developer",
     turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
+    ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
+                       "godlike ultra quality resolution afw alternate frame warping mono rendering method",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
     hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
