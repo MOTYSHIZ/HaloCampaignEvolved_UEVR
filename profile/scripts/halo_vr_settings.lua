@@ -3598,7 +3598,7 @@ local ACT = {
     -- Rendering Method trades picture for speed. Measured by the developer on Virtual Desktop's OpenXR
     -- runtime (VDXR), 2026-12-02; through SteamVR it is untested, and the text says so.
     perftips = { id = "act:perftips", label = "VR performance tips",
-                 notes = "More frame rate: your headset app's quality settings first, then AFW or Mono.",
+                 notes = "More frame rate: your headset app's quality settings first, then SSW, AFW or Mono.",
                  draw = function()
                      heading("Your headset app sets the ceiling")
                      print_text_block("Most of your frame rate is decided before this mod does anything: by how many " ..
@@ -3616,20 +3616,27 @@ local ACT = {
                      dim_block("Tested with Virtual Desktop's own OpenXR runtime (VDXR). Through SteamVR it is not " ..
                                "tested yet, and SteamVR's own render resolution setting applies as well. Other headset " ..
                                "apps (Steam Link, Quest Link) have resolution settings of their own that work the same way.")
-                     heading("Then trade picture for speed, if you need more")
-                     print_text_block("Pick a Rendering Method in UEVR's own menu. Native Stereo draws both eyes every " ..
-                                      "frame: the best picture, and the most work. For more frame rate there are two " ..
-                                      "directions:")
+                     heading("Then trade something for smoothness, if you need more")
+                     print_text_block("Native Stereo (UEVR's Rendering Method) draws both eyes every frame: the best " ..
+                                      "picture, and the most work. There are three ways to get more, each with its own " ..
+                                      "cost:")
                      imgui.spacing()
-                     print_text_block("- Alternate Frame Warping (AFW): the eyes take turns, and the other eye is filled " ..
-                                      "in from the last frame. You keep full 3D. In our test it gave about 20 more frames " ..
-                                      "a second. Keep DLSS on in the game's graphics settings: AFW uses its motion data.")
-                     print_text_block("- Mono: one picture for both eyes, so the game draws about half as much. The most " ..
-                                      "frame rate, but the world loses its 3D depth.")
+                     print_text_block("- Synchronous Spacewarp (SSW), a Virtual Desktop setting, with Native Stereo: the " ..
+                                      "game draws half the headset's frame rate and Virtual Desktop fills in the frames " ..
+                                      "between. The world looks very smooth. The cost: the crosshair, HUD and markers can " ..
+                                      "lag a little, the Aim Frame's picture can warp when you move it, and black can " ..
+                                      "show at the edges of your view when you turn your head quickly.")
+                     print_text_block("- Alternate Frame Warping (AFW), a UEVR Rendering Method: the eyes take turns, " ..
+                                      "and the other eye is filled in from the last frame. You keep full 3D. In our test " ..
+                                      "it gave about 20 more frames a second. The cost: warping artifacts in the eye that " ..
+                                      "is filled in. Keep DLSS on in the game's graphics settings: AFW uses its motion data.")
+                     print_text_block("- Mono, a UEVR Rendering Method: one picture for both eyes, so the game draws " ..
+                                      "about half as much. The most frame rate. The cost: no 3D depth, so the world no " ..
+                                      "longer feels life-size around you.")
                      imgui.spacing()
-                     dim_block("Both need a UEVR build that offers them. Whichever you pick, the headset app settings " ..
-                               "above still decide your ceiling. This mod's own draw distance setting is on the " ..
-                               "Graphics and performance page.")
+                     dim_block("AFW and Mono need a UEVR build that offers them. Whichever you pick, the headset app " ..
+                               "settings above still decide your ceiling. This mod's own draw distance setting is on " ..
+                               "the Graphics and performance page.")
                  end },
     devpage = { id = "act:devpage", label = "Show the Developer page (for testing)",
                 notes = "Internal research settings. Wrong values can break aim or cost frame rate.",
@@ -4203,7 +4210,8 @@ local KEYWORDS = {
     turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
     ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
-                       "godlike ultra quality resolution afw alternate frame warping mono rendering method",
+                       "godlike ultra quality resolution afw alternate frame warping mono rendering method ssw " ..
+                       "synchronous spacewarp space warp reprojection motion smoothing",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
     hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
