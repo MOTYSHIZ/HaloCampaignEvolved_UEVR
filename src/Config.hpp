@@ -2124,6 +2124,16 @@ struct Config {
     // clamp exactly as the in-scene lane does, so this changes where the marker LIVES, not how big
     // it looks.
     float xr_layer_nav_dist = 400.0f;
+    // EXPERIMENT (dev): run the waypoint trace on the layer route too, and draw the marker just in
+    // front of the first surface between the eye and it. A layer is never occluded, so this is not
+    // about hiding; it is about frame synthesis that works on the flattened picture (Virtual
+    // Desktop's SSW). That gives the marker's pixels the motion of whatever is BEHIND them, so a
+    // marker at 4 m over a wall at 1 m trails and doubles while you walk. At the wall's depth the
+    // two move together. Angular size is unchanged; only the marker's stereo depth moves.
+    // 0 = off (the layer skips the trace, as before). Stand-off from the surface, cm:
+    // xr_layer_nav_trace_surf (small on purpose: nothing has to clear the surface's geometry).
+    int   xr_layer_nav_trace = 0;
+    float xr_layer_nav_trace_surf = 10.0f;
     // FORCED composition-layer budget, 0 = use what xrGetSystemProperties reported.
     //
     // Its real job is testability. The drop ordering only runs when a runtime is short of layers,

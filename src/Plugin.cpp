@@ -5374,7 +5374,12 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             // one is not an occlusion workaround -- it puts the reticle on the surface the shot will
             // hit, which is real information about where the bullet goes. Do not "tidy" the two into
             // one rule.
-            if (!on_layer && g_cfg.nav_world_trace && hit_trace_ready()) {
+            //
+            // EXCEPT under xrlayernavtrace=1 (dev experiment, Config.hpp): then the layer traces too,
+            // so a marker over a nearby wall is drawn at the wall's depth and moves with it under
+            // frame synthesis that works on the flattened picture (Virtual Desktop's SSW).
+            const bool layer_trace = on_layer && g_cfg.xr_layer_nav_trace != 0;
+            if ((!on_layer || layer_trace) && g_cfg.nav_world_trace && hit_trace_ready()) {
                 const Vec3 tstart{vo.x, vo.y, vo.z};
                 const Vec3 tend{vo.x + dir.x * draw_dist, vo.y + dir.y * draw_dist,
                                 vo.z + dir.z * draw_dist};
@@ -5396,7 +5401,10 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                     if (hd > 1.0f && hd < draw_dist) {
                         // Stand off by the LARGER of the fixed offset and 20% of the hit range:
                         // a flat 60 cm leaves the quad's corners inside the surface up close.
-                        const float standoff = (g_cfg.nav_world_surf > hd * 0.2f)
+                        // On the layer nothing has to clear the surface's geometry, so the
+                        // stand-off is small and fixed: the point is to share the wall's depth.
+                        const float standoff = layer_trace ? g_cfg.xr_layer_nav_trace_surf
+                                             : (g_cfg.nav_world_surf > hd * 0.2f)
                                              ? g_cfg.nav_world_surf : hd * 0.2f;
                         draw_dist = (hd > standoff) ? (hd - standoff) : (hd * 0.5f);
                         occluded = true;
