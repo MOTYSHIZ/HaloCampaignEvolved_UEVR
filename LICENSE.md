@@ -30,6 +30,12 @@ The release also bundles `plugins\CutsceneDetectionPlugin.dll` (cutscene comfort
 licence above. It is a standalone UEVR plugin that UEVR loads separately -- it is not linked into
 this project's code, and neither is a derivative of the other.
 
+The settings menu's typeface, `profile\fonts\Barlow-Medium.ttf` and `Barlow-SemiBold.ttf`, is
+**Barlow**, © 2017 The Barlow Project Authors (https://github.com/jpt/barlow), used under the
+**SIL Open Font License 1.1**, which ships beside it as `profile\fonts\Barlow-OFL.txt`. The
+platform logos in `profile\fonts\halo_vr_brand_icons.ttf` are from Simple Icons, under CC0 1.0
+(see `halo_vr_brand_icons.txt` there).
+
 The UEVR plugin SDK headers this project builds against are © praydog and are
 **not** vendored here — they are fetched from https://github.com/praydog/UEVR at
 build time under their own terms. See COMPILING.md.
