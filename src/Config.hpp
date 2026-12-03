@@ -1440,7 +1440,10 @@ struct Config {
     // cullfix/culldist). The wake side (creatures freezing when aimed away) is NOT fixed by
     // this and continues post-release -- the whole named cvar surface was exhausted without
     // effect (EffectThrottling.Enabled, DisableAnimationOnNoMotion, Throttling.Enabled).
-    bool  cull_fix    = true;
+    // DEFAULT OFF (2026-12-02, user decision, after playing with cullfix=0 since 11-28): head-keyed
+    // culling (head_cull below) cures the aim-keyed vanishing on its own, so the 400 m override is
+    // only frame-time cost. Kept as a player key for anyone who still sees distant pop-out.
+    bool  cull_fix    = false;
     float cull_dist   = 40000.0f;
 
     // REFUTED 2026-08-15, kept for the record: the UE-side relevancy terms (ByUEVisibility,
