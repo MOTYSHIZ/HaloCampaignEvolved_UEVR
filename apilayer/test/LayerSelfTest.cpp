@@ -124,6 +124,14 @@ XRAPI_ATTR XrResult XRAPI_CALL release_swapchain_image(XrSwapchain sc, const XrS
     return ((uintptr_t)sc == fail_release_of) ? XR_ERROR_CALL_ORDER_INVALID : XR_SUCCESS;
 }
 
+// The runtime's name, read by the layer at instance creation: SteamVR's for the first instance.
+const char* runtime_name = "SteamVR/OpenXR";
+XRAPI_ATTR XrResult XRAPI_CALL get_instance_properties(XrInstance, XrInstanceProperties* props) {
+    if (props == nullptr) return XR_ERROR_VALIDATION_FAILURE;
+    strcpy_s(props->runtimeName, runtime_name);
+    return XR_SUCCESS;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL gipa(XrInstance, const char* name, PFN_xrVoidFunction* fn) {
     if (name == nullptr || fn == nullptr) return XR_ERROR_VALIDATION_FAILURE;
     if (strcmp(name, "xrEndFrame") == 0)          { *fn = (PFN_xrVoidFunction)end_frame;           return XR_SUCCESS; }
@@ -134,6 +142,7 @@ XRAPI_ATTR XrResult XRAPI_CALL gipa(XrInstance, const char* name, PFN_xrVoidFunc
     if (strcmp(name, "xrCreateSwapchain") == 0)   { *fn = (PFN_xrVoidFunction)create_swapchain;     return XR_SUCCESS; }
     if (strcmp(name, "xrDestroySwapchain") == 0)  { *fn = (PFN_xrVoidFunction)destroy_swapchain;    return XR_SUCCESS; }
     if (strcmp(name, "xrReleaseSwapchainImage") == 0) { *fn = (PFN_xrVoidFunction)release_swapchain_image; return XR_SUCCESS; }
+    if (strcmp(name, "xrGetInstanceProperties") == 0) { *fn = (PFN_xrVoidFunction)get_instance_properties; return XR_SUCCESS; }
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
 }
@@ -473,6 +482,73 @@ int main(int argc, char** argv) {
         sc_destroy(left);
         check(api->swapchain_info(left, &w, &h, &sl, &mark) == 0, "a destroyed swapchain is forgotten");
         sc_destroy(right);
+    }
+
+    // (g) UEVR'S VIRTUAL DESKTOP FIX: its dummy projection (2x4 per eye, first in the list) is left out
+    // on SteamVR's runtime only, only with a real projection left, and kept when the plugin says so.
+    {
+        XrCompositionLayerProjectionView dummy_views[2], real_views[2];
+        for (int i = 0; i < 2; ++i) {
+            dummy_views[i] = XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+            dummy_views[i].subImage.imageRect.extent = {2, 4};
+            real_views[i] = XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+            real_views[i].subImage.imageRect.extent = {1800, 1900};
+        }
+        XrCompositionLayerProjection dummy{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        dummy.viewCount = 2;
+        dummy.views     = dummy_views;
+        XrCompositionLayerProjection real{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        real.viewCount = 2;
+        real.views     = real_views;
+        XrCompositionLayerQuad ui{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const auto* d = (const XrCompositionLayerBaseHeader*)&dummy;
+        const auto* r = (const XrCompositionLayerBaseHeader*)&real;
+        const auto* u = (const XrCompositionLayerBaseHeader*)&ui;
+        const XrCompositionLayerBaseHeader* with_fix[3]    = { d, r, u };
+        const XrCompositionLayerBaseHeader* without_fix[2] = { r, u };
+        const XrCompositionLayerBaseHeader* fix_only[1]    = { d };
+
+        stub::reset();
+        XrFrameEndInfo f = make_frame(with_fix, 3);
+        check(layer_end_frame(session, &f) == XR_SUCCESS, "VD fix, SteamVR: xrEndFrame succeeds");
+        check(stub::last_layer_count == 2 && stub::last_layers[0] == r && stub::last_layers[1] == u,
+              "VD fix, SteamVR: the dummy layer is left out; the rest arrives, in order");
+        check((api->issue_flags() & HALOVR_ISSUE_VD_FIX) == 0,
+              "VD fix, SteamVR: a dropped fix is not reported to the menu");
+
+        stub::reset();
+        f = make_frame(without_fix, 2);
+        layer_end_frame(session, &f);
+        check(stub::last_layer_count == 2 && stub::last_layers[0] == r && stub::last_layers[1] == u,
+              "VD fix: a frame without the fix arrives unchanged");
+
+        stub::reset();
+        f = make_frame(fix_only, 1);
+        layer_end_frame(session, &f);
+        check(stub::last_layer_count == 1 && stub::last_layers[0] == d,
+              "VD fix: a frame of the dummy alone is not emptied");
+
+        check(api->set_vd_fix_drop(0) == 1, "set_vd_fix_drop(0) is accepted");
+        stub::reset();
+        f = make_frame(with_fix, 3);
+        layer_end_frame(session, &f);
+        check(stub::last_layer_count == 3 && stub::last_layers[0] == d,
+              "VD fix, SteamVR, xrlayervdfixdrop=0: the dummy is kept");
+        check((api->issue_flags() & HALOVR_ISSUE_VD_FIX) != 0,
+              "VD fix, SteamVR, kept: the menu is told");
+        api->set_vd_fix_drop(1);
+
+        // ANOTHER RUNTIME: a fresh instance on Virtual Desktop's own runtime leaves the fix alone.
+        stub::runtime_name = "VirtualDesktopXR";
+        XrInstance other = XR_NULL_HANDLE;
+        check(req.createApiLayerInstance(&ici, &create, &other) == XR_SUCCESS,
+              "VD fix: an instance on another runtime is created");
+        stub::reset();
+        f = make_frame(with_fix, 3);
+        layer_end_frame(session, &f);
+        check(stub::last_layer_count == 3 && stub::last_layers[0] == d && stub::last_layers[1] == r,
+              "VD fix, not SteamVR: the frame arrives unchanged, the dummy included");
+        stub::runtime_name = "SteamVR/OpenXR";
     }
 
     // ---- teardown -------------------------------------------------------------------------------

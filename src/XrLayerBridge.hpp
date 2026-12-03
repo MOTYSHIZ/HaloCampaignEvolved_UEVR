@@ -91,6 +91,9 @@ XrSpace xrbridge_hand_space(uint32_t hand, uint32_t kind);
 // Setup problems the layer saw in the application's frames (HALOVR_ISSUE_* bits, see
 // HaloVrLayerApi::issue_flags). 0 = none, or the layer is absent or too old to know the call.
 uint32_t xrbridge_issue_flags();
+// Drop (true) or keep UEVR's Virtual Desktop Fix layer on SteamVR's runtime (see
+// HaloVrLayerApi::set_vd_fix_drop). false = layer absent, too old to know the call, or gated off.
+bool xrbridge_set_vd_fix_drop(bool on);
 
 // One line for the log: whether the layer was found, which build, and what its own status says.
 // Never null, always safe to print.

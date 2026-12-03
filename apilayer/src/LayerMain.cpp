@@ -160,11 +160,17 @@ std::atomic<uint32_t>              g_cb_inflight{0};
 // Watchdog counters. "Installed is not running" -- these are how the plugin proves the difference.
 std::atomic<uint64_t> g_frames_seen{0};
 std::atomic<uint64_t> g_layers_appended{0};
-// UEVR'S VIRTUAL DESKTOP FIX (see issue_flags in XrLayerAbi.h): g_frames_seen at the last frame that
-// carried its dummy projection layer, 0 = never. Written on the submit thread, read by the plugin's
-// status poll; a frame's staleness either way is invisible to a box that refreshes every 2 s.
+// UEVR'S VIRTUAL DESKTOP FIX (see issue_flags / set_vd_fix_drop in XrLayerAbi.h). g_vd_fix_frame:
+// g_frames_seen at the last frame that carried its dummy projection layer WITHOUT our dropping it,
+// 0 = never -- the warning box's source, so a dropped fix is not a problem to report. Written on the
+// submit thread, read by the plugin's status poll; a frame's staleness either way is invisible to a
+// box that refreshes every 2 s. g_vd_fix_drop: drop the dummy from the frame (default on, so a layer
+// under an older plugin that never sets it still drops).
 std::atomic<uint64_t> g_vd_fix_frame{0};
-bool                  g_vd_fix_logged = false;   // submit thread only
+std::atomic<int>      g_vd_fix_drop{1};
+std::atomic<int>      g_runtime_steamvr{0};      // the runtime below us is SteamVR's; set at instance creation
+std::atomic<uint64_t> g_vd_fix_dropped{0};       // frames the dummy was left out of, for the status line
+int                   g_vd_fix_logged = 0;       // submit thread only: 1 = "kept" logged, 2 = "dropped" logged
 // MONO PROJECTION (see XrLayerAbi.h, set_projection_mono). Set by the plugin on the game thread,
 // read here on the app's render/submit thread; relaxed is enough because a frame late is invisible
 // and there is nothing to order against. g_mono_patched counts projection layers actually rewritten
@@ -433,6 +439,15 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     // pixels across (UEVR's DUMMY_VIRTUAL_DESKTOP swapchain is 4x4, 2x4 per eye). No game draws a
     // real view that small. Read from the APPLICATION's list before anything below rewrites it, and
     // only the first few layers: UEVR pushes the dummy first.
+    //
+    // DROPPED BY DEFAULT. The fix adds that layer and does nothing else, so leaving it out of the
+    // frame is the fix switched off. UEVR cannot be told to keep it off: it checks for Virtual
+    // Desktop's Streamer when the runtime starts, BEFORE it loads "Ignore Virtual Desktop Checks",
+    // so the saved setting never applies and the fix returns at every launch through SteamVR while
+    // the Streamer runs -- even when the headset is on Steam Link. With current Virtual Desktop it
+    // makes head turns judder at a steady frame rate (measured 2026-12-02), and no other runtime
+    // needs it. The plugin's xrlayervdfixdrop=0 keeps it.
+    int vd_drop_idx = -1;
     if (info != nullptr && info->layers != nullptr) {
         const uint32_t scan = info->layerCount < 4u ? info->layerCount : 4u;
         for (uint32_t i = 0; i < scan; ++i) {
@@ -442,12 +457,34 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
             if (p->viewCount == 0 || p->views == nullptr) continue;
             const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
             if (e.width > 0 && e.width <= 8 && e.height > 0 && e.height <= 8) {
-                g_vd_fix_frame.store(frame_no, std::memory_order_relaxed);
-                if (!g_vd_fix_logged) {
-                    g_vd_fix_logged = true;
-                    logf("UEVR's Virtual Desktop Fix is ON (its %dx%d dummy projection layer is in the frame). "
-                         "With current Virtual Desktop it makes head turns judder; untick it in UEVR's Runtime "
-                         "menu and tick Ignore Virtual Desktop Checks.", e.width, e.height);
+                // Only with another projection left to show: a frame of the dummy alone is not
+                // ours to empty.
+                bool other_projection = false;
+                for (uint32_t k = 0; k < info->layerCount && !other_projection; ++k) {
+                    const XrCompositionLayerBaseHeader* o = info->layers[k];
+                    other_projection = k != i && o != nullptr && o->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+                }
+                const bool drop = other_projection && g_vd_fix_drop.load(std::memory_order_relaxed) != 0 &&
+                                  g_runtime_steamvr.load(std::memory_order_relaxed) != 0;
+                if (drop) {
+                    vd_drop_idx = (int)i;
+                    g_vd_fix_dropped.fetch_add(1, std::memory_order_relaxed);
+                } else if (g_runtime_steamvr.load(std::memory_order_relaxed) != 0) {
+                    // Kept on SteamVR (xrlayervdfixdrop=0): the case the menu warns about. On any
+                    // other runtime the player ticked it by hand, and it is theirs.
+                    g_vd_fix_frame.store(frame_no, std::memory_order_relaxed);
+                }
+                const int say = drop ? 2 : 1;
+                if (g_vd_fix_logged != say) {
+                    g_vd_fix_logged = say;
+                    if (drop)
+                        logf("UEVR's Virtual Desktop Fix is on (its %dx%d dummy projection layer is in the frame); "
+                             "leaving that layer out, which turns the fix off (xrlayervdfixdrop=0 keeps it).",
+                             e.width, e.height);
+                    else
+                        logf("UEVR's Virtual Desktop Fix is on (its %dx%d dummy projection layer is in the frame) "
+                             "and is being kept. With current Virtual Desktop it makes head turns judder.",
+                             e.width, e.height);
                 }
                 break;
             }
@@ -474,7 +511,8 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     // is read once, here, as before.
     int mono = g_projection_mono.load(std::memory_order_relaxed);
 
-    if (info != nullptr && (cb != nullptr || mono != 0)) {
+    // A dropped Virtual Desktop Fix layer is a reason to rebuild the list too, like mono.
+    if (info != nullptr && (cb != nullptr || mono != 0 || vd_drop_idx >= 0)) {
         const XrCompositionLayerBaseHeader* extra[HALOVR_LAYER_MAX_EXTRA_LAYERS];
         const uint32_t n = (cb != nullptr) ? cb(session, info, extra, HALOVR_LAYER_MAX_EXTRA_LAYERS, user) : 0u;
         mono = g_projection_mono.load(std::memory_order_relaxed);
@@ -484,7 +522,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
             // into is ours. Discard the whole batch rather than trusting any of it: presenting the
             // application's own frame is always a safe answer, and clamping would hide the bug.
             g_batch_refused.fetch_add(1, std::memory_order_relaxed);
-        } else if (n > 0 || mono != 0) {
+        } else if (n > 0 || mono != 0 || vd_drop_idx >= 0) {
             // One combined array. Sized for the runtime's realistic ceiling plus our own; anything
             // beyond it falls through to the untouched frame rather than truncating the
             // APPLICATION's layers, which would be a visible regression for the player.
@@ -525,6 +563,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
 
                 for (uint32_t i = 0; i < info->layerCount; ++i) {
                     const XrCompositionLayerBaseHeader* base = info->layers[i];
+                    if ((int)i == vd_drop_idx) continue;   // UEVR's Virtual Desktop Fix (see the scan above)
 
                     // MODES 3 AND 4 REMOVE A CLASS OF APP LAYER instead of rewriting one. They
                     // exist because mode 1 rewrote every projection frame on 2026-09-08 and the
@@ -1258,6 +1297,23 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCr
          info->applicationInfo.applicationName,
          (void*)g_next_end_frame.load());
 
+    // WHICH RUNTIME. Only SteamVR's has the Virtual Desktop Fix dropped: that is the one UEVR switches
+    // it on for by itself (when Virtual Desktop's Streamer is running), and the one where it was
+    // measured to judder. On any other runtime a fix the player ticked by hand is left alone.
+    {
+        int steamvr = 0;
+        const auto get_props = (PFN_xrGetInstanceProperties)resolve("xrGetInstanceProperties");
+        XrInstanceProperties props{XR_TYPE_INSTANCE_PROPERTIES};
+        if (get_props != nullptr && XR_SUCCEEDED(get_props(*instance, &props))) {
+            steamvr = strstr(props.runtimeName, "SteamVR") != nullptr ? 1 : 0;
+            logf("runtime: '%s' (Virtual Desktop Fix %s)", props.runtimeName,
+                 steamvr ? "dropped when UEVR turns it on" : "left as UEVR sets it");
+        } else {
+            logf("runtime: properties unavailable (Virtual Desktop Fix left as UEVR sets it)");
+        }
+        g_runtime_steamvr.store(steamvr, std::memory_order_relaxed);
+    }
+
     if (prev != 0) {
         // ONE INSTANCE IS ASSUMED, and this line is here so the assumption is visible if it ever
         // stops holding. UEVR creates exactly one XrInstance. If a host created a second, the
@@ -1320,9 +1376,16 @@ XRAPI_ATTR uint32_t XRAPI_CALL api_issue_flags(void) {
     if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
     uint32_t flags = 0;
     const uint64_t seen = g_vd_fix_frame.load(std::memory_order_relaxed);
-    // ~2 s at 90 Hz. Unticking the fix clears the box once that many frames pass without the layer.
+    // ~2 s at 90 Hz. Unticking the fix (or dropping it again) clears the box once that many frames
+    // pass without a kept dummy layer.
     if (seen != 0 && g_frames_seen.load(std::memory_order_relaxed) - seen < 180) flags |= HALOVR_ISSUE_VD_FIX;
     return flags;
+}
+
+XRAPI_ATTR int XRAPI_CALL api_set_vd_fix_drop(int on) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    g_vd_fix_drop.store(on != 0 ? 1 : 0, std::memory_order_relaxed);
+    return 1;
 }
 
 XRAPI_ATTR uint64_t XRAPI_CALL api_layers_appended(void) {
@@ -1461,6 +1524,7 @@ const HaloVrLayerApi g_api = {
     api_swapchain_info,        // fourth append; same discipline
     api_hand_space,            // fifth append; same discipline
     api_issue_flags,           // sixth append; same discipline
+    api_set_vd_fix_drop,       // seventh append; same discipline
 };
 
 }   // namespace

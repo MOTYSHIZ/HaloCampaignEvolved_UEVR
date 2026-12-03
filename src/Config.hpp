@@ -2069,6 +2069,13 @@ struct Config {
     // Desktop's Synchronous Spacewarp makes, where a stage-space quad stays put and shows doubled.
     // Experimental, off by default: needs the API layer that reports the controller spaces.
     int   xr_layer_hand_space = 0;
+    // UEVR'S VIRTUAL DESKTOP FIX ON STEAMVR (xrlayervdfixdrop). 1 = the API layer leaves the fix's
+    // dummy projection layer out of each frame, which turns the fix off. UEVR switches it on by itself
+    // at every launch through SteamVR while Virtual Desktop's Streamer runs -- its own "Ignore Virtual
+    // Desktop Checks" is loaded too late to stop that -- even with the headset on Steam Link, and with
+    // current Virtual Desktop it makes head turns judder. SteamVR's runtime only; elsewhere the fix is
+    // left as UEVR or the player set it. 0 = keep it (the menu then warns).
+    int   xr_layer_vd_fix_drop = 1;
     // WHEN IN THE GAME FRAME THE COMPOSITOR ATLAS IS COPIED (xrsrcphase). 1 = at the END of the
     // engine tick (on_post_engine_tick), 0 = at its START (inside update(), the old place).
     // WHY IT MATTERS: a scene capture clears its target and writes the image at the end of its own

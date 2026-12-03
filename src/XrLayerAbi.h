@@ -240,13 +240,22 @@ typedef struct HaloVrLayerApi {
     XrSpace (XRAPI_PTR *hand_space)(uint32_t hand, uint32_t kind);
     // SETUP PROBLEMS THE LAYER CAN SEE IN THE APPLICATION'S OWN FRAMES, for the settings menu's
     // warning box. A bit is set while the problem was seen within the last ~2 seconds of frames.
-    //   HALOVR_ISSUE_VD_FIX: UEVR's "Virtual Desktop Fix" is on. It puts a tiny dummy projection
-    //   layer (a 4x4 swapchain, 2x4 per eye) first in every frame. With current Virtual Desktop it
-    //   makes head turns judder when the game runs through SteamVR, and on Virtual Desktop's own
-    //   runtime it is never needed.
+    //   HALOVR_ISSUE_VD_FIX: UEVR's "Virtual Desktop Fix" is on and KEPT in the frame on SteamVR's
+    //   runtime (set_vd_fix_drop(0)). The fix puts a tiny dummy projection layer (a 4x4 swapchain,
+    //   2x4 per eye) first in every frame; with current Virtual Desktop it makes head turns judder.
+    //   A fix the layer drops is not reported, nor one on another runtime.
     // Sixth append after ABI 1, same struct_size discipline -- call through XrLayerBridge.cpp:
     // xrbridge_issue_flags. Callable from any thread.
     uint32_t (XRAPI_PTR *issue_flags)(void);
+    // DROP UEVR'S VIRTUAL DESKTOP FIX on SteamVR's runtime: leave its dummy projection layer out of
+    // the frame, which is the fix switched off. UEVR switches the fix on by itself at every launch
+    // through SteamVR while Virtual Desktop's Streamer runs (its "Ignore Virtual Desktop Checks" is
+    // loaded only after that check), even when the headset is on Steam Link. Only on SteamVR, only
+    // when another projection layer remains; any other runtime is left as UEVR sets it.
+    //   on: 1 = drop (the layer's default, so an older plugin that never calls this still drops),
+    //   0 = keep. Returns 1 when applied, 0 when gated off.
+    // Seventh append after ABI 1, same discipline -- xrbridge_set_vd_fix_drop. Any thread.
+    int (XRAPI_PTR *set_vd_fix_drop)(int on);
 } HaloVrLayerApi;
 
 #define HALOVR_ISSUE_VD_FIX 0x1u
