@@ -3161,6 +3161,70 @@ void reticule_front_clamp(XrCompositionLayerQuad& q, XrSpace space, XrTime when)
     q.size.height *= s;
 }
 
+// HAND-BORNE QUADS IN THE CONTROLLER'S SPACE (xrlayerhandspace). Set on the game thread from the cfg,
+// read on the submit thread; a frame late is harmless.
+std::atomic<int>  g_m_hand_space{0};
+std::atomic<bool> g_m_aim_left{false};
+std::atomic<uint64_t> g_hand_rebased{0};   // quads handed over in the controller's space (status line)
+
+// SUBMIT THREAD. Re-expresses a quad placed in `space` as the same pose relative to the aiming
+// controller's aim space, at the frame's own display time, and submits it in that space. The runtime
+// then places it from the controller's pose on every frame it composites -- including the frames a
+// streamer synthesises between ours (Virtual Desktop's SSW), where a quad in the stage space stays put
+// for a frame and shows as a lagging double of itself.
+//
+// TWO CLOCKS: this is the doctrine's last step done by the runtime. The pose we computed is right for
+// the display time; the offset from the controller at that same time is what carries it forward.
+//
+// Fails closed to the old behaviour: no controller space (layer too old, not created yet), no
+// xrLocateSpace, or an untracked controller -> the quad is left exactly as it was.
+void hand_space_rebase(XrCompositionLayerQuad& q, XrSpace space, XrTime when) {
+    if (g_xr.locate_space == nullptr || space == XR_NULL_HANDLE) return;
+    const uint32_t hand = g_m_aim_left.load(std::memory_order_relaxed) ? 0u : 1u;
+    const XrSpace ctrl = xrbridge_hand_space(hand, /*kind=aim*/ 0u);
+    {
+        static XrSpace s_said_space = (XrSpace)(uintptr_t)1;   // anything but a real answer, so the first is logged
+        if (ctrl != s_said_space) {
+            s_said_space = ctrl;
+            if (ctrl == XR_NULL_HANDLE) {
+                logf("hand space: no %s-hand aim space from the API layer (layer too old, or not created yet) -- "
+                     "the crosshair and the zoom picture stay in the room's space", hand == 0 ? "left" : "right");
+            } else {
+                logf("hand space: the crosshair and the zoom picture ride the %s-hand aim space (%p)",
+                     hand == 0 ? "left" : "right", (void*)ctrl);
+            }
+        }
+    }
+    if (ctrl == XR_NULL_HANDLE) return;
+
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    const XrResult r = g_xr.locate_space(ctrl, space, when, &loc);
+    constexpr XrSpaceLocationFlags kValid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (!XR_SUCCEEDED(r) || (loc.locationFlags & kValid) != kValid) {
+        static uint32_t s_says = 0;
+        if (s_says < 3) {
+            ++s_says;
+            logf("hand space: the controller could not be located this frame (XrResult %d, flags 0x%llx) -- this "
+                 "frame's quads stay in the room's space. CAPPED AT 3 PRINTS.",
+                 (int)r, (unsigned long long)loc.locationFlags);
+        }
+        return;
+    }
+    // rel = inverse(controller) * quad
+    const XrQuaternionf ci{-loc.pose.orientation.x, -loc.pose.orientation.y, -loc.pose.orientation.z,
+                           loc.pose.orientation.w};
+    const XrVector3f d{q.pose.position.x - loc.pose.position.x, q.pose.position.y - loc.pose.position.y,
+                       q.pose.position.z - loc.pose.position.z};
+    XrPosef rel;
+    rel.orientation = xr_mul(ci, q.pose.orientation);
+    rel.position    = xr_rotate(ci, d);
+    if (!(std::isfinite(rel.position.x) && std::isfinite(rel.position.y) && std::isfinite(rel.position.z) &&
+          std::isfinite(rel.orientation.w))) return;
+    q.pose  = rel;
+    q.space = ctrl;
+    g_hand_rebased.fetch_add(1, std::memory_order_relaxed);
+}
+
 // PRODUCE OUR LAYERS FOR THIS FRAME. SUBMIT THREAD. Returns how many pointers it wrote into
 // `out`, at most `out_capacity`; 0 means "nothing to add" and is the fail-open answer at every
 // gate below.
@@ -4682,6 +4746,30 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // was left for it.
     if (k_ret >= 0) reticule_front_clamp(emit_slot(k_ret), space, info->displayTime);
 
+    // HAND-BORNE QUADS INTO THE CONTROLLER'S SPACE (xrlayerhandspace=1): the reticule, the scope / Aim
+    // Frame pane and the pane's crosshair -- the quads that move with the aiming hand. LAST, after every
+    // placement above (the front clamp included), so it carries the final pose. Markers, prompts and the
+    // parked keep-places quads stay in the room's space.
+    if (g_m_hand_space.load(std::memory_order_relaxed) != 0) {
+        for (uint32_t i = 0; i < n_ours; ++i) {
+            const auto* p = reinterpret_cast<const XrCompositionLayerQuad*>(out[i]);
+            if (p == &g_scope_ret_quad) {
+                hand_space_rebase(g_scope_ret_quad, space, info->displayTime);
+                continue;
+            }
+            // The HUD copies drawn over the Aim Frame's picture ride with it.
+            if (p == &g_frame_hud[0] || p == &g_frame_hud[1]) {
+                hand_space_rebase(*const_cast<XrCompositionLayerQuad*>(p), space, info->displayTime);
+                continue;
+            }
+            if (p >= &g_quads[0] && p < &g_quads[0] + n_draw) {
+                const int k = (int)(p - &g_quads[0]);
+                const int s = draw[k].slot;
+                if (s == XRLAYER_SLOT_RETICULE || s == XRLAYER_SLOT_PANE) hand_space_rebase(g_quads[k], space, info->displayTime);
+            }
+        }
+    }
+
 #if HALO_VR_DEV
     if (g_dev_list_track) dev_list_note(info, out, n_ours, presented.frame, fv_eye_frame);
 #endif
@@ -6039,6 +6127,15 @@ void xrlayer_tick() {
     // which runs before the Mirror is even loaded, and a torn value here is one frame of a slightly
     // different hold window -- harmless. Live-tunable like everything else in the mirror.
     g_m_hold_ms.store((uint32_t)g_cfg.xr_layer_hold_ms, std::memory_order_relaxed);
+    {
+        const int hs = g_cfg.xr_layer_hand_space;
+        if (g_m_hand_space.exchange(hs, std::memory_order_relaxed) != hs) {
+            logf("hand space: %s (xrlayerhandspace=%d)", hs != 0
+                 ? "ON -- the crosshair and the zoom picture are handed to the runtime as an offset from the aiming controller"
+                 : "off -- every quad in the room's space", hs);
+        }
+        g_m_aim_left.store(g_cfg.aim_left_hand, std::memory_order_relaxed);
+    }
 
     // THE RETICULE FRONT CLAMP -> real metres for the submit thread. Auto (-1) sits 30 cm inside
     // UEVR's UI quad. UI_Distance is a UEVR setting the player moves by hand, so it is re-read every
@@ -6351,7 +6448,7 @@ void xrlayer_tick() {
 
         logf("state=%d tier=%s live=%d submitted=%u cm/m=%.1f src=%s captures=%u skips=%u "
              "ringfalls=%u held=%ums/%ums atlas=%dx%d slots=0x%03X drops=%u budget=%s "
-             "cohskip=%u cohdrawn=%u drops[%s]",
+             "cohskip=%u cohdrawn=%u handq=%llu drops[%s]",
              (int)g_state.load(std::memory_order_relaxed), tier_name(g_tier),
              (int)g_live.load(), submitted,
              g_cm_per_m.load(std::memory_order_relaxed),
@@ -6367,6 +6464,7 @@ void xrlayer_tick() {
              (m.budget > 0) ? "FORCED" : "queried",
              g_coh_skips.load(std::memory_order_relaxed),
              g_coh_drawn.load(std::memory_order_relaxed),
+             (unsigned long long)g_hand_rebased.load(std::memory_order_relaxed),
              [] {
                  // "0:ok 1:nopose ..." for every slot whose last verdict was not ok. Silent when
                  // everything is being submitted, which is the common case.
