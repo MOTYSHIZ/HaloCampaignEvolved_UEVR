@@ -953,7 +953,7 @@ local function end_child() ui_close("child") end
 
 -- Sizes follow UEVR's own Font Size setting: `s` is 1 at the default 16 px.
 local UI = { base = 16, s = 1, pad_x = 10, pad_y = 6, gap_x = 10, gap_y = 8, win_pad = 14, scroll_w = 16 }
-local fonts = nil   -- { size, title, head, icons }: loaded by UI.load_fonts, never while UEVR's menu is drawn
+local fonts = nil   -- { size, body, title, head, icons }: loaded by UI.load_fonts, never while UEVR's menu is drawn
 -- FONTS ARE NEVER LOADED WHILE THE MENU IS ON SCREEN. A load makes UEVR rebuild its font atlas, and on D3D12 UEVR
 -- frees the old font texture, pipeline and vertex buffers at once (ImGui_ImplDX12_InvalidateDeviceObjects) without
 -- waiting for the GPU, which may still be drawing earlier frames of the menu with them. That is a GPU
@@ -961,16 +961,19 @@ local fonts = nil   -- { size, title, head, icons }: loaded by UI.load_fonts, ne
 -- here; the loads happen from the game tick, once UEVR's menu has been closed for a while (see the bottom of this
 -- file). Until then the page draws in UEVR's own font, and the badges without logos.
 UI.load_fonts = function(base)
-    -- load_font with no file falls back to the font UEVR already draws with, at the size asked for. Each size is
-    -- loaded once; UEVR rebuilds its atlas on the next frame.
-    local okt, t = pcall(function() return imgui.load_font(nil, math.floor(base * 1.45 + 0.5), nil) end)
-    local okh, h = pcall(function() return imgui.load_font(nil, math.floor(base * 1.2 + 0.5), nil) end)
+    -- The brand's typeface, Barlow (SIL OFL 1.1, licence beside it in fonts\): Medium for the page, SemiBold for the
+    -- title and headings. Medium, not Regular: thin strokes shimmer in a headset, and UEVR's own Roboto is a Medium.
+    -- A missing file makes UEVR load its own font at that size instead, so the page still reads.
+    -- Each file and size is loaded once; UEVR rebuilds its atlas on the next frame.
+    local okb, b = pcall(function() return imgui.load_font("Barlow-Medium.ttf", base, nil) end)
+    local okt, t = pcall(function() return imgui.load_font("Barlow-SemiBold.ttf", math.floor(base * 1.45 + 0.5), nil) end)
+    local okh, h = pcall(function() return imgui.load_font("Barlow-SemiBold.ttf", math.floor(base * 1.2 + 0.5), nil) end)
     -- The Support page's platform logos: a four-glyph font shipped in the profile's fonts\ folder
     -- (halo_vr_brand_icons.ttf, glyphs U+E000-E003). Without the file UEVR loads its own font
     -- instead, which has no such glyphs; the badges measure for that and drop the logo. The range also asks
     -- for "?" (0x3F): a font built with NO glyphs at all crashes ImGui, which is what a missing file would give.
     local oki, ic = pcall(function() return imgui.load_font("halo_vr_brand_icons.ttf", base, { 0x3F, 0x3F, 0xE000, 0xE003, 0 }) end)
-    fonts = { size = base, title = okt and t or nil, head = okh and h or nil, icons = oki and ic or nil }
+    fonts = { size = base, body = okb and b or nil, title = okt and t or nil, head = okh and h or nil, icons = oki and ic or nil }
 end
 local function ensure_fonts()
     local ok, base = pcall(function() return imgui.get_default_font_size() end)
@@ -4791,6 +4794,7 @@ local function draw_page(body_h)
         refresh()
         ensure_fonts()
         push_theme()
+        push_font(fonts and fonts.body)   -- the whole page and the credits panel; ui_unwind pops it
         if body_h == 0 then UI.credits.window() else UI.credits.shown = false end   -- beside UEVR's window: our own page only
         local w = avail_w() + UI.scroll_w   -- the header never scrolls
         push_col(COL.ChildBg, C.panel)
