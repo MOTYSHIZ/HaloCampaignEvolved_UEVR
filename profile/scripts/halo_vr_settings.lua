@@ -481,8 +481,6 @@ local LABELS = {
     reloadstatelevel = "What a level load does to weapon states",
     slideradius = "Rack grab reach (m)", chargehandleradius = "Charge handle grab reach (cm)", vehwheelsteersign = "Steering direction",
 }
--- Prerequisites that are not player features.
-local NEED_TEXT = { blamangles = "the aim hook (a developer setting)" }
 
 do   -- merged into HINTS and LABELS; a block of its own keeps the chunk under Lua's 200 locals
 -- Widget shapes for the rows the menu shows up front (the curated pages below). Only what the table above
@@ -841,6 +839,9 @@ local eff_vals    = {}     -- key -> value the plugin is actually running (data/
 local status_seen = false  -- the plugin has written a status file this session
 local ref_missing = 0      -- plugin-reported: halo_vr_user_reference.txt is absent from the profile
 local dev_missing = 0      -- plugin-reported: halo_vr_dev.cfg is absent from the profile
+-- Plugin-reported setup problems for the warning box (issue_<name>=1 in the status file), and the box's
+-- draw function, set beside warn_block. One table, so the next problem adds a field, not a top-level local.
+local issues = { vdfix = 0 }
 local height_status = nil  -- plugin-reported `height=` status line (auto height), shown verbatim
 local reload_cal = 0       -- plugin-reported reload calibration: 0 none, 1 magazine hold, 2 belt spot
 local reload_cal_tgt = 0   -- which animation range mode 7 calibrates
@@ -1187,7 +1188,7 @@ local function need_names(list)
     local out = {}
     for _, k in ipairs(list) do
         local f = feature_by_key[k]
-        out[#out + 1] = LABELS[k] or (f ~= nil and f.name) or NEED_TEXT[k] or "another setting"
+        out[#out + 1] = LABELS[k] or (f ~= nil and f.name) or (k == "blamangles" and "the aim hook (a developer setting)") or "another setting"
     end
     return table.concat(out, ", ")
 end
@@ -1340,6 +1341,8 @@ local function refresh()
     hand_ready   = tonumber(status:match("handready=(%d+)") or "0") or 0
     ref_missing = tonumber(status:match("refmissing=(%d+)") or "0") or 0
     dev_missing = tonumber(status:match("devmissing=(%d+)") or "0") or 0
+    -- Absent (an older plugin, or the API layer not running) reads 0: no box, rather than a guess.
+    issues.vdfix = tonumber(status:match("issue_vdfix=(%d+)") or "0") or 0
     height_status = status:match("height=([^\r\n]*)")
     -- The plugin owns it: a save from the trigger ends the calibration while this menu is closed.
     reload_cal = tonumber(status:match("reloadcal=(%d+)") or "0") or 0
@@ -1520,6 +1523,37 @@ local function warn_block(s)
     push_col(COL.Text, C.warn)
     print_text_block(s)
     pop_col(1)
+end
+
+-- THE SETUP-PROBLEM BOX: problems the mod can see in how the game is being run, each with what to do about it. At
+-- the top of Quick setup, the narrow layout's page list and VR performance tips, and ABSENT when nothing is wrong:
+-- an "all clear" box every time would teach players to skip it.
+issues.draw = function()
+    local list = {}
+    if issues.vdfix ~= 0 then
+        list[#list + 1] = { "UEVR's Virtual Desktop Fix is on",
+            "The mod normally switches it off, but that has been turned off (xrlayervdfixdrop=0 in " ..
+            "halo_vr_dev.cfg). The fix makes head turns judder with current versions of Virtual Desktop, even " ..
+            "at a steady frame rate. Remove that line to let the mod switch it off again, or untick Virtual " ..
+            "Desktop Fix in UEVR's menu under Runtime. UEVR turns it back on at every launch through SteamVR " ..
+            "while Virtual Desktop's Streamer is open." }
+    end
+    if #list == 0 then return end
+    imgui.spacing()
+    local p0 = imgui.get_cursor_screen_pos()
+    local inset = math.floor(14 * UI.s)
+    imgui.indent(inset)
+    push_font(fonts and fonts.head)
+    imgui.text_colored(#list == 1 and "Problem found" or (#list .. " problems found"), C.warn)
+    pop_font(fonts and fonts.head)
+    for _, it in ipairs(list) do
+        imgui.text_colored(it[1], C.warn)
+        print_text_block(it[2])
+    end
+    imgui.unindent(inset)
+    local p1 = imgui.get_cursor_screen_pos()
+    stroke(p0.x + 2 * UI.s, p0.y, p0.x + 2 * UI.s, p1.y - UI.gap_y, C.warn, 3 * UI.s)
+    imgui.spacing()
 end
 
 -- ---------------------------------------------------------------- widgets
@@ -3693,6 +3727,15 @@ local ACT = {
                      dim_block("Tested with Virtual Desktop's own OpenXR runtime (VDXR). Through SteamVR it is not " ..
                                "tested yet, and SteamVR's own render resolution setting applies as well. Other headset " ..
                                "apps (Steam Link, Quest Link) have resolution settings of their own that work the same way.")
+                     imgui.spacing()
+                     print_text_block("SteamVR and Virtual Desktop's Streamer: whenever the game runs through SteamVR " ..
+                                      "while the Streamer app is open on your PC, UEVR turns on its own Virtual " ..
+                                      "Desktop Fix, at every launch. That happens even when you are playing with " ..
+                                      "Steam Link and Virtual Desktop is only running in the background, and UEVR's " ..
+                                      "Ignore Virtual Desktop Checks does not stop it. With current Virtual Desktop " ..
+                                      "the fix makes head turns judder, even at a steady frame rate, so the mod " ..
+                                      "switches it off for you. UEVR's checkbox may still show it ticked; you do not " ..
+                                      "need to change it. On Virtual Desktop's own runtime (VDXR) nothing is changed.")
                      heading("Then trade something for smoothness, if you need more")
                      print_text_block("Native Stereo (UEVR's Rendering Method) draws both eyes every frame: the best " ..
                                       "picture, and the most work. There are four ways to get more, each with its own " ..
@@ -3839,7 +3882,7 @@ local ACT = {
 
 
 local PAGES = {
-    { id = "quick", title = "Quick setup", no_index = true, no_reset = true,
+    { id = "quick", title = "Quick setup", no_index = true, no_reset = true, issues = true,
       blurb = "The settings most players change first. Each one is also on its own page.",
       sections = { { items = { ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
                                { key = "smoothdps", show = when_turn(2) }, "heightmode", "roomscale", "heightcrouch",
@@ -3964,7 +4007,7 @@ local PAGES = {
     { id = "graphics", title = "Graphics and performance",
       blurb = "Draw distance and what it costs.",
       sections = { { items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
-    { id = "perftips", title = "VR performance tips", no_reset = true,
+    { id = "perftips", title = "VR performance tips", no_reset = true, issues = true,
       blurb = "Where your frame rate comes from, and how to get more.",
       sections = { { items = { ACT.perftips } } } },
     { id = "exp", title = "Experimental", blurb_list_only = true,
@@ -4135,6 +4178,7 @@ local function draw_page_reset(p)
 end
 
 local function draw_page_content(p)
+    if p.issues then issues.draw() end
     heading(p.title)
     if p.blurb and not p.blurb_list_only then dim_block(p.blurb) end
     if p.draw ~= nil then p.draw() end
@@ -4305,7 +4349,8 @@ local KEYWORDS = {
     smoothdps = "rotate rotation faster slower",
     ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
                        "godlike ultra quality resolution afw alternate frame warping mono rendering method ssw " ..
-                       "synchronous spacewarp space warp reprojection motion smoothing",
+                       "synchronous spacewarp space warp reprojection motion smoothing steamvr judder jitter " ..
+                       "virtual desktop fix",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
     hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
@@ -4708,6 +4753,7 @@ local function draw_body()
         if searching then draw_search_results(); return end
         if nav_home then
             imgui.spacing()
+            issues.draw()
             for _, p in ipairs(pages) do
                 if home_row(p, w) then open_page(p.id) end
             end
