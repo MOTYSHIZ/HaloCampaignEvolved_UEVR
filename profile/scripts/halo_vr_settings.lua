@@ -3482,6 +3482,10 @@ local ACT = {
                                       "high quality), with SSW on Automatic to cover the heavy moments. A sharp, very " ..
                                       "steady picture. The cost: Mono's (no 3D depth), plus SSW's whenever it steps in.")
                      imgui.spacing()
+                     print_text_block("One example, the developer's own setup: an RTX 4090 with a Ryzen 7 7800X3D runs " ..
+                                      "the game on Ultra at a flawless 90 almost all the time, with Virtual Desktop's VR " ..
+                                      "Graphics Quality at Medium, SSW on, and UEVR's Rendering Method set to Mono.")
+                     imgui.spacing()
                      dim_block("AFW and Mono need a UEVR build that offers them. Whichever you pick, the headset app " ..
                                "settings above still decide your ceiling. This mod's own draw distance setting is on " ..
                                "the Graphics and performance page.")
