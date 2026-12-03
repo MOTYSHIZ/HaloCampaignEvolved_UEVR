@@ -3624,7 +3624,8 @@ local ACT = {
                      print_text_block("- Synchronous Spacewarp (SSW), a Virtual Desktop setting, with Native Stereo: the " ..
                                       "game draws half the headset's frame rate and Virtual Desktop fills in the frames " ..
                                       "between. The world looks very smooth. The cost: the crosshair, HUD and markers can " ..
-                                      "lag a little, the Aim Frame's picture can warp when you move it, and black can " ..
+                                      "trail or show a double, most when a nearby wall or object is behind them; the " ..
+                                      "Aim Frame's picture can warp when you move it, and black can " ..
                                       "show at the edges of your view when you turn your head quickly.")
                      print_text_block("- Alternate Frame Warping (AFW), a UEVR Rendering Method: the eyes take turns, " ..
                                       "and the other eye is filled in from the last frame. You keep full 3D. In our test " ..
