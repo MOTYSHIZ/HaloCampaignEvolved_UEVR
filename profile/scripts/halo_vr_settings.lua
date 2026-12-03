@@ -1420,11 +1420,11 @@ issues.draw = function()
     local list = {}
     if issues.vdfix ~= 0 then
         list[#list + 1] = { "UEVR's Virtual Desktop Fix is on",
-            "It makes head turns judder with current versions of Virtual Desktop, even at a steady frame rate, " ..
-            "and with any other headset app it is not needed at all. UEVR turns it on whenever the game runs " ..
-            "through SteamVR while Virtual Desktop's Streamer is open, even if you are playing with Steam Link. " ..
-            "Open UEVR's menu and, under Runtime, untick Virtual Desktop Fix. Then tick Ignore Virtual Desktop " ..
-            "Checks, so UEVR does not switch it back on next time." }
+            "The mod normally switches it off, but that has been turned off (xrlayervdfixdrop=0 in " ..
+            "halo_vr_dev.cfg). The fix makes head turns judder with current versions of Virtual Desktop, even " ..
+            "at a steady frame rate. Remove that line to let the mod switch it off again, or untick Virtual " ..
+            "Desktop Fix in UEVR's menu under Runtime. UEVR turns it back on at every launch through SteamVR " ..
+            "while Virtual Desktop's Streamer is open." }
     end
     if #list == 0 then return end
     imgui.spacing()
@@ -3453,13 +3453,12 @@ local ACT = {
                      imgui.spacing()
                      print_text_block("SteamVR and Virtual Desktop's Streamer: whenever the game runs through SteamVR " ..
                                       "while the Streamer app is open on your PC, UEVR turns on its own Virtual " ..
-                                      "Desktop Fix. That happens even when you are playing with Steam Link or another " ..
-                                      "headset app and Virtual Desktop is only running in the background. With " ..
-                                      "current Virtual Desktop the fix makes head turns judder, even at a steady frame " ..
-                                      "rate, and with any other headset app it is not needed at all. The mod ships with " ..
-                                      "UEVR's Ignore Virtual Desktop Checks ticked, so the fix stays off. If it is on " ..
-                                      "anyway, a warning shows at the top of this page: untick Virtual Desktop Fix in " ..
-                                      "UEVR's menu, under Runtime, and tick Ignore Virtual Desktop Checks.")
+                                      "Desktop Fix, at every launch. That happens even when you are playing with " ..
+                                      "Steam Link and Virtual Desktop is only running in the background, and UEVR's " ..
+                                      "Ignore Virtual Desktop Checks does not stop it. With current Virtual Desktop " ..
+                                      "the fix makes head turns judder, even at a steady frame rate, so the mod " ..
+                                      "switches it off for you. UEVR's checkbox may still show it ticked; you do not " ..
+                                      "need to change it. On Virtual Desktop's own runtime (VDXR) nothing is changed.")
                      heading("Then trade something for smoothness, if you need more")
                      print_text_block("Native Stereo (UEVR's Rendering Method) draws both eyes every frame: the best " ..
                                       "picture, and the most work. There are four ways to get more, each with its own " ..
