@@ -1663,15 +1663,14 @@
 # The game decides what to keep drawn partly from where your AIM points rather than from where you
 # are looking. With motion controls those stopped being the same thing, so sweeping your hand away
 # from something could make it vanish while it was still in front of you. The mod hands those
-# checks the view from your headset instead of the aim, and also raises the distance at which
-# things are culled, far enough that what you would notice stays loaded. 40000 = 400 metres.
+# checks the view from your headset instead of the aim, which is enough on its own.
 #
-# This is the one setting in this file with a real frame-time cost: nothing inside that radius is
-# distance-culled any more. Raise it if you still see things pop out; lower it to buy performance
-# back.
+# cullfix=1 also raises the distance at which things you are not looking at are culled, to
+# culldist (40000 = 400 metres). It costs frame rate, because nothing inside that radius is
+# distance-culled any more. Turn it on only if distant things still pop out of view. Turning it
+# back off takes a game restart to restore the game's own distance.
+#cullfix=0
 #culldist=40000
-# 0 turns the override off entirely. The game returns to its own behaviour after a restart.
-#cullfix=1
 
 # ===================================== SUPPORT DIAGNOSTICS ======================================
 # Leave these at their defaults unless troubleshooting asks for them.
