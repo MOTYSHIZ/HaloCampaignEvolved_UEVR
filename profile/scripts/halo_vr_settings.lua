@@ -3727,8 +3727,9 @@ local ACT = {
                      print_text_block("Turn on Virtual Desktop's performance overlay to see your real frame rate and " ..
                                       "where the delay comes from. If Game latency is the big number, lower the quality.")
                      imgui.spacing()
-                     dim_block("Tested with Virtual Desktop's own OpenXR runtime (VDXR). Through SteamVR it is not " ..
-                               "tested yet, and SteamVR's own render resolution setting applies as well. Other headset " ..
+                     dim_block("Tested mostly with Virtual Desktop's own OpenXR runtime (VDXR). Through SteamVR, only " ..
+                               "Steam Link in Mono has been tried (see the example below), and SteamVR's own render " ..
+                               "resolution setting applies as well. Other headset " ..
                                "apps (Steam Link, Quest Link) have resolution settings of their own that work the same way.")
                      imgui.spacing()
                      print_text_block("SteamVR and Virtual Desktop's Streamer: whenever the game runs through SteamVR " ..
@@ -3758,9 +3759,19 @@ local ACT = {
                                       "about half as much. The most frame rate. The cost: no 3D depth, so the world no " ..
                                       "longer feels life-size around you.")
                      print_text_block("- Mono and SSW together: Mono is light enough to hold the headset's full frame " ..
-                                      "rate even at a high Virtual Desktop quality setting (in our test, a solid 90 at " ..
-                                      "high quality), with SSW on Automatic to cover the heavy moments. A sharp, very " ..
+                                      "rate at a good Virtual Desktop quality setting (in our test, a steady 90 at " ..
+                                      "Medium), with SSW on Automatic to cover the heavy moments. A sharp, very " ..
                                       "steady picture. The cost: Mono's (no 3D depth), plus SSW's whenever it steps in.")
+                     imgui.spacing()
+                     print_text_block("One example, the developer's own setup: an RTX 4090 with a Ryzen 7 7800X3D runs " ..
+                                      "the game on Ultra at a flawless 90 almost all the time, with Virtual Desktop's VR " ..
+                                      "Graphics Quality at Medium, SSW on, and UEVR's Rendering Method set to Mono.")
+                     print_text_block("The same PC through Steam Link, at 100% resolution and in Mono, also feels like " ..
+                                      "a steady 90, even though frame counters such as fpsVR report less (something on " ..
+                                      "the way to the headset seems to smooth it). For Mono that is the simplest way to " ..
+                                      "the best frame rate and feel, and to the developer's eye the image, its contrast " ..
+                                      "especially, looks better there. For Native Stereo or AFW, Virtual Desktop gives " ..
+                                      "you more control over which trade-offs you make.")
                      imgui.spacing()
                      dim_block("AFW and Mono need a UEVR build that offers them. Whichever you pick, the headset app " ..
                                "settings above still decide your ceiling. This mod's own draw distance setting is on " ..
