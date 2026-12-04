@@ -644,8 +644,17 @@ bool aimframe_engaged() {
     return s_engaged.load(std::memory_order_acquire);
 }
 
+namespace {
+// The frame is drawn ONLY on the OpenXR compositor layer. On OpenVR (UEVR's runtime choice) there is no layer,
+// but the zoom and the one-view projection still applied, so each eye cropped the zoomed picture differently
+// and the frame never showed: "a different view for each eye". Read on the game thread each tick
+// (aimframe_tick); false until then, so nothing owns the zoom before the runtime is known.
+std::atomic<bool> s_runtime_openxr{false};
+}
+
 bool aimframe_owns_zoom() {
-    return g_cfg.scope_frame && g_cfg.xr_layer && (use_frameview() || !aimframeproj_failed());
+    return g_cfg.scope_frame && g_cfg.xr_layer && s_runtime_openxr.load(std::memory_order_relaxed) &&
+           (use_frameview() || !aimframeproj_failed());
 }
 
 namespace {
@@ -819,6 +828,17 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
 }
 
 void aimframe_tick(uint32_t tick) {
+    {
+        const bool openxr = API::VR::is_openxr();
+        s_runtime_openxr.store(openxr, std::memory_order_relaxed);
+        static bool s_said = false;
+        if (!openxr && g_cfg.scope_frame && !s_said) {
+            s_said = true;
+            API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: off on this runtime. It draws on the OpenXR layer, and "
+                                 "UEVR is running OpenVR, so zooming uses the scope pane instead. Choose OpenXR in "
+                                 "UEVR to get the Aim Frame.");
+        }
+    }
     // Above every early return: the hold must also be RELEASED when the frame comes down for any reason.
     transient_heap_hold_tick(s_engaged.load(std::memory_order_relaxed) && use_frameview() && g_cfg.scope_frame_mono);
     zoom_stage_step();   // above the frame's own early returns: the filter wants the stage with the frame off
