@@ -120,6 +120,7 @@
 #include "XrSource.hpp"
 #include "XrText.hpp"      // the text panel: fading notices on the compositor layer
 #include "CutsceneHint.hpp"
+#include "OpenVrNotice.hpp"  // OpenVR is unsupported: a panel under UEVR's screen at the main menu
 
 // The weapon scope: LT-toggled magnified pane on the aim ray (native zoom stays suppressed).
 #include "Scope.hpp"
@@ -7545,6 +7546,9 @@ void update() {
     // The text panel (slot 11): keeps a showing notice posed and retires it when its fade is done.
     // A no-op while nothing is showing.
     xrtext_tick();
+    // OpenVR is unsupported: one error line, and a panel under UEVR's screen while the main menu is up.
+    // Nothing at all on OpenXR.
+    openvr_notice_tick();
 
     // Hide the in-scene crosshair ONLY while the compositor layer is proven live.
     //
