@@ -103,6 +103,26 @@ stereo is already running. Its signature in `log.txt` is `Hooked DirectX 12` fol
 If you can reproduce either reliably — especially a sequence that triggers it every time — that is
 worth reporting upstream to UEVR rather than here.
 
+**The game injects, but nothing shows in the headset (most often on the Microsoft Store / Game Pass version).**
+UEVR asks Windows' default OpenXR runtime for your headset. If that default is not the app you play
+through, the runtime has no headset to offer: `log.txt` says
+`Could not create openxr system: XR_ERROR_FORM_FACTOR_UNAVAILABLE`, and the mod's lines keep
+repeating `hmd not active`. The Store version is the one that usually hits this, because the Xbox app
+starts it with the Windows default, while a launch from Steam can end up on SteamVR anyway. So the
+same PC can work on Steam and fail on the Store version.
+
+Close the game (UEVR cannot switch runtimes in a running game), make the app you play through the
+default OpenXR runtime, then launch and inject again:
+
+- **SteamVR** (Steam Link, or Virtual Desktop / Quest Link played through SteamVR): SteamVR Settings →
+  OpenXR → *Set SteamVR as OpenXR Runtime*.
+- **Virtual Desktop's own runtime (VDXR)**: choose it as the OpenXR runtime in the Virtual Desktop
+  Streamer app.
+- **Quest Link / Air Link**: in the Meta Horizon Link app, Settings → General → OpenXR Runtime, set it
+  as active.
+
+When it works, the `OpenXR system Name:` line in `log.txt` names the runtime the game is using.
+
 **UEVR says the runtime failed / SteamVR's compositor never starts.**
 Check the runtime selection in the UEVR frontend before assuming SteamVR is broken — a mismatch
 between the requested runtime and what is actually running looks exactly like a corrupt install.
