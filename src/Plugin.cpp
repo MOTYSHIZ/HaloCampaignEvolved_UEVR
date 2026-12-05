@@ -14143,9 +14143,19 @@ public:
         }
 
         // A reload hint that rides the drawn gun goes where the gun's part is now, after the arms were posed above.
-        halo::reload_body_frame();   // first: the prompts and the held magazine are placed from the gun it moves
-        halo::reload_prompt_frame();
-        halo::reload_drop_frame();
+        // ONCE PER RENDERED FRAME, not per eye: in stereo this callback runs for both eyes back to back and the gun
+        // is where it is for both. Not "eye 0 only": AFR/AFW render one eye a frame, so that would skip every other
+        // frame there. One frame's eyes come well under 2 ms apart; frames come 6 ms or more apart.
+        {
+            static std::chrono::steady_clock::time_point s_reload_frame_at{};
+            const auto now = std::chrono::steady_clock::now();
+            if (now - s_reload_frame_at > std::chrono::milliseconds(2)) {
+                s_reload_frame_at = now;
+                halo::reload_body_frame();   // first: the prompts and the held magazine are placed from the gun it moves
+                halo::reload_prompt_frame();
+                halo::reload_drop_frame();
+            }
+        }
 
         if (features_stereo_view_override(rotation, is_double)) return;
         if (rotation == nullptr || !g_cfg.view_lock) return;
