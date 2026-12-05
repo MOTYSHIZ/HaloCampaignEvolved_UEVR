@@ -15650,6 +15650,32 @@ public:
                 state->Gamepad.wButtons &= (WORD)~(kChordY | kChordB);
                 reload_cancel_tap();   // B in the chord is a pause, not the manual reload's tap
             }
+            // IN MENUS the remap above has already turned right B into Back (XInput B), so stripping
+            // 0x4000 alone leaves Back held: Y first sent Back with START, and B first resumed the game
+            // through Back before the chord's START paused it again. So Back from that B waits out the
+            // chord window: held back while B alone is down inside it, sent as a short press if B is
+            // let go inside it without Y, and passed through as held once the window has gone.
+            static bool s_menu_b_waiting = false;
+            static int s_menu_b_pulse = 0;
+            const bool menu_back_is_b = g_in_menu.load() && g_cfg.menu_suppress
+                && (g_cfg.map_menu_back & kChordB) != 0 && !halo::g_frontend_active.load(std::memory_order_relaxed);
+            if (!menu_back_is_b || s_chord_latched) {
+                if (menu_back_is_b) state->Gamepad.wButtons &= (WORD)~XINPUT_GAMEPAD_B;
+                s_menu_b_waiting = false;
+            } else if (b_dn && !y_dn && !s_chord_expired) {
+                state->Gamepad.wButtons &= (WORD)~XINPUT_GAMEPAD_B;
+                s_menu_b_waiting = true;
+            } else if (!b_dn && s_menu_b_waiting) {
+                s_menu_b_waiting = false;
+                s_menu_b_pulse = 3;
+            } else if (s_chord_expired) {
+                s_menu_b_waiting = false;
+            }
+            if (s_menu_b_pulse > 0) {
+                state->Gamepad.wButtons |= XINPUT_GAMEPAD_B;
+                --s_menu_b_pulse;
+                state->dwPacketNumber++;
+            }
             if (s_chord_pulse > 0) {
                 state->Gamepad.wButtons |= XINPUT_GAMEPAD_START;
                 --s_chord_pulse;
