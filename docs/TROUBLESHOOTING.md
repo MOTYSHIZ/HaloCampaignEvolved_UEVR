@@ -109,7 +109,8 @@ through, the runtime has no headset to offer: `log.txt` says
 `Could not create openxr system: XR_ERROR_FORM_FACTOR_UNAVAILABLE`, and the mod's lines keep
 repeating `hmd not active`. The Store version is the one that usually hits this, because the Xbox app
 starts it with the Windows default, while a launch from Steam can end up on SteamVR anyway. So the
-same PC can work on Steam and fail on the Store version.
+same PC can work on Steam and fail on the Store version. A common case: Meta Horizon Link (the Oculus app) is the default,
+but you play through Steam Link or Virtual Desktop.
 
 Close the game (UEVR cannot switch runtimes in a running game), make the app you play through the
 default OpenXR runtime, then launch and inject again:
