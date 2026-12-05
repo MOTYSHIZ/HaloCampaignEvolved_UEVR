@@ -647,16 +647,6 @@ He also started this mod's **Player IK**: the arms are posed through Halo's own 
 skeleton by a route ported from his project, and everything the arms do here was built on top of
 that start.
 
-He is also the reason this mod's crosshair has colour at all. The world-space crosshair rendered
-near-black for a long time, and the diagnosis that fixed it is his: an unlit widget's output is
-still multiplied by the scene's **pre-exposure** before tonemapping, so an authored colour lands
-close to black in a bright scene. Nothing about the code that writes that colour hints at it. Once
-the mechanism was named the fix followed quickly, and the shipping crosshair here is a direct
-result. His own remedy — Unreal's exposure-compensating `EyeAdaptationInverse` widget material,
-delivered as an asset pak — is the more principled one; it could not be made to work in this
-configuration, so this mod compensates with a plain gain instead (`aimwidgetgain`). That is a
-limitation on our side, not a defect in his approach.
-
 **Special thanks to [praydog](https://github.com/praydog/UEVR)** — for UEVR itself, which every one
 of these projects stands on, for the nonstandard 5.5.4 fix that had this game rendering in VR within
 days of its release, and for the plugin SDK this mod is written against. Hail to the king.
@@ -669,17 +659,9 @@ detection, hide your body with his hider, and take several of their safeguards (
 vehicle, one view for both eyes) from his seat camera. 
 
 - **[Pande4360](https://github.com/Pande4360) and [deterministicj](https://github.com/deterministicj)** — For welcoming me into the Flat2VR community as a modder and providing useful learning/community resources!
-- **[pancreations / Halo-MCC-VR](https://github.com/pancreations/Halo-MCC-VR)** — independent prior
-  art for Halo VR aim doctrine ("steer the game's own aim") and the authored-reticle approach. The
-  weapon scope follows his design too: suppress Halo's own zoom and mount a synthetic magnified lens
-  on the gun, and our scope camera's roll lock adapts a construction from his MIT-licensed
-  `scope_logic.cpp` ("preserve the rifle's roll while keeping up perpendicular to the actual bullet
-  direction") — credited at the point of use in `src/Scope.cpp`. **Player IK** leans on his arm work
-  just as much: the "stretch, don't clamp" rule for a hand beyond the arm's reach, a wrist target
-  built without the live camera so a camera move can't throw the hand, the off arm solved onto its
-  own controller, and the hands-only view (his `floating_hands`) — each credited where it is used
-  under `src/palettearm/`. His stick-shaping law and fake-pad presence trick shaped the early aim
-  path too.
+- **[pancreations / Halo-MCC-VR](https://github.com/pancreations/Halo-MCC-VR)** — a reference for
+  Player IK, and the design of the older scope pane. Code adapted from his MIT-licensed project is
+  credited at the point of use.
 - **[LunchAndVR](https://www.youtube.com/@LunchAndVR)** — For creating the community UEVR profile this
   configuration descends from, and for bundling elliotttate's cutscene plugin with it, which is how
   this project found it. Also for reporting the periodic microstutter fixed in 0.1.2, and — more
@@ -697,9 +679,7 @@ Techniques taken directly from these projects, and where they ended up:
 
 - **[HaloCampaignEvolved-UEVR](https://github.com/elliotttate/HaloCampaignEvolved-UEVR)**
   (elliotttate) — a **separate, independently developed** Halo: Campaign Evolved UEVR project,
-  running in parallel with this one. Studied with his permission. Its identification of
-  pre-exposure as the cause of the dark world-space crosshair is what made this mod's coloured
-  crosshair possible; see the Credits section above. Two projects, two sets of trade-offs — worth
+  running in parallel with this one. Studied with his permission. Two projects, two sets of trade-offs — worth
   looking at directly rather than assuming this one supersedes it.
 - **[OblivionVR](https://github.com/Pande4360/OblivionVR)** (Pande4360) — the widget-component
   construction sequence from `Profile/scripts/VRHud.lua`: deferred creation, with the material and
