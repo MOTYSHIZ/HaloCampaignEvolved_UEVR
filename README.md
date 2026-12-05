@@ -119,21 +119,30 @@ appropriately.
 
 ### Our UEVR build (recommended)
 
-**`UEVR-HaloVR-01139.zip`, attached to each release.** It is stock UEVR nightly-01139 plus a handful
-of changes made for this mod (all source diffs ship inside the zip):
+**`UEVR-HaloVR-AFW-01139.zip`, attached to each release.** It is stock UEVR nightly-01139 plus
+changes made for this mod (all source diffs ship inside the zip):
 
+- **PureDark's Alternate Frame Warping (AFW)**, from his beta 6 build, as an optional Rendering
+  Method, included with his permission. It needs DirectX 12 and the game's upscaler set to DLSS.
+  Native Stereo stays the default.
+- **Mono rendering** (optional): one view shown to both eyes, for roughly one eye's cost.
+- **Per-frame view switching**, so zooming costs less under Native Stereo and AFW.
 - **Capacitive touch on the trigger and the thumbstick.** Stock UEVR does not expose them, so a finger
   resting on the trigger or a thumb resting on the stick is invisible to a mod. With them, your
   in-game index finger follows your real one without pulling the trigger, and your thumb goes down
   when it rests on the stick. Quest-style controllers; others simply use the trigger pull.
-- **Mono rendering** (optional) — one view shown to both eyes, for roughly one eye's cost.
 - **Injection fixes for this game.** Stock UEVR sometimes hangs the game while injecting (see
   [Known issues](#known-issues)). This build fixes the causes we found for that hang, and injecting
   has been far more reliable with it.
-- **Fixes** for a plugin deadlock during hitches and the crash at game exit.
+- **Steady head tracking.** About one injection in twenty used to come up with jittery head rotation
+  that only a game restart cured; this build detects and repairs it.
+- **Fixes** for a plugin deadlock during hitches, the crash at game exit, and a crash at start-up on
+  some laptops with two graphics chips.
+- **OpenXR only**, like the mod (see [Runtime](#runtime-use-openxr)).
 
 Unzip it into its own folder (not inside your normal UEVR) and inject with its `UEVRInjector.exe`.
-It is an unofficial build — please do not report problems with it to the UEVR project.
+It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
+to the UEVR project or to PureDark.
 
 ### Stock UEVR
 
@@ -158,8 +167,8 @@ already in your `log.txt` — but please do not assume it is the cause and reins
 ## Install
 
 1. From this repo's **Releases** page download both `HaloCampaignEvolved.zip` (the mod) and
-   `UEVR-HaloVR-01139.zip` (our [UEVR build](#uevr-version), recommended).
-2. Extract `UEVR-HaloVR-01139.zip` into a folder of its own and run its `UEVRInjector.exe` once so
+   `UEVR-HaloVR-AFW-01139.zip` (our [UEVR build](#uevr-version), recommended).
+2. Extract `UEVR-HaloVR-AFW-01139.zip` into a folder of its own and run its `UEVRInjector.exe` once so
    it creates its folders. (Stock [UEVR nightly-01138 or newer](#uevr-version) works too.)
 3. In the UEVR frontend, click **Import Config** and select `HaloCampaignEvolved.zip`.
    - **Manual install (no Import Config):** instead of clicking Import Config, extract
