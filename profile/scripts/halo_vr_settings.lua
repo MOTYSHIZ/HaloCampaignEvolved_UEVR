@@ -1531,7 +1531,7 @@ local function warn_block(s)
 end
 
 -- THE SETUP-PROBLEM BOX: problems the mod can see in how the game is being run, each with what to do about it. At
--- the top of Quick setup, the narrow layout's page list and VR performance tips, and ABSENT when nothing is wrong:
+-- the top of Quick setup, the narrow layout's page list and Troubleshooting, and ABSENT when nothing is wrong:
 -- an "all clear" box every time would teach players to skip it.
 issues.draw = function()
     local list = {}
@@ -3714,74 +3714,109 @@ local ACT = {
     binds = { id = "act:binds", label = "Action buttons",
               notes = "Rebind crouch, melee, reload, zoom, equipment, grenade, the d-pad shift and menu Back.",
               draw = function() draw_controls() end, live = false },
-    -- Advice, not settings: the headset app's own sliders decide most of the frame rate, then the
-    -- Rendering Method trades picture for speed. Measured by the developer on Virtual Desktop's OpenXR
-    -- runtime (VDXR), 2026-12-02; through SteamVR it is untested, and the text says so.
-    perftips = { id = "act:perftips", label = "VR performance tips",
-                 notes = "More frame rate: your headset app's quality settings first, then SSW, AFW, Mono, or Mono with SSW.",
+    -- THE TROUBLESHOOTING PAGE: the same text as the Troubleshooting tab of the mod's own UEVR injector. Advice,
+    -- not settings: the headset app's own sliders decide most of the frame rate, then the Rendering Method trades
+    -- picture for speed. Only blockers and big drags on play, not a full guide. imgui.text_colored formats its
+    -- string, so headings here must not contain a percent sign; print_text_block is unformatted.
+    perftips = { id = "act:perftips", label = "Troubleshooting",
+                 notes = "Frame rate, injection, motion controls, and what to send with a bug report.",
                  draw = function()
-                     heading("Your headset app sets the ceiling")
+                     local function sub(t)
+                         imgui.spacing()
+                         push_font(fonts and fonts.head); imgui.text_colored(t, C.text); pop_font(fonts and fonts.head)
+                     end
+                     local function minor(t) imgui.spacing(); imgui.text_colored(t, C.accent) end
+                     heading("Performance Guide")
+                     sub("Your headset app sets the ceiling")
                      print_text_block("Most of your frame rate is decided before this mod does anything: by how many " ..
-                                      "pixels your headset app asks the game to draw, and how often.")
+                                      "pixels your headset app (SteamVR/Steam Link, Virtual Desktop, ALVR) asks the game " ..
+                                      "to draw, and how often.")
                      imgui.spacing()
-                     print_text_block("Virtual Desktop: in its settings in the headset, VR Graphics Quality sets the " ..
-                                      "resolution the game draws at, and VR Frame Rate sets how many frames a second " ..
-                                      "it asks for. These two make the biggest difference. Godlike asks for far more " ..
-                                      "than most PCs can draw in this game. Start at Medium, then raise it while the " ..
+                     print_text_block("For example, Virtual Desktop: in its settings in the headset, VR Graphics Quality " ..
+                                      "sets the resolution the game draws at, and VR Frame Rate sets how many frames a " ..
+                                      "second it asks for. These two make the biggest difference. Godlike asks for far " ..
+                                      "more than most PCs can draw in this game. Start at Medium, then raise it while the " ..
                                       "game stays smooth.")
                      imgui.spacing()
-                     print_text_block("Turn on Virtual Desktop's performance overlay to see your real frame rate and " ..
-                                      "where the delay comes from. If Game latency is the big number, lower the quality.")
+                     dim_block("If you need a better frame rate after changing the render resolution/graphics quality " ..
+                               "from within your respective VR app, you'll likely see the best results by choosing a " ..
+                               "different Rendering Method.")
+                     sub("UEVR Rendering Methods and SSW")
+                     print_text_block("- Native Stereo (UEVR's default Rendering Method) draws both eyes every frame: the " ..
+                                      "best picture, and the most work.")
+                     print_text_block("- Alternate Frame Warping (AFW): the eyes take turns, and the other eye is filled " ..
+                                      "in from the last frame. In our test it gave about 20 more frames a second. The " ..
+                                      "cost: warping artifacts in the eye that is filled in. Keep DLSS on in the game's " ..
+                                      "graphics settings: AFW uses its motion data.")
+                     print_text_block("- Mono: one picture for both eyes, so the game draws about half as much. Easily " ..
+                                      "grants the most frame rate. The cost: no 3D depth, so the world no longer feels " ..
+                                      "life-size around you. Mono only takes effect with Extreme Compatibility Mode and " ..
+                                      "2D Screen Mode off (both ship off), and not on headsets with angled (canted) " ..
+                                      "screens; otherwise you stay in stereo.")
+                     print_text_block("- Synchronized Sequential and Alternating/AFR: Honestly, I wouldn't bother with " ..
+                                      "these. They don't help much with performance.")
                      imgui.spacing()
-                     dim_block("Tested mostly with Virtual Desktop's own OpenXR runtime (VDXR). Through SteamVR, only " ..
-                               "Steam Link in Mono has been tried (see the example below), and SteamVR's own render " ..
-                               "resolution setting applies as well. Other headset " ..
-                               "apps (Steam Link, Quest Link) have resolution settings of their own that work the same way.")
+                     dim_block("AFW (ported from PureDark's custom UEVR build, with his permission) and Mono come with " ..
+                               "our UEVR build; stock UEVR doesn't have them.")
                      imgui.spacing()
-                     print_text_block("SteamVR and Virtual Desktop's Streamer: whenever the game runs through SteamVR " ..
-                                      "while the Streamer app is open on your PC, UEVR turns on its own Virtual " ..
-                                      "Desktop Fix, at every launch. That happens even when you are playing with " ..
-                                      "Steam Link and Virtual Desktop is only running in the background, and UEVR's " ..
-                                      "Ignore Virtual Desktop Checks does not stop it. With current Virtual Desktop " ..
-                                      "the fix makes head turns judder, even at a steady frame rate, so the mod " ..
-                                      "switches it off for you. UEVR's checkbox may still show it ticked; you do not " ..
-                                      "need to change it. On Virtual Desktop's own runtime (VDXR) nothing is changed.")
-                     heading("Then trade something for smoothness, if you need more")
-                     print_text_block("Native Stereo (UEVR's Rendering Method) draws both eyes every frame: the best " ..
-                                      "picture, and the most work. There are four ways to get more, each with its own " ..
-                                      "cost:")
+                     print_text_block("Synchronous Spacewarp (SSW): a Virtual Desktop feature that can be applied " ..
+                                      "independently on top of any Rendering Method. The game draws half the headset's " ..
+                                      "frame rate and Virtual Desktop fills in the frames between. The cost: the " ..
+                                      "crosshair, HUD and markers can trail or show a double, most when a nearby wall or " ..
+                                      "object is behind them; the Aim Frame's picture can warp when you move it quickly, " ..
+                                      "and black borders can show at the edges of your view when you turn your head " ..
+                                      "quickly.")
+                     -- The developer's own setup, boxed like the setup-problem box: a bar down its left edge.
                      imgui.spacing()
-                     print_text_block("- Synchronous Spacewarp (SSW), a Virtual Desktop setting, with Native Stereo: the " ..
-                                      "game draws half the headset's frame rate and Virtual Desktop fills in the frames " ..
-                                      "between. The world looks very smooth. The cost: the crosshair, HUD and markers can " ..
-                                      "trail or show a double, most when a nearby wall or object is behind them; the " ..
-                                      "Aim Frame's picture can warp when you move it, and black can " ..
-                                      "show at the edges of your view when you turn your head quickly.")
-                     print_text_block("- Alternate Frame Warping (AFW), a UEVR Rendering Method: the eyes take turns, " ..
-                                      "and the other eye is filled in from the last frame. You keep full 3D. In our test " ..
-                                      "it gave about 20 more frames a second. The cost: warping artifacts in the eye that " ..
-                                      "is filled in. Keep DLSS on in the game's graphics settings: AFW uses its motion data.")
-                     print_text_block("- Mono, a UEVR Rendering Method: one picture for both eyes, so the game draws " ..
-                                      "about half as much. The most frame rate. The cost: no 3D depth, so the world no " ..
-                                      "longer feels life-size around you.")
-                     print_text_block("- Mono and SSW together: Mono is light enough to hold the headset's full frame " ..
-                                      "rate at a good Virtual Desktop quality setting (in our test, a steady 90 at " ..
-                                      "Medium), with SSW on Automatic to cover the heavy moments. A sharp, very " ..
-                                      "steady picture. The cost: Mono's (no 3D depth), plus SSW's whenever it steps in.")
+                     local inset = math.floor(14 * UI.s)
+                     local p0 = imgui.get_cursor_screen_pos()
+                     imgui.indent(inset)
+                     push_font(fonts and fonts.head); imgui.text_colored("NitsuJack's Setup", C.accent)
+                     pop_font(fonts and fonts.head)
+                     print_text_block("On my PC with an RTX 4090 and a Ryzen 7 7800X3D:")
                      imgui.spacing()
-                     print_text_block("One example, the developer's own setup: an RTX 4090 with a Ryzen 7 7800X3D runs " ..
-                                      "the game on Ultra at a flawless 90 almost all the time, with Virtual Desktop's VR " ..
-                                      "Graphics Quality at Medium, SSW on, and UEVR's Rendering Method set to Mono.")
-                     print_text_block("The same PC through Steam Link, at 100% resolution and in Mono, also feels like " ..
-                                      "a steady 90, even though frame counters such as fpsVR report less (something on " ..
-                                      "the way to the headset seems to smooth it). For Mono that is the simplest way to " ..
-                                      "the best frame rate and feel, and to the developer's eye the image, its contrast " ..
-                                      "especially, looks better there. For Native Stereo or AFW, Virtual Desktop gives " ..
-                                      "you more control over which trade-offs you make.")
+                     print_text_block("With Virtual Desktop, the game runs on Ultra at a flawless 90 with VR Graphics " ..
+                                      "Quality at Medium, SSW on, and UEVR's Rendering Method set to Mono.")
                      imgui.spacing()
-                     dim_block("AFW and Mono need a UEVR build that offers them. Whichever you pick, the headset app " ..
-                               "settings above still decide your ceiling. This mod's own draw distance setting is on " ..
-                               "the Graphics and performance page.")
+                     print_text_block("With Steam Link, it also feels like a steady 90 at 100% resolution and in Mono. " ..
+                                      "Frame counters such as fpsVR may report less (something on the way to the headset " ..
+                                      "seems to smooth it). I personally prefer the image quality in Steam Link over " ..
+                                      "Virtual Desktop.")
+                     imgui.unindent(inset)
+                     local p1 = imgui.get_cursor_screen_pos()
+                     stroke(p0.x + 2 * UI.s, p0.y, p0.x + 2 * UI.s, p1.y - UI.gap_y, C.accent, 3 * UI.s)
+                     imgui.spacing()
+                     dim_block("Steam Link doesn't behave as well outside of Mono, so if you want to use Native Stereo " ..
+                               "or AFW, Virtual Desktop provides more control.")
+                     sub("Further Measures")
+                     minor("Render Resolution")
+                     print_text_block("The next biggest lever is UEVR's own Resolution Scale: in UEVR's menu, open the " ..
+                                      "Runtime page, then OpenXR Options. The image quality changes drastically with " ..
+                                      "it, so I'd recommend trying the levers above first, then lowering this gradually " ..
+                                      "for more frames.")
+                     minor("Game Native Graphics Settings")
+                     print_text_block("I have found these have surprisingly little impact compared with everything " ..
+                                      "above, but going from all Ultra to all Low or Very Low might get you an extra 10 " ..
+                                      "frames or so.")
+                     heading("Injection")
+                     print_text_block("- The game hangs when you inject. Inject at the main menu, never mid-mission. Our " ..
+                                      "UEVR build makes the hang much rarer; if it still hangs, close the game, " ..
+                                      "relaunch, and inject again.")
+                     print_text_block("- The game comes up in only one eye. You can fix this without restarting. In " ..
+                                      "UEVR's menu, open the Unreal page, and under Native Stereo Fix switch Enabled to " ..
+                                      "the other setting (it ships off).")
+                     heading("Motion controls")
+                     print_text_block("- The gun ignores your hand from the moment you load in. Press a trigger or a " ..
+                                      "face button once. UEVR doesn't pass on your controllers until it sees a button " ..
+                                      "press, and waving them isn't enough.")
+                     print_text_block("- Your hands suddenly freeze but the buttons still work. Move or press something. " ..
+                                      "Controllers go to sleep when held still, for example during a long cutscene. On " ..
+                                      "OpenXR, opening the SteamVR dashboard or another overlay does the same.")
+                     heading("Logs and bug reports")
+                     print_text_block("The mod's log is log.txt in %APPDATA%\\UnrealVRMod\\HaloCampaignEvolved\\. When you " ..
+                                      "report a bug, attach that file and say whether you play on Steam or Game Pass. If " ..
+                                      "the crosshair or waypoints misbehave, also attach apilayer\\halo_vr_layer.log from " ..
+                                      "the same folder.")
                  end },
     -- Only where no panel beside UEVR's window lists them (no room on the screen).
     credits = { id = "act:credits", label = "Credits", notes = "The people behind the mod.",
@@ -3994,9 +4029,11 @@ local PAGES = {
     { id = "graphics", title = "Graphics and performance",
       blurb = "Draw distance and what it costs.",
       sections = { { items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
-    { id = "perftips", title = "VR performance tips", no_reset = true, issues = true,
-      blurb = "Where your frame rate comes from, and how to get more.",
-      sections = { { items = { ACT.perftips } } } },
+    -- The Troubleshooting page keeps the id "perftips" (the page a player last had open is saved by id). It ends with
+    -- the Discord link (ACT.thanks), so "ask here" is one click away.
+    { id = "perftips", title = "Troubleshooting", no_reset = true, issues = true,
+      blurb = "Frame rate, injection, motion controls, and what to send with a bug report.",
+      sections = { { items = { ACT.perftips } }, { name = "Questions and feedback", items = { ACT.thanks } } } },
     { id = "exp", title = "Experimental", blurb_list_only = true,
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
@@ -4336,7 +4373,9 @@ local KEYWORDS = {
     ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
                        "godlike ultra quality resolution afw alternate frame warping mono rendering method ssw " ..
                        "synchronous spacewarp space warp reprojection motion smoothing steamvr judder jitter " ..
-                       "virtual desktop fix",
+                       "virtual desktop fix troubleshooting troubleshoot help problem fix hang hangs freeze " ..
+                       "frozen inject injection one eye black eye controllers not working hands frozen log logs " ..
+                       "bug report resolution scale steam link alvr",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
     hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
