@@ -3232,11 +3232,12 @@ void drop_body_set_vel(API::UObject* body, const double v[3], const double w[3])
 // A DROP INSIDE AN ATMOSPHERE SHAPE. The Library (C20) is full of BP_AtmoArray_C (HitTrace.cpp, tracepassthrough): an
 // atmosphere effect whose cylinders and water disks are solid to physics and fill whole rooms. A magazine dropped
 // there began INSIDE one, and the physics pushed it out through the nearest face -- straight up, at its push-out cap
-// of ~10 m/s, until it lay on the shape's top above the ceiling ("when I eject the mag, it goes flying up to the
-// ceiling"). Nothing in the game simulates against them (rounds meet the Blam BSP), so the ones the drop starts in or
-// would fall onto are told to let physics bodies through, and the drop falls to the real floor beneath. Found by
-// traces from the drop point down, never by a search of the object array. Each call sets them again: cheap, and
-// right whichever level is loaded.
+// of ~10 m/s, until it lay on the shape's top above the ceiling. Nothing in the game simulates against them (rounds
+// meet the Blam BSP), so the ones the drop starts in or would fall onto are told to let physics bodies through, and
+// the drop falls to the real floor beneath. Found by traces from the drop point down, never by a search of the object
+// array. A part already letting them through is left alone: setting a response refreshes the part's physics filter,
+// and a rack worked back and forth drops a round on every stroke. Reading it each time keeps this right whichever
+// level is loaded, with nothing remembered between drops.
 void drop_clear_passable(const Vec3& at) {
     API::UObject* owners[4] = {};
     const int n = hit_trace_passable_owners(at, Vec3{at.x, at.y, at.z - 3000.0f}, owners, 4);
@@ -3249,12 +3250,20 @@ void drop_clear_passable(const Vec3& at) {
             for (int32_t j = 0; j < arr->num; ++j) {
                 API::UObject* c = arr->data[j];
                 if (c == nullptr || sc_fn(c, L"SetCollisionResponseToChannel") == nullptr) continue;
+                if (auto* get = sc_fn(c, L"GetCollisionResponseToChannel")) {
+                    alignas(16) uint8_t q[64] = {0}; q[0] = 5 /* ECC_PhysicsBody */;
+                    auto* rv = get->find_property(L"ReturnValue");
+                    if (rv != nullptr && (size_t)rv->get_offset() < sizeof(q) && (size_t)get->get_properties_size() <= sizeof(q)) {
+                        get->call(c, q);
+                        if (q[rv->get_offset()] == 0 /* ECR_Ignore */) continue;
+                    }
+                }
                 alignas(16) uint8_t p[64] = {0}; p[0] = 5 /* ECC_PhysicsBody */; p[1] = 0 /* ECR_Ignore */;
                 c->call_function(L"SetCollisionResponseToChannel", p);
                 ++set;
             }
         }
-        if (g_cfg.reload_vr_log)
+        if (set > 0 && g_cfg.reload_vr_log)
             API::get()->log_info("[Halo-CampE-UEVR] RELOAD drop: %ls is solid to physics where the drop falls -- %d of its parts now let it through",
                                  class_name_of(owners[i]).c_str(), set);
     }

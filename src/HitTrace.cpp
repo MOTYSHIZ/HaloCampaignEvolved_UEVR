@@ -387,11 +387,14 @@ int hit_trace_passable_owners(const Vec3& start, const Vec3& end, API::UObject**
     constexpr int kTraces = 6;
     API::UObject* ig[kTraces];
     int n = 0, found = 0;
+    API::UObject* prev = nullptr;
     for (int pass = 0; pass < kTraces && found < max_out; ++pass) {
         Vec3 h{};
         if (!trace_once(start, end, ig, n, &h)) break;
         API::UObject* comp = g_last_hit_component;
-        if (comp == nullptr) break;
+        // Hit again after being looked past: its outer is no actor (level geometry), so ignoring it cannot work.
+        if (comp == nullptr || comp == prev) break;
+        prev = comp;
         API::UObject* owner = nullptr;
         if (hit_trace_passable(comp, &owner)) out[found++] = owner;
         else owner = comp->get_outer();
