@@ -916,12 +916,14 @@ local function end_child() ui_close("child") end
 -- Sizes follow UEVR's own Font Size setting: `s` is 1 at the default 16 px.
 local UI = { base = 16, s = 1, pad_x = 10, pad_y = 6, gap_x = 10, gap_y = 8, win_pad = 14, scroll_w = 16 }
 local fonts = nil   -- { size, body, title, head, icons }: loaded by UI.load_fonts, never while UEVR's menu is drawn
--- FONTS ARE NEVER LOADED WHILE THE MENU IS ON SCREEN. A load makes UEVR rebuild its font atlas, and on D3D12 UEVR
--- frees the old font texture, pipeline and vertex buffers at once (ImGui_ImplDX12_InvalidateDeviceObjects) without
--- waiting for the GPU, which may still be drawing earlier frames of the menu with them. That is a GPU
--- use-after-free; it can fault the driver, and UEVR then crashes uploading the new atlas. So the page only measures
--- here; the loads happen from the game tick, once UEVR's menu has been closed for a while (see the bottom of this
--- file). Until then the page draws in UEVR's own font, and the badges without logos.
+-- ON STOCK UEVR, FONTS ARE NEVER LOADED WHILE THE MENU IS ON SCREEN. A load makes UEVR rebuild its font atlas, and on
+-- D3D12 stock UEVR frees the old font texture, pipeline and vertex buffers at once
+-- (ImGui_ImplDX12_InvalidateDeviceObjects) without waiting for the GPU, which may still be drawing earlier frames of
+-- the menu with them. That is a GPU use-after-free; it can fault the driver, and UEVR then crashes uploading the new
+-- atlas. So there the page only measures; the loads happen from the game tick, once UEVR's menu has been closed for
+-- a while (see the bottom of this file), and until then the page draws in UEVR's own font, without badge logos.
+-- The mod's own UEVR build waits for the GPU before a rebuild and says so through imgui.font_reload_is_safe(); there
+-- draw_page loads the fonts at once, so the page follows a Font Size change while the menu is open (UI.live_fonts).
 UI.load_fonts = function(base)
     -- The brand's typeface, Barlow (SIL OFL 1.1, licence beside it in fonts\): Medium for the page, SemiBold for the
     -- title and headings. Medium, not Regular: thin strokes shimmer in a headset, and UEVR's own Roboto is a Medium.
@@ -4558,6 +4560,11 @@ local function draw_page(body_h)
     local ok, err = pcall(function()
         refresh()
         ensure_fonts()
+        if UI.live_fonts == nil then   -- asked once: nil on stock UEVR, where the function does not exist
+            local ok, safe = pcall(function() return imgui.font_reload_is_safe() end)
+            UI.live_fonts = ok and safe == true
+        end
+        if UI.live_fonts and (fonts == nil or fonts.size ~= UI.base) then UI.load_fonts(UI.base) end
         push_theme()
         push_font(fonts and fonts.body)   -- the whole page and the credits panel; ui_unwind pops it
         if body_h == 0 then UI.credits.window() else UI.credits.shown = false end   -- beside UEVR's window: our own page only
