@@ -3475,13 +3475,13 @@ UI.credits = {   -- in UI, not a local of its own: the main chunk is at Lua's 20
           "too) and the over-the-shoulder holster. The vehicle cameras build on his seat detection, body hider and " ..
           "seat camera." },
         { name = "elliotttate", what = "Hosts the Flat2VR community. His CutsceneDetectionPlugin shaped the mod's " ..
-          "cutscene handling, he started its Player IK, and he found why the crosshair rendered black." },
+          "cutscene handling, and he started its Player IK." },
         { name = "praydog", what = "UEVR itself, the fix that got this game rendering in VR within days of release, " ..
           "and the plugin SDK the mod is written against." },
         { name = "Pande4360 and deterministicj", what = "Welcomed me into the Flat2VR community as a modder and " ..
           "shared learning resources." },
-        { name = "pancreations", what = "Halo-MCC-VR: the approach to aim, the scope design and much of the arm " ..
-          "work behind Player IK." },
+        { name = "pancreations", what = "Halo-MCC-VR: a reference for Player IK, and the design of the " ..
+          "older scope pane." },
         { name = "LunchAndVR", what = "The community UEVR profile this one descends from, and the microstutter " ..
           "report fixed in 0.1.2." },
         { name = "ShadowNK", what = "The movement report and logs that led to game addresses that survive updates." },
