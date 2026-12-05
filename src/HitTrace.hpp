@@ -58,6 +58,13 @@ bool hit_trace(const Vec3& start, const Vec3& end,
 // again. False for nullptr, or with tracepassthrough=0. GAME THREAD; logs once per class.
 bool hit_trace_passable(uevr::API::UObject* hit_component, uevr::API::UObject** out_owner);
 
+// The passable actors (as hit_trace_passable) on the line from `start` to `end`, the one `start` is
+// inside included: a trace that starts inside a shape hits it at the start. Every other hit is looked
+// past too, so a floor or the player's own gun does not hide one behind it. Up to `max_out` actors,
+// at most 6 traces. Returns how many. GAME THREAD; 0 with tracepassthrough=0.
+int hit_trace_passable_owners(const Vec3& start, const Vec3& end,
+                              uevr::API::UObject** out, int max_out);
+
 // The COMPONENT the last successful hit_trace() struck, or nullptr if it could not be resolved.
 //
 // Exists because this game's shield meshes cannot be rendered into the scope's capture (skeletal

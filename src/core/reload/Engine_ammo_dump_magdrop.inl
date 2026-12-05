@@ -64,6 +64,7 @@ TrackedObject s_magdrop, s_magdrop_proxy;
 long long     s_magdrop_at = 0;
 API::UObject* sp_drop_proxy_for(API::UObject* m, bool attach, XformD* bw_out);   // defined with the parts code below
 void drop_body_launch(API::UObject* body, const Vec3& at, bool from_hand, double* v_out, double* w_out);
+void drop_clear_passable(const Vec3& at);
 void drop_body_set_vel(API::UObject* body, const double v[3], const double w[3]);
 // THE MAGAZINE FOLLOWS ITS BOX, NOT ATTACHED TO IT. Attached, it kept whatever offset the box had at that instant, and the
 // box was found simulating from the map origin while every readback at the drop said it was in place (log 2026-11-24:
@@ -338,6 +339,7 @@ void round_eject_spawn() {
     // have depenetration throw it anywhere. A spent round has no business hitting the player anyway.
     { alignas(16) uint8_t p[64] = {0}; p[0] = 2 /* ECC_Pawn */; p[1] = 0 /* ECR_Ignore */;
       m->call_function(L"SetCollisionResponseToChannel", p); }
+    drop_clear_passable(loc);
     { alignas(16) uint8_t p[64] = {0}; p[0] = 1; m->call_function(L"SetSimulatePhysics", p); }
     // THROWN: out to the gun's right and up, about 1.2 m/s and 1.5 m/s in real units (UE cm through the player's world
     // scale). The weapon's Default mesh has UE +Y as the gun's right and +Z its up (the slide zone reads the drawn

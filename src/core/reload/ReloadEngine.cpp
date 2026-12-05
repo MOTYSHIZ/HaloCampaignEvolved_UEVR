@@ -15,6 +15,7 @@
 #include "core/PalettePose.hpp"   // placement_aim_fix
 
 #include "Gesture.hpp"
+#include "HitTrace.hpp"               // hit_trace_passable_owners: a drop inside the Library's atmosphere shapes
 #include "TwoHandAim.hpp"
 #include "Holster.hpp"
 
