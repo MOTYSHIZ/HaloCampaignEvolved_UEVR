@@ -759,12 +759,12 @@ Table default_table() {
     magnum.rack.zone_radius = 0.111654f;   // tighter than the 16 cm default, which reached the support hand cupping the grip
     magnum.grab_sound = "Play_006_chm_ge_weaanim_player_magnum_reloadmagout";
     magnum.insert_sound = "Play_Magnum_NonPlayer_ReloadEmptyMagIn";
-    magnum.seat_radius = 14.1198f;
+    magnum.seat_radius = 15.1277f;
     set3(magnum.mag.grab_off, -8.6197f, 0.0f, -28.6778f);
     magnum.mag.grab_radius = 12.0f;
     magnum.mag.grip_in_well = true;
     magnum.mag.have_pull = true;
-    set3(magnum.mag.pull, -8.35f, -1.2345f, -41.8472f);
+    set3(magnum.mag.pull, -4.6774f, -1.5239f, -17.07f);
     magnum.mag.pull_out = AnimRange{"A_Magnum_first_person_reload_empty", 0.2f, 0.3333f, 1.0f};
     magnum.mag.pull_out_full = AnimRange{"A_Magnum_first_person_reload_full", 0.2f, 0.3333f, 1.0f};
     magnum.mag.push_in = AnimRange{"A_Magnum_first_person_reload_empty", 0.6f, 1.0333f, 1.0f};
@@ -842,7 +842,7 @@ Table default_table() {
     br.mag.grab_radius = 13.6915f;
     br.mag.grip_in_well = true;
     br.mag.have_pull = true;
-    set3(br.mag.pull, -0.7578f, 0.1885f, -20.0159f);
+    set3(br.mag.pull, -3.6965f, 4.7022f, -10.5886f);
     br.mag.pull_out = AnimRange{"A_BattleRifle_first_person_reload_empty", 0.4333f, 0.4667f, 1.0f};
     br.prompt[0] = hint(-1.5543f, 0.9716f, -2.3602f, 1.455f, kChevronOwn, -10.282f, 2.9917f, -1.6861f);
     t.weapons.push_back(br);
@@ -990,7 +990,7 @@ Table default_table() {
     spiker.rack.hand = Hand::Handle;
     spiker.rack.hand_pose = "spike-hammer:62";
     spiker.mag.eject_button = EjectButton::Drop;
-    set3(spiker.mag.pull, -7.2722f, -8.0133f, -13.9899f);
+    set3(spiker.mag.pull, -10.0944f, -5.3706f, -12.5671f);
     spiker.mag.pull_out = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.1f, 0.7333f, 1.0f};
     spiker.mag.pull_out_full = AnimRange{"A_SpikeRifle_first_person_reload_empty", 0.0667f, 0.7333f, 1.0f};
     spiker.mag.push_in = AnimRange{"A_SpikeRifle_first_person_reload_empty", 1.6663f, 1.7333f, 1.0f};
