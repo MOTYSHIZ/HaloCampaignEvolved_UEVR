@@ -49,8 +49,8 @@ void reload_prompt_frame();
 // part_kind 0 the rack part, 3 the magazine. False = no part.
 bool reload_engine_part_point(int part_kind, const float off_cm[3], Vec3* out, Quat* q);
 
-// Draw the words now, at a quiet moment (a weapon arriving), rather than when the first prompt is due: the game's font
-// is drawn by the engine and read back once, which waits for the GPU. Cheap once done.
+// Draw the words ahead of the first prompt: the game's font is drawn by the engine and read back, which waits for the
+// GPU. Draws at most one word (in one chevron direction) per call; call it every tick. Cheap once all are drawn.
 void reload_prompt_prewarm();
 
 } // namespace halo

@@ -258,9 +258,17 @@ void reload_prompt_frame() {
 
 void reload_prompt_prewarm() {
     if (!g_cfg.reload_prompts) return;
-    for (ReloadPromptKind k : {ReloadPromptKind::Pull, ReloadPromptKind::Mag, ReloadPromptKind::Shell})
-        art_for(k, 0);
-    art_for(ReloadPromptKind::Insert, 2);
+    // Every word in every chevron direction, since any hint can point any way (the built-in rifle and SMG
+    // hints point right). Each one reads the GPU back, so at most ONE per call: the caller runs this every
+    // tick, which also redraws them all, one a tick, after a size, font or opacity change cleared them.
+    Key key;
+    if (!current_key(&key)) return;
+    if (!(key == s_key)) { art_for(ReloadPromptKind::Pull, 0); return; }   // adopts the new key, draws one
+    for (int i = 0; i < kArts; ++i) {
+        if (s_tried[i]) continue;
+        art_for((ReloadPromptKind)(i / 4 + 1), i % 4);
+        return;
+    }
 }
 
 void reload_prompt_show(ReloadPromptKind kind, const ReloadPromptSpot& spot) {

@@ -230,8 +230,9 @@ void prompt_tick() {
     if (!s_pr_warm && g_cfg.reload_prompts) {
         int cw = 0, ch = 0;
         xrlayer_prompt_cell(&cw, &ch);
-        if (cw > 0) { s_pr_warm = true; reload_prompt_prewarm(); }
+        if (cw > 0) s_pr_warm = true;
     }
+    if (s_pr_warm && g_cfg.reload_prompts) reload_prompt_prewarm();   // one word a tick until all are drawn
     const long long now = now_ticks();
     const long long fire = g_ft_fire_at.load(std::memory_order_relaxed);
     const bool held_now = fire != 0 && now - fire < ms_to_ticks(150);   // the player's own fire input, this moment
