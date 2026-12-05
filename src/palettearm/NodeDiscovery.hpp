@@ -20,10 +20,15 @@
 //   docs\PALETTEARM-NODEMAP.md
 //
 // The cascade this participates in, top rung first:
-//   1. discover_node_map()   -- derived from the palette in front of us; immune to a tag repack
-//   2. hardcoded_node_map()  -- elliotttate's measured table (NodeMap.hpp)
+//   1. hardcoded_node_map()  -- elliotttate's measured table (NodeMap.hpp), WHEN IT VALIDATES
+//   2. discover_node_map()   -- derived from the palette in front of us; for a tag repack
 //   3. nothing               -- arms stay stock, and we say so loudly
 // Every rung is judged by the SAME nodemap_validate(). Discovery does not get an easier test.
+//
+// Discovery was rung 1 until 2026-11-28. Passing the validator does not make a map RIGHT: on the
+// first palette after a death or a checkpoint load it resolved right wrist 52 / left wrist 66 --
+// finger nodes of the opposite hands -- and the arms stayed crossed until the next weapon change.
+// The validated table now wins whenever it passes; see NodeMapResolver::resolve().
 
 #pragma once
 
@@ -188,8 +193,8 @@ Discovery discover_node_map(const BlamMatrix4x3* palette, std::uint32_t node_cou
 
 enum class NodeMapTier {
     None,        // nothing usable -- arms stay stock
-    Discovered,  // rung 1: derived from this palette
-    Hardcoded,   // rung 2: elliotttate's table, which still had to pass the validator
+    Discovered,  // rung 2: derived from this palette, because the table did not pass
+    Hardcoded,   // rung 1: elliotttate's table, which still had to pass the validator
 };
 
 const char* nodemap_tier_name(NodeMapTier tier);
@@ -204,6 +209,14 @@ const char* nodemap_tier_name(NodeMapTier tier);
 // Re-derivation is rate limited. Without that, a rig this cannot read would pay the full search on
 // every single frame forever, which is precisely the kind of unbounded per-frame work the project's
 // dev-tooling rule exists to keep out of a player build.
+//
+// While the cached map is a DISCOVERED one, every call first asks whether the table passes on this
+// palette, and switches to it the moment it does. So a caller holding a discovered map should keep
+// calling (PaletteArm.cpp does, every kRetryInterval frames) rather than only on a skeleton change.
+//
+// Once the table has passed (until reset()), discovery is never tried again: a frame the table
+// fails returns nullptr -- the stock pose for that frame -- and the next call tries the table again,
+// with no rate limit. Discovery is for a skeleton the table has never described.
 class NodeMapResolver {
 public:
     NodeMapResolver() = default;
@@ -255,6 +268,9 @@ public:
     static constexpr std::uint32_t kMaxRetryInterval = 900;
 
 private:
+    // Caches the table and returns true if it passes nodemap_validate() on this palette.
+    bool take_table(const BlamMatrix4x3* palette, std::uint32_t node_count);
+
     DiscoveredNodeMap m_discovered{};
     NodeMap           m_cached{};
     NodeMapTier       m_tier{NodeMapTier::None};
@@ -264,6 +280,7 @@ private:
     std::uint32_t     m_cooldown_span{kRetryInterval};
     std::uint64_t     m_attempts{0};
     bool              m_have_cache{false};
+    bool              m_table_seen{false};   // the table has passed since construction / reset()
 };
 
 } // namespace halo::palettearm

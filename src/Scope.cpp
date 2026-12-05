@@ -15,6 +15,7 @@
 // registers its own callback: the feature lands without touching Plugin.cpp, which other sessions
 // are editing. Every call it makes into the compositor lane is behind one adapter in ScopeLayer.cpp.
 #include "ScopeLayer.hpp"
+#include "AimFrame.hpp"
 #include <d3d12.h>   // ID3D12Resource::GetDesc, for the scene-RT probe only
 #include "features/hooks/ScopeHooks.hpp"
 
@@ -3064,7 +3065,8 @@ void dev_test_object(API::UObject* cap) {
 // with scopeeat=0 it also verifies native zoom engaging underneath us. Full-array walk, so it is
 // dev-compiled only and throttled to ~2 s, and it matches by class pointer, never by name string.
 void dev_blam_zoom_probe(uint32_t tick) {
-    if ((tick % 64) != 17) return;   // ~2 s, offset off the config-reload tick
+    if (!g_cfg.blam_zoom_probe) return;   // a full object-array walk: off unless asked for
+    if ((tick % 64) != 17) return;   // every 64 ticks (~1 s at a per-frame tick), off the config-reload tick
     static API::UClass* unit_cls = nullptr;
     static bool tried = false;
     if (!tried) {
@@ -3316,6 +3318,12 @@ int lt_edge(uint8_t lt_raw) {
 bool scope_handle_lt(uint8_t lt_raw, bool in_menu, bool stick_mode) {
     if (lt_raw > g_scope_lt_max.load(std::memory_order_relaxed))
         g_scope_lt_max.store(lt_raw, std::memory_order_relaxed);   // diagnostic; race harmless
+    // The Aim Frame: the trigger is the game's, and its real zoom is what the frame shows.
+    if (aimframe_owns_zoom()) {
+        s_lt_down = false;
+        hold_release(s_lt_held, s_btn_held);
+        return false;
+    }
     // scopedevray also lifts the stick-mode refusal: under SimVR the FP route never establishes
     // (no valid controller pose), so the plugin sits in stick mode on foot and the toggle would
     // be unreachable by the very automation the dev ray exists for. Release builds synthesize no
@@ -3374,7 +3382,7 @@ void scope_lt_unrouted(uint8_t lt_raw) {
 // game's own semantics.
 void scope_handle_button(bool down, bool in_menu, bool stick_mode) {
     static bool s_down = false;
-    if (!g_cfg.scope_enabled || features_scope_pane_stands_down() || in_menu || (stick_mode && !g_cfg.scope_dev_ray)) {
+    if (aimframe_owns_zoom() || !g_cfg.scope_enabled || features_scope_pane_stands_down() || in_menu || (stick_mode && !g_cfg.scope_dev_ray)) {
         s_down = false;
         hold_release(s_btn_held, s_lt_held);   // same reason as the trigger's refusal path
         return;
@@ -3407,6 +3415,7 @@ bool s_calib_frozen = false;
 static void scope_apply(API::UObject* rig, uint32_t tick);
 
 void scope_notice_focus(const Vec3& world_hit, bool valid, uint32_t tick) {
+    if (valid) aimframe_notice_focus(world_hit, tick);
     s_focus       = world_hit;
     s_focus_valid = valid;
     s_focus_tick  = tick;
@@ -3426,6 +3435,7 @@ void scope_notice_ray(const Vec3& origin, const Vec3& target, API::UObject* rig,
     s_ray_origin = origin;
     s_ray_target = target;
     s_last_notice_tick = tick;
+    aimframe_notice_ray(origin, target, tick);
     if (!g_cfg.scope_enabled) return;
 
     // DO NOT ADD A WEAPON-SWITCH DETECTOR HERE. Two obvious ones were tried and both are DEAD on
@@ -3567,6 +3577,7 @@ void scope_frame_end(uint32_t tick) {
     // ray arrived. Above the early-outs deliberately, exactly like xrlayer_tick() -- retirement has
     // to happen on precisely the ticks the scope is NOT feeding rays. One int test while off.
     scopelayer_tick(tick);
+    aimframe_tick(tick);
     // scopeeat=2's zoom sound, on g_scope_active's edges. Here because this runs every tick whether
     // or not a ray arrived, so a scope closed by a seat or a menu still gets its close edge.
     scope_zoom_sound_tick();

@@ -8,6 +8,26 @@
 // the right substring can be read off rather than guessed.
 struct FRawArrayRO_ { void* data; int32_t num; int32_t max; };
 
+// ---- THE CLASS TEST FOR AN OBJECT-ARRAY WALK. The walks below used to build every object's class
+// name as a string to compare it, ~290k strings on the frame of a reload. The class is resolved once
+// by its path and each object's class POINTER compared instead; a path that does not resolve falls
+// back to the name, so a renamed module costs speed, never correctness.
+struct WalkClass { const wchar_t* path; const wchar_t* name; API::UClass* cls; bool tried; };
+bool walk_is(API::UObject* o, WalkClass& wc) {
+    if (!wc.tried) { wc.tried = true; wc.cls = API::get()->find_uobject<API::UClass>(wc.path); }
+    if (wc.cls != nullptr) return o->get_class() == wc.cls;
+    return class_name_of(o) == wc.name;
+}
+WalkClass s_wc_ak_event   { L"Class /Script/AkAudio.AkAudioEvent", L"AkAudioEvent", nullptr, false };
+WalkClass s_wc_ak_rtpc    { L"Class /Script/AkAudio.AkRtpc",       L"AkRtpc",       nullptr, false };
+WalkClass s_wc_ak_comp    { L"Class /Script/AkAudio.AkComponent",  L"AkComponent",  nullptr, false };
+WalkClass s_wc_static_mesh{ L"Class /Script/Engine.StaticMesh",    L"StaticMesh",   nullptr, false };
+WalkClass s_wc_anim_seq   { L"Class /Script/Engine.AnimSequence",  L"AnimSequence", nullptr, false };
+// How long a walk took, for the evidence line (reloadvrlog).
+double walk_ms_since(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
 TrackedObject s_mag_hidden;   // the component we hid -- what release must undo
 
 template <typename F>
@@ -142,6 +162,7 @@ void mag_hide_enforce() {
     if (!g_cfg.mag_hide || g_cfg.mag_hide_name[0] == 0) return;
     if (g_cfg.reload_state_id == 0 || g_cfg.reload_state_hide == 0) return;
     if (s_reload == ReloadState::Idle) return;
+    if (ma_owns_mag_hide()) return;   // the eject animation is still showing it
     auto* actor = fp_weapon_actor();
     if (actor == nullptr) return;   // nothing renders the weapon this tick
     const int mode = g_cfg.reload_state_hide;
@@ -195,6 +216,7 @@ void mag_hide_enforce() {
 // same instant instead of against poses read later in the tick.
 bool mag_well_world_now(Vec3* loc, Vec3* rot, bool* rot_ok) {
     if (rot_ok != nullptr) *rot_ok = false;
+    if (ma_well_override(loc, rot, rot_ok)) return true;   // the gun posed by its animation: the magazine's rest
     auto* mc = s_mag_hidden.get();
     if (mc == nullptr) return false;
     if (!call_ret_vec3(mc, L"K2_GetComponentLocation", loc)) return false;
@@ -229,6 +251,7 @@ void reload_well_marker_update(bool show, const Vec3& world) {
         marker_tint(m, g_cfg.well_marker_color);
         s_well_marker.set(m);
     }
+    // TWO-CLOCKS: room (re-anchored below from the seat snapshot) -- the render pass re-places it every frame
     holster_marker_place(m, world);
     holster_marker_show(m, true);
     {   // the one solve: room-anchored like everything else, re-placed per frame (Markers.hpp)
@@ -252,13 +275,22 @@ void reload_well_marker_update(bool show, const Vec3& world) {
 
 // The slide's clock: 0 = not sliding. Reset whenever the reload leaves MagHeld by any route.
 long long s_slide_start = 0;
+float s_slide_dmax_cm = -1e9f;   // the deepest the hand has taken the magazine along the well's axis in this slide
+// TAKEN BACK OFF: after a slide is let go of, it may begin again only once the magazine has left the mouth's reach
+// altogether. Let go of 5 cm past the mouth it was still inside that reach, and went straight back in (user 2026-11-24:
+// "I cancel sometimes and it gets immediately re-accepted"). Cleared by leaving the reach, 700 ms on, the magazine offered
+// inside the well, or a new grab.
+bool s_slide_rearm_wait = false;
+long long s_slide_rearm_at = 0;   // when the slide was let go of: 700 ms on, or the magazine offered inside the well, re-arms too
 void reload_slide_reset() {
     s_slide_start = 0;
+    s_slide_dmax_cm = -1e9f;
     g_reload_slide_t.store(-1.0f, std::memory_order_relaxed);
 }
 
 // MAGDUMP: the held weapon's component roster, one-shot on value change.
 void mag_dump_probe() {
+#if HALO_VR_DEV
     static int s_armed_as = 0;
     if (g_cfg.mag_dump == s_armed_as) return;
     s_armed_as = g_cfg.mag_dump;
@@ -278,6 +310,7 @@ void mag_dump_probe() {
         return ++n < 64;
     });
     API::get()->log_info("[Halo-CampE-UEVR] MAGDUMP %d done: %d components", s_armed_as, n);
+#endif
 }
 
 // ANIMDUMP: where does the reload animation come from? The palette hold wrote 89 frames over
@@ -287,6 +320,7 @@ void mag_dump_probe() {
 // montage name appearing here IS the answer, and the fix follows from it.
 long long s_anim_dump_until = 0;
 void anim_dump_tick() {
+#if HALO_VR_DEV
     if (s_anim_dump_until == 0) return;
     const long long nowt = now_ticks();
     if (nowt > s_anim_dump_until) {
@@ -335,6 +369,7 @@ void anim_dump_tick() {
     };
     weapon_components([&](API::UObject* c) { report(c, "weapon"); return true; });
     report(rig_tracked_component(), "arms");
+#endif
 }
 
 // ---- FAST-FORWARD THE GAME'S RELOAD ANIMATION. ANIMDUMP (2026-09-02) settled where it lives:
@@ -504,6 +539,7 @@ void anim_objs_dump(API::UObject* o, const char* who) {
 
 void audio_dump_fields(API::UObject* c);   // defined below; the bridge dump borrows its lister
 void anim_vars_begin() {
+#if HALO_VR_DEV
     API::UObject* wcomp = nullptr;
     weapon_components([&](API::UObject* c) {
         const auto* fn = c->get_fname();
@@ -552,8 +588,10 @@ void anim_vars_begin() {
     }
     s_av_at = now_ticks();
     s_av_phase = 1;
+#endif
 }
 void anim_vars_tick() {
+#if HALO_VR_DEV
     if (s_av_phase == 0) return;
     const long long since = now_ticks() - s_av_at;
     const int want_ms = (s_av_phase == 1) ? 350 : 900;
@@ -576,6 +614,7 @@ void anim_vars_tick() {
         API::get()->log_info("[Halo-CampE-UEVR] ANIMVARS %s +%dms: %d of %zu changed", s_av_who[i], want_ms, changed, now.size());
     }
     s_av_phase = (s_av_phase == 1) ? 2 : 0;
+#endif
 }
 
 // ---- HOLD THE RELOAD STATE. ANIMVARS (2026-09-02, assault rifle): the weapon's AnimBP carries
@@ -588,18 +627,20 @@ void anim_vars_tick() {
 TrackedObject s_sh_inst;
 long long     s_sh_until = 0;
 long long     s_sh_press_at = 0;      // when this hold began
-long long     g_last_refill_at = 0;   // the rounds counter last jumped up (slide_phantom_tick)
+long long     g_last_refill_at = 0;   // the rounds counter last jumped up (hidden_reload_tick)
 bool net_is_coop();
 uint8_t       s_sh_idle = 0;
 int           s_sh_reasserts = 0, s_sh_ticks = 0;
 API::UObject* reload_weapon_default_comp() {
-    // Memoised per weapon actor for 8 ms: the tick asks for this component eight or more times,
-    // and each walk built two strings per component (perf audit, 2026-09-06). The actor itself is
-    // validated by fp_weapon_actor(), so a component of a live actor is live.
+    // Memoised per weapon actor: the tick asks for this component eight or more times, and each walk
+    // built two strings per component (perf audit, 2026-09-06). The actor itself is validated by
+    // fp_weapon_actor(), so a component of a live actor is live. 8 ms shared the walk within a tick
+    // but expired before the next one (~31 ms), so anything asking once a tick walked every tick;
+    // 250 ms keeps it to a few walks a second while the same actor is in hand.
     static API::UObject* s_memo_actor = nullptr; static API::UObject* s_memo = nullptr; static long long s_memo_at = 0;
     auto* actor = fp_weapon_actor();
     const long long nowt = now_ticks();
-    if (actor != nullptr && actor == s_memo_actor && s_memo != nullptr && nowt - s_memo_at < ms_to_ticks(8)) return s_memo;
+    if (actor != nullptr && actor == s_memo_actor && s_memo != nullptr && nowt - s_memo_at < ms_to_ticks(250)) return s_memo;
     API::UObject* wcomp = nullptr;
     weapon_components([&](API::UObject* c) {
         const auto* fn = c->get_fname();
@@ -633,7 +674,7 @@ API::UObject* find_anim_sequence(const std::string& sub) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AnimSequence") continue;
+        if (!walk_is(o, s_wc_anim_seq)) continue;
         const auto* fn = o->get_fname();
         if (fn == nullptr) continue;
         std::wstring nm = fn->to_string();
@@ -650,6 +691,7 @@ void anim_seq_release(API::UObject* comp) {
     s_as_active = false; s_as_last.clear(); s_as_seq = TrackedObject{};
 }
 void anim_seq_set_tick() {
+#if HALO_VR_DEV
     const std::string spec = g_cfg.anim_seq_set;
     auto* comp = reload_weapon_default_comp();
     if (spec.empty()) { if (s_as_active) { anim_seq_release(comp); API::get()->log_info("[Halo-CampE-UEVR] ANIMSEQSET: released to AnimBP"); } return; }
@@ -676,7 +718,12 @@ void anim_seq_set_tick() {
     *reinterpret_cast<float*>(p) = time;
     p[4] = 0;   // bFireNotifies = false
     comp->call_function(L"SetPosition", p);
+#endif
 }
+bool am_game_reloading();      // the game's magazine says it is reloading (Engine_ammo_model.inl)
+// FirstPersonState values that are the game's own reload: 5 from empty and 6 with rounds left (the magazine
+// weapons), 7 the shotgun's shell-by-shell load (FA 2026-11-13).
+bool reload_state_value(uint8_t v) { return v == 5 || v == 6 || v == 7; }
 void reload_state_hold_begin() {
     // EVERY EXIT SAYS WHY (2026-09-24). Under the base mod's arm driver the reload animation showed
     // and not one STATEHOLD line was logged with reloadvrlog on: the hold never began, and each of
@@ -704,14 +751,22 @@ void reload_state_hold_begin() {
         if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: no FirstPersonState on %ls", class_name_of(animbp).c_str());
         return;
     }
-    s_sh_idle = *p;
+    // A hold already running keeps its idle value (a second begin only extends it), and a passing state
+    // is never taken for idle: begun at the last shot, *p is the fire state (19), and begun as the game's
+    // own reload starts it can already be 5 or 6. Holding 19 froze the gun in its fire pose for the
+    // whole hidden reload (measured on the Magnum); 0 is idle. The shotgun's shell-by-shell reload is 7, and a
+    // hold begun inside it held the loading animation on for the whole hidden reload, shell into the door and all
+    // (FA 2026-11-13: "held at 7 ... game re-asserted 13 times"). While the game says it is reloading, 0 too.
+    const bool running = s_sh_until != 0 && s_sh_inst.get() == animbp;
+    if (!running) s_sh_idle = (reload_state_value(*p) || *p == 19 || am_game_reloading()) ? 0 : *p;
     s_sh_inst.set(animbp);
     s_sh_press_at = now_ticks();
-    s_sh_until = s_sh_press_at + ms_to_ticks((g_cfg.coop_auto && net_is_coop()) ? g_cfg.reload_anim_ms_coop : g_cfg.reload_anim_ms);
+    s_sh_until = s_sh_press_at + ms_to_ticks(net_is_coop() ? g_cfg.reload_anim_ms_coop : g_cfg.reload_anim_ms);
     s_sh_reasserts = 0; s_sh_ticks = 0;
     if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: begins, FirstPersonState held at %d on %ls", (int)s_sh_idle, class_name_of(animbp).c_str());
 }
 bool reload_gestures_busy();   // the mag is out, the seat is pending, or the lock waits for the rack (defined below)
+long long s_sh_game_reload_seen = 0;   // the game last re-asserted a reload value of FirstPersonState
 void reload_state_hold_tick() {
     if (s_sh_until == 0) return;
     auto* animbp = s_sh_inst.get();
@@ -719,8 +774,15 @@ void reload_state_hold_tick() {
     // shell-by-shell animation ran on past 1.2 s and showed, 2026-09-06), capped at +6 s.
     const long long nowt = now_ticks();
     // Coop: the refill is the proof the game's reload ran; until it lands the hold stays (capped).
-    const bool coop_wait = g_cfg.coop_auto && net_is_coop() && g_last_refill_at < s_sh_press_at && nowt < s_sh_until + ms_to_ticks(4000);
-    const bool over = nowt >= s_sh_until && !coop_wait && (!reload_gestures_busy() || nowt >= s_sh_until + ms_to_ticks(6000));
+    const bool coop_wait = net_is_coop() && g_last_refill_at < s_sh_press_at && nowt < s_sh_until + ms_to_ticks(4000);
+    // ...and while the GAME's reload is still running: its magazine says so, or it is still trying to
+    // put its reload state (5 from empty, 6 with rounds left; measured) back on the weapon. The
+    // window used to close at reloadanimms whatever the game was doing, and the tail of an
+    // auto-reload showed (the Battle Rifle's runs ~3 s). Capped at +4 s.
+    // Capped at +10 s: the shotgun loads shell by shell (~1 s, then 0.52 s a shell), and at +4 s the tail of a
+    // ten-shell reload showed -- the last shell going into the door (field report 2026-11-12).
+    const bool game_busy = (am_game_reloading() || nowt - s_sh_game_reload_seen < ms_to_ticks(400)) && nowt < s_sh_until + ms_to_ticks(10000);
+    const bool over = nowt >= s_sh_until && !coop_wait && !game_busy && (!reload_gestures_busy() || nowt >= s_sh_until + ms_to_ticks(6000));
     if (animbp == nullptr || over) {
         if (g_cfg.reload_vr_log)
             API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD: held FirstPersonState=%d for %d ticks, game re-asserted %d times%s",
@@ -732,7 +794,26 @@ void reload_state_hold_tick() {
     auto* p = animbp->get_property_data<uint8_t>(L"FirstPersonState");
     if (p == nullptr || IsBadWritePtr(p, 1)) return;
     ++s_sh_ticks;
-    if (*p != s_sh_idle) { ++s_sh_reasserts; *p = s_sh_idle; }
+    // EVERY STATE THE GAME PUTS ON THE GUN WHILE THE HOLD RUNS, and what the hold did with it (user 2026-11-15: the hidden
+    // reload still shows "sometimes", reliably after taking the magazine out and firing the chambered round -- the press
+    // then goes out on the shot, while the gun is in its fire state, which the hold lets through). The first 16 changes of
+    // each hold; only on a change.
+    {
+        static int s_seen = -1, s_said = 0;
+        if (s_sh_ticks == 1) { s_seen = -1; s_said = 0; }
+        if ((int)*p != s_seen && g_cfg.reload_vr_log && s_said < 16) {
+            ++s_said;
+            const char* what = *p == (uint8_t)g_cfg.slide_fire_state ? "the shot's, let through"
+                             : *p == s_sh_idle ? "idle" : reload_state_value(*p) ? "the game's reload: held to idle" : "held to idle";
+            API::get()->log_info("[Halo-CampE-UEVR] STATEHOLD tick %d: the gun's state %d -> %d (%s)", s_sh_ticks, s_seen, (int)*p, what);
+        }
+        s_seen = *p;
+    }
+    // A SHOT'S STATE IS THE PLAYER'S: held to idle, a shot fired while the hold ran played no animation at all, and the
+    // gun had no kick (user 2026-11-13: "sometimes the trimmed shot anim doesn't play"; SHOTTRIM logged "0 tick(s)").
+    // The shot trim cuts the shot short where the weapon asks for that.
+    if (*p == (uint8_t)g_cfg.slide_fire_state) return;
+    if (*p != s_sh_idle) { ++s_sh_reasserts; if (reload_state_value(*p)) s_sh_game_reload_seen = nowt; *p = s_sh_idle; }
 }
 
 // ---- AUDIODUMP: where does the reload SOUND come from? The state hold killed the animation
@@ -765,6 +846,7 @@ void audio_dump_fields(API::UObject* c) {
 }
 std::string trim_cfg(const char* v);
 extern bool s_sl_empty_at_drop;
+bool slide_back_for_anim();   // Engine_rack.inl: the empty gun's animations and sounds (its slide back)
 bool net_is_coop();
 // ---- WWISE (see Config.hpp reload_wwise_dump). ------------------------------------------------
 // THE WEAPON STEM from a skeletal mesh name (2026-09-06): "SK_" stripped, the name cut at the
@@ -812,6 +894,7 @@ void ak_dump_function(const wchar_t* path) {
     API::get()->log_info("[Halo-CampE-UEVR] WWISE fn %ls (params 0x%X):%ls", path, (unsigned)fn->get_properties_size(), sig.c_str());
 }
 void ak_dump(const char* when) {
+#if HALO_VR_DEV
     if (!g_cfg.reload_wwise_dump) return;
     static int s_dumps = 0;
     if (s_dumps >= 2) return;
@@ -857,6 +940,7 @@ void ak_dump(const char* when) {
         }
     }
     API::get()->log_info("[Halo-CampE-UEVR] WWISE dump at %s: %d Ak objects, %d events, %d components, stem '%ls'; classes:%ls", when, n_ak, n_ev, n_comp, stem.c_str(), classes.c_str());
+#endif
 }
 // The AkAudioEvent's Wwise id property (ShortId in the 2022+ integration; a few names tried).
 // The 2023 integration keeps the id in FWwiseEventCookedData (a StructProperty, no reflected
@@ -935,6 +1019,7 @@ void ak_dump_after_press() {
     s_akd_at = now_ticks() + ms_to_ticks(900);
 }
 void ak_dump_after_press_tick() {
+#if HALO_VR_DEV
     if (s_akd_at == 0 || now_ticks() < s_akd_at) return;
     s_akd_at = 0; ++s_akd_count;
     static bool s_rosters = false;
@@ -972,6 +1057,7 @@ void ak_dump_after_press_tick() {
         }
         API::get()->log_info("[Halo-CampE-UEVR] WWISE groups%ls (%d total)", line.c_str(), k);
     }
+#endif
 }
 // ---- THE ENGINE HOOK (see Config.hpp ak_post_rva). --------------------------------------------
 using AkPostFn = uint32_t (*)(uint32_t id, uint64_t go, uint32_t flags, void* cb, void* cookie, uint32_t next, void* pext, uint32_t playing);
@@ -1027,6 +1113,60 @@ std::atomic<uint64_t> g_ak_adopted{0};          // mode 7: the sim emitter we ho
 std::atomic<uint64_t> g_ak_newest{0};           // the newest sim emitter seen posting (candidate)
 std::atomic<uint64_t> g_ak_listener{0};         // the sim's listener id (from its SetListeners calls)
 uint8_t  g_ak_head_pos[48] = {0}; std::atomic<bool> g_ak_head_pos_ok{false};
+// THE PLAYER'S OWN WEAPON SOUNDS, by Wwise id: every loaded event named for the player's weapon animations
+// (weaanim_player_*, and the shotgun / spike rifle / fuel rod tokens without "nonplayer"). Reloadakmimic 7 takes over
+// only an emitter that has just played one of these, so it carries the player's mix. Only the reload events used to
+// qualify, and those play only once the game's own (hidden) reload has run: every step sound before that was dropped.
+// The draw and fire sounds qualify too, so an emitter is held from the first shot or weapon draw. Append-only: the
+// game thread adds ids, the audio threads read them.
+std::atomic<uint32_t> g_ak_player_ids[256];
+std::atomic<int> g_ak_player_n{0};
+bool ak_is_player_event(uint32_t id) {
+    if (id == 0) return false;
+    const int n = g_ak_player_n.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i) if (g_ak_player_ids[i].load(std::memory_order_relaxed) == id) return true;
+    return false;
+}
+// The names are read off the loaded AkAudioEvent objects a slice per tick (3000 objects, ~0.2 ms), never the whole
+// object array in one tick. A pass runs at start and again when the array has changed size by more than 5 % since the
+// last one ended (a level load brings in other events).
+void ak_player_ids_tick() {
+    if (g_cfg.ak_mimic != 7 || g_cfg.ak_adopt_any) return;
+    auto* arr = API::get()->get_uobject_array(); if (arr == nullptr) return;
+    const int32_t nn = arr->get_object_count();
+    static int32_t s_next = -1, s_count_after = 0, s_ticks = 0, s_added = 0;
+    static double s_ms = 0.0;
+    if (s_next < 0) {
+        if (s_count_after != 0 && (long long)std::abs(nn - s_count_after) * 20 < (long long)s_count_after) return;
+        s_next = 0; s_ticks = 0; s_added = 0; s_ms = 0.0;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    const int32_t end = (std::min)(nn, s_next + 3000);
+    for (int32_t i = s_next; i < end; ++i) {
+        auto* o = static_cast<API::UObject*>(arr->get_object(i));
+        if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
+        if (!walk_is(o, s_wc_ak_event)) continue;
+        const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
+        std::wstring lo = fnm->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
+        const bool player = lo.find(L"weaanim_player_") != std::wstring::npos
+            || ((lo.find(L"wep_fol_shotgun_") != std::wstring::npos || lo.find(L"wep_spikerifle_reload") != std::wstring::npos
+                 || lo.find(L"fuelrodgun_reload") != std::wstring::npos) && lo.find(L"nonplayer") == std::wstring::npos);
+        if (!player) continue;
+        uint32_t* idp = ak_event_id_ptr(o); if (idp == nullptr || *idp == 0 || ak_is_player_event(*idp)) continue;
+        const int n = g_ak_player_n.load(std::memory_order_relaxed);
+        if (n >= 256) continue;
+        g_ak_player_ids[n].store(*idp, std::memory_order_relaxed);
+        g_ak_player_n.store(n + 1, std::memory_order_release);
+        ++s_added;
+    }
+    s_next = end; ++s_ticks; s_ms += walk_ms_since(t0);
+    if (s_next >= nn) {
+        s_count_after = nn; s_next = -1;
+        if (g_cfg.reload_vr_log || g_cfg.ak_log)
+            API::get()->log_info("[Halo-CampE-UEVR] WWISE player weapon sounds: %d known (+%d), pass over %d objects in %d ticks, %.1f ms in all",
+                                 g_ak_player_n.load(std::memory_order_relaxed), s_added, nn, s_ticks, s_ms);
+    }
+}
 bool ak_window_open() { const long long u = g_ak_win_until.load(std::memory_order_relaxed); return u != 0 && now_ticks() < u; }
 int ak_setlisteners_detour(uint64_t go, const uint64_t* ids, uint32_t n) {
     if (!t_ak_our_post && ids != nullptr && n >= 1 && !IsBadReadPtr(ids, 8)) g_ak_listener.store(ids[0], std::memory_order_relaxed);
@@ -1077,39 +1217,129 @@ int ak_unregister_detour(uint64_t go) {
     }
     return s_ak_unregister_orig(go);
 }
-bool ak_hook_one(int rva, const uint8_t* prologue, size_t n, void* detour, void** orig, const char* what) {
-    if (rva == 0) return false;
+// ---- THE WWISE FUNCTIONS, FOUND ON WHATEVER BINARY THIS IS.
+// An exe RVA is a measurement of ONE build: the Microsoft Store (WinGDK) exe lays the same functions out elsewhere. Each
+// function is therefore described by a masked signature -- its opening instructions with every rel32 and RIP-relative
+// displacement wildcarded -- checked offline to match exactly once in the Steam exe (capstone-masked, 2026-11-24). The
+// configured RVA is only a hint: trusted where the whole signature matches there (no scan; the Steam case), else the
+// module is scanned for the one place it matches, OFF THE GAME THREAD (~150 ms a signature), and an absent or ambiguous
+// match hooks nothing. A 16-byte prologue compare was the gate before; three of these functions share that prologue,
+// so a moved build could have hooked the wrong one.
+// ADDR-HYGIENE: resolved -- signatures; the RVAs are hints, see ak_post_rva in ConfigFields.inl.
+enum AkSiteId { kAkPost, kAkSetListeners, kAkSetSwitch, kAkSetRtpc, kAkSetPosition, kAkRegister, kAkUnregister, kAkSiteCount };
+constexpr unsigned char AKSIG_POST[] = {0x48,0x8B,0xC4,0x48,0x89,0x58,0x08,0x48,0x89,0x68,0x10,0x48,0x89,0x70,0x18,0x4C,0x89,0x70,0x20,0x41,0x57,0x48,0x83,0xEC,0x70,0x45,0x33,0xD2,0x49,0x8B,0xF1};
+constexpr char AKMASK_POST[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+constexpr unsigned char AKSIG_LISTENERS[] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x41,0x8B,0xD8,0x48,0x8B,0xFA,0x48,0x8B,0xF1,0x75,0x15,0xB8,0x66,0x00,0x00,0x00};
+constexpr char AKMASK_LISTENERS[] = "xxxxxxxxxxxxxxxxx????xxxxxxxxxxxxxxxxx";
+constexpr unsigned char AKSIG_SWITCH[] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x49,0x8B,0xD8,0x8B,0xFA,0x8B,0xF1,0x75,0x15};
+constexpr char AKMASK_SWITCH[] = "xxxxxxxxxxxxxxxxx????xxxxxxxxxx";
+constexpr unsigned char AKSIG_RTPC[] = {0x48,0x83,0xEC,0x48,0x0F,0xB6,0x44,0x24,0x78,0x88,0x44,0x24,0x30,0x8B,0x44,0x24,0x70,0x89,0x44,0x24,0x28,0x44,0x89,0x4C,0x24,0x20,0x45,0x33,0xC9};
+constexpr char AKMASK_RTPC[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+constexpr unsigned char AKSIG_POSITION[] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x41,0x0F,0xB6,0xF8,0x48,0x8B,0xDA,0x48,0x8B,0xF1};
+constexpr char AKMASK_POSITION[] = "xxxxxxxxxxxxxxxxx????xxxxxxxxxxx";
+// The Microsoft Store (WinGDK) build compiles SetPosition differently: a 0x30 frame, the game object range check
+// (cmp rcx,-0x20) before the initialised test. Same function, same arguments (game object, 48-byte transform, flags).
+constexpr unsigned char AKSIG_POSITION_GDK[] = {0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57,0x48,0x83,0xEC,0x30,0x41,0x0F,0xB6,0xF8,0x48,0x8B,0xDA,0x48,0x8B,0xF1,0x48,0x83,0xF9,0xE0,0x73,0x00,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x75,0x15,0xB8,0x66,0x00,0x00,0x00};
+constexpr char AKMASK_POSITION_GDK[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx?xx????xxxxxxxx";
+// Register and Unregister open identically; the monitor error code they pass (0x0B / 0x0C) tells them apart.
+constexpr unsigned char AKSIG_REGISTER[] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x48,0x8B,0xD9,0x75,0x0B,0xB8,0x66,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0x48,0x83,0xFB,0xE0,0x72,0x0B,0xB8,0x1F,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0xE8,0x00,0x00,0x00,0x00,0x48,0x8B,0x0D,0x00,0x00,0x00,0x00,0xBA,0x0B,0x00,0x00,0x00};
+constexpr char AKMASK_REGISTER[] = "xxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxx????xxxxx";
+constexpr unsigned char AKSIG_UNREGISTER[] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0x00,0x00,0x00,0x00,0x00,0x48,0x8B,0xD9,0x75,0x0B,0xB8,0x66,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0x48,0x83,0xFB,0xE0,0x72,0x0B,0xB8,0x1F,0x00,0x00,0x00,0x48,0x83,0xC4,0x20,0x5B,0xC3,0xE8,0x00,0x00,0x00,0x00,0x48,0x8B,0x0D,0x00,0x00,0x00,0x00,0xBA,0x0C,0x00,0x00,0x00};
+constexpr char AKMASK_UNREGISTER[] = "xxxxxxxx????xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxx????xxxxx";
+static_assert(sizeof(AKSIG_POST) == sizeof(AKMASK_POST) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_LISTENERS) == sizeof(AKMASK_LISTENERS) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_SWITCH) == sizeof(AKMASK_SWITCH) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_RTPC) == sizeof(AKMASK_RTPC) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_POSITION) == sizeof(AKMASK_POSITION) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_POSITION_GDK) == sizeof(AKMASK_POSITION_GDK) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_REGISTER) == sizeof(AKMASK_REGISTER) - 1, "signature and mask must pair up");
+static_assert(sizeof(AKSIG_UNREGISTER) == sizeof(AKMASK_UNREGISTER) - 1, "signature and mask must pair up");
+// `alt` is a second compile of the same function (another store's binary), tried when `sig` finds nothing. Empty
+// (size 0) where every build matches `sig`.
+struct AkSite { const char* what; addrcascade::Signature sig; addrcascade::Signature alt; };
+const AkSite kAkSites[kAkSiteCount] = {
+    { "PostEvent",         { AKSIG_POST,       AKMASK_POST,       sizeof(AKSIG_POST) },       {} },
+    { "SetListeners",      { AKSIG_LISTENERS,  AKMASK_LISTENERS,  sizeof(AKSIG_LISTENERS) },  {} },
+    { "SetSwitch",         { AKSIG_SWITCH,     AKMASK_SWITCH,     sizeof(AKSIG_SWITCH) },     {} },
+    { "SetRTPCValue",      { AKSIG_RTPC,       AKMASK_RTPC,       sizeof(AKSIG_RTPC) },       {} },
+    { "SetPosition",       { AKSIG_POSITION,   AKMASK_POSITION,   sizeof(AKSIG_POSITION) },
+                           { AKSIG_POSITION_GDK, AKMASK_POSITION_GDK, sizeof(AKSIG_POSITION_GDK) } },
+    { "RegisterGameObj",   { AKSIG_REGISTER,   AKMASK_REGISTER,   sizeof(AKSIG_REGISTER) },   {} },
+    { "UnregisterGameObj", { AKSIG_UNREGISTER, AKMASK_UNREGISTER, sizeof(AKSIG_UNREGISTER) }, {} },
+};
+uintptr_t         s_ak_addr[kAkSiteCount] = {};   // written before s_ak_res_state goes to 2 (release), read after (acquire)
+std::atomic<int>  s_ak_res_state{0};              // 0 not started, 1 scanning, 2 done
+bool ak_sig_at(const uint8_t* p, const addrcascade::Signature& s) {
+    if (addrcascade::readable_bytes(p, s.size) < s.size) return false;
+    for (size_t i = 0; i < s.size; ++i) if (s.mask[i] == 'x' && p[i] != s.bytes[i]) return false;
+    return true;
+}
+// True once every site is resolved or refused. The first call checks the hints on this thread (a few compares) and,
+// only for a site whose hint does not hold, starts the scan on a thread of its own; until that ends, nothing is hooked.
+bool ak_resolve_ready() {
+    const int st = s_ak_res_state.load(std::memory_order_acquire);
+    if (st != 0) return st == 2;
+    s_ak_res_state.store(1, std::memory_order_relaxed);
     const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
-    void* target = (void*)(exe + (uintptr_t)(uint32_t)rva);
-    if (IsBadReadPtr(target, n) || memcmp(target, prologue, n) != 0) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s prologue mismatch at exe+0x%X -- not hooked", what, (unsigned)rva); return false; }
+    const int hint[kAkSiteCount] = { g_cfg.ak_post_rva, g_cfg.ak_setlisteners_rva, g_cfg.ak_setswitch_rva, g_cfg.ak_setrtpc_rva,
+                                     g_cfg.ak_setposition_rva, g_cfg.ak_register_rva, g_cfg.ak_unregister_rva };
+    bool scan[kAkSiteCount] = {}; bool any = false;
+    for (int i = 0; i < kAkSiteCount; ++i) {
+        if (hint[i] == 0 || exe == nullptr) continue;   // 0 = off
+        const uint8_t* p = exe + (uintptr_t)(uint32_t)hint[i];
+        const AkSite& site = kAkSites[i];
+        if (ak_sig_at(p, site.sig) || (site.alt.size != 0 && ak_sig_at(p, site.alt))) s_ak_addr[i] = (uintptr_t)p;
+        else { scan[i] = true; any = true; }
+    }
+    if (!any) { s_ak_res_state.store(2, std::memory_order_release); return true; }
+    std::thread([exe, scan, hint]() {
+        for (int i = 0; i < kAkSiteCount; ++i) {
+            if (!scan[i]) continue;
+            const auto t0 = std::chrono::steady_clock::now();
+            addrcascade::ScanResult hit = addrcascade::scan_signature((void*)exe, kAkSites[i].sig);
+            bool alt = false;
+            if (hit.matches == 0 && kAkSites[i].alt.size != 0) {   // another store's compile of the same function
+                hit = addrcascade::scan_signature((void*)exe, kAkSites[i].alt);
+                alt = true;
+            }
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (hit.unique()) {
+                s_ak_addr[i] = hit.address;
+                API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s is not at exe+0x%X on this build; found by its %ssignature at exe+0x%llX (%.0f ms)",
+                                     kAkSites[i].what, (unsigned)hint[i], alt ? "second (WinGDK) " : "",
+                                     (unsigned long long)(hit.address - (uintptr_t)exe), ms);
+            } else {
+                API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s not found on this build (%zu signature match(es), %.0f ms) -- not hooked",
+                                     kAkSites[i].what, hit.matches, ms);
+            }
+        }
+        s_ak_res_state.store(2, std::memory_order_release);
+    }).detach();
+    return false;
+}
+bool ak_hook_one(int site, void* detour, void** orig) {
+    const char* what = kAkSites[site].what;
+    void* target = (void*)s_ak_addr[site];
+    if (target == nullptr) return false;   // off, or refused (said when resolved)
+    const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
     const int id = API::get()->param()->functions->register_inline_hook(target, detour, orig);
     if (id < 0 || *orig == nullptr) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s register FAILED (id=%d)", what, id); *orig = nullptr; return false; }
-    API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s hooked at exe+0x%X id=%d", what, (unsigned)rva, id);
+    API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s hooked at exe+0x%llX id=%d", what, (unsigned long long)((const uint8_t*)target - exe), id);
     return true;
 }
 void ak_recipe_hooks_install() {
     static bool s_tried = false;
-    if (s_tried) return;
+    if (s_tried || !ak_resolve_ready()) return;
     s_tried = true;
-    static const uint8_t P_LSP[16] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x80};   // SetListeners / SetSwitch / SetPosition(inner) share it
-    static const uint8_t P_RTPC[16] = {0x48,0x83,0xEC,0x48,0x0F,0xB6,0x44,0x24,0x78,0x88,0x44,0x24,0x30,0x8B,0x44,0x24};
-    static const uint8_t P_REG[16] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0xA7,0xF5,0xD6,0x02,0x00,0x48,0x8B,0xD9};
-    static const uint8_t P_UNREG[16] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x80,0x3D,0xD7,0x97,0xD6,0x02,0x00,0x48,0x8B,0xD9};
-    ak_hook_one(g_cfg.ak_fn_setlisteners, P_LSP, 16, (void*)&ak_setlisteners_detour, (void**)&s_ak_setlisteners_orig, "SetListeners");
-    ak_hook_one(g_cfg.ak_fn_setswitch, P_LSP, 16, (void*)&ak_setswitch_detour, (void**)&s_ak_setswitch_orig, "SetSwitch");
-    ak_hook_one(g_cfg.ak_fn_setrtpc, P_RTPC, 16, (void*)&ak_setrtpc_detour, (void**)&s_ak_setrtpc_orig, "SetRTPCValue");
-    ak_hook_one(g_cfg.ak_fn_setposition, P_LSP, 16, (void*)&ak_setposition_detour, (void**)&s_ak_setposition_orig, "SetPosition");
-    const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
-    auto check = [&](int rva, const uint8_t* pro, const char* what) -> void* {
-        void* t = (void*)(exe + (uintptr_t)(uint32_t)rva);
-        if (IsBadReadPtr(t, 16) || memcmp(t, pro, 16) != 0) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: %s prologue mismatch at exe+0x%X -- not used", what, (unsigned)rva); return nullptr; }
-        return t;
-    };
-    s_ak_register = (AkRegisterFn)check(g_cfg.ak_fn_register, P_REG, "RegisterGameObj");
-    if (ak_hook_one(g_cfg.ak_fn_unregister, P_UNREG, 16, (void*)&ak_unregister_detour, (void**)&s_ak_unregister_orig, "UnregisterGameObj"))
+    ak_hook_one(kAkSetListeners, (void*)&ak_setlisteners_detour, (void**)&s_ak_setlisteners_orig);
+    ak_hook_one(kAkSetSwitch, (void*)&ak_setswitch_detour, (void**)&s_ak_setswitch_orig);
+    ak_hook_one(kAkSetRtpc, (void*)&ak_setrtpc_detour, (void**)&s_ak_setrtpc_orig);
+    ak_hook_one(kAkSetPosition, (void*)&ak_setposition_detour, (void**)&s_ak_setposition_orig);
+    s_ak_register = (AkRegisterFn)s_ak_addr[kAkRegister];
+    if (ak_hook_one(kAkUnregister, (void*)&ak_unregister_detour, (void**)&s_ak_unregister_orig))
         s_ak_unregister = s_ak_unregister_orig;   // our own unregisters go straight to the engine
     else
-        s_ak_unregister = (AkUnregisterFn)check(g_cfg.ak_fn_unregister, P_UNREG, "UnregisterGameObj");
+        s_ak_unregister = (AkUnregisterFn)s_ak_addr[kAkUnregister];
 }
 // Our emitters, unregistered a while after their post.
 struct AkOurs { uint64_t go; long long at; };
@@ -1134,7 +1364,10 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
         if (auto* r = ak_recipe_for(go, false)) { s_ak_template = *r; s_ak_template_ok = true; }
     }
     if (t_ak_our_post && go > 0xFFFFFFull) g_ak_our_go.store(go, std::memory_order_relaxed);
-    if (!t_ak_our_post && go != 0 && go < 0xFFFFFFull) g_ak_newest.store(go, std::memory_order_relaxed);
+    // THE EMITTER MODE 7 MAY TAKE OVER (akadoptany): one that just played one of the player's own weapon sounds, so its mix
+    // is the player's. Any emitter at all used to qualify, and the hand's pump sometimes played muffled on an enemy's.
+    const bool player_post = muted || ak_is_player_event(id);
+    if (!t_ak_our_post && go != 0 && go < 0xFFFFFFull && (player_post || g_cfg.ak_adopt_any)) g_ak_newest.store(go, std::memory_order_relaxed);
     if (in_window && g_cfg.ak_log && s_ak_log_left.fetch_sub(1) > 0) {
         // WHO posted: the return address as an exe offset (the sim's bridge vs the UE integration),
         // and the emitter kind (a small integer is the sim's own numbering, a pointer-sized value
@@ -1161,7 +1394,9 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
             API::get()->log_info("[Halo-CampE-UEVR] AKSTACK id=%u:%s", id, line.c_str());
         }
     }
-    if (!t_ak_our_post && (in_window || g_cfg.ak_mimic == 7) && (g_cfg.ak_mimic == 5 || g_cfg.ak_mimic == 6 || g_cfg.ak_mimic == 7)) {
+    // Mode 7's parked sound rides only the player's own reload emitter (akadoptany), for the same reason as the adoption.
+    if (!t_ak_our_post && (in_window || g_cfg.ak_mimic == 7) && (g_cfg.ak_mimic == 5 || g_cfg.ak_mimic == 6 || g_cfg.ak_mimic == 7)
+        && (g_cfg.ak_mimic != 7 || player_post || g_cfg.ak_adopt_any)) {
         const uint32_t pend = g_ak_pending_id.load(std::memory_order_relaxed);
         if (pend != 0 && now_ticks() - g_ak_pending_at.load(std::memory_order_relaxed) < ms_to_ticks(1500)) {
             g_ak_pending_id.store(0, std::memory_order_relaxed);
@@ -1182,22 +1417,22 @@ uint32_t ak_post_detour(uint32_t id, uint64_t go, uint32_t flags, void* cb, void
     return s_ak_post_orig(id, go, flags, cb, cookie, next, pext, playing);
 }
 void ak_hook_install() {
-    if (s_ak_hook_tried) return;
+    if (s_ak_hook_tried || !ak_resolve_ready()) return;
     s_ak_hook_tried = true;
-    if (g_cfg.ak_post_rva == 0) return;
-    const uint8_t* exe = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
-    if (exe == nullptr) return;
-    void* target = (void*)(exe + (uintptr_t)(uint32_t)g_cfg.ak_post_rva);
-    static const uint8_t PROLOGUE[16] = {0x48,0x8B,0xC4,0x48,0x89,0x58,0x08,0x48,0x89,0x68,0x10,0x48,0x89,0x70,0x18,0x4C};
-    if (IsBadReadPtr(target, sizeof(PROLOGUE)) || memcmp(target, PROLOGUE, sizeof(PROLOGUE)) != 0) {
-        API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: prologue mismatch at exe+0x%X -- the game moved; NOT hooking", (unsigned)g_cfg.ak_post_rva);
+    if (s_ak_addr[kAkPost] == 0) {
+        if (g_cfg.reload_ak_mute == 4)
+            API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: no PostEvent hook -- reloadakmute 4 falls back to 1 (the reload events' ids zeroed for the window)");
         return;
     }
-    const int id = API::get()->param()->functions->register_inline_hook(target, (void*)&ak_post_detour, (void**)&s_ak_post_orig);
-    if (id < 0 || s_ak_post_orig == nullptr) { API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: register_inline_hook FAILED (id=%d)", id); s_ak_post_orig = nullptr; return; }
-    s_ak_hook_id = id;
-    API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: PostEvent hooked at exe+0x%X id=%d", (unsigned)g_cfg.ak_post_rva, id);
+    if (!ak_hook_one(kAkPost, (void*)&ak_post_detour, (void**)&s_ak_post_orig) && g_cfg.reload_ak_mute == 4)
+        API::get()->log_info("[Halo-CampE-UEVR] AKHOOK: no PostEvent hook -- reloadakmute 4 falls back to 1 (the reload events' ids zeroed for the window)");
 }
+// The mute mode in force: mode 4 needs the PostEvent hook, and without one (a build it could not be found on) mode 1 does
+// the same job by value -- the event objects' own ids, found by value, not by layout.
+int ak_mute_mode() {
+    return (g_cfg.reload_ak_mute == 4 && s_ak_hook_tried && s_ak_post_orig == nullptr) ? 1 : g_cfg.reload_ak_mute;
+}
+int s_akm_mode = 0;   // the mode the open window was opened in, so its end undoes exactly what its begin did
 void ak_set_rtpc(API::UObject* actor, float value, const char* why);   // defined with the step posts below
 // reloadakmute: the weapon's reload events with their ids zeroed for the window.
 struct AkMuted { TrackedObject ev; uint32_t id; };
@@ -1205,7 +1440,22 @@ AkMuted s_akm[24]; int s_akm_n = 0;
 long long s_akm_until = 0;
 // The set is remembered per weapon stem: the first press pays the object-array walk, the rest
 // re-check the handles (one slot compare each). Up to 25 walks per press before (audit, 2026-09-06).
-std::string s_akm_cache_stem; AkMuted s_akm_cache[24]; int s_akm_cache_n = 0;
+// SEVERAL weapons are remembered: with one, two weapons reloaded in turn walked the array on every
+// reload.
+// A WALK THAT FOUND NOTHING is remembered too, for 30 s (walked_at): a weapon whose reload events are not loaded, or are
+// named otherwise on another build, walked the whole array on every press and every hidden reload.
+struct AkMuteCache { std::string stem; AkMuted ev[24]; int n = 0; long long used = 0; long long walked_at = 0; };
+AkMuteCache s_akm_caches[6];
+AkMuteCache* ak_mute_cache_find(const std::string& stem) {
+    for (auto& c : s_akm_caches) if (c.stem == stem && (c.n > 0 || (c.walked_at != 0 && now_ticks() - c.walked_at < ms_to_ticks(30000)))) return &c;
+    return nullptr;
+}
+AkMuteCache* ak_mute_cache_slot(const std::string& stem) {
+    if (auto* c = ak_mute_cache_find(stem)) return c;
+    AkMuteCache* oldest = &s_akm_caches[0];
+    for (auto& c : s_akm_caches) { if (c.n == 0 && c.walked_at == 0) return &c; if (c.used < oldest->used) oldest = &c; }
+    return oldest;
+}
 const char* ak_weapon_token(const std::string& stem) {
     if (stem.rfind("magnum", 0) == 0) return "magnum_";
     if (stem.rfind("assaultrifle", 0) == 0) return "ar_";
@@ -1222,7 +1472,16 @@ const char* ak_weapon_token(const std::string& stem) {
 }
 void ak_id_mute_begin() {
     if (g_cfg.reload_ak_mute == 0 || g_cfg.reload_mute_ms <= 0) return;
-    if (s_akm_n > 0) return;   // a window is already open
+    // A WINDOW ALREADY OPEN is re-armed to a full window from now, never left to run out. Returning
+    // with it untouched let a reload press or a shot land in a window a few ms from its end: the next
+    // tick restored the events and the game's reload and pump that the press started played unmuted
+    // (a shotgun shell press 15 ms before the window closed, heard as a muffled pump, 2026-11-18).
+    if (s_akm_n > 0) {
+        const long long until = now_ticks() + ms_to_ticks(g_cfg.reload_mute_ms);
+        if (until > s_akm_until) { s_akm_until = until; g_ak_win_until.store(until, std::memory_order_relaxed); }
+        return;
+    }
+    s_akm_mode = ak_mute_mode();   // a new window: its mode, held to its end
     std::string stem; { const std::wstring w = ak_weapon_stem(); stem.assign(w.begin(), w.end()); }
     const char* tok = ak_weapon_token(stem);
     if (tok == nullptr) {
@@ -1241,27 +1500,29 @@ void ak_id_mute_begin() {
     const std::wstring t_player = chm ? (L"weaanim_player_" + wtok) : wtok;
     const std::wstring t_nonplayer = chm ? (L"weaanim_nonplayer_" + wtok) : (wtok + L"_nonplayer");
     bool from_cache = false;
-    if (s_akm_cache_n > 0 && s_akm_cache_stem == stem) {
+    if (AkMuteCache* c = ak_mute_cache_find(stem)) {
         from_cache = true;
-        for (int i = 0; i < s_akm_cache_n; ++i) if (s_akm_cache[i].ev.get() == nullptr) { from_cache = false; break; }
+        c->used = now_ticks();
+        for (int i = 0; i < c->n; ++i) if (c->ev[i].ev.get() == nullptr) { from_cache = false; break; }
         if (from_cache) {
-            for (int i = 0; i < s_akm_cache_n; ++i) {
-                s_akm[i] = s_akm_cache[i];
+            for (int i = 0; i < c->n; ++i) {
+                s_akm[i] = c->ev[i];
                 if (auto* o = s_akm[i].ev.get()) {
-                    if (g_cfg.reload_ak_mute == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = 0; }
-                    else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
+                    if (s_akm_mode == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = 0; }
+                    else if (s_akm_mode == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
                 }
             }
-            s_akm_n = s_akm_cache_n;
+            s_akm_n = c->n;
         }
     }
     if (!from_cache) {
     auto* arr = API::get()->get_uobject_array(); if (arr == nullptr) return;
+    const auto t0 = std::chrono::steady_clock::now();
     const int32_t nn = arr->get_object_count();
     for (int32_t i = 0; i < nn && s_akm_n < 24; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkAudioEvent") continue;
+        if (!walk_is(o, s_wc_ak_event)) continue;
         const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
         std::wstring lo = fnm->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
         const bool is_player = lo.find(t_player) != std::wstring::npos;
@@ -1273,11 +1534,13 @@ void ak_id_mute_begin() {
         uint32_t* idp = ak_event_id_ptr(o); if (idp == nullptr || *idp == 0) continue;
         s_akm[s_akm_n].ev.set_at(o, i); s_akm[s_akm_n].id = *idp; ++s_akm_n;
         if (g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute covers %ls (id %u)", fnm->to_string().c_str(), *idp);
-        if (g_cfg.reload_ak_mute == 1) *idp = 0;
-        else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
+        if (s_akm_mode == 1) *idp = 0;
+        else if (s_akm_mode == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"UnloadData", p); }
     }
-    s_akm_cache_stem = stem; s_akm_cache_n = s_akm_n;
-    for (int i = 0; i < s_akm_n; ++i) s_akm_cache[i] = s_akm[i];
+    AkMuteCache* c = ak_mute_cache_slot(stem);
+    c->stem = stem; c->n = s_akm_n; c->used = now_ticks(); c->walked_at = c->used;
+    for (int i = 0; i < s_akm_n; ++i) c->ev[i] = s_akm[i];
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute set for '%s': %d event(s), walk %.1f ms", stem.c_str(), s_akm_n, walk_ms_since(t0));
     }
     s_akm_until = now_ticks() + ms_to_ticks(g_cfg.reload_mute_ms);
     int nid = 0;
@@ -1300,13 +1563,13 @@ void ak_id_mute_begin() {
     if (g_cfg.reload_ak_mute == 4 || g_cfg.ak_log) ak_hook_install();
     if (g_cfg.ak_mimic != 0) ak_recipe_hooks_install();
     if (g_cfg.ak_rtpc_global) ak_set_rtpc(nullptr, g_cfg.ak_rtpc_value, "window open");
-    if (g_cfg.reload_vr_log || g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute mode %d: %d reload event(s) of '%s' for %d ms", g_cfg.reload_ak_mute, s_akm_n, stem.c_str(), g_cfg.reload_mute_ms);
+    if (g_cfg.reload_vr_log || g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] WWISE mute mode %d: %d reload event(s) of '%s' for %d ms", s_akm_mode, s_akm_n, stem.c_str(), g_cfg.reload_mute_ms);
 }
 void ak_id_mute_end() {
     for (int i = 0; i < s_akm_n; ++i) {
         if (auto* o = s_akm[i].ev.get()) {
-            if (g_cfg.reload_ak_mute == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = s_akm[i].id; }
-            else if (g_cfg.reload_ak_mute == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"LoadData", p); }
+            if (s_akm_mode == 1) { if (auto* idp = ak_event_id_ptr(o)) *idp = s_akm[i].id; }
+            else if (s_akm_mode == 2) { alignas(16) uint8_t p[32] = {0}; o->call_function(L"LoadData", p); }
         }
         s_akm[i] = AkMuted{};
     }
@@ -1336,7 +1599,7 @@ AkPosted s_ak_posted[8]; int s_ak_posted_i = 0;
 void ak_note_posted(API::UObject* ev) { s_ak_posted[s_ak_posted_i].ev.set(ev); s_ak_posted[s_ak_posted_i].at = now_ticks(); s_ak_posted_i = (s_ak_posted_i + 1) % 8; }
 bool ak_posted_recently(API::UObject* ev) { const long long t = now_ticks(); for (auto& p : s_ak_posted) if (p.ev.get() == ev && t - p.at < ms_to_ticks(1500)) return true; return false; }
 void ak_mute_stop_tick() {
-    if (g_cfg.reload_ak_mute != 3 || s_akm_n == 0) return;
+    if (s_akm_mode != 3 || s_akm_n == 0) return;
     auto* wpn = fp_weapon_actor();
     if (wpn == nullptr) return;
     API::UObject* owner = nullptr;
@@ -1361,7 +1624,7 @@ void ak_bus_volume(float vol) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkComponent") continue;
+        if (!walk_is(o, s_wc_ak_comp)) continue;
         API::UObject* owner = nullptr;
         { alignas(16) uint8_t p[64] = {0}; o->call_function(L"GetOwner", p); owner = *reinterpret_cast<API::UObject**>(p); }
         if (owner == nullptr || (owner != wpn && (wpn_owner == nullptr || owner != wpn_owner))) continue;
@@ -1373,6 +1636,7 @@ void ak_bus_volume(float vol) {
 }
 // AKVTDUMP: the engine interface's vtable, once (see Config.hpp ak_vt_dump).
 void ak_vt_dump() {
+#if HALO_VR_DEV
     static bool s_done = false;
     if (!g_cfg.ak_vt_dump || s_done) return;
     s_done = true;
@@ -1395,6 +1659,15 @@ void ak_vt_dump() {
         if (line.size() > 900) { API::get()->log_info("[Halo-CampE-UEVR] AKVT slots%s", line.c_str()); line.clear(); }
     }
     if (!line.empty()) API::get()->log_info("[Halo-CampE-UEVR] AKVT slots%s", line.c_str());
+#endif
+}
+// THE MUTE KEPT OPEN while the game's own reload runs hidden (am_tick): the window opens for reloadmutems, and the
+// shotgun's shell-by-shell reload runs on for seconds past it -- its sounds were heard (user 2026-11-12). Extends an
+// open window only: opening one can walk the object array, and every hidden reload already opens its own.
+void ak_mute_keep(int ms) {
+    if (g_cfg.reload_ak_mute == 0 || g_cfg.reload_mute_ms <= 0 || s_akm_until == 0) return;
+    const long long until = now_ticks() + ms_to_ticks(ms);
+    if (until > s_akm_until) { s_akm_until = until; g_ak_win_until.store(until, std::memory_order_relaxed); }
 }
 void ak_mute_begin() {
     ak_vt_dump();
@@ -1403,6 +1676,7 @@ void ak_mute_begin() {
 }
 void ak_mute_tick() {
     if (g_cfg.ak_mimic != 0 || g_cfg.reload_ak_mute == 4 || g_cfg.ak_log) { ak_hook_install(); if (g_cfg.ak_mimic != 0) ak_recipe_hooks_install(); }
+    ak_player_ids_tick();
     ak_dump_after_press_tick();
     ak_ours_tick();
     if (s_akm_until == 0) return;
@@ -1469,30 +1743,39 @@ API::UObject* ak_find_event(const std::string& name_in) {
     // The table: every step name the session has asked for, hit or miss. The old one-entry cache
     // thrashed between alternating steps and never remembered a miss, so every rack walked the
     // whole object array (perf audit, 2026-09-06). A miss is retried after 20 s.
-    struct AkEvCache { std::string name; TrackedObject obj; long long at; bool found; };
+    struct AkEvCache { std::string name; TrackedObject obj; long long at; bool found; int misses; };
     static AkEvCache s_tab[32]; static int s_tab_n = 0;
     const long long nowt = now_ticks();
     AkEvCache* slot = nullptr;
     for (int i = 0; i < s_tab_n; ++i) if (s_tab[i].name == name) { slot = &s_tab[i]; break; }
     if (slot != nullptr) {
         if (slot->found) { if (auto* o = slot->obj.get()) return o; }
-        else if (nowt - slot->at < ms_to_ticks(20000)) return nullptr;
+        // A miss is retried after 20 s, then 40, 80 ... up to 5 min: an event that is never loaded (or named otherwise on
+        // another build) must not walk the object array during every reload.
+        else if (nowt - slot->at < ms_to_ticks((std::min)(20000 << (std::min)(slot->misses, 4), 300000))) return nullptr;
     } else {
         slot = &s_tab[s_tab_n < 32 ? s_tab_n++ : 31];
-        slot->name = name;
+        slot->name = name; slot->misses = 0;
     }
     slot->found = false; slot->at = nowt; slot->obj = TrackedObject{};
     auto* arr = API::get()->get_uobject_array(); if (arr == nullptr) return nullptr;
     std::wstring want(name.begin(), name.end());
+    const auto t0 = std::chrono::steady_clock::now();
     const int32_t nn = arr->get_object_count();
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkAudioEvent") continue;
+        if (!walk_is(o, s_wc_ak_event)) continue;
         const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
         std::wstring lo = fnm->to_string(); for (auto& ch : lo) ch = (wchar_t)towlower(ch);
-        if (lo == want) { slot->obj.set_at(o, i); slot->found = true; return o; }
+        if (lo == want) {
+            slot->obj.set_at(o, i); slot->found = true;
+            if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE step event '%s' found in %.1f ms", name.c_str(), walk_ms_since(t0));
+            return o;
+        }
     }
+    if (g_cfg.reload_vr_log) API::get()->log_info("[Halo-CampE-UEVR] WWISE step event '%s' not loaded (%.1f ms)", name.c_str(), walk_ms_since(t0));
+    ++slot->misses;
     return nullptr;
 }
 // The RTPC (see Config.hpp ak_rtpc): the AkRtpc asset by name, set on an actor (or globally).
@@ -1505,7 +1788,7 @@ API::UObject* ak_find_rtpc(const std::string& name) {
     for (int32_t i = 0; i < nn; ++i) {
         auto* o = static_cast<API::UObject*>(arr->get_object(i));
         if (o == nullptr || IsBadReadPtr(o, sizeof(void*))) continue;
-        if (class_name_of(o) != L"AkRtpc") continue;
+        if (!walk_is(o, s_wc_ak_rtpc)) continue;
         const auto* fnm = o->get_fname(); if (fnm == nullptr) continue;
         if (fnm->to_string() == want) { s_name = name; s_obj.set(o); return o; }
     }
@@ -1532,12 +1815,32 @@ void ak_set_rtpc(API::UObject* actor, float value, const char* why) {
     cdo->call_function(L"SetRTPCValue", p);
     if (g_cfg.reload_vr_log || g_cfg.reload_wwise_dump) API::get()->log_info("[Halo-CampE-UEVR] AKRTPC '%s' = %.1f on %ls (%s)", nm.c_str(), value, actor ? class_name_of(actor).c_str() : L"GLOBAL", why);
 }
+void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* step);
 void ak_step_sound(const char* step) {
+    // A weapon with its own insert sound (insertSound) plays that as the magazine seats, instead of this one.
+    if (std::strcmp(step, "seat") == 0 && !rw_held().insert_sound.empty()) return;
     std::string ev;
-    if (s_sl_empty_at_drop) ev = ak_step_event((std::string(step) + "empty").c_str());
+    if (slide_back_for_anim()) ev = ak_step_event((std::string(step) + "empty").c_str());
     if (ev.empty()) ev = ak_step_event(step);
     if (ev.empty()) return;
-    auto* evo = ak_find_event(ev);
+    ak_post_event_obj(ak_find_event(ev), ev, step);
+}
+// ANY EVENT BY NAME (the magazine's unlock sound, halo_vr_reloads.json magazine.unlockSound): posted the way the step
+// sounds are, so it lands wherever they do. A full event name ("Play_..."); a bare step name gets the reload prefix.
+void ak_post_event_named(const std::string& ev, const char* step) { if (!ev.empty()) ak_post_event_obj(ak_find_event(ev), ev, step); }
+// ...and one already in hand (the sound chooser lists the loaded events once and posts them as it flips).
+// THE PLAYER'S MIX ON THE EMITTER WE POST ON (reloadakmimic 7): the switches and RTPCs recorded off the player's own reload
+// emitter (s_ak_template), put on the adopted one before each post, so a pump never plays with another sound's mix.
+static void ak_apply_player_mix(uint64_t go) {
+    if (go == 0 || g_cfg.ak_adopt_any || !s_ak_template_ok) return;
+    const AkRecipe& r = s_ak_template;
+    const bool was = t_ak_our_post;
+    t_ak_our_post = true;
+    if (s_ak_setswitch_orig) for (int i = 0; i < r.nsw; ++i) s_ak_setswitch_orig(r.sw_group[i], r.sw_state[i], go);
+    if (s_ak_setrtpc_orig) for (int i = 0; i < r.nrtpc; ++i) s_ak_setrtpc_orig(r.rtpc[i], r.rtpc_val[i], go, 0, 4, false);
+    t_ak_our_post = was;
+}
+void ak_post_event_obj(API::UObject* evo, const std::string& ev, const char* step) {
     auto* wpn = fp_weapon_actor();
     auto* cls = API::get()->find_uobject<API::UClass>(L"Class /Script/AkAudio.AkGameplayStatics");
     auto* fn = cls ? cls->find_function(L"PostEvent") : nullptr;
@@ -1548,13 +1851,25 @@ void ak_step_sound(const char* step) {
         const uint64_t go = g_ak_adopted.load(std::memory_order_relaxed);
         const uint32_t evid = ak_fnv(ev);
         if (go != 0) {
+            ak_apply_player_mix(go);
             const uint32_t pl = s_ak_post_orig(evid, go, 0u, nullptr, nullptr, 0u, nullptr, 0u);
             if (g_cfg.reload_vr_log || g_cfg.ak_log) API::get()->log_info("[Halo-CampE-UEVR] AKMIMIC7 step %s: '%s' has no loaded object, posted by hash %u on 0x%llX -> playing %u", step, ev.c_str(), evid, (unsigned long long)go, pl);
             return;
         }
+        // No emitter held yet either: parked by hash for the player's next weapon sound, as a loaded one is.
+        g_ak_pending_id.store(evid, std::memory_order_relaxed); g_ak_pending_at.store(now_ticks(), std::memory_order_relaxed);
+        if (g_cfg.reload_vr_log || g_cfg.ak_log) API::get()->log_info("[Halo-CampE-UEVR] AKMIMIC7 step %s: '%s' has no loaded object and nothing is adopted yet, parked by hash %u", step, ev.c_str(), evid);
+        return;
     }
     if (evo == nullptr || wpn == nullptr || fn == nullptr || cdo == nullptr) {
-        API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: event '%s' %s, weapon %s, PostEvent %s", step, ev.c_str(), evo ? "found" : "NOT FOUND", wpn ? "ok" : "none", fn ? "ok" : "NOT FOUND");
+        // Said once per event and reason, not on every step.
+        static std::string s_said[16]; static int s_said_i = 0;
+        const std::string key = ev + (evo ? "|f" : "|n") + (wpn ? "w" : "-") + (fn ? "p" : "-");
+        bool said = false; for (auto& k : s_said) if (k == key) { said = true; break; }
+        if (!said || g_cfg.reload_vr_log) {
+            if (!said) { s_said[s_said_i] = key; s_said_i = (s_said_i + 1) % 16; }
+            API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: event '%s' %s, weapon %s, PostEvent %s", step, ev.c_str(), evo ? "found" : "NOT FOUND", wpn ? "ok" : "none", fn ? "ok" : "NOT FOUND");
+        }
         return;
     }
     alignas(16) uint8_t p[256] = {0};
@@ -1579,7 +1894,7 @@ void ak_step_sound(const char* step) {
     if (!ok) return;
     if (!g_cfg.ak_rtpc_global && g_cfg.reload_step_via != 3 && g_cfg.reload_step_via != 4) ak_set_rtpc(on, g_cfg.ak_rtpc_value, step);
     // A muted event posts with its real id for this one call.
-    const uint32_t muted = (g_cfg.reload_ak_mute == 1) ? ak_muted_id_of(evo) : 0;
+    const uint32_t muted = (s_akm_n > 0 && s_akm_mode == 1) ? ak_muted_id_of(evo) : 0;
     uint32_t* idp = muted ? ak_event_id_ptr(evo) : nullptr;
     if (idp != nullptr) *idp = muted;
     uint32_t playing = 0;
@@ -1606,6 +1921,7 @@ void ak_step_sound(const char* step) {
         const uint32_t evid = ak_event_short_id(evo);
         const uint64_t go = g_ak_adopted.load(std::memory_order_relaxed);
         if (go != 0) {
+            ak_apply_player_mix(go);
             playing = s_ak_post_orig(evid, go, 0u, nullptr, nullptr, 0u, nullptr, 0u);
             posted = true;
             if (g_cfg.reload_vr_log || g_cfg.ak_log) API::get()->log_info("[Halo-CampE-UEVR] AKMIMIC7 step %s: event %u on the adopted emitter 0x%llX -> playing %u", step, evid, (unsigned long long)go, playing);
@@ -1717,11 +2033,16 @@ void ak_step_sound(const char* step) {
             const float dx = loc.x - g_cam_x.load(std::memory_order_relaxed), dy = loc.y - g_cam_y.load(std::memory_order_relaxed), dz = loc.z - g_cam_z.load(std::memory_order_relaxed);
             dist = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0f;
         }
-        API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: posted '%s' via %d on %ls -> playing id %u (maxdur %.2fs, atten %.0f, %s %.2f m from camera)", step, ev.c_str(), g_cfg.reload_step_via, have_gun ? L"the gun's location" : class_name_of(on).c_str(), playing, maxdur, atten, have_gun ? "gun" : "actor", dist);
+        // How long after the last shot (user 2026-11-16: the pump sometimes sounds muffled or is not heard; a pump-out
+        // landing inside the blast may be masked or ducked by the game's mix): -1 = no shot seen.
+        const long long shot = g_am_shot_at.load(std::memory_order_relaxed);
+        const double since_shot_ms = shot != 0 ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::duration(now_ticks() - shot)).count() : -1.0;
+        API::get()->log_info("[Halo-CampE-UEVR] WWISE step %s: posted '%s' via %d on %ls -> playing id %u (maxdur %.2fs, atten %.0f, %s %.2f m from camera, %.0f ms after the last shot)", step, ev.c_str(), g_cfg.reload_step_via, have_gun ? L"the gun's location" : class_name_of(on).c_str(), playing, maxdur, atten, have_gun ? "gun" : "actor", dist, since_shot_ms);
     }
 }
 
 void audio_dump_begin() {
+#if HALO_VR_DEV
     if (!g_cfg.reload_audio_dump) return;
     s_ad_at = now_ticks();
     s_ad_phase = 1;
@@ -1729,8 +2050,10 @@ void audio_dump_begin() {
         if (class_name_of(c).find(L"Audio") != std::wstring::npos) { audio_dump_fields(c); return false; }
         return true;
     });
+#endif
 }
 void audio_dump_tick() {
+#if HALO_VR_DEV
     if (s_ad_phase == 0) return;
     const long long since = now_ticks() - s_ad_at;
     const int want_ms = (s_ad_phase == 1) ? 120 : 400;
@@ -1765,6 +2088,7 @@ void audio_dump_tick() {
     }
     API::get()->log_info("[Halo-CampE-UEVR] AUDIODUMP +%dms: %d audio components, %d playing", want_ms, found, playing);
     s_ad_phase = (s_ad_phase == 1) ? 2 : 0;
+#endif
 }
 
 // ---- ANIMVARSET (dev): write one named variable on the weapon's anim instance every tick while
@@ -1772,6 +2096,7 @@ void audio_dump_tick() {
 // weapon's parts are UE bones the AnimBP drives, so its variables are the only handle on the
 // slide; this is how a candidate is tried in the headset without a build per guess.
 void anim_var_set_tick() {
+#if HALO_VR_DEV
     if (g_cfg.anim_var_set[0] == 0) return;
     static std::string s_last;
     const std::string spec = g_cfg.anim_var_set;
@@ -1801,6 +2126,7 @@ void anim_var_set_tick() {
         s_last = spec;
         API::get()->log_info("[Halo-CampE-UEVR] ANIMVARSET: %s (%ls) = %.3f on %ls, every tick", name.c_str(), pcls.c_str(), value, class_name_of(animbp).c_str());
     }
+#endif
 }
 
 // ---- AMMOSEQ / AMMOSCRUB (dev, 2026-09-03). The weapon AnimBP layers an "ammunition" pose onto
@@ -1816,6 +2142,7 @@ std::string   s_aq_last;
 int32_t       s_aq_off = -1;
 int           s_aq_frames = 0;
 void ammo_seq_tick() {
+#if HALO_VR_DEV
     auto* animbp = reload_weapon_anim_instance();
     std::string spec = g_cfg.ammo_seq;
     // String values arrive with the file's line end still attached (2026-09-03: the name carried
@@ -1914,4 +2241,5 @@ void ammo_seq_tick() {
             }
         }
     }
+#endif
 }

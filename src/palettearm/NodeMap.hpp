@@ -12,13 +12,15 @@
 // first. See its comment: it does not ask "did the numbers change", it asks "does the thing at
 // index 19 still behave like a wrist".
 //
-// ⚠️ THESE ARE NO LONGER THE SOURCE -- THEY ARE RUNG 2. As of the node-discovery lane
-// (NodeDiscovery.hpp, docs\PALETTEARM-NODEMAP.md) the map that gets used is DERIVED from the
-// palette in front of us, and this table is what we fall back to when derivation cannot decide.
-// That is question 1 of the CLAUDE.md hardcoding section applied to a table of bone indices:
-// resolve it, keep the constant as the fallback. The reason for the change is not theoretical --
-// on the shipped build these indices are REJECTED by the validator below, at the finger-ordering
-// test, which is what made `armdriver=2` do nothing at all.
+// ⚠️ THIS TABLE IS RUNG 1 AGAIN, AND ONLY BECAUSE IT IS GUARDED (2026-11-28). The node-discovery
+// lane (NodeDiscovery.hpp, docs\PALETTEARM-NODEMAP.md) made the DERIVED map rung 1 and this table
+// the fallback -- question 1 of the CLAUDE.md hardcoding section. That order was wrong in the
+// headset: on the first palette after a death or a checkpoint load, discovery passed the validator
+// with finger nodes of the opposite hands as wrists, and the arms stayed crossed until the next
+// weapon change. Every use of this table still has to pass nodemap_validate() on the palette in
+// front of it, so a tag repack still fails it, and discovery then takes over as before.
+// (The validator once rejected this table at a finger-ordering test, which is what made
+// `armdriver=2` do nothing at all; that test was the defect, and it is gone.)
 //
 // Ported from elliotttate's HaloCampaignEvolved-UEVR (main.cpp @ 62ee34f) with permission.
 
@@ -185,6 +187,14 @@ constexpr float kMaxTipMetres       = 0.30f;
 constexpr float kMinWristSpanMetres = 0.05f;
 constexpr float kMaxWristSpanMetres = 1.20f;
 
+// HANDEDNESS (hand_chirality, below). On this build's own palettes -- 29,654 recorded and decoded
+// stock frames on which the table passes (Tools\handrec\replay\Build-NodemapReplay.ps1) -- the
+// table's right hand reads +0.336..+0.705 and its left hand -0.662..-0.239, every frame. So a
+// right hand is POSITIVE. The validator refuses a hand whose value is past kMinChiralityInfo on
+// the wrong side; inside +/-kMinChiralityInfo the palm says nothing (a degenerate or synthetic
+// palm), and handedness is not judged. 0.10 is well inside the measured 0.239 minimum.
+constexpr float kMinChiralityInfo = 0.10f;
+
 // Why the guard cannot be "did anything move".
 //
 // The likeliest way this file rots is not the indices going wild -- it is a tag repack landing
@@ -200,7 +210,10 @@ constexpr float kMaxWristSpanMetres = 1.20f;
 //     curled around a grip, so the tip comes back toward the wrist
 //   * each fingertip sits a hand's reach from its wrist (kMinTipMetres..kMaxTipMetres)
 //   * the two wrists are kMinWristSpanMetres..kMaxWristSpanMetres apart -- two bones that are not
-//     a left and a right wrist are rarely about shoulder-width apart
+//     a left and a right wrist are rarely about shoulder-width apart. This does NOT tell the sides
+//     apart: a map with the hands swapped has the same span.
+//   * each hand is the hand its side says, by hand_chirality() (kMinChiralityInfo). Added
+//     2026-11-28, after a derived map with the hands crossed passed every test above
 //
 // Returns false and touches nothing on any failure. Callers must fail closed and say so loudly:
 // under this project's doctrine, disabling the arms with a clear log beats writing a hand pose
@@ -233,5 +246,16 @@ const NodeMapFailure& nodemap_last_failure_site();
 
 // "index" / "middle" / "ring" / "pinky" / "thumb", or "?" for anything else. Never null.
 const char* nodemap_chain_name(std::uint8_t chain);
+
+// WHICH HAND an arm's hand is, read from its own palm: a right hand and a left hand are mirror
+// images, and a mirror image flips the sign of a triple product. With w the wrist, t the thumb's
+// base, and u running along the knuckle line from the base farther from the thumb to the one
+// nearer it (the two outermost of the four finger bases), the value is
+//     dot(cross(u, f), t - w) / (|u| |f| |t - w|),   f = the four finger bases' centroid - w.
+// Every point is a chain's FIRST node -- a joint the wrist carries rigidly -- so curl and grip do
+// not move it, and naming does not matter: which finger is "index" never enters, only which chain
+// is the thumb. 0 when the palm is degenerate (coincident or collinear bases): no information.
+// Sign convention and margin: kRightHandChirality / kMinChiralityInfo below.
+float hand_chirality(const BlamMatrix4x3* palette, const ArmNodes& arm);
 
 } // namespace halo::palettearm

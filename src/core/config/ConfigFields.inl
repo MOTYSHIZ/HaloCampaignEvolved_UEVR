@@ -64,6 +64,27 @@
     // for standdown seconds and let the physics finish. Strictly subtractive. 0 disables.
     float roomscale_max_speed = 6.0f;    // m/s of eye travel that means "thrown"
     float roomscale_standdown = 0.35f;   // seconds of silence after one
+    // ROOMSCALE VIEW RECENTER (features/roomscale/ViewRecenterLogic.hpp). In the air and while the
+    // stick moves the character the walk cannot carry the body to the head, so the rendered eye sits
+    // away from the body's eye. Each option closes that offset from the other side, by sliding the
+    // standing origin toward the head (horizontally, at render rate) under cover of the motion.
+    // All three are ON by default (the user's call, 2026-11-28, before any headset A/B on this game);
+    // each turns off on its own (=0). They need roomscale.
+    bool  roomscale_recenter_jump    = true;    // a quick linear blend when a jump leaves the ground
+    float roomscale_recenter_jump_s  = 0.20f;   // its duration, seconds (0.05 to 1.0)
+    bool  roomscale_recenter_start   = true;    // the same blend when the movement stick is first pushed
+    float roomscale_recenter_start_s = 0.20f;   // its duration, seconds (0.05 to 1.0)
+    bool  roomscale_recenter_walk    = true;    // while the stick is held: close the offset at a constant speed
+    float roomscale_recenter_walk_speed = 50.0f;   // REAL cm of offset closed per second (10 to 300)
+    // The fastest any of the three may slide the world past the player, REAL cm/s (50 to 500; dev key
+    // roomscalerecentermaxspeed). It bounds a blend on a large offset (a lean held back by a wall).
+    float roomscale_recenter_max_speed = 300.0f;
+    // The pad bit for JUMP, as the pad reads in the game's DEFAULT controller layout: the recenter's
+    // slot sees the pad before the plugin re-sends it in the player's own layout (controls layout,
+    // where that lane is present), so A (0x1000) is jump whichever layout the game is set to. Without
+    // that translation, a player on another in-game layout jumps on another bit and the jump blend
+    // never starts; this key is the way round it there (dev catalog).
+    int   roomscale_recenter_jump_mask = 0x1000;
     // ROOMSCALE THROTTLE WRITE. 0 = deliver roomscale as an XInput left stick (subject to the
     // game's deadzone and minimum speed -- the "snapping"). 3 = write the UNIT object's throttle
     // vectors from the sim-side hook -- THE ONE THAT MOVES THE BIPED (measured: eye speed =
@@ -430,7 +451,7 @@
     // unchanged), 1 = on the sides of the held weapon. On the weapon, every panel rides the drawn weapon
     // each render frame from one anchor transform; with no weapon in hand, in a menu, a seat or a
     // cutscene it hides or falls back (wristhudwpnfallback). All of it lives in WristHud.cpp.
-    int   hud_placement = 0;
+    int   hud_placement = 1;
     // The anchor the weapon-mounted panels read (wristhudwpnanchor):
     //   1 = the weapon actor's RootComponent world transform (the actor is attached to the arms rig at
     //       socket PrimaryWeapon, Rig.cpp).
@@ -634,7 +655,7 @@
     // index within the weapon object's own node block (Magnum: 0, named by eye).
     // slide_weapons: substring of the weapon key the rack applies to. slide_sign flips the
     // pull direction if a weapon's forward runs the other way.
-    bool  slide_vr = false;
+    bool  slide_vr = true;    // on by default with manual reload (2026-11-17); slidevr=0 = the game racks for you
     char  slide_weapons[200] = "Magnum,Shotgun,BattleRifle,FuelRod,AssaultRifle,SniperRifle,SMG,SpikeRifle,NeedleRifle,RocketLauncher,Stanchion";
     // The PISTOL rules -- empty lock-back until racked, the phantom round, the rack firing the
     // reload -- belong to a slide, not to a pump or a charging handle. This list gates them.
@@ -689,42 +710,13 @@
     // rack does. Seat the mag (slide stays locked back, trigger dead), rack once, and the
     // release fires the reload as the slide snaps home. A chambered-round reload is unchanged.
     bool  slide_chamber = true;
-    // SLIDEPHANTOM (2026-09-03): the sim auto-reloads 375 ms after the last round leaves (measured:
-    // no input, state 19 -> 5, refill 1.1 s later). To keep the manual loop, the rounds counter is
-    // never allowed to read 0 at a shot: 1 -> 0 is written back to 1, the gun is remembered as
-    // truly empty (trigger dead, slide held back), and the rack-fired reload puts the 0 back
-    // first so the refill accounts correctly. Any failure leaves 0 in place and the game's own
-    // auto-reload is the fallback. rounds_off is the u16 rounds-loaded field in the weapon
-    // object (pistol: +0x2BE, read 12 -> 11 at a shot and 0 -> 12 at the refill).
-    // THREE WAYS TO STOP THE AUTO-RELOAD (2026-09-04, the AR reloaded 1.2 s after a phantom):
-    //   slide_phantom 1 = the 1 is written once at the 1 -> 0; 2 = re-asserted every tick while
-    //   the gun is truly empty (the sim never sees 0);
-    //   slide_undo_reload = a refill the player did not ask for is undone: rounds back to 0 and
-    //   the refill returned to the reserve counter (found at that moment: the u16 that dropped by
-    //   the refill amount, logged; reserve_off overrides), with the reload animation held idle.
-    int   slide_phantom = 2;
-    // COOP (2026-09-06, the log: "undid a game auto-reload" every second in a networked game and
-    // the gun stayed empty): the host owns the ammo, so the phantom round and the auto-reload
-    // undo only fight the replicated refill. When the session is not standalone
-    // (KismetSystemLibrary.IsStandalone, checked every 2 s) both stand down; the manual reload
-    // gestures and the trigger gate stay. 0 = never stand down.
-    bool  coop_auto = true;
-    // THE COOP DRY STOP (from the headset, 2026-09-06: "keep a record of ammo, stop before the last round
-    // is spent, force our reload"): in a networked session the counter is never written; when it
-    // is down to coopstopat rounds on a rack weapon the trigger locks and the slide goes back, so
-    // the game never sees 0 and never auto-reloads. Our reload presses the game's from that last
-    // round, the host refills, the lock clears when the count comes back up. 0 = off.
-    int   coop_stop_at = 1;
-    // THE HIDDEN RELOAD (from the headset, 2026-09-06: "capture the animation and freeze the pose"): in
-    // coop the last round is fired and the host reloads underneath, but the moment the count hits
-    // 0 the pose freezes, the reload sounds are muted, the counter display and slide sit at empty,
-    // and the trigger is dead until OUR reload gesture, which is what gives the gun back. Nothing
-    // is written and nothing fights the host. When on, the stop-at-one lock is not used.
-    bool  coop_hide = true;
-    // The hidden reload in SOLO as well (from the headset, 2026-09-07): the real last round is fired, the
-    // game reloads, and it is hidden the same way until our gesture. Replaces the phantom round
-    // (which stays for reloadhidesolo=0).
-    bool  hide_solo = true;
+    // THE HIDDEN RELOAD (the only mode since the presented-ammo rework): the game reloads by itself
+    // ~375 ms after the last round leaves and nothing at the input level stops it, so the manual reload
+    // lets it run and hides it -- the pose freezes, the reload sounds are muted, the displays and the
+    // slide sit at empty and the trigger is dead until OUR reload gesture gives the gun back. Nothing is
+    // written to the game, solo or co-op. (Retired with it, all writes to the game's ammo or tricks that
+    // cost rounds: slidephantom, slideundoreload, reserveoff, roundsoff, coopauto, coopstopat,
+    // reloadcoophide, reloadhidesolo.)
     // The hands under the hidden reload: the first-person pose can be held (blam_palette_hold_pose)
     // from the last shot until our gesture takes over. OFF by default: the whole-palette hold
     // wrecked the weapon rotation under the live placement (from the headset, 2026-09-07); a hands-only
@@ -743,8 +735,6 @@
     // press, and 110 ms reloaded with no pickup (no weapon change, host refill 55 -> 60 rounds).
     int   reload_press_ms = 110;
     int   reload_press_ms_coop = 110;
-    bool  slide_undo_reload = true;
-    int   reserve_off = -1;
     // SLIDECOPY (2026-09-03): the rack is rendered on OUR OWN copy of the weapon mesh. The real
     // first-person weapon's slide is a bone posed only by its Animation Blueprint (no Slot node,
     // a fire state the game re-asserts every 300 ms, a one-frame slide travel), so a
@@ -889,7 +879,9 @@
     // take precedence over the shipped table, so one short line retunes one gun
     // ("slidebones=Shotgun:PumpJnt_M@reloadonly@back=-0.08") without retyping the table.
     char  slide_bones_override[512] = "";
-    char  slide_bones[320] = "Magnum:Slide_M@back=0.03@insert=0.20,Shotgun:PumpJnt_M@reloadonly@everyshot@pump,BattleRifle:Ophandle_M,FuelRodCannon:Slider_M,AssaultRifle:Ejector_L,SniperRifle:Ejector_L,SMG:EjectorJnt_R,SpikeRifle:Hammer_M+HammerPin_M,NeedleRifle:EnergyRotatorJnt_M,RocketLauncher:Upperpart_R@rot@pulldown@up=-0.06@right=-0.05";
+    // THE SHIPPED TABLE MOVED (2026-11-12) into halo_vr_reloads.json ("rack" on each weapon, built-in
+    // table in core/reload/ReloadWeapons.cpp, same parts and zones): the per-weapon reload behaviour has
+    // one home. slidebones above still wins over it, entry by entry, as a dev override.
     // A rack spec may name several parts joined by + (they move together: spiker hammer and
     // pin) and end in @rot for a HINGE (the rocket launcher's clamp): the parts rotate about
     // slide_part_rot_axis (0 pitch, 1 yaw, 2 roll) by slide_part_rot_deg per cm of pull.
@@ -901,10 +893,6 @@
     // launcher's clamp is part of the reload).
     char  slide_always_weapons[96] = "RocketLauncher,Shotgun";   // the shotgun: every shell wants the pump (2026-09-06)
     char  slide_copy_root[32] = "Root_M";
-    // ADDR-HYGIENE: UNGUARDED -- the weapon object's u16 rounds-loaded field, measured on the Steam
-    // binary (pistol: 12 -> 11 at a shot) and WRITTEN by the slide phantom with only IsBadWritePtr and
-    // a range check in front of it. Behind slidevr, which is Experimental and off by default.
-    int   rounds_off = 0x2BE;
     // SLIDEHOOK: apply the pull inside a pre-hook on the sim's object-node render capture, right
     // before it copies the weapon's node block for the renderer (found 2026-09-03). Prologue-
     // gated; 0 falls back to the sim-hook and game-thread writes, which do not render.
@@ -929,6 +917,9 @@
     // Default: the value the rack is tuned with.
     bool  slide_fire = false;
     int   slide_fire_state = 19;     // measured 2026-09-03: a shot takes FirstPersonState 0 -> 19 for 0.8 s
+    // shotpumpwait: on a weapon whose shot animation is trimmed (halo_vr_reloads.json shotAnimTrimMs, the
+    // shotgun), the pump can be worked only once the part that plays is over. Off: it can be worked at once.
+    bool  shot_pump_wait = false;
     // Default: the value the rack is tuned with.
     float slide_fire_back = 0.10f;
     // The idle-to-fire transition needs rate-scaled time to blend in; a frozen rate at entry
@@ -940,6 +931,7 @@
     // idle re-assertions restart the fire and the slide cycles again (seen 2026-09-03).
     float slide_fire_fwd = 0.15f;
     bool  slide_marker = false;   // a dot at the grab zone, to set the zone by eye
+    bool  grip_zone_marker = false;   // the two-handed support grip zone alone, as its tube (slide_marker shows it too)
     float slide_marker_size = 0.06f;   // the dot's size (metres)
     // WPNAMMODUMP (dev): log 16-bit fields of the weapon object that drop by one per tick --
     // fire a few rounds to name the rounds-loaded counter.
@@ -957,6 +949,15 @@
     // falls from the magwell; removed after mag_drop_ms. Presentation only.
     bool  mag_drop = true;
     int   mag_drop_ms = 5000;
+    // WHAT A DROP LEAVES WITH (hand_motion_at, ReloadEngine.cpp). Player keys.
+    // reloadmagthrow: a magazine let go of by the hand leaves as the hand was moving, so a flick throws it. The value
+    //   scales the hand's own share (the player's travel is always carried whole); 0 = it falls from rest, as before.
+    // reloadmagthrowmax: the most the hand's share may be, real m/s. A tracking glitch must not launch a magazine.
+    // reloadejectinherit: a magazine or round leaving the GUN carries the gun's motion (the player walking or
+    //   falling, plus the gun hand's swing) times this; 0 = it starts at rest in the world, as before.
+    float reload_mag_throw = 1.0f;
+    float reload_mag_throw_max = 15.0f;
+    float reload_eject_inherit = 1.0f;
     bool  slide_log = false;
     float palette_poke_amt  = 0.35f;  // Blam units, chosen to be unmissable rather than subtle
 
@@ -1150,12 +1151,33 @@
 
 
     // ---- (after the author's Config.hpp line 4227)
-    // LIFT GATE + WELL TARGET (2026-08-16). Logged: the mag "seated" 214-224 ms after the belt grab,
+    // TRAVEL GATE + WELL TARGET (2026-08-16). Logged: the mag "seated" 214-224 ms after the belt grab,
     // at the hip -- both hands are already within 30 cm there. Seating now needs the mag to have
-    // RISEN this far (m) above where it was grabbed, and to reach the magazine WELL: a point this
+    // MOVED this far (m) from where it was grabbed (it was "risen above" until 2026-11-12, which a belt
+    // spot at the chest could not meet), and to reach the magazine WELL: a point this
     // far (m) forward of the aim hand along the aim direction, within reload_join_dist.
-    // Default: the value manual reload is tuned with.
-    float reload_lift = 0.08f;
+    // OFF BY DEFAULT since 2026-11-18 (the user's call): it refused shells held right at the shotgun's door when the
+    // gun was brought to the shell, and "shells not getting detected" feels worse than the cheese it stops (a grab
+    // at the edge of the belt zone next to the receiver loads at once). The dead-pose gate and the slide's own
+    // duration still stop a one-frame glitch from seating. 0.08 restores it.
+    float reload_lift = 0.0f;
+    // THE HELD ITEM'S LEAD WHILE THE BODY MOVES (2026-11-18, a shell held at the shotgun's door in a fast lift that
+    // would not load). The item in hand is placed from the drawn wrist, read on the tick with the pawn already moved
+    // this frame, then anchored to the room against the camera of the LAST rendered view and re-placed at render
+    // against the fresh one -- so it was drawn one frame of the pawn's movement ahead of the gun and the hand (about
+    // 28 cm at 16 m/s, 56 Hz; a few cm at a walk), and the seat test, which measures the true gap, disagreed with what
+    // the player saw. 1 takes this tick's pawn move off before anchoring; 0 is the old placement (dev A/B).
+    bool  reload_pawn_lead = true;
+    // THE HELD MAGAZINE FOLLOWS THE DRAWN HAND EVERY FRAME (user 2026-11-21: walking or jumping, the magazine "doesn't
+    // track" the hand, worst with the Assault Rifle). 1 = once a frame, after the marker registry, the Wrist_L socket is
+    // read again and the magazine put on it with the same hold, so it is placed from the hand at the instant it is
+    // drawn rather than from the tick's read. The push in and the pull out ride the gun mesh the same way (its component
+    // read again each frame). 0 = the tick placement alone (dev A/B). DEV KEY reloadheldrender; live.
+    bool  reload_held_render = true;
+    // THE GUN'S BODY LOCK AGAIN AT DRAW TIME (reload_body_frame): the posed gun's correction measured from the bones about to
+    // be drawn, so the grab and the let-go of a posed gun no longer jump it for a frame. 0 = the pre-tick lock alone (dev
+    // A/B). DEV KEY reloadbodyrender; live.
+    int   reload_body_render = 1;
     float reload_well_fwd = 0.15f;
     // PER-WEAPON WELL + INSERT MARKER (2026-09-01, from a tester video: testers had no idea
     // where the mag goes). The seat target is now the weapon's own magazine component when one
@@ -1169,6 +1191,8 @@
     // well, amber = the grenade pouches. Empty = the mesh's own material.
     bool  marker_tint_on = false;  // fork marker colours, experimental (default off: the author's markers keep their material)   // 0 = leave every marker its own material (if a tint ever hides one)
     char  slide_marker_color[32]   = "1,0.15,0.15";
+    // slidemarkeralpha: how opaque the rack zone's sphere is (slidemarker=1), 0 = invisible .. 1 = solid. Live.
+    float slide_marker_alpha = 0.35f;
     char  two_hand_marker_color[32] = "0.2,0.5,1";
     char  well_marker_color[32]    = "0.2,1,0.3";
     char  holster_marker_color[32] = "1,0.8,0.2";
@@ -1276,7 +1300,9 @@
     int   reload_haptic_ms = 0;
     // reloadrumblemute: the game's own rumble held off while its reload runs hidden (from the headset,
     // 2026-09-24: "the host will reload underneath, and the animation is off, but the vibration is
-    // still happening"). Bits, doctrine in core/reload/ReloadHaptics.cpp: 1 replace UEVR's pulse,
+    // still happening"). Bits, doctrine in core/reload/ReloadHaptics.cpp: 1 stop the game's rumble ahead of
+    // UEVR (an XInputSetState hook; replacing UEVR's pulse afterwards if that hook cannot go in -- the
+    // replace alone does nothing on SteamVR), a shot's own kick always going through,
     // 2 the controller's ForceFeedbackScale to 0, 4 ClientStopForceFeedback every tick. 7 = all three.
     int   reload_rumble_mute = 7;
     // reloadrumblelog: one line each time the game starts a rumble, with whether it was held off.
@@ -1365,6 +1391,20 @@
     float hand_smooth_dcut = 10.0f;
     bool  hand_smooth_melee = false;
     bool  hand_smooth_log = false;   // dev builds only (HALO_VR_DEV)
+    // THE HANDS' LINE, STEADIED PER ZOOM STAGE (HandSmooth.cpp). A two-handed aim is steered by the line
+    // between the hands, and hand smoothing holds positions only lightly, so the line keeps their tremor,
+    // which a zoom magnifies. During a two-handed hold the line is filtered as a direction (1 Euro: a still
+    // line's cutoff in Hz, opened by beta Hz per rad/s of turn) and the support hand is turned about the aim
+    // hand onto it. Settings per zoom stage: [0] not zoomed, [1] the game's first zoom, [2] a further one.
+    // Ported from the MCC VR mod with its starting values (1.3 Hz, 5 on every stage). Needs handsmooth.
+    bool  hand_smooth_two_hand_line = true;
+    // Steadiness STRENGTH per zoom stage (not zoomed, first zoom, further zoom): 0 = off, every +10 doubles
+    // it, no upper limit. Turned into the filter's cutoff by hand_smooth_line_cutoff_hz (HandSmooth.cpp):
+    // 30 = about 1.25 Hz. It scales the let-go term too, down to a tenth of its set value, and the steadied
+    // line never trails the hands by more than 4 deg (HandSmooth.cpp): slow movement is held ever stiller,
+    // a fast swing always gets through.
+    float hand_smooth_line_strength[3] = { 30.0f, 30.0f, 45.0f };
+    float hand_smooth_line_beta[3]   = { 5.0f, 5.0f, 5.0f };
 
     // ---- (after the author's Config.hpp line 4529)
     // ---- HANDS ON THE WHEEL (Vehicle.hpp). The record's movement pair steers the vehicle while
@@ -1679,9 +1719,9 @@
     //                   touched: no ids are zeroed, no data unloaded.
     //   aklog=1         every post inside the window is logged (id, game object, flags, verdict),
     //                   capped, so a reload sound posted under an id we do not know shows up.
-    // ADDR-HYGIENE: guarded, weakly -- prologue-gated: ak_hook_install hooks only if the 16 bytes at
-    // exe+rva match PostEvent's prologue, else logs AKHOOK: prologue mismatch and does not hook. It is a
-    // generic MSVC prologue, so another function at the same RVA on another build could pass.
+    // ADDR-HYGIENE: resolved -- a HINT only (0 = off). ak_resolve() trusts it only where PostEvent's whole masked
+    // signature (kAkSites, Engine_mag_anim_sound.inl) matches; else scan_signature finds the one place it does, off the
+    // game thread, and an ambiguous or absent match hooks nothing (reloadakmute 4 then falls back to 1).
     int   ak_post_rva = 0xA551FA0;
     bool  ak_log = false;
     // FOLEY POSTED WITH THE RELOAD (aklog 2026-09-05, ids resolved by hashing the pak names): the
@@ -1700,6 +1740,33 @@
     // wait. 0 = the old order: at the seat, or at the rack on an empty gun. The counter is held
     // at frame 0 while the mag is out so the early refill does not show.
     int   reload_press_at = 1;
+    // THE PARTIAL MAGAZINE'S PRESS (reloadpresspartial, with reloadpressat 1): a weapon that can fire
+    // its chambered round with the magazine out, reloaded with a round still chambered, sends the
+    // game's reload 0 = at the seat (or the chambered shot, whichever is first), 1 = at the drop (the
+    // shortest wait after the seat, but the chambered round cannot fire while the game reloads),
+    // 2 = when the fresh magazine leaves the belt (the chambered round stays usable until then).
+    // Measured game reloads: credited 1.05-1.19 s after the press, firing again at 1.7-2.4 s.
+    // Ships 1 (user 2026-11-13, played both: the game's reload runs while the hand fetches the magazine). A FULL gun
+    // has nothing to load at the drop; its press waits for the chambered shot instead (see the drop in ReloadEngine).
+    int   reload_press_partial = 1;
+    // RELOADSHOWOURS: while the manual reload manages the weapon, every ammo counter that reads the
+    // game's magazine (the HUD cradle, the reticle readouts, the Battle Rifle's on-gun display) shows
+    // the player's own count -- a magazine that is out shows empty, a game refill nobody asked for
+    // shows as reserve. 0 = the game's own count. Live.
+    bool  reload_show_ours = true;
+    // THE RELOAD RING (reloadring, decision D2): a thin ring around the reticule that fills while the
+    // game's own reload runs after the player's hands have finished theirs -- the trigger is waiting
+    // for the game, and this shows how long. Driven by the game's ReloadTimer (counts down to the
+    // moment the rounds are credited) and, after that, the time this weapon's reload took to end last
+    // time. On the compositor layer (OpenXR), so it needs xrlayer. 0 = off. Live.
+    int   reload_ring = 1;
+    float reload_ring_scale = 1.12f;  // the ring's size against the reticule quad (reloadringscale)
+    float reload_ring_alpha = 0.6f;   // its opacity (reloadringalpha)
+    float reload_ring_thick = 0.57f;  // its band's width against its size, 1 = the original band (reloadringthick)
+    // shotkick: a kick on the GUN hand for every round the count shows fired, per weapon, "Name:ms/amp[/offhandamp]" (the
+    // name found in the held weapon's key; the third number on the support hand while two-handing). "" = none.
+    char  shot_kick[256] = "Shotgun:140/1.0,SniperRifle:160/1.0";
+    int   reload_pump_haptic_ms = 150;   // a pump's back and forward pulses, ms at full strength (reloadpumphapticms); 0 = the rack's 60-80 ms
     // reloadstepsound in the cfg is ADDITIVE (2026-09-05): each line appends weapon entries that
     // take precedence over the shipped table, per weapon and step, so one short line can retune
     // one gun without retyping the table (the cfg line buffer is 256 chars).
@@ -1720,7 +1787,10 @@
     //       at the ear; if this is silent the event itself is gated, not its position.
     //   reload_step_variant 1 = post the NONPLAYER variant of each event (the third-person
     //       sound, which may not be gated on a player switch the sim sets).
-    int   reload_step_via = 0;
+    // DEFAULT 5 (user 2026-11-16): posted on the gun (0) the step sounds were heard muffled or not at all now and then,
+    // long after any shot -- the gun actor's Wwise occlusion between the head and the gun (Chief's own body is a separate
+    // actor the camera sits in). At the listener the shotgun's pump "sounds right".
+    int   reload_step_via = 5;
     int   reload_step_variant = 0;
     // THE GATE, most likely (2026-09-05 late): the game has an RTPC named RTPC_PlayerNonPlayer.
     // The sim sets it on the emitters it makes; the "player" reload events are surely mixed by
@@ -1766,16 +1836,27 @@
     //              unregistered for real), so it never goes stale across rooms.
     // Default: the value manual reload is tuned with.
     int   ak_mimic = 7;
+    // reloadakmimic 7's emitter (user 2026-11-19, "a muffled shotgun pump", heard a few times a session). The pump and
+    // shell sounds play on a game emitter we take over when the game lets it go. Any emitter was taken -- an enemy's
+    // shot, an impact -- and it kept that sound's mix (its RTPC_PlayerNonPlayer among them), so some of the hand's pumps
+    // played as another character's. False: only an emitter that played one of the player's own weapon sounds (draw, fire,
+    // reload: the weaanim_player events) is taken, and the player's recorded switches and RTPCs are put on it before each
+    // post. Reload sounds alone used to be required, which left every step silent until the game's own reload had run.
+    // True: any emitter, the old way (dev A/B).
+    bool  ak_adopt_any = false;
     // akmimic4event: in mode 4 the plugin posts THIS event (hashed) on the sim's emitter in place
     // of the game's reload sound, so the test cannot be mistaken for the game's own audio. Empty =
     // re-issue the game's sound.
     char  ak_mimic4_event[96] = "Play_WEP_Magnum_DryFire";
-    int   ak_fn_setlisteners = 0xA557A70;
-    int   ak_fn_setswitch = 0xA558E90;
-    int   ak_fn_setrtpc = 0xA558690;
-    int   ak_fn_setposition = 0xA5584D0;   // the inner function; the public one is a 12-byte stub
-    int   ak_fn_register = 0xA554C50;
-    int   ak_fn_unregister = 0xA55AA20;
+    // ADDR-HYGIENE: resolved -- hints, exactly as ak_post_rva above: each is trusted only where its own masked signature
+    // matches, else found by a unique scan, else not hooked (the recipe modes then do without it).
+    int   ak_setlisteners_rva = 0xA557A70;
+    int   ak_setswitch_rva = 0xA558E90;
+    int   ak_setrtpc_rva = 0xA558690;
+    int   ak_setposition_rva = 0xA5584D0;   // the inner function; the public one is a 12-byte stub
+    // ADDR-HYGIENE: resolved -- hints, as above (each checked against its own signature, else a unique scan).
+    int   ak_register_rva = 0xA554C50;
+    int   ak_unregister_rva = 0xA55AA20;
     // THE GAME SHIPS THE RELOAD AS SEPARATE PER-STEP WWISE EVENTS (pak index, 2026-09-05):
     // "006_chm_ge_weaanim_<weapon>_<step>_player" for the magnum, AR, BR, sniper, needler, plasma
     // pistol, sentinel beam and rocket launcher ("spnker"), and "Play_WEP_..._1P" for the shotgun,
@@ -1826,7 +1907,9 @@
     //   2 = the same through SetVisibility (his armhidemode 1)
     //   3 = hide them only while a reload is in progress (the drop until the seat and the rack finish)
     // Resolved in features_apply: an armhide (or armhidemode) set in any cfg file wins, and while the
-    // palette weapon is requested it owns the arm hide, so this stands down. Default 1.
+    // palette weapon is requested it owns the arm hide, so this stands down; and under Player IK
+    // (armdriver 2) it stands down unless a cfg file sets it, because those hands are the player's own and
+    // hold the magazine (ArmHideDerive.cpp). Default 1.
     int   reload_hide_arms = 1;
     // Derived, not a key: the approach in effect after that resolution (0 = none).
     int   reload_hide_arms_active = 0;
@@ -1944,6 +2027,7 @@
     int   reload_state_death   = 1;
     int   reload_state_level   = 0;
     bool  reload_state_log     = false;
+    int   reload_flash_trace   = 0;       // dev: 1 = the magazine parts frame by frame around each magazine state change (MAGFLASH)
     // PER WEAPON (from the headset, 2026-09-10: "the magnum mag offset needs to be up higher"). One belt
     // point does not suit every magazine: the assets have their own pivots, so a pistol mag hangs
     // lower off the same point than a rifle mag does. Entries are "WeaponSubstring:x/y/z" in the
@@ -1959,8 +2043,15 @@
     // reloadseat: how close the fetch hand must come to the aim hand to seat the magazine, metres.
     // Hand-to-hand rather than hand-to-weapon: the gun is a separate actor whose grip point moves
     // per weapon, while the two controllers are always both known. 0.30 (his) captures the magazine
-    // from a foot away; 0.07 is the measured reach of the real gesture.
-    float reload_seat_dist = 0.07f;
+    // from a foot away; 0.07 was the measured reach of the real gesture, measured from the CONTROLLER.
+    // 0.10 since 2026-11-12: the test now measures the magazine where it is drawn, and the player asked for
+    // more room ("sometimes it's hard to get the mag detected at the entry point").
+    float reload_seat_dist = 0.10f;
+    // reloadalign: how far (degrees) the magazine may be turned from the way it goes into the gun and still be taken
+    // into the well. The drawn hand follows the magazine in (place 4), so a magazine taken in badly turned swung the
+    // hand round with it (FA 2026-11-13: turned 97 deg, the hand swung 27 cm). The user asked for "generous, like
+    // within 90 degrees" (2026-11-13). 180 = no check.
+    float reload_align_deg = 90.0f;
     // reloadslidekeep: once the slide into the well has started, how far (m) the fetch hand may drift
     // off the well's axis, or back down it, before the slide aborts. From the headset, 2026-09-24:
     // the controllers meet on the way up and push the fetch hand off the axis, so the insert
@@ -1970,7 +2061,19 @@
     // reloadmagbelt: body-frame belt point (x right, y up, z back, metres) the spare magazine hangs
     // from -- the LEFT hip, the fetch hand's side. A reloadmagoffw entry for the weapon in hand
     // replaces it.
-    float reload_mag_belt[3] = {-0.22f, -0.65f, 0.00f};
+    float reload_mag_belt[3] = {-0.105f, -0.416f, -0.172f};
+    // reloadmagbeltrot: the belt magazine's turn from its plain hang, degrees (pitch, yaw, roll) in the body's
+    // own frame, so it still turns with the body. The belt-spot calibration sets it (user 2026-11-12: "can the
+    // mag be rotated while held in calibration, and the calibration save the rotation too?").
+    float reload_mag_belt_rot[3] = {-4.4f, 80.1f, -175.2f};
+    // reloadstow: a spent magazine that still has rounds, let go inside the stow zone, is put away (it vanishes with a
+    // sound) instead of falling; an empty one falls (user 2026-11-24). 0 = they always fall.
+    bool  reload_stow = true;
+    // reloadstowpos: the stow zone's centre in the belt magazine's body frame (right, up, back, metres): the chest. One
+    // zone for every weapon.
+    float reload_stow_pos[3] = {0.000f, -0.659f, 0.045f};
+    // reloadstowsize: its radius and height (metres): an upright cylinder.
+    float reload_stow_size[2] = {0.234f, 0.871f};
 
     // ---- MORE OF THE SAME SPLIT. The author's reloadnofire, reloadlog, meleelog, holsterlog,
     // twohandmin / twohandmax / twohandagreemin / twohandagreefull, twohandlog, mapbtnlog and
@@ -1980,6 +2083,41 @@
     // Swallow the trigger while the magazine is out. THIS is what gives the gesture stakes: you are
     // genuinely defenceless until you finish. Off means the reload is cosmetic.
     bool  reload_hold_fire = true;
+    // A RACK WITH A ROUND CHAMBERED EJECTS IT (rackeject): the round leaves the gun and the next comes up from the
+    // magazine, so working the charging handle for nothing costs a round in the gun. By default that round goes back to
+    // the reserve (rackejectlose below). Player key; 0 = a full chamber's rack does nothing.
+    bool  rack_eject = true;
+    // ...and that round comes off the reserve for good (rackejectlose). Off by default: losing reserve ammunition adds
+    // little to play, so the round leaves the gun and is back in the reserve.
+    bool  rack_eject_lose = false;
+    // rackejectgravity: how heavy a round the rack throws falls, times the world's gravity (user 2026-11-23: 1.5).
+    float rack_eject_gravity = 1.5f;
+    // THE LEFT HAND PLAYS THE COVER'S OPENING when the eject button opens it (coverbuttonhand): the drawn hand goes to the
+    // cover and plays the game's own grip frames while it opens. Off by default, as a hand taken off the controller by a
+    // button press is intrusive; the hand stays on the controller. Player key, live.
+    bool  cover_button_hand = false;
+    // THE RELOAD PROMPTS (reloadprompts; Engine_prompt.inl): a waypoint over what a stalled manual reload waits on --
+    // PULL over the charging handle once a rack has waited reloadpromptdelay (or at once on a trigger pull), MAG or
+    // SHELL over the belt pouch when the trigger is pulled with the magazine out or a shell-fed gun empty. In the game's
+    // own font with a downward chevron; it fades out as the player takes hold of what it points at. Player keys, live.
+    bool  reload_prompts = true;
+    int   reload_prompt_delay_ms = 2000;   // reloadpromptdelay: how long a due rack waits before PULL shows
+    float reload_prompt_width_cm = 4.0f;  // reloadpromptwidth: the prompt's width, real cm
+    float reload_prompt_lift_cm = 1.0f;    // reloadpromptlift: the chevron's tip this far above the spot, real cm
+    float reload_prompt_alpha = 0.92f;     // reloadpromptalpha: its opacity
+    int   reload_prompt_fade_ms = 250;     // reloadpromptfade: the fade in and the fade out
+    int   reload_hint_style = 0;           // reloadhintstyle: 0 the words, 1 an outline on the thing itself, 2 both
+    int   reload_hint_look = 0;            // reloadhintlook: the outline's material: 0 UNSC holotable, 1 Spartan shield, 2 overshield
+    float reload_hint_thick_cm = 0.25f;    // reloadhintthick: how far the outline stands off the thing, cm (its own mesh units)
+    float reload_hint_alpha = 1.0f;        // reloadhintalpha: times the material's own opacity
+    int   reload_insert_delay_ms = 2500;   // reloadinsertdelay: the INSERT hint, this long after a magazine is in the hand and not pushed in
+    bool  reload_hint_turn = true;         // reloadhintturn: hints on the gun turn with it (else they face you)
+    // reloadhintbeltitem (dev, experimental): the MAG / SHELL hint anchored on the drawn belt item, its top read from the
+    // mesh asset and its offset in that item's frame. Off = the body's frame at the belt, as calibrated hints were saved.
+    bool  reload_hint_belt_item = false;
+    float reload_hint_glow = 0.1f;         // reloadhintglow: times the look's own emissive strength (0.1: blue, see-through; FA 2026-11-24)
+    char  reload_hint_color[48] = "0.3,0.75,1";   // reloadhintcolor: the outline's colour, r,g,b (the HUD's blue)
+    int   reload_prompt_font = 0;          // reloadpromptfont: 0 the game's Oxanium, 1 the game's Normative Pro, 2 Windows' Bahnschrift
     bool  reload_vr_log = false;          // the manual reload's own evidence lines
     bool  holster_throw_log = false;      // the poll-rate throw's own evidence lines
     bool  grenade_swallow_log = false;    // the grenade strip's one-shot evidence line
@@ -1995,7 +2133,17 @@
     // the same measurement under any arm driver. 0 off (nothing runs, nothing is allocated), 1 on:
     // one CSV per session under data, a summary line each second. Capped at 15 minutes or 200000 rows.
     int   driver_probe = 0;
-    char  reload_mag_off_w[256] = "Magnum:-0.22/-0.50/0.00";
+    // AMMOPROBE (dev, core/dev/AmmoProbe): the presented-ammo reload plan's measurement pass. 0 off.
+    int   ammo_probe = 0;              // 1: the held weapon's magazine (GetMagazine) and FirstPersonState, logged on change
+    int   ammo_probe_hook = 0;         // 1: a post-hook on GetMagazine counts its callers (installed once, never removed)
+    int   ammo_probe_fake = -1;        // >= 0: the hook hands the held weapon's callers this RoundsLoaded
+    int   ammo_probe_refresh = 0;      // any change fires the HUD cradle's and the reticle's own refresh once
+    int   ammo_probe_digits = -1;      // >= 0: the AR/BR display digits are set to this
+    int   ammo_probe_digits_mode = 1;  // 1 custom primitive data, 2 the slot's dynamic instance, 3 SetScalarParameterValueOnMaterials
+    char  ammo_probe_do[200] = "";     // "<nonce>:<step>,...": fire<ms>, shots<n>, reload, swap, wait<ms>, refresh, cradle
+    char  ammo_probe_mat[400] = "";    // "<nonce>:op;op;...": material tests on one weapon part (AmmoProbe.cpp, "material probe")
+    int   ammo_probe_parts = 0;        // 1: the weapon's parts and the left hand's bones during the game's reload (and after a shot); 2 every tick
+    char  reload_mag_off_w[256] = "SMG:-0.096/-0.440/-0.178/-86.5/-66.2/146.9,Shotgun:-0.058/-0.213/-0.148/-86.8/-22.3/-58.9/0.176,RocketLauncher:-0.153/-0.315/-0.180/-86.1/-6.5/18.7/0.121,NeedleRifleWeaponActor_C:-0.084/-0.196/-0.131/-0.8/78.5/-90.9/0.150";
     // THE RELOAD WHILE RUNNING (from the headset, 2026-09-11: the mag is not keeping up, reloading on the
     // move is nearly impossible). Root cause, verified in code: the seat and rack tests map the
     // hand to world through the RENDERED camera (g_cam_*, stored per frame on the render path)

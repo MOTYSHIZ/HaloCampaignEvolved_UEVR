@@ -15,6 +15,7 @@
 #include "features/vehcam/VehCamPresets.hpp"   // the camera file's types (CamType, Origin, Rides)
 #include "features/vehcam/VehCamSelect.hpp"    // the selected camera: veh_active_cam()
 #include "features/vehcam/VehMeshes.hpp"       // vehmesh_tick: the vehicle's own parts ("hideMeshes")
+#include "features/hooks/PluginHooks.hpp"      // features_standing_origin_lock: the origin's writers share it
 #include "Rig.hpp"
 #include "UeObject.hpp"
 #include "core/MarkerFaces.hpp"
@@ -243,6 +244,7 @@ void wheel_markers_update(bool active) {
                                : API::VR::get_left_controller_index();
         if (idx >= 0 && get_pose(idx, &hpos, &hrot2, false)) {
             holster_marker_show(d, true);
+            // TWO-CLOCKS: UNANCHORED -- the steering-hand dots follow the controller in a moving vehicle but are placed on the tick only, from the last render's camera: they trail the vehicle and step with the hand
             holster_marker_place(d, holster_room_to_world(hpos, hmd));
         } else holster_marker_show(d, false);
     };
@@ -2969,6 +2971,9 @@ void vehcam_game_tick_vehicle() {
                     Vec3 hp{}; Quat hq{};
                     const auto hi = API::VR::get_hmd_index();
                     if (hi >= 0 && get_pose(hi, &hp, &hq, /*use_aim=*/false)) {
+                        // Under the lock roomscale's render-rate recenter takes for its read-modify-write
+                        // of the same origin, so a slide read before this write cannot land after it.
+                        const auto origin_lock = features_standing_origin_lock();
                         const UEVR_Vector3f n{hp.x, hp.y, hp.z};
                         API::VR::set_standing_origin(n);
                     }
@@ -3799,6 +3804,7 @@ void vehcam_stereo_pre_eye_seat(int index, UEVR_Vector3f* position, UEVR_Rotator
                     const Vec3 t{o.x + d.x * r, o.y + d.y * r, o.z + d.z * r};
                     const auto layer_anchor = host::g_plugin_state.layer_anchor;
                     halo::xrlayer_note_publish_gate(0);
+                    // TWO-CLOCKS: render rate -- the eye callback (vehcam_stereo_pre_eye_seat), head-relative from the live controller ray
                     halo::xrlayer_notice_reticule(layer_anchor(halo::XRLAYER_SLOT_RETICULE, t), g_ret_scale_mul.load());
                 }
             }
@@ -3847,6 +3853,7 @@ void vehcam_stereo_pre_eye_seat(int index, UEVR_Vector3f* position, UEVR_Rotator
                                    * g_cfg.aim_reticule_scale_veh * g_cfg.xr_layer_size
                                    * (g_cfg.veh_marker_size > 0.05f ? g_cfg.veh_marker_size : 0.05f);
                     const auto mk_anchor = host::g_plugin_state.layer_anchor;
+                    // TWO-CLOCKS: render rate -- the eye callback (vehcam_stereo_pre_eye_seat), head-relative from the live controller ray
                     halo::xrlayer_notice_quad(halo::XRLAYER_SLOT_VEHAIM, mk_anchor(halo::XRLAYER_SLOT_VEHAIM, t), cm,
                                               /*hold_cm=*/0.0f, /*priority=*/1);
                     // Upright like the reticule when xrlayerroll=0; otherwise it faces you as it is.

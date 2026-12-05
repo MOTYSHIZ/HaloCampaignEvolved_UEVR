@@ -68,6 +68,18 @@ void two_hand_update(float delta_seconds, bool gameplay_active, uint32_t tick);
 // The quaternion form is for a controller ORIENTATION in raw VR space, applied before any frame
 // conversion. The forward form is for a direction already extracted in that same space.
 bool two_hand_bend_orientation(Quat* q);
+// The same bend for an AIM consumer read at any instant: during a full hold the swing is rebuilt from
+// both hands now (twohandlive), not the tick's swing on a newer pose. The rendered weapon keeps
+// two_hand_bend_orientation(), whose swing two_hand_unbend_rig_forward() must take back out exactly.
+// two_hand_bend_forward() below does the same for a direction.
+bool two_hand_bend_orientation_live(Quat* q);
+// Dev (twohandprobe): the published hold as a reader sees it now. False = no valid swing.
+struct TwoHandProbe {
+    bool  latched = false, live = false, live_used = false;
+    float blend = 0.0f;
+    Quat  tick_r{0.0f, 0.0f, 0.0f, 1.0f}, live_r{0.0f, 0.0f, 0.0f, 1.0f};
+};
+bool two_hand_probe(TwoHandProbe* out);
 bool two_hand_bend_forward(Vec3* fwd);
 
 // The inverse of the RIG's bend, for a direction in raw VR space: removes exactly the swing that
@@ -172,8 +184,21 @@ struct TwoHandZoneMeas {
     Vec3 gun1_x{};
     Vec3 gun1_y{};
     Vec3 gun1_z{};
+
+    // ---- FOR DRAWING THE ZONE (the support grip zone tube and its calibration) -------------------
+    // The aim grip in raw VR space (the zone's origin), the gun frame's axes in raw VR space as VR metres per game cm
+    // (rig_to_vr of one game centimetre down each axis, so a point given in hand_gun's frame maps as aim_vr + x*axx +
+    // y*axy + z*axz), and the gun's world rotation (for turning the drawn tube onto the barrel). The frame the zone test
+    // measures in -- the rig's, not gun1's -- so what is drawn is what latches.
+    bool viz_valid = false;
+    Vec3 aim_vr{};
+    Vec3 axx{}, axy{}, axz{};
+    Quat q_gun{0.0f, 0.0f, 0.0f, 1.0f};
 };
 void two_hand_set_zone_measurement(const TwoHandZoneMeas& m);
+// The support grip zone as the hold last used it: along the barrel from min_m to max_m, radius_m about the grip axis
+// (metres; the held weapon's own wpngrip size if it has one).
+bool two_hand_zone_bounds(float* min_m, float* max_m, float* radius_m);
 const TwoHandZoneMeas& two_hand_zone_measurement();
 
 // ---- GRIP-OFFSET CALIBRATION ------------------------------------------------------------------
@@ -214,6 +239,9 @@ bool grip_offset_capture();
 bool grip_offset_clear_current();
 
 bool two_hand_latched();
+// The support hand is inside the two-handed grab zone (the last update). The rack's grab yields to it when the rack
+// has nothing to do. Any thread.
+bool two_hand_support_in_zone();
 
 // How far into the hold we are, 0..1 -- the SAME ramp the orientation bend uses, so a consumer
 // that eases something else in stays in lockstep with the swing instead of inventing its own

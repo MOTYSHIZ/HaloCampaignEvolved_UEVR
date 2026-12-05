@@ -9,9 +9,12 @@
 // FEATURE roomscale. Hook slots: parse_key (roomscale*, roomscalethrottleoff*, roomscalethrottleysign,
 // bob*), game_tick_before_leash (camera bob and the throttle-frame probe log), leash_block_wanted,
 // leash_lateral (the walk, and the leash at roomscale's radius), xinput_before_brake (the stick
-// injection) and sim_unit_state_end (throttle mode 3). Table: kRoomscaleHooks.
+// injection), sim_unit_state_end (throttle mode 3) and render_frame (the view recenter, on by default:
+// roomscalerecenter*, ViewRecenterLogic.hpp). Table: kRoomscaleHooks.
 
 #include "features/FeatureHooks.hpp"
+
+#include <mutex>
 
 namespace halo {
 
@@ -19,5 +22,9 @@ extern const FeatureHooks kRoomscaleHooks;
 
 // The roomscale key family.
 bool roomscale_parse_key(const char* key, const char* val, double v);
+
+// Held by the game tick across its read-modify-write of UEVR's standing origin (the leash block), so
+// the view recenter's render-rate slide cannot land inside it and be written over.
+std::unique_lock<std::mutex> rs_standing_origin_lock();
 
 } // namespace halo

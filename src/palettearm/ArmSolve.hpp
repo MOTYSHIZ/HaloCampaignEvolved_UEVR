@@ -253,6 +253,100 @@ HandPose blend_hand_poses(const HandPose* table, const HandPoseBlend& blend);
 // Rotations only: the knuckles stay where the palm puts them. Call AFTER the wrist is placed.
 bool apply_hand_pose(BlamMatrix4x3* palette, const ArmNodes& arm, const HandPose& pose, float authored);
 
+// A POSE OF THE PLAYER'S OWN (halo_vr_handposes.json, any name but the seven above; user 2026-11-13: "save the pose,
+// modify it through the json, and choose it as a pose override for mag/shell/slide holds"). Optionally a BASE -- every
+// joint's parent-relative rotation in the kHandPose layout, as Hand Pose Capture takes it from a frame of the game's own
+// animation -- under the same trims the tuned poses have: curl (plus seg) moves each joint along the rest-to-fist arc
+// FROM the base (negative toward the open hand), rot turns a segment about its own axes. With no base the trims work from
+// the relaxed hand, as a tuned pose's do (no thumb extras).
+struct CustomHandPose {
+    char     name[48]{};
+    bool     has_base{false};
+    float    base[kHandFingers][4][4]{};
+    HandPose trim{};
+};
+// Its joint rotations in the kHandPose layout, for apply_finger_rotations.
+void custom_hand_pose_joints(const CustomHandPose& pose, float out[kHandFingers][4][4]);
+
+// ---- THE MANUAL RELOAD'S HOLDS, taken whole from frames of the game's own animation (2026-11-12): the
+// closed grip that pulls a magazine out of the assault rifle in its empty reload, the fingers round a
+// shotgun shell on its way into the port, and the hook on the rifle's charging handle. Parent-relative
+// rotations in the kHandPose* layout, applied over whatever the fingers already hold: `weight` 0 = as they
+// are, 1 = the recorded shape. The skeleton's own offsets, as apply_hand_pose. Call AFTER the wrist is placed.
+// ShellPinch is the same shell six frames earlier, pinched between thumb and fingers on its way up; Shell is
+// the push that follows it, so a pinch eased into a push is the game's own load.
+enum class HeldShape : int { None = 0, Magazine, Shell, Handle, ShellPinch };
+bool apply_held_shape(BlamMatrix4x3* palette, const ArmNodes& arm, HeldShape shape, float weight);
+// The same over any recorded frame of fingers in that layout (the pose library's, PoseLibrary.hpp).
+bool apply_finger_rotations(BlamMatrix4x3* palette, const ArmNodes& arm, const float (*table)[4][4], float weight);
+
+// What a manual reload asks of the SUPPORT hand (features_pa_support_hand), each frame.
+struct SupportHandAsk {
+    HeldShape shape{HeldShape::None};   // the fingers (None = the gestures and the gun's own grip, as always)
+    float push_u{0.0f};                 // a pinched shell going home: 0 = the pinch, 1 = the push (ShellPinch only)
+    int   place{0};                     // 0 = where the controller puts it; 1 = on the foregrip at its learned rest
+                                        // (the shotgun's pump); 2 = the game's own charging-handle grip; 3 = the
+                                        // shotgun's own shell load, the hand taken along the port (path_u); 4 = on
+                                        // the magazine as it slides into the well (rel_pos / rel_basis)
+    float pull_u{0.0f};                 // how far the rack is drawn back along the barrel, palette units
+    bool  on_rack{false};               // the hand works the rack part now (the grab, or the pump under the grip)
+    bool  no_action{false};             // the game's own reload, or the pump inside a shot, must not take the hand
+    float path_u{0.0f};                 // place 3: the shell's way along the port, 0 at the door .. 1 pushed home
+    long long path_t0{0};               // place 3: the push's start (steady clock count), 0 = use path_u
+    float path_ms{0.0f}, path_onto{0.0f}; //   its length, and the share of it spent reaching the door
+    bool  anchor_ok{false};             // place 2: the gripped point of THIS weapon's rack part is known --
+    Vec3  anchor{};                     //   in the weapon marker's frame, palette units (else the rifle's own handle)
+    Vec3  rel_pos{};                    // place 4: the slide's move of the wrist, in the wrist's own frame (palette units)
+    Mat3  rel_basis{};
+    bool  gun_rel_ok{false};            // place 4 on a magazine on the gun: the wrist in the weapon marker's frame
+    Vec3  gun_rel_pos{};                //   (palette units, as anchor), placed on the drawn gun once checked
+    Mat3  gun_rel_basis{};
+    uint32_t gun_rel_key{0};            //   the weapon it was worked out on: once the frame agrees there, it is trusted there
+    // THE HAND WHILE IT HOLDS A MAGAZINE OR A SHELL: where the wrist sits on the controller (the weapon's calibrated
+    // handOffset, in the controller's own palette axes and units), and the calibration's freeze (the hand stays
+    // where it is while the controller moves).
+    bool  hoff_apply{false};
+    Vec3  hoff_pos{};
+    Mat3  hoff_basis{};
+    bool  hoff_freeze{false};
+    // A FRAME OF THE GAME'S OWN RELOAD the player chose (PoseLibrary.hpp; -1 = the built-in shapes and grip): the
+    // fingers for a held item (`shape` not None) or a rack grip, and for place 2 the wrist on the part as well.
+    int   finger_pose{-1};
+    int   grip_pose{-1};
+    // THE NEXT FRAME AND HOW FAR TOWARD IT (a grip played by time, the rocket launcher's cover): the wrist and the fingers
+    // blend from grip_pose toward grip_pose2, the next frame of the same clip, by grip_blend (0..1). -1 = no blend.
+    int   grip_pose2{-1};
+    float grip_blend{0.0f};
+    // THE SLIDE-GRAB CALIBRATION'S PLAYBACK: a grip frame whose whole recording is PLAYED on the arms (pose_palette),
+    // both arms and the gun, as the game's own animation plays them with the manual reload off. -1 = none.
+    int   replay_pose{-1};
+    // THE GRIP FROM THE PLAYER'S OWN HAND (rack.handGrip), place 2 with no chosen frame: the wrist from the part's grip
+    // point, marker frame, palette units, and its axes. And the slide-grab calibration's "your own hand": send back
+    // where the free hand sits on the gun (features_pa_grip_note).
+    bool  hand_grip_ok{false};
+    Vec3  hand_grip_pos{};
+    Mat3  hand_grip_basis{};
+    bool  grip_note{false};
+    // THE NUDGE on a grip from an animation (rack.handPoseOffset, or the slide-grab calibration's): marker frame,
+    // palette units, added to where the grip -- or the calibration's playback -- puts the wrist.
+    Vec3  grip_off{};
+    // THE POSE OVERRIDE: a pose by name from halo_vr_handposes.json over the fingers of the held item or the rack grip
+    // (handPoseOverride / rack.handPoseOverride). Empty = none.
+    char  pose_override[48]{};
+};
+// The charging-handle grip: the support wrist in the weapon marker's frame (palette units, its axes), read
+// off the assault rifle's empty reload as the hand closes on the handle.
+void rack_handle_relation(Vec3& pos, Mat3& basis);
+// The same grip carried onto ANY weapon's rack part: the wrist from the part's grip point (palette units, marker
+// axes), and the grip's axes. The Magnum's slide has no grip of the game's own (its empty reload drops the slide).
+void rack_handle_offset(Vec3& off, Mat3& basis);
+// The rifle's handle part at rest in the weapon marker's frame (palette units): where a grip chosen from the pose
+// library sits from when this weapon's own part cannot be found.
+Vec3 rack_handle_rest();
+// The shotgun's own shell load, the left wrist on its way along the port in the weapon marker's frame (palette
+// units): 0 the shell at the door on top of the gun .. 1 pushed home. Read off the game's own load.
+void shell_port_relation(float u, Vec3& pos, Mat3& basis);
+
 // A rotation part of the way from `a` to `b`, along the SHORT ARC.
 //
 // blend_basis() is a normalised lerp, and says itself that it is only meaningful for nearby
@@ -405,12 +499,15 @@ struct ActionWatch {
 // asked for) and the draw (from the weapon model changing until the new weapon rests, 3 s at most).
 // `other_age_s` = seconds since ANY OTHER action was asked for (the reload, melee or throw mask;
 // negative = never): a press that arrives after the gate opened ends it, because the game does not
-// take one during a swap -- a reload straight off the draw is a reload, and the draw is over.
+// take one during a swap -- a reload straight off the draw is a reload, and the draw is over. Only a
+// NEW press counts: a weapon is picked up off the floor by HOLDING the reload button, and the age of
+// a held button reads ~0 every poll, so as a level it ended every pickup's draw on its first frame.
 struct EquipGate {
     bool  active{false};
     bool  draw{false};
     float since_s{0.0f};
     float weight{0.0f};          // eased 0..1
+    float prev_other_s{-1.0f};   // last update's other_age_s: the new-press EDGE test
 
     void  reset();
     float update(float swap_age_s, bool weapon_changed, const RecoilPass& gun, float dt,
@@ -424,6 +521,13 @@ struct RestNode { Vec3 pos{}; Mat3 basis{}; };
 bool capture_hand_rest(const BlamMatrix4x3* palette, const ArmNodes& arm, RestNode* out, std::size_t out_count);
 bool blend_hand_to_rest(BlamMatrix4x3* palette, const ArmNodes& arm, const RestNode* rest, std::size_t rest_count,
                         float weight);
+// THE WHOLE ARM AT REST (the support arm while the game's reload runs hidden): every node of the shoulder subtree,
+// relative to `root`, captured while the arm is at rest, and blended back in by `weight`. The solve takes the arm's roll,
+// part of its pole and the forearm twist's zero from the nodes it is handed; handed the game's hidden reload, the arm
+// twisted with it while the IK'd hand stayed put.
+bool capture_arm_rest(const BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, RestNode* out, std::size_t out_count);
+bool blend_arm_to_rest(BlamMatrix4x3* palette, std::uint8_t root, const ArmNodes& arm, const RestNode* rest, std::size_t rest_count,
+                       float weight);
 
 // IS A MELEE PLAYING? Which animation an action is cannot be read off the pose -- a butt stroke and
 // a reload overlap in every magnitude -- but a melee is always ASKED for: the swing gesture presses

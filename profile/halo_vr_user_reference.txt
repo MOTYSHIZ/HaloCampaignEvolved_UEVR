@@ -9,7 +9,7 @@
 # first (see the README's "Updating" section). You can copy halo_vr_user.cfg out and put it
 # back, but that is a convenience, not a guarantee: if anything feels wrong afterwards, delete
 # it and use the shipped defaults.
-# Easier still: the in-game menu (UEVR overlay > Script UI) edits the same settings with
+# Easier still: the in-game menu (UEVR overlay > Halo VR) edits the same settings with
 # sliders and dropdowns -- key and button values are stored as codes in the file, but the
 # menu shows them by name.
 #
@@ -32,18 +32,30 @@
 # How far the stick must move before a turn registers.
 #turndz=0.30
 
+# ---- Your game's own controller layout.
+# The VR controls keep their meaning whatever controller layout the game is set to (Bumper Jumper,
+# Recon, your own swaps...): the mod reads the game's layout and presses whichever gamepad button it
+# now uses for each action. Every button value on this page is written for the game's DEFAULT layout.
+# 0 = send those buttons as they are, so the VR buttons follow the game's layout instead (as before).
+#vrmapping=1
+
 # ---- Button remaps.
-# Hold right stick UP: the left stick becomes the d-pad (the same d-pad as reaching for your head,
-# below).
-#mapdpadshift=1
+# Pushing the right stick UP presses this button. Default: left stick click, which is sprint.
+# 0 = right stick up does nothing.
+#maprstickup=0x0040
+# Set to 1 to make right stick UP the d-pad shift instead of sprint, as it was before: hold it and
+# the left stick becomes the d-pad (the same d-pad as reaching for your head, below). Sprint stays
+# on the left stick click.
+#mapdpadshift=0
 #
-# ---- Reach for your head instead (on by default).
+# ---- Reach for your head: the d-pad (on by default).
 # Bring either hand near your head and the RIGHT stick becomes the d-pad, so the left stick keeps
 # walking you around. The stick-up shift above takes the left stick instead, which means you cannot
 # move while switching grenades or triggering equipment -- exactly when you want to be moving.
 #
-# While it is active the right stick is the selector, so two things it normally does are paused:
-# turning, and the right-stick-DOWN crouch. Both come straight back when you lower your hand.
+# While it is active the right stick is the selector, so what it normally does is paused: turning,
+# the right-stick-DOWN crouch and the right-stick-UP sprint. All come straight back when you lower
+# your hand.
 # Your left stick keeps moving you the whole time, correctly oriented -- that is the point.
 #
 # A false trigger costs you TURNING for a moment, which is worse than a missed d-pad press. If it
@@ -64,6 +76,9 @@
 # same gesture resumes. The Y press that pauses does not also switch your weapon, or your vehicle
 # camera. Set to 0 to turn it off.
 #pausehead=1
+# Pause with Y+B: press left Y and right B together to open the pause menu (and again to resume), as in
+# the MCC VR mod. Neither button does its usual job while the two are held together. 0 = off.
+#pausechord=1
 # How far the left stick must move to count as a d-pad press.
 #mapdpaddz=0.50
 # How far the right stick must move for its gestures (high, so turning never triggers them).
@@ -87,7 +102,7 @@
 
 # ---- Action binds. Put one of the mod's own actions on a button of your choice.
 #
-# EASIEST WAY: the in-game "Halo VR Controls" panel. Press Rebind, close the menu, press the
+# EASIEST WAY: the in-game menu's Controls page (UEVR overlay > Halo VR). Press Rebind, close the menu, press the
 # button -- it records what your controller actually sent. Worth doing rather than typing a
 # value here, because button names differ between runtimes: on Quest the right controller's B
 # arrives as "X". A wrong mask silently unbinds an action and looks like a broken mod.
@@ -109,8 +124,9 @@
 # second home alongside left X now that the right grip is reserved for weapon switching.
 # Set to 0 to hand d-pad left back to whatever the game does with it.
 #bindequip=0x0004
-# Hold to turn the left stick into the d-pad. 0 = right stick UP. A bound button REPLACES the
-# stick gesture (rather than adding to it), so binding this is also how you turn that gesture off.
+# Hold to turn the left stick into the d-pad. 0 = no button (reach for your head instead, or set
+# mapdpadshift=1 for right stick UP). A bound button works on its own, and while one is bound right
+# stick UP stays sprint even with mapdpadshift=1.
 #binddpadshift=0x0000
 # How long an armed rebind waits for a press before giving up, milliseconds. It expires on
 # purpose: a capture EATS the press it records, so an arm that never timed out would sit there
@@ -122,7 +138,7 @@
 #mapmenuback=0x4000
 
 # ---- Keyboard shortcuts.
-# Weapon pose key. Does nothing on its own: the weapon pose is calibrated from the Calibration panel
+# Weapon pose key. Does nothing on its own: the weapon pose is calibrated from the menu's Calibration page
 # and saved with a trigger. Default: End.
 #calibkey=0x23
 # Barrel line key. Tap to capture the held weapon's barrel line as you are holding it: hold the
@@ -239,6 +255,10 @@
 #aimwidgettint=1024
 # Hide the game's original flat crosshair (the one stuck to the screen).
 #hudhide=0
+# The reserve ammo number (the small one beside your rounds in the weapon display): drawn in the
+# same colour and brightness as the rounds, at this many times its own size. 0 = as the game
+# draws it (small and dim).
+#hudreservescale=1.3
 
 # ==================================== OPTIONAL RING RETICULE ====================================
 # An extra ring marker at the aim point. Off by default -- the crosshair above does the job --
@@ -257,12 +277,35 @@
 
 # ===================================== WEAPON SCOPE (zoom) ======================================
 # Take the two-handed grip with your other hand (where you would really hold the front of the
-# weapon -- see TWO-HANDED AIMING), then squeeze the left trigger to zoom: a magnifying lens
-# appears on your aim line, showing exactly where the shot will go. Without the grip, the left
-# trigger throws a grenade instead. Needs twohand=1 (the default).
+# weapon -- see TWO-HANDED AIMING), then use the left trigger to zoom: Halo's own zoom appears on
+# the Aim Frame on your aim line. Without the grip, the left trigger throws a grenade instead.
+# Needs twohand=1 (the default).
 #
-# 1 = the scope is available (and the trigger no longer triggers Halo's flat zoom on foot).
+# 1 = the older magnifying lens on the gun is available. It is used when the Aim Frame is off
+# (scopeframe=0) or cannot take the zoom, for example on OpenVR.
 #scope=1
+# 1 = zooming shows the game's own zoom, art included, on a large frame on your aim line. 0 = the lens
+# on the gun, as in earlier versions.
+#scopeframe=1
+# Width of the frame, degrees.
+#scopeframesize=100.0
+# Zoom strength in the frame. 1 is the flat game's own zoom; higher zooms in further.
+#scopeframestrength=1.0
+# Faster while zoomed. 1 = while the frame is up, the game is drawn once for both eyes instead of twice
+# (both eyes see the same picture on the frame anyway), so zooming costs about half as much to draw. It
+# switches on the exact frames the frame appears and goes away. Needs the UEVR build that ships with this
+# mod and Native Stereo; does nothing otherwise. 0 = both eyes drawn while zoomed.
+#scopeframemono=1
+# How far the game's HUD spreads across the frame, as a multiple of the frame's width. Above 1 moves its
+# elements out toward the sides and past them, and widens the zoom art with them. Live.
+#scopeframehudwidth=1.0
+# Tap or hold to zoom in the frame. 1 = a quick tap of the left trigger zooms and stays zoomed, another
+# tap steps to the second zoom of the sniper or beam rifle (or zooms out on a weapon with one zoom), and a tap at the last
+# level zooms out; holding the trigger zooms while held (first level) and zooms out when you let go.
+# 0 = the game's own zoom: zoomed only while the trigger is held.
+#zoomtaphold=1
+# How short a press counts as a tap, milliseconds.
+#zoomtapms=250
 # Magnification. The default suits the default lens size (for reference, Halo's own zoom was
 # 2x on the magnum and 2x/8x on the sniper -- a small VR lens wants much more).
 #scopezoom=16
@@ -396,21 +439,104 @@
 # level starts with nothing in progress; 1 keeps them, and a weapon of the same type in your hands
 # afterwards picks its state back up.
 #reloadstatelevel=0
+# Manual reload: when a magazine still has a round chambered, when the game's own reload starts:
+# 0 at the seat (or when you fire the chambered round), 1 at the drop (shortest wait after the seat,
+# but the chambered round cannot fire meanwhile; a full gun reloads when you fire the chambered
+# round instead), 2 when the fresh magazine leaves your belt.
+#reloadpresspartial=1
+# Manual reload: a thin ring around the crosshair fills while the game finishes its own reload after
+# yours, so you can see when the gun will fire again. 0 is off. Needs the OpenXR runtime (xrlayer).
+#reloadring=1
+# Reload ring size, against the reticle. Bigger is a wider ring; its band grows with it.
+#reloadringscale=1.12
+# Reload ring thickness. The band's width against the ring's own size: 1 as designed, less is thinner.
+#reloadringthick=0.57
+# Reload ring opacity, from 0 (invisible) to 1 (solid).
+#reloadringalpha=0.6
+# Manual reload: a kick in your gun hand for every shot, per weapon, Name:ms/strength (strength 0-1; an optional
+# third number also kicks your support hand while you hold the gun two-handed). For weapons whose own rumble feels
+# light. Empty = none.
+#shotkick=Shotgun:140/1.0,SniperRifle:160/1.0
+# Pump buzz length. How long the shotgun pump's buzz lasts as it reaches the back and comes home, in
+# milliseconds at full strength (the pump only; slides and handles keep their own short buzz). 0 is the
+# rack's own 60-80 ms.
+#reloadpumphapticms=150
 # Manual reload: silence the game's own reload sound (4 is the default method, 0 is off).
 #reloadakmute=4
 # Manual reload: how the reload step sounds are played (7 is the default method, 0 is off).
 #reloadakmimic=7
-# Manual reload: in co-op the gun stays empty until you reload it yourself.
-#reloadcoophide=1
-# Manual reload: the same when playing alone.
-#reloadhidesolo=1
 # Magazine seating distance. How close your fetch hand must come to your weapon hand before the
 # magazine goes in, in metres. Hand to hand, not hand to weapon: the gun is a separate actor whose
-# grip point moves per weapon, while both controllers are always known.
-#reloadseat=0.07
+# grip point moves per weapon, while both controllers are always known. A weapon can have its own
+# ("Calibrate receiver zone" in the menu, saved as seatRadius in halo_vr_reloads.json), which wins over this.
+#reloadseat=0.10
+# Magazine alignment. How far the magazine may be turned from the way it goes into the gun and still go
+# in, in degrees. Your hand follows the magazine into the well, so one taken in badly turned would swing
+# your hand round with it. 180 lets it go in turned any way.
+#reloadalign=90
 # Trigger while the magazine is out. 1 swallows it, so you are genuinely defenceless until you
 # finish the reload. 0 makes the whole gesture cosmetic.
 #reloadholdfire=1
+# Pulling the charging handle can eject usable rounds. 1: racking a gun that already has a round
+# chambered throws that round out of the gun, and the next one comes up from the magazine. 0: racking
+# a loaded gun does nothing.
+#rackeject=1
+# Ejected rounds come out of your reserve. 0: a round the charging handle throws out goes back to
+# your reserve ammunition, so it costs you a round in the gun but not overall. 1: it is gone for good.
+#rackejectlose=0
+# How fast a round the charging handle throws out falls, times normal gravity.
+#rackejectgravity=1.5
+# Throwing a magazine: one you let go of leaves your hand the way your hand was moving, so a flick
+# throws it. 1 is true to your hand, higher throws harder, 0 lets it fall straight down.
+#reloadmagthrow=1
+# The fastest your hand alone can throw a magazine, in metres a second.
+#reloadmagthrowmax=15
+# A magazine or round that leaves the gun keeps the gun's motion: yours as you run, jump or fall,
+# plus the swing of your gun hand. 1 is true to life; 0 starts it at rest, as in older versions.
+#reloadejectinherit=1
+# A cover (the rocket launcher's) opened by the reload button: 1 sends your left hand to the cover to
+# play its opening; 0 leaves the hand where your controller is.
+#coverbuttonhand=0
+# Reload prompts: a small waypoint over what a stalled reload is waiting on. PULL over the charging
+# handle when a round has waited to be chambered (or at once if you pull the trigger), MAG or SHELL
+# over your belt pouch when you pull the trigger with the magazine out or the shotgun empty. Each
+# fades away as soon as you take hold of what it points at. Only you see them.
+#reloadprompts=1
+# How long a round waits to be chambered before the PULL prompt shows, in milliseconds.
+#reloadpromptdelay=2000
+# The prompt's width, in cm.
+#reloadpromptwidth=4
+# How far above the spot the prompt's arrow tip sits, in cm.
+#reloadpromptlift=1
+# The prompt's opacity, 0.1 to 1.
+#reloadpromptalpha=0.92
+# How long the prompt takes to fade in and out, in milliseconds.
+#reloadpromptfade=250
+# The prompt's font: 0 the game's HUD font (Oxanium), 1 the game's subtitle font (Normative Pro),
+# 2 a Windows font (Bahnschrift).
+#reloadpromptfont=0
+# How a reload hint shows: 0 the words (PULL, MAG, SHELL), 1 a glowing outline on the thing itself (the
+# charging handle, the magazine or shell on your belt, and a ghost of the magazine where it goes in), 2 both.
+# With the outline alone, the words still show for anything that has nothing to outline.
+#reloadhintstyle=0
+# The hints on the gun (PULL over the charging handle, INSERT under the magazine well or at the shotgun's
+# shell door) turn with the gun instead of facing you: 1 on. Turn one with your hand in its calibration and
+# it keeps that turn.
+#reloadhintturn=1
+# How long a magazine (or a shotgun shell) is in your hand, and not being pushed in, before the INSERT hint
+# shows (ms). Drawing it back off the magazine well starts the wait again. Pulling the trigger shows it at once.
+#reloadinsertdelay=2500
+# The outline's material, one the game draws in its own world: 0 the UNSC holotable hologram. 1 (the Spartan
+# shield shimmer) and 2 (the overshield glow) do not show on weapon parts yet.
+#reloadhintlook=0
+# How far the outline stands off the thing it marks, in cm.
+#reloadhintthick=0.25
+# The outline's strength: 1 is the material's own, 0 hides it, up to 4.
+#reloadhintalpha=1
+# The outline's colour as red,green,blue from 0 to 1 (the HUD's blue by default).
+#reloadhintcolor=0.3,0.75,1
+# How brightly the outline glows: times the material's own glow, 0 to 4.
+#reloadhintglow=0.1
 # Hold the weapon still while you reload. Your weapon hand is busy performing the reload, and every
 # bit of that motion normally goes into where the weapon is drawn, so the gun is pulled about by the
 # very gesture you are making on it. 1 leaves the weapon exactly where you last had it from the
@@ -466,19 +592,51 @@
 # 0 is the old behaviour, which could put an ammo crate in your hand.
 #reloadmagpick=2
 # Belt magazine spot. Where your spare magazine hangs on your belt, in metres from your body (right,
-# up, back). A weapon listed in the per-weapon table below uses that entry instead.
-#reloadmagbelt=-0.22,-0.65,0.00
-# Magazine lift. How far the magazine must rise above where you took it from your belt before it can
-# go in, in metres.
-#reloadlift=0.08
+# up, back). A weapon listed in the per-weapon table below uses that entry instead. It moves with your
+# body like a chest rig: it follows where your head is, turns when your body turns (a glance does not
+# turn it), and stays put when you tilt your head up or down. The menu's Calibrate belt magazine spot
+# button sets it in the headset: grip the magazine, carry it where you want it, let go, then press the
+# trigger to save (that also clears the per-weapon spots below, so every weapon uses your spot).
+#reloadmagbelt=-0.105,-0.416,-0.172
+# Belt magazine turn. How the spare magazine is turned from its plain hang, in degrees (pitch, yaw, roll),
+# still turning with your body. The belt-spot calibration sets it: the magazine turns with your hand while
+# you carry it, and stays as you left it.
+#reloadmagbeltrot=-4.4,80.1,-175.2
+# Stow a magazine. 1: a magazine you pulled out of the gun that still has rounds, let go inside the stow
+# zone at your chest, is put away with a sound instead of falling. An empty one always falls. 0: they
+# always fall. The zone is the same for every weapon.
+#reloadstow=1
+# Stow zone place. Its centre, in metres from your body (right, up, back), moving with your body as the
+# belt magazine does. The menu's Calibrate stow zone button places and sizes it in the headset.
+#reloadstowpos=0.000,-0.659,0.045
+# Stow zone size. Its radius and height in metres: an upright cylinder around your chest.
+#reloadstowsize=0.234,0.871
+# Pump waits for the recoil. 1: the shotgun's pump can only be worked once its shot's recoil has played
+# (how much of the shot plays is shotAnimTrimMs in halo_vr_reloads.json, per weapon). 0: it can be worked
+# straight away.
+#shotpumpwait=0
+# Magazine travel. How far a magazine or shell must move toward the gun after you take it from your belt
+# before it can go in, in metres. 0 (the default): it goes in as soon as it is within reach, however it got
+# there. 0.08 stops a grab right next to the gun from loading at once.
+#reloadlift=0
 # Magazine slide-in time. How long the magazine takes to slide from your hand into the gun, in
 # milliseconds.
 #reloadslidems=100
 # Belt magazine spot for each weapon. Where a weapon's spare magazine sits on your belt, written as
 # Weapon:x/y/z in metres, entries separated by commas; a weapon not listed uses the standard spot.
-#reloadmagoffw=Magnum:-0.22/-0.50/0.00
+# Weapon:x/y/z/pitch/yaw/roll also turns it (degrees), which is what "Calibrate belt spot for this weapon only"
+# in the menu writes; the global belt calibration keeps those and replaces the plain three-number ones.
+# A seventh number is how near your hand must come to take it, in metres (the stick sizes it in that calibration).
+#reloadmagoffw=SMG:-0.096/-0.440/-0.178/-86.5/-66.2/146.9,Shotgun:-0.058/-0.213/-0.148/-86.8/-22.3/-58.9/0.176,RocketLauncher:-0.153/-0.315/-0.180/-86.1/-6.5/18.7/0.121,NeedleRifleWeaponActor_C:-0.084/-0.196/-0.131/-0.8/78.5/-90.9/0.150
+# Belt magazine reach. How near your hand must come to the belt magazine to take it, in metres, for weapons
+# without their own. The global belt calibration sets it from the left stick.
+#reloadmagrad=0.15
 # Magazine position in your hand. Offset of the held magazine from your hand, in metres (right, up,
-# forward).
+# forward). Used when your arms are not drawn and the weapon has no hold of its own. To set where the
+# magazine sits for one weapon, use the menu's Calibrate magazine hold button instead: a practice
+# magazine goes in your hand, hold the grip to keep it still while you move your hand, let go, push the
+# stick left or right to change how your fingers hold it, and press the trigger to save. It is saved
+# for that weapon in halo_vr_reloads.json.
 #reloadhandoff=0.03,-0.03,0.03
 # Magazine angle in your hand. Rotation of the held magazine, in degrees (pitch, yaw, roll).
 #reloadhandrot=-90,0,0
@@ -493,17 +651,34 @@
 # weapon's measurement steady once it settles, so the game's running animation cannot move it;
 # 0 is the old behaviour.
 #zonesnap=1
-# Hide the arms while manual reload is on: 0 never, 1 always (default), 2 always, other method, 3 only
-# during a reload. A choice of your own for Hide the stock arms wins.
+# Hide the arms while manual reload is on: 0 never, 1 always, 2 always, other method, 3 only during a
+# reload. With Player IK (the default arms) your hands stay and hold the magazine unless you set this
+# yourself; with the old arms it defaults to 1. A choice of your own for Hide the stock arms wins.
 #reloadhidearms=1
 # Markers stay put in the room. 1 keeps the belt magazine, the grab dots and dropped magazines fixed in
 # the room when you move your head; 0 places them from your head, so they shift as it moves.
 #reloadroomanchor=1
 
 # ------------------------------------------------------------------------ RACK THE SLIDE (slidevr)
-# Rack grab reach. How close your other hand must be to the slide, pump or handle to grab it, in
-# metres.
-#slideradius=0.16
+# Charge handle grab reach. How close your other hand must be to the slide, pump or handle to grab it, in
+# cm. A weapon can set its own in halo_vr_reloads.json (chargeHandle.grabRadius; the Magnum and the SMG use 8).
+# While the gun is loaded and chambered, a grip inside the two-handed zone takes the gun, not the charge handle.
+# (Was slideradius, in metres; that name still works.)
+#chargehandleradius=16
+# Show grab zones. 1 draws a see-through sphere the size of each reach: on the slide, pump or handle, on a magazine
+# your hand can pull out of the gun, and at the mouth a magazine is pushed back in at -- red, green while your hand
+# (or the magazine in it) is inside. For setting them by eye: chargeHandle.grabOffset / grabRadius and
+# magazine.grabOffset / grabRadius / pullOut (cm) in halo_vr_reloads.json. It also draws the support grip zone
+# (see the next key). In the menu: Manual reload > Calibration.
+#slidemarker=0
+# Show the support grip zone. 1 draws the zone your other hand takes the gun two-handed in, as a see-through tube
+# along the barrel, on its own: red, green while your hand is in it, AMBER while your hand is in it but a grip
+# would not take the gun because the reload has that hand (the charge handle still needs racking and your hand is
+# on it too, or a magazine is in your hand). Set it per weapon with "Calibrate support grip zone". Needs Manual
+# reload on (reloadvr=1), which draws it.
+#gripzonemarker=0
+# Grab zone opacity. How see-through the zone spheres are: 0 invisible, 1 solid. Changes as you edit it.
+#slidemarkeralpha=0.35
 # Rack pull length. How far you pull the slide back before it clicks, in game units (0.012 is about
 # 3.7 cm).
 #slidetravel=0.03
@@ -530,7 +705,7 @@
 # Wrist HUD: moving contacts drawn as dots on the wrist motion tracker.
 #wristradar=1
 # Wrist HUD: where the panels sit (0 on the wrists, 1 on the sides of the weapon).
-#wristhudplacement=0
+#wristhudplacement=1
 # Left wrist panels. The game's HUD panels shown on your other hand's forearm, by name, separated by
 # commas.
 #wristhudclasses=WBP_ShieldHealthBar,WBP_WeaponCradle,WBP_GrenadeCradle
@@ -708,6 +883,23 @@
 # Game stick dead zone. When your steps go through the left stick, the game's own dead zone on the
 # stick, from 0 to 0.9.
 #roomscaledz=0.30
+# Bring the view back over the Spartan. Your steps walk him to you, but not while he is in the air
+# and not while you move him with the stick, so for that long your view stays where your head went:
+# beside him. Each of these slides your play space back over him while that motion hides it. Sideways
+# only: your height and where you face are untouched. All three are on; set one to 0 to turn it off.
+#
+# On a jump. 1 = the slide starts as he leaves the ground (the jump button, then him rising).
+#roomscalerecenterjump=1
+# On a jump: how long the slide takes, in seconds, from 0.05 to 1.
+#roomscalerecenterjumptime=0.20
+# When you start moving. 1 = the slide starts when you first push the movement stick.
+#roomscalerecenterstart=1
+# When you start moving: how long the slide takes, in seconds, from 0.05 to 1.
+#roomscalerecenterstarttime=0.20
+# While you move. 1 = for as long as the stick is held, the gap closes at a steady speed.
+#roomscalerecenterwalk=1
+# While you move: how fast the gap closes, in cm of your room a second, from 10 to 300.
+#roomscalerecenterwalkspeed=50.0
 
 # ------------------------------------------------------------------------- AUTO HEIGHT (heightcal)
 # Your view height in the game follows your head's height above your real floor, so you see the
@@ -791,6 +983,26 @@
 # Melee uses the steadied hands. 0 = swing melee reads your hands unsmoothed (how melee has always
 # felt), 1 = it reads the steadied hands like everything else.
 #handsmoothmelee=0
+# Two-handed line steadiness. While you hold a weapon with both hands, the line between your hands
+# (which aims it) is steadied too, with its own settings for each zoom level, so a zoomed two-handed
+# aim shakes less. Needs hand smoothing on. 0 = the line as your hands make it.
+#handsmoothline=1
+# Two-handed steadiness while not zoomed: higher is steadier, 0 is off, and every 10 more doubles it.
+# No upper limit. High values hold slow, small movement very still; a fast swing always gets through,
+# and the steadied aim never trails your hands by more than 4 degrees.
+#handsmoothlinestrength=30
+# Two-handed line follow speed while not zoomed. How quickly the steadying lets go as you swing the
+# weapon faster (per radian per second). Raise it if aiming feels laggy, lower it if it still shakes.
+#handsmoothlinebeta=5
+# Two-handed steadiness at the first zoom level: higher is steadier, 0 is off.
+#handsmoothlinezoom1strength=30
+# Two-handed line follow speed at the first zoom level.
+#handsmoothlinezoom1beta=5
+# Two-handed steadiness at the second zoom level (the sniper and the beam rifle): higher is steadier,
+# 0 is off.
+#handsmoothlinezoom2strength=45
+# Two-handed line follow speed at a further zoom level.
+#handsmoothlinezoom2beta=5
 
 # ------------------------------------------------------------ STABILITY FIXES (stabilityfixes)
 # While a changed settings file is read back in, the features that run off the game thread keep
@@ -837,13 +1049,20 @@
 # every two seconds -- so it is easy to A/B against one-handed.
 #twohand=1
 
+# Two-handed grab window, in milliseconds. The grip takes the gun only if you squeezed it at
+# most this long before your hand reached the grab spot (or with your hand already there). A
+# grip you were already holding -- carrying a magazine up to the gun, say -- never grabs the gun
+# just by coming near it. -1 grabs whenever the held grip reaches the spot (the old behaviour).
+# While your other hand holds a magazine or a shell it never grabs the gun at all.
+#twohandgrabms=200
+
 # Weapons that never two-hand, as a comma-separated list matched against the weapon's
 # internal name. A one-handed weapon has no barrel to grab, so a second hand there is
 # just the aim wandering for a reason you cannot see.
 #
-# The default covers Halo's one-handers -- the pistols, the Needler and the sword.
+# The default covers Halo's one-handers -- the pistols, the Needler, the sword and the SMG.
 # Clear it (twohanddeny=) to allow every weapon, or add your own entries.
-#twohanddeny=Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword
+#twohanddeny=Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword,SMG
 
 # ---------------------------------------------------------------- HANDLES THAT ARE NOT ON THE BARREL
 # Without a recorded handle, two-handed aiming expects your support hand ON the barrel line,
@@ -854,7 +1073,7 @@
 # points slightly away from its barrel when you do:
 #
 # You can record where a weapon's handle really is, once, and it is remembered for that
-# weapon. In the mod's Script UI, press "Calibrate weapon grip": the weapon FREEZES in place.
+# weapon. On the mod's menu (Calibration page), press "Calibrate weapon grip": the weapon FREEZES in place.
 # Put your support hand where that weapon's handle actually is, then press the button again
 # to save. Nothing else about the weapon's fit changes.
 #
@@ -875,12 +1094,17 @@
 # writes them into halo_vr_weapons.cfg, and deleting a line there holds that weapon like a
 # rifle again. Documented because a setting nobody can look up is a setting nobody can fix.
 #
-# wpngrip=<match>,<offy>,<offz>[,<atx>]
+# wpngrip=<match>,<offy>,<offz>[,<atx>[,<radius>,<min>,<max>]]
 #   match  substring of the weapon's internal name, e.g. FP_RocketLauncher
 #   offy   how far the handle sits to the side of the barrel, centimetres
 #   offz   ...and above or below it
 #   atx    how far along the barrel you were gripping when it was recorded. Kept for
 #          diagnosis only, never applied -- you may still grip anywhere along the handle.
+#   radius, min, max  this weapon's own grab zone, metres, in place of twohandradius /
+#          twohandmin / twohandmax: how far off the handle's line your hand may be, and how far
+#          along the barrel from your aim hand. Leave them off to use those settings.
+# Set all of this in the headset with the menu's Calibrate support grip zone: the zone shows as a
+# see-through tube on the gun (also with Show grab zones on), green while your hand is in it.
 #wpngrip=
 
 # ---------------------------------------------------------------- THE GRAB GUIDE
@@ -898,11 +1122,12 @@
 #grabguide=1
 #
 # What it draws.
-#   0 = the word "Grip" floating at your off hand (the default)
+#   2 = nothing (the default: your hand on the barrel, drawn with your arm, shows it)
+#   0 = the word "Grip" floating at your off hand
 #   1 = a beam drawn from your hand to the spot on the weapon that will latch
 # The label simply tells you the grip is available. The beam also tells you WHERE, which matters
 # more once there is more than one thing within reach.
-#grabguidemode=0
+#grabguidemode=2
 #
 # Colour, 0..1 each. The default is a pale cyan that reads against Halo's greens and browns.
 #grabguider=0.35
@@ -1054,30 +1279,22 @@
 #armhideall=1
 
 # ---------------------------------------------------------------- VR RELOAD
-# Two-stage reload. Press reload to DROP the mag -- the game is NOT told to
-# reload yet -- then physically fetch a fresh one from your belt and bring it
-# to the gun. The game's reload fires at the moment the mag goes in.
+# Manual reload. Tap reload to drop the magazine, take a fresh one from your
+# belt with your other hand, push it into the gun, then work the slide, pump
+# or charging handle. The trigger is dead while the magazine is out.
 #
-# Halo's reload is one atomic animation with no magazine object to manipulate,
-# so the physicality cannot come from the game. It comes from step one taking
-# the gun away: while the mag is out the trigger is dead and you have to do
-# something about it.
+# The game's own reload runs at the drop, out of sight. The gun stays empty
+# until your hands have finished, and its counter shows the rounds you loaded.
 #
-#   IDLE     -- press reload      --> MAG_OUT   (fire suppressed)
-#   MAG_OUT  -- left hand at belt + grip --> MAG_HELD
-#   MAG_OUT  -- press reload again --> IDLE     (cancel, mag re-seats)
-#   MAG_HELD -- release grip      --> MAG_OUT   (dropped it)
-#   MAG_HELD -- hand to the gun   --> reload fires, back to IDLE
+# No time limit. It stands down in vehicles, cutscenes, death and calibration.
 #
-# No timeout: it holds indefinitely. But it always releases on the kill switch,
-# in vehicles/cutscenes/death, and during calibration.
-#reloadvr=0
+# ON BY DEFAULT. The menu's Manual reload section has its switches, its calibrations and its
+# advanced settings. 0 gives you the game's own reload.
+#reloadvr=1
 
-# UNCONFIRMED MASKS -- verify both with mapbtnlog=1 before trusting them. This
-# profile's mapping is not obvious (mapfrom=0x2000 -> mapto=0x0200,
-# mapmenuback=0x4000), and a wrong mask means reload never starts or steals a
-# button you needed.
-# 0x4000 = X, this game's reload.
+# The gamepad button the reload sends: 0x4000 = X, this game's reload. A wrong value means
+# reload never starts or takes a button you needed; Log button presses (Support) shows what
+# your controller sends.
 #reloadmask=0x4000
 # Left grip -- what you hold to keep hold of the magazine.
 #reloadgrip=0x0100
@@ -1108,18 +1325,9 @@
 # you cannot physically complete is covered by reloadtimeout below.
 #reloadcancel=0
 
-# Seconds before an unfinished reload gives up, returns to idle and gives the
-# fire trigger back. 0 disables the watchdog.
-#
-# This is the safety net for a gesture that cannot be completed -- an awkward
-# seating position, tracking loss on your off hand, or simply changing your mind
-# mid-firefight. Without it the trigger stays swallowed until you enter a
-# vehicle or restart, which reads as "I can't shoot any more".
-#
-# It does NOT reload for you; it just gives the trigger back and says so in the
-# log. 6 s is several times a completed gesture, so it will not cut a slow
-# reload short.
-#reloadtimeout=6.0
+# Seconds before an unfinished reload gives up and puts the magazine back in.
+# 0 (the default) never gives up: a magazine in your hand waits for you.
+#reloadtimeout=0
 
 # Log every state transition -- the tuning instrument for the belt zone and
 # join distance.
@@ -1183,20 +1391,22 @@
 #magoffy=0.0
 #magoffz=0.0
 
-# How long to hold the reload button before it stops being a reload and becomes
-# the game's own action, milliseconds.
+# The reload button is ALSO Interact, Swap Weapon and Enter Vehicle, so it is
+# shared with the game:
 #
-# Both buttons this feature borrows already have jobs. The reload button is ALSO
-# Interact and Enter Vehicle -- swallowing it unconditionally cost a whole
-# chapter of vehicles -- and the left grip is Throw Grenade, so every magazine
-# grab was lobbing a frag.
+#   TAP  the reload button -> drops the magazine (the manual reload starts)
+#   HOLD the reload button -> the game's interact, swap and get-into-vehicle
 #
-#   TAP  the reload button -> VR reload starts, the game never sees it
-#   HOLD the reload button -> passes through, Interact / Enter Vehicle as normal
+# The game sees every press as it happens, so its own hold time is the only
+# wait. Its reload also starts on the press; you never see it, and your count
+# does not change. reloadhold is the longest press that still counts as a tap,
+# milliseconds. A press that swapped your weapon never counts as one.
+#reloadhold=250
 #
-# The grip is only swallowed while a magazine is expected or in hand, so
-# grenades work normally whenever you are not mid-reload.
-#reloadhold=500
+# 1 = the old behaviour: the game sees the press only once it is longer than
+# reloadhold, so a tap never reaches it -- but every hold action then waits
+# reloadhold first and the game's own hold after it.
+#reloadwithhold=0
 
 # The left grip belongs to US, not the game. It is the VR interaction button --
 # magazine grabs now, weapon holding later -- and a button that throws a grenade
@@ -1265,7 +1475,7 @@
 # wpnoff=RocketLauncher,0.0,-1.0,3.0
 
 # PER-WEAPON CAPTURE KEY. Does nothing on its own. A per-weapon fit is captured
-# from the Calibration panel ("Calibrate weapon pose -- THIS WEAPON only") and
+# from the menu's Calibration page ("Calibrate weapon pose -- THIS WEAPON only") and
 # saved with a trigger; it stores a DELTA for the weapon in your hands and
 # leaves the global calibration alone.
 #
@@ -1345,6 +1555,13 @@
 # How quickly your body then re-centres toward where you are facing, degrees per second. A
 # glance moves nothing; a sustained turn brings your gear around. 0 = never re-centre on its own.
 #holsteryawrate=10
+# The cone above holds only while you look DOWN at your gear, at least this many degrees below level,
+# so it stays still while you reach for it. Looking higher, your gear turns with where you face, for
+# muscle memory. -90 = the cone always holds (the old behaviour).
+#holsteryawlookdown=30
+# How quickly your gear catches up with where you face once you look up, seconds (a smooth ease,
+# not a snap). 0 = at once.
+#holsteryawcatch=0.12
 # Where your neck pivot sits relative to your eyes, metres. This is why looking down does not
 # drag the pouches forward off your chest. Both 0 restores the old head-anchored behaviour.
 #holsterneckdown=0.15
@@ -1363,7 +1580,7 @@
 # differ from your global scope fit WITHOUT re-fitting everything: each entry is a DELTA, and a
 # weapon with no entry sits exactly where the global fit puts it.
 #
-# You do not normally hand-write these. Open the mod's Script UI, press "Arm per-weapon scope
+# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Arm per-weapon scope
 # trim", then do the ordinary scope calibration while holding that weapon: raise the scope, hold
 # the scope calibration key, move the pane where you want it, release. The result is stored for
 # that weapon alone and written to halo_vr_weapons.cfg.
@@ -1437,16 +1654,15 @@
 # ================================== WORLD DETAIL & PERFORMANCE ==================================
 # The game decides what to keep drawn partly from where your AIM points rather than from where you
 # are looking. With motion controls those stopped being the same thing, so sweeping your hand away
-# from something could make it vanish while it was still in front of you. The mod works around it
-# by raising the distance at which things are culled, far enough that what you would notice stays
-# loaded. 40000 = 400 metres.
+# from something could make it vanish while it was still in front of you. The mod hands those
+# checks the view from your headset instead of the aim, which is enough on its own.
 #
-# This is the one setting in this file with a real frame-time cost: nothing inside that radius is
-# distance-culled any more. Raise it if you still see things pop out; lower it to buy performance
-# back.
+# cullfix=1 also raises the distance at which things you are not looking at are culled, to
+# culldist (40000 = 400 metres). It costs frame rate, because nothing inside that radius is
+# distance-culled any more. Turn it on only if distant things still pop out of view. Turning it
+# back off takes a game restart to restore the game's own distance.
+#cullfix=0
 #culldist=40000
-# 0 turns the override off entirely. The game returns to its own behaviour after a restart.
-#cullfix=1
 
 # ===================================== SUPPORT DIAGNOSTICS ======================================
 # Leave these at their defaults unless troubleshooting asks for them.

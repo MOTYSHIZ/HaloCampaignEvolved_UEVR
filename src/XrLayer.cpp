@@ -58,6 +58,9 @@
 // The SHIPPING attachment. Included after the OpenXR headers on purpose: XrLayerAbi.h pulls in the
 // same vendored copy, and both sides of the ABI must see one set of struct layouts.
 #include "XrLayerBridge.hpp"
+#include "FrameView.hpp"         // which frame is being presented, on our UEVR build
+#include "core/dev/SwitchTiming.hpp"
+#include "core/config/CfgRead.hpp"
 #include "core/WorldScale.hpp"      // cm per metre at the player's own scale, collapse-proof
 #include "core/XrDisplayTime.hpp"
 
@@ -70,11 +73,100 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#if HALO_VR_DEV
+#include "Math.hpp"
+#include <cstdio>
+#include <thread>
+#endif
+
+namespace halo {
+// MotionAimControl.cpp: the mod's one pose read (callable off the game thread; the render pass uses it). Declared
+// here rather than included: that header's globals collide with this file's own.
+bool get_pose(UEVR_TrackedDeviceIndex idx, Vec3* pos, Quat* rot, bool use_aim);
+} // namespace halo
 
 using uevr::API;
 
 namespace halo {
+#if HALO_VR_DEV
+// The aim hand as the mod reads it (MotionAimControl.hpp), for the frame trace. Declared alone: that
+// header's globals share names with this file's own.
+bool get_pose(UEVR_TrackedDeviceIndex idx, Vec3* pos, Quat* rot, bool use_aim);
+#endif
 namespace {
+
+#if HALO_VR_DEV
+// THE AIM FRAME'S PLACEMENT, RECORDED (scopeframetrace=N): one row per rendered frame while the frame is
+// up, then written to aimframe_trace_frames.csv in the profile folder. Directions are unit vectors: the
+// frame's and the weapon rig's in the camera's own axes (UE: x forward, y right, z up), the aim hand's in
+// the head's (OpenXR: -z forward, x right, y up), so each says what the eye sees move.
+struct FrameTraceRow {
+    int64_t  us;
+    uint32_t tick;
+    float    fx, fy, fz;   // the frame, from the eye
+    float    rx, ry, rz;   // the weapon rig's forward
+    float    hx, hy, hz;   // the aim hand's forward
+};
+std::vector<FrameTraceRow> g_ftrace;
+bool                       g_ftrace_done = false;
+
+int64_t trace_now_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void frame_trace_write(std::vector<FrameTraceRow> rows) {
+    char path[MAX_PATH] = {0};
+    const char* appdata = std::getenv("APPDATA");
+    if (appdata == nullptr) return;
+    _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\UnrealVRMod\\HaloCampaignEvolved\\aimframe_trace_frames.csv",
+                appdata);
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "w") != 0 || f == nullptr) return;
+    std::fprintf(f, "us,tick,fx,fy,fz,rx,ry,rz,hx,hy,hz\n");
+    for (const FrameTraceRow& r : rows) {
+        std::fprintf(f, "%lld,%u,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n", (long long)r.us, r.tick, r.fx, r.fy,
+                     r.fz, r.rx, r.ry, r.rz, r.hx, r.hy, r.hz);
+    }
+    std::fclose(f);
+}
+
+// One rendered frame of the trace. `dir` is the frame's world direction from the eye, `rig` the rig's
+// world forward; both are put in the camera's axes from the view rotator.
+void frame_trace_step(uint32_t tick, Vec3 dir, Vec3 rig, float view_yaw, float view_pitch, float view_roll) {
+    const int want = g_cfg.scope_frame_trace;
+    if (want <= 0) { g_ftrace.clear(); g_ftrace_done = false; return; }
+    if (g_ftrace_done) return;
+    const double D2R = 0.01745329252;
+    const double p = view_pitch * D2R, y = view_yaw * D2R, r = view_roll * D2R;
+    const double cp = std::cos(p), sp = std::sin(p), cy = std::cos(y), sy = std::sin(y), cr = std::cos(r), sr = std::sin(r);
+    const double X[3] = {cp * cy, cp * sy, sp};
+    const double Y[3] = {sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp};
+    const double Z[3] = {-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp};
+    auto local = [&](const Vec3& v) {
+        return Vec3{(float)(v.x * X[0] + v.y * X[1] + v.z * X[2]), (float)(v.x * Y[0] + v.y * Y[1] + v.z * Y[2]),
+                    (float)(v.x * Z[0] + v.y * Z[1] + v.z * Z[2])};
+    };
+    const Vec3 fl = local(dir), rl = local(rig);
+    Vec3 hand{0.0f, 0.0f, 0.0f};
+    auto* vr = API::get()->param()->vr;
+    Vec3 hp{}, cpos{};
+    Quat hq{0.0f, 0.0f, 0.0f, 1.0f}, cq{0.0f, 0.0f, 0.0f, 1.0f};
+    if (vr != nullptr && get_pose(vr->get_hmd_index(), &hp, &hq, false) &&
+        get_pose(vr->get_right_controller_index(), &cpos, &cq, true)) {
+        const Quat hinv{-hq.x, -hq.y, -hq.z, hq.w};
+        hand = quat_rotate(hinv, quat_rotate(cq, Vec3{0.0f, 0.0f, -1.0f}));
+    }
+    g_ftrace.push_back(FrameTraceRow{trace_now_us(), tick, fl.x, fl.y, fl.z, rl.x, rl.y, rl.z, hand.x, hand.y, hand.z});
+    if ((int)g_ftrace.size() >= want) {
+        g_ftrace_done = true;
+        std::thread(frame_trace_write, std::move(g_ftrace)).detach();
+        g_ftrace.clear();
+        API::get()->log_info("[Halo-CampE-UEVR] XRLAYER: AIM FRAME trace: %d rendered frames recorded, writing "
+                             "aimframe_trace_frames.csv", want);
+    }
+}
+#endif
 
 constexpr const char* TAG = "[Halo-CampE-UEVR] XRLAYER:";
 
@@ -117,6 +209,9 @@ struct XrFns {
     // OPTIONAL -- where the head is at the frame's display time, for the reticule front clamp
     // (xrlayerreticlefront). Without it the clamp stays off and says so once; nothing else uses it.
     PFN_xrLocateSpace              locate_space           = nullptr;
+    // OPTIONAL -- the runtime's name, for the one rule that is a SteamVR workaround (keep places). Without
+    // it the runtime counts as unknown.
+    PFN_xrGetInstanceProperties    get_instance_props     = nullptr;
     bool ok = false;
 };
 XrFns g_xr;
@@ -134,6 +229,7 @@ bool g_resolve_waiting = false;
 // True once the API layer has accepted our end-frame callback. The hook rung has g_hook_id; this is
 // its counterpart, and remove_hook() must clear whichever one is set.
 bool g_bridge_cb = false;
+std::atomic<bool> g_bridge_cb_live{false};   // the same, for the submit thread to read
 
 const char* tier_name(XrAttachTier t) {
     switch (t) {
@@ -210,6 +306,7 @@ bool resolve_openxr() {
             f.get_system        = (PFN_xrGetSystem)                lget("xrGetSystem");
             f.get_system_props  = (PFN_xrGetSystemProperties)      lget("xrGetSystemProperties");
             f.locate_space      = (PFN_xrLocateSpace)              lget("xrLocateSpace");
+            f.get_instance_props = (PFN_xrGetInstanceProperties)   lget("xrGetInstanceProperties");
 
             // NOTE WHAT IS DELIBERATELY NOT REQUIRED: xrEndFrame. On this rung the LAYER owns that
             // call and we never make it, so demanding it would fail the shipping route over a
@@ -257,6 +354,7 @@ bool resolve_openxr() {
     // dispatch table. Nothing here is added to `all` -- see the struct.
     g_xr.get_system         = (PFN_xrGetSystem)          get("xrGetSystem");
     g_xr.get_system_props   = (PFN_xrGetSystemProperties)get("xrGetSystemProperties");
+    g_xr.get_instance_props = (PFN_xrGetInstanceProperties)get("xrGetInstanceProperties");
     // xrLocateSpace is NOT resolved through get(): get() marks the whole set MIXED when any one
     // answer comes from another tier, and an optional helper must never be able to refuse this rung.
     // It is taken only from the tier everything else came from, and dropped otherwise.
@@ -345,6 +443,13 @@ struct Frame {
 
 std::atomic<uint32_t> g_seq{0};
 Frame                 g_frame{};         // guarded by g_seq
+// THE SAME, KEPT PER KIND: [1] the newest made while the Aim Frame was up, [0] the newest made while it
+// was not. On our UEVR build the submit knows which kind of frame it is presenting (FrameView.hpp), and
+// the frame being presented is one or two frames older than the newest snapshot. Around a switch the
+// newest is the other kind, so the submit takes the newest of its own kind: the quads are the ones made
+// for that kind of frame, and nothing is drawn for a frame it does not belong to.
+Frame                 g_frame_kind[2]{};    // guarded by g_seq
+bool                  g_frame_kind_have[2]{};
 std::atomic<uint32_t> g_game_tick{0};
 
 // The TICK-RATE half: which world point, and how big. Written by xrlayer_notice_reticule /
@@ -382,6 +487,15 @@ std::atomic<bool>     g_tgt_headrel[XRLAYER_SLOTS]{};
 // rate as mono camera + R(view base) . offset, against the base rotation noted for that frame.
 std::atomic<bool>     g_tgt_viewrel[XRLAYER_SLOTS]{};
 std::atomic<float>    g_vb_pitch{0.0f}, g_vb_yaw{0.0f}, g_vb_roll{0.0f};
+// TARGET RIDES A TRACKED DEVICE (see xrlayer_set_quad_device_relative): a point in that device's own frame, room
+// metres, rebuilt at render rate from the device's and the head's poses read THERE, then placed against the mono camera
+// and this frame's view base. The published world target stays as the fallback for a frame the poses do not read.
+std::atomic<bool>     g_tgt_devrel[XRLAYER_SLOTS]{};
+std::atomic<int>      g_dev_idx[XRLAYER_SLOTS]{};
+std::atomic<bool>     g_dev_aim[XRLAYER_SLOTS]{};
+std::atomic<float>    g_dev_lx[XRLAYER_SLOTS]{}, g_dev_ly[XRLAYER_SLOTS]{}, g_dev_lz[XRLAYER_SLOTS]{}, g_dev_up[XRLAYER_SLOTS]{};
+std::atomic<float>    g_dev_vx[XRLAYER_SLOTS]{}, g_dev_vy[XRLAYER_SLOTS]{}, g_dev_vz[XRLAYER_SLOTS]{};   // the head-yaw offset
+std::atomic<float>    g_piv_r[XRLAYER_SLOTS]{}, g_piv_u[XRLAYER_SLOTS]{};   // xrlayer_set_quad_pivot, UE cm
 // The MONO camera the head-relative offsets were measured against, published for readers on the
 // SUBMIT thread that need to turn an offset back into a world point. note_eye writes it every
 // frame. Anything reading g_tgt_* for WORLD-SPACE maths must add this back when the slot's
@@ -390,6 +504,9 @@ std::atomic<float>    g_vb_pitch{0.0f}, g_vb_yaw{0.0f}, g_vb_roll{0.0f};
 // only ever hold a world position.
 std::atomic<float>    g_mono_view_x{0.0f}, g_mono_view_y{0.0f}, g_mono_view_z{0.0f};
 std::atomic<bool>     g_mono_view_have{false};
+// xrlayer_head_pos: the rendered centre eye, as xrlayer_note_eye computed it for this frame.
+std::atomic<float>    g_head_x{0.0f}, g_head_y{0.0f}, g_head_z{0.0f};
+std::atomic<bool>     g_head_have{false};
 
 // The RENDER-RATE half: each eye's last rendered position, so their midpoint gives the head.
 std::atomic<float>    g_eye_x[2]{}, g_eye_y[2]{}, g_eye_z[2]{};
@@ -398,25 +515,75 @@ std::atomic<bool>     g_eye_have[2]{};
 // xrlayermonoflat note in Config.hpp). Written by xrlayer_note_eye, read for the state line.
 std::atomic<bool>     g_mono_flat_active{false};
 
-void publish(const Frame& f) {
+void publish(const Frame& f, int kind) {
     const uint32_t seq = g_seq.load(std::memory_order_relaxed);
     g_seq.store(seq + 1, std::memory_order_release);       // -> odd
     std::atomic_thread_fence(std::memory_order_release);
     g_frame = f;
+    g_frame_kind[kind & 1] = f;
+    g_frame_kind_have[kind & 1] = true;
     std::atomic_thread_fence(std::memory_order_release);
     g_seq.store(seq + 2, std::memory_order_release);       // -> even
 }
 
 bool read_snapshot(Frame* out) {
-    for (int attempt = 0; attempt < 4; ++attempt) {
+    // 32 tries with a pause: the writer's window is two ~800-byte copies, and giving up drops every quad
+    // for this frame, so it is worth waiting the few hundred nanoseconds out.
+    for (int attempt = 0; attempt < 32; ++attempt) {
         const uint32_t a = g_seq.load(std::memory_order_acquire);
-        if ((a & 1u) != 0u) continue;                       // writer mid-update
+        if ((a & 1u) != 0u) { YieldProcessor(); continue; }   // writer mid-update
         std::atomic_thread_fence(std::memory_order_acquire);
         *out = g_frame;
         std::atomic_thread_fence(std::memory_order_acquire);
         if (g_seq.load(std::memory_order_acquire) == a) return true;
     }
     return false;                                           // contended; skip this frame
+}
+
+// The newest snapshot of one kind (g_frame_kind), or the newest of any kind before one of that kind exists.
+bool read_snapshot_kind(int kind, Frame* out) {
+    for (int attempt = 0; attempt < 32; ++attempt) {   // as read_snapshot
+        const uint32_t a = g_seq.load(std::memory_order_acquire);
+        if ((a & 1u) != 0u) { YieldProcessor(); continue; }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        *out = g_frame_kind_have[kind & 1] ? g_frame_kind[kind & 1] : g_frame;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (g_seq.load(std::memory_order_acquire) == a) return true;
+    }
+    return false;
+}
+
+// THE LAYER MODE, PER PRESENTED FRAME. The Aim Frame drops the app's layers (mode 7) and shows the eye image
+// on its own quad. Switched from the game thread, mode 7 reached the one or two frames still on their way to
+// present, which were not made for it. While our layer calls back into the submit, the submit sets it
+// instead, on the same frames it submits the Aim Frame's list: 7 on the Aim Frame's own frames, otherwise what
+// the game thread asks for (the cutscene modes). On our UEVR build "the Aim Frame's frames" is exact (the frame
+// view tags each presented frame); on any other backend (PureDark's AFW, stock) it is the frame's flag as the
+// submit reads it, so the mode and the list still change on the same frame. One writer: while this runs, the
+// game thread only stores its wish (xrlayer_set_layer_mode_game).
+//
+// REGISTERED IS NOT RUNNING. The game thread hands the mode over only while the submit has actually called
+// back recently (kSubmitFreshMs), not merely while the callback is registered: a layer that stops calling it
+// (a session ending, a runtime that skips our layer) would otherwise leave nobody sending the mode, and a
+// cutscene would stay in stereo. When the submit comes back after such a gap it forgets what it last sent,
+// because the game thread may have sent something else meanwhile.
+std::atomic<int>      g_layer_mode_game{0};
+int                   g_layer_mode_sent = -1;   // submit thread only
+// Aim Frame frames submitted without the frame quad, so with the app's picture kept (produce_layers).
+std::atomic<uint32_t> g_frame_no_quad{0};
+std::atomic<uint64_t> g_submit_seen_ms{0};      // GetTickCount64 of the submit's last call, 0 = never
+constexpr uint64_t    kSubmitFreshMs = 250;
+
+// The submit thread's own question: it is running, so it owns the mode whenever the callback is registered.
+bool submit_owns_layer_mode() {
+    return g_bridge_cb_live.load(std::memory_order_acquire);
+}
+
+// Any thread: is the submit calling back often enough to be trusted with the mode?
+bool submit_owns_layer_mode_now() {
+    if (!g_bridge_cb_live.load(std::memory_order_acquire)) return false;
+    const uint64_t seen = g_submit_seen_ms.load(std::memory_order_acquire);
+    return seen != 0 && GetTickCount64() - seen < kSubmitFreshMs;
 }
 
 // ============================================================================================
@@ -482,6 +649,24 @@ std::atomic<uint32_t> g_text_in_ms{0}, g_text_hold_ms{0}, g_text_out_ms{0};
 uint32_t              g_text_up_gen = 0;
 int                   g_text_up_level = -1;      // alpha step last written (0..kTextSteps)
 std::atomic<bool>     g_text_reupload{false};    // fill_upload wiped the cell: write it again
+
+// ---- THE RELOAD PROMPT (slot 14): the text panel's machinery, its own copy -------------------------
+std::mutex            g_prompt_mx;
+std::vector<uint8_t>  g_prompt_px;               // premultiplied RGBA, the prompt cell's size; g_prompt_mx
+std::atomic<uint32_t> g_prompt_gen{0};
+std::atomic<uint64_t> g_prompt_t0{0};
+std::atomic<uint32_t> g_prompt_in_ms{0}, g_prompt_hold_ms{0}, g_prompt_out_ms{0};
+uint32_t              g_prompt_up_gen = 0;
+int                   g_prompt_up_level = -1;
+std::atomic<bool>     g_prompt_reupload{false};
+// THE RELOAD RING (slot 13): the fill step the game thread wants, -1 = hidden; the step the submit
+// thread last wrote into the staging buffer; and a re-write after fill_upload wiped the cell.
+constexpr int         kRingSteps = 32;
+std::atomic<int>      g_ring_level{-1};
+std::atomic<float>    g_ring_alpha{0.7f};
+std::atomic<float>    g_ring_thick{1.0f};   // reloadringthick: the band's width against the ring's own size (1 = as drawn before)
+int                   g_ring_up_level = -2;
+std::atomic<bool>     g_ring_reupload{false};
 constexpr int         kTextSteps = 16;           // fade resolution: 16 rewrites over a fade, no more
 
 // The generated ring's cell edge when no atlas is built (nav off) -- kept as its own name so the
@@ -544,6 +729,8 @@ std::atomic<float> g_slot_up_x[XRLAYER_SLOTS]{},  g_slot_up_y[XRLAYER_SLOTS]{}, 
 // HOW MANY COMPOSITION LAYERS THE RUNTIME WILL ACCEPT, from xrGetSystemProperties. 0 = not queried
 // (fall back to XR_MIN_COMPOSITION_LAYERS_SUPPORTED, never to "unlimited").
 uint32_t g_max_layers = 0;
+// Whether the OpenXR runtime is SteamVR's: -1 unknown (not asked yet, or the query failed), 0 no, 1 yes.
+std::atomic<int> g_runtime_steamvr{-1};
 // The format the RUNTIME chose, and the two things that have to follow from it. Neither may be
 // assumed: a B8G8R8A8 bitmap copied into an R8G8B8A8 image is not a colour bug, it is an invalid
 // copy (the two are different DXGI families and CopyTextureRegion requires a shared typeless
@@ -976,6 +1163,25 @@ std::atomic<bool>  g_rig_have{false};
 // the control arm publishes no orientation at all and still needs its position corrected.
 std::atomic<float> g_slot_rp_x[XRLAYER_SLOTS]{}, g_slot_rp_y[XRLAYER_SLOTS]{}, g_slot_rp_z[XRLAYER_SLOTS]{};
 std::atomic<bool>  g_slot_rig_pos[XRLAYER_SLOTS]{};
+std::atomic<bool>  g_pane_is_eye_image{false};   // xrlayer_set_pane_is_eye_image
+float              g_frame_dist_m = 0.0f;        // where the pane last went, metres; the snapshot builder's own
+// xrlayer_set_frame_render_dir: this rendered frame's Aim Frame direction (UE world) and distance (cm).
+std::atomic<float>    g_frd_x{1.0f}, g_frd_y{0.0f}, g_frd_z{0.0f}, g_frd_dist{0.0f};
+std::atomic<uint64_t> g_frd_at_ms{0};   // when it was set (GetTickCount64); 0 = none
+
+// The frame direction, if one was set in the last 100 ms (a frame that stops rendering, a load, falls back
+// to the rig's placement rather than holding a stale direction).
+bool frame_render_dir(Vec3* dir, float* dist_cm) {
+    const uint64_t at = g_frd_at_ms.load(std::memory_order_acquire);
+    if (at == 0 || GetTickCount64() - at > 100) return false;
+    *dir = Vec3{g_frd_x.load(std::memory_order_relaxed), g_frd_y.load(std::memory_order_relaxed),
+                g_frd_z.load(std::memory_order_relaxed)};
+    *dist_cm = g_frd_dist.load(std::memory_order_relaxed);
+    return *dist_cm > 0.0f;
+}
+std::atomic<float> g_frame_hud_width{1.0f};      // xrlayer_set_frame_hud_width
+std::atomic<bool>  g_frame_keep_places{false};   // xrlayer_set_frame_keep_places
+std::atomic<float> g_frame_keep_aspect{0.5625f};
 std::atomic<float> g_slot_rig_fx[XRLAYER_SLOTS]{}, g_slot_rig_fy[XRLAYER_SLOTS]{}, g_slot_rig_fz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_rx[XRLAYER_SLOTS]{}, g_slot_rig_ry[XRLAYER_SLOTS]{}, g_slot_rig_rz[XRLAYER_SLOTS]{};
 std::atomic<float> g_slot_rig_ux[XRLAYER_SLOTS]{}, g_slot_rig_uy[XRLAYER_SLOTS]{}, g_slot_rig_uz[XRLAYER_SLOTS]{};
@@ -1053,6 +1259,35 @@ constexpr int RING_DIM = 128;
 // THE RING, with its geometry passed in (fractions of the cell): the reticule's fallback ring and the
 // vehicle aim marker are the same drawing with different numbers, tuned apart. dot_frac <= 0 draws no
 // centre dot at all (a zero-radius dot still feathers into a faint speck at the centre pixel).
+// THE RELOAD RING'S ART: a faint full track and, over it, the filled arc from 12 o'clock clockwise.
+// Premultiplied white, in the swapchain's channel order. `fill` 0..1.
+void generate_arc(uint8_t* out, int dim, size_t stride, float fill, float a, bool bgra, float thick = 1.0f) {
+    const float kPi = 3.14159265f;
+    const float c  = (float)dim * 0.5f - 0.5f;
+    const float R  = (float)dim * 0.44f;   // radius, px
+    const float T  = (float)dim * 0.030f * thick;  // half-thickness, px
+    const float AA = 1.25f;
+    const float sweep = fill * 2.0f * kPi;
+    for (int y = 0; y < dim; ++y) {
+        for (int x = 0; x < dim; ++x) {
+            const float dx = (float)x - c, dy = (float)y - c;
+            const float d  = std::sqrt(dx * dx + dy * dy);
+            float band = 1.0f - (std::fabs(d - R) - T) / AA;
+            if (band > 1.0f) band = 1.0f;
+            if (band < 0.0f) band = 0.0f;
+            // Angle from 12 o'clock, clockwise, 0..2pi (image y grows downward).
+            float ang = std::atan2(dx, -dy);
+            if (ang < 0.0f) ang += 2.0f * kPi;
+            const float on = (ang <= sweep) ? 1.0f : 0.25f;   // the track shows faintly ahead of the fill
+            const float cov = band * on * a;
+            uint8_t* p = out + (size_t)y * stride + (size_t)x * 4;
+            const uint8_t v = (uint8_t)(cov * 255.0f + 0.5f);
+            p[0] = v; p[1] = v; p[2] = v; p[3] = v;
+            (void)bgra;   // white: the same bytes in either channel order
+        }
+    }
+}
+
 void generate_ring(uint8_t* out, int dim, size_t stride, float r, float g, float b, float a, bool bgra,
                    float radius_frac, float thick_frac, float dot_frac) {
     const float c  = (float)dim * 0.5f - 0.5f;
@@ -1437,8 +1672,11 @@ bool fill_upload(float r, float g, float b, float a) {
         }
     }
     // The text panel's cell is left at zero here like any unfed cell -- and this pass has just wiped
-    // whatever notice it held, so the submit thread writes the current one back in.
+    // whatever notice it held, so the submit thread writes the current one back in. The reload ring's
+    // cell likewise.
     g_text_reupload.store(true, std::memory_order_relaxed);
+    g_ring_reupload.store(true, std::memory_order_relaxed);
+    g_prompt_reupload.store(true, std::memory_order_relaxed);
 
     void* mapped = nullptr;
     D3D12_RANGE none{0, 0};
@@ -1503,6 +1741,79 @@ bool text_upload_step(uint64_t now) {
     g_text_up_gen = gen;
     g_text_up_level = level;
     g_text_reupload.store(false, std::memory_order_relaxed);
+    return true;
+}
+
+// THE RELOAD PROMPT'S STAGING WRITE (slot 14): text_upload_step's terms exactly, on its own state.
+bool prompt_upload_step(uint64_t now) {
+    const Cell& tc = g_cell[XRLAYER_SLOT_PROMPT];
+    if (tc.dim <= 0 || g_upload == nullptr) return false;
+    const uint32_t gen = g_prompt_gen.load(std::memory_order_acquire);
+    const uint64_t t0  = g_prompt_t0.load(std::memory_order_relaxed);
+    const uint64_t fin = g_prompt_in_ms.load(std::memory_order_relaxed);
+    const uint64_t hld = g_prompt_hold_ms.load(std::memory_order_relaxed);
+    const uint64_t fot = g_prompt_out_ms.load(std::memory_order_relaxed);
+    float a = 0.0f;
+    if (gen != 0 && t0 != 0 && now >= t0) {
+        const uint64_t t = now - t0;
+        if (t < fin)                    a = (float)t / (float)fin;
+        else if (t < fin + hld)         a = 1.0f;
+        else if (t < fin + hld + fot)   a = 1.0f - (float)(t - fin - hld) / (float)fot;
+    }
+    const int level = (int)(a * (float)kTextSteps + 0.5f);
+    const bool reup = g_prompt_reupload.load(std::memory_order_relaxed);
+    if (gen == g_prompt_up_gen && level == g_prompt_up_level && !reup) return false;
+    if (g_fence != nullptr && g_fence_v != 0 && g_fence->GetCompletedValue() < g_fence_v) return false;
+    std::unique_lock<std::mutex> lk(g_prompt_mx, std::try_to_lock);
+    if (!lk.owns_lock()) return false;
+
+    const int w = tc.dim, h = cell_h(tc);
+    const bool have = g_prompt_px.size() == (size_t)w * (size_t)h * 4;
+    const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                           ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    void* mapped = nullptr;
+    D3D12_RANGE none{0, 0};
+    if (FAILED(g_upload->Map(0, &none, &mapped)) || mapped == nullptr) return false;
+    const uint32_t sc = (uint32_t)(level * 256 / kTextSteps);   // 0..256
+    for (int y = 0; y < h; ++y) {
+        uint8_t* d = (uint8_t*)mapped + (size_t)(tc.y + y) * row_pitch + (size_t)tc.x * 4;
+        if (!have || level <= 0) { memset(d, 0, (size_t)w * 4); continue; }
+        const uint8_t* s = g_prompt_px.data() + (size_t)y * (size_t)w * 4;
+        if (level >= kTextSteps) { memcpy(d, s, (size_t)w * 4); continue; }
+        for (int i = 0; i < w * 4; ++i) d[i] = (uint8_t)(((uint32_t)s[i] * sc) >> 8);
+    }
+    g_upload->Unmap(0, nullptr);
+    g_prompt_up_gen = gen;
+    g_prompt_up_level = level;
+    g_prompt_reupload.store(false, std::memory_order_relaxed);
+    return true;
+}
+
+// THE RELOAD RING'S STAGING WRITE. SUBMIT THREAD, on the text panel's terms: only when the fill moved a
+// step (or fill_upload wiped the cell), never blocking -- skipped while the GPU may still be copying from
+// the staging buffer. A 128 px cell, 32 steps over a reload: nothing per frame while nothing changes.
+bool ring_upload_step() {
+    const Cell& rc = g_cell[XRLAYER_SLOT_RELOAD];
+    if (rc.dim <= 0 || g_upload == nullptr) return false;
+    const int level = g_ring_level.load(std::memory_order_relaxed);
+    const bool reup = g_ring_reupload.load(std::memory_order_relaxed);
+    if (level == g_ring_up_level && !reup) return false;
+    if (g_fence != nullptr && g_fence_v != 0 && g_fence->GetCompletedValue() < g_fence_v) return false;
+    const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                           ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    void* mapped = nullptr;
+    D3D12_RANGE none{0, 0};
+    if (FAILED(g_upload->Map(0, &none, &mapped)) || mapped == nullptr) return false;
+    uint8_t* const cell0 = (uint8_t*)mapped + (size_t)rc.y * row_pitch + (size_t)rc.x * 4;
+    if (level < 0) {
+        for (int y = 0; y < rc.dim; ++y) memset(cell0 + (size_t)y * row_pitch, 0, (size_t)rc.dim * 4);
+    } else {
+        generate_arc(cell0, rc.dim, row_pitch, (float)level / (float)kRingSteps,
+                     g_ring_alpha.load(std::memory_order_relaxed), g_is_bgra, g_ring_thick.load(std::memory_order_relaxed));
+    }
+    g_upload->Unmap(0, nullptr);
+    g_ring_up_level = level;
+    g_ring_reupload.store(false, std::memory_order_relaxed);
     return true;
 }
 
@@ -1704,7 +2015,7 @@ constexpr D3D12_RESOURCE_STATES ENGINE_SRC_COLOR =
 // Every upstream instrument said "healthy", because every upstream stage WAS healthy. The one
 // question none of them asked is whether the pixels the quad points at survived the frame.
 bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool guide_cell, bool text_cell,
-               bool vehaim_cell) {
+               bool vehaim_cell, bool reload_cell, bool prompt_cell) {
     if (dst == nullptr || g_list == nullptr || g_queue == nullptr) return false;
 
     // Pick this frame's allocator and wait ONLY if the GPU has not finished what that allocator
@@ -1763,9 +2074,11 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
 
     // The staging-buffer path: either the WHOLE generated atlas (nothing captured yet), or the
     // GENERATED cells laid back over a captured atlas -- cell 0 for the reticule's stale fall-back,
-    // the guide's cell whenever the guide is being drawn, the text panel's while a notice shows, and the
-    // vehicle-facing marker's while it is posed.
-    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell) {
+    // the guide's cell whenever the guide is being drawn, the text panel's while a notice shows, the
+    // vehicle-facing marker's while it is posed, the reload ring's and the reload prompt's while they show.
+    // Every generated cell that can be posed must be a term here: the CopyResource above has just written
+    // the captured atlas, in which that cell is empty, so a cell left out is submitted as a clear quad.
+    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell || reload_cell || prompt_cell) {
         const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
                                ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
 
@@ -1818,6 +2131,10 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
             if (text_cell)   lay_back(g_cell[XRLAYER_SLOT_TEXT]);
             // The vehicle-facing marker's ring, likewise: only while it is posed.
             if (vehaim_cell) lay_back(g_cell[XRLAYER_SLOT_VEHAIM]);
+            // The reload ring, likewise: only while it is posed.
+            if (reload_cell) lay_back(g_cell[XRLAYER_SLOT_RELOAD]);
+            // The reload prompt, on the text panel's terms: only while one is posed.
+            if (prompt_cell) lay_back(g_cell[XRLAYER_SLOT_PROMPT]);
         }
     }
 
@@ -2169,11 +2486,13 @@ XrVector3f xr_rotate(const XrQuaternionf& q, const XrVector3f& v) {
 // snapshot as the target position.
 // `flat_m` > 0 slides the quad out along its own ray to that many metres with its angular size
 // held -- the Mono rendering method's zero-disparity placement (see the call site). 0 = real depth.
+// `face_eye` turns a quad WITH an orientation of its own to face the eye as well (see the swing).
 bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
                   float cam_yaw, float cam_pitch, float cam_roll,
                   float world_cm, float hold_cm, float flat_m,
                   XrPosef* out_pose, float* out_size_m, float* out_ang,
-                  const XrQuaternionf* orient = nullptr) {
+                  const XrQuaternionf* orient = nullptr, float piv_r_cm = 0.0f, float piv_u_cm = 0.0f,
+                  bool face_eye = false) {
     const Mirror m = mirror_load();
 
     auto* p = API::get()->param();
@@ -2305,7 +2624,19 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
     // fallback above agrees (identity orientation, position at -Z). UEVR's own quad builder in
     // OverlayComponent.cpp reads the same way. If this sign is nonetheless wrong the reticule faces
     // away and vanishes -- check a composited capture, do not re-reason about it.
-    {
+    //
+    // ONLY FOR A QUAD WITH NO ORIENTATION OF ITS OWN. The swing is a rotation by however far the head
+    // points away from the quad, so composed under a caller's orientation it turned that orientation
+    // with the head: the Aim Frame, 100 degrees wide, tipped away at whichever corner the player turned
+    // to face. Every oriented quad (the frame, the scope pane, the wrist panels, the vehicle ring)
+    // carried it; head-on the swing is identity, so they look exactly as before when looked at.
+    //
+    // A QUAD THAT KEEPS ITS OWN ORIENTATION BUT MUST STILL FACE YOU (`face_eye`): the reticule with
+    // xrlayerroll=0 (the default) carries one -- the view's forward with world up, so it never rolls --
+    // and skipping the swing for it left it parallel to the view plane, edge-on at the sides of the view
+    // (reported 2026-11-29). For such a quad the swing is taken from the COMPOSED orientation's own
+    // facing axis, after the override, so it turns that quad onto the eye ray and nothing else.
+    auto swing_to_eye = [&](XrQuaternionf q) -> XrQuaternionf {
         const XrVector3f to_head{head_p.x - out_pose->position.x,
                                  head_p.y - out_pose->position.y,
                                  head_p.z - out_pose->position.z};
@@ -2316,7 +2647,7 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
         if (len2 > 1.0e-4f) {
             const float inv = 1.0f / std::sqrt(len2);
             const XrVector3f b{to_head.x * inv, to_head.y * inv, to_head.z * inv};
-            const XrVector3f a = xr_rotate(head_q, XrVector3f{0.0f, 0.0f, 1.0f});
+            const XrVector3f a = xr_rotate(q, XrVector3f{0.0f, 0.0f, 1.0f});
 
             const float dot = a.x * b.x + a.y * b.y + a.z * b.z;
             // dot ~ -1 is a 180-degree swing with no defined axis. It cannot happen for a reticule
@@ -2333,12 +2664,14 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
                 if (n2 > 1.0e-12f) {
                     const float ninv = 1.0f / std::sqrt(n2);
                     swing.x *= ninv; swing.y *= ninv; swing.z *= ninv; swing.w *= ninv;
-                    // Swing is in the layer's space, so it composes on the LEFT of head_q.
-                    head_q = xr_mul(swing, head_q);
+                    // Swing is in the layer's space, so it composes on the LEFT.
+                    return xr_mul(swing, q);
                 }
             }
         }
-    }
+        return q;
+    };
+    if (orient == nullptr) head_q = swing_to_eye(head_q);
     // THE OVERRIDE IS HEAD-LOCAL AND COMPOSES ON THE RIGHT OF head_q -- exactly mirroring how the
     // POSITION is built a few lines above (head position + head_q applied to a head-local offset).
     // The caller's directions were converted into head-local XR axes by the same ue_offset_to_xr()
@@ -2346,9 +2679,16 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
     // proven mapping and cannot disagree about the frame.
     //
     // The identity case is the self-check quoted in the header: feed the VIEW's own forward and up
-    // and the head-local basis is identity, so this reduces to head_q -- byte for byte the behaviour
-    // every slot had before the pane existed.
+    // and the head-local basis is identity, so this reduces to head_q (unswung: see the swing's note).
     out_pose->orientation = (orient != nullptr) ? xr_mul(head_q, *orient) : head_q;
+    if (orient != nullptr && face_eye) out_pose->orientation = swing_to_eye(out_pose->orientation);
+    // THE PIVOT (xrlayer_set_quad_pivot): the target is that point of the picture, not its centre. In the quad's own axes
+    // (x right, y up), at the scale the flattening gave the quad.
+    if (piv_r_cm != 0.0f || piv_u_cm != 0.0f) {
+        const float pk = flattened ? (flat_m / dist_m) : 1.0f;
+        const XrVector3f o = xr_rotate(out_pose->orientation, XrVector3f{piv_r_cm / cm_per_m * pk, piv_u_cm / cm_per_m * pk, 0.0f});
+        out_pose->position.x -= o.x; out_pose->position.y -= o.y; out_pose->position.z -= o.z;
+    }
     return true;
 }
 
@@ -2493,6 +2833,27 @@ void build_atlas_layout() {
         logf("no slack in the atlas for the vehicle-facing marker's cell -- it will not present.");
     }
 
+    // THE RELOAD RING'S CELL (slot 13): spare space on the same terms -- the first free 128 px square in
+    // the slack to the reticule's right, clear of every cell already placed. No room = no ring.
+    {
+        constexpr int RING_DIM = 128;
+        auto overlaps = [](const Cell& a, int x, int y, int d) {
+            if (a.dim <= 0) return false;
+            return x < a.x + a.dim && a.x < x + d && y < a.y + cell_h(a) && a.y < y + d;
+        };
+        const int cand[4][2] = { { g_ret_dim, RING_DIM }, { g_ret_dim + RING_DIM, RING_DIM },
+                                 { g_ret_dim + 2 * RING_DIM, 0 }, { g_ret_dim + 2 * RING_DIM, RING_DIM } };
+        for (const auto& c : cand) {
+            if (c[0] + RING_DIM > w || c[1] + RING_DIM > g_ret_dim) continue;
+            bool clear = true;
+            for (int s = 0; s < XRLAYER_SLOTS && clear; ++s) if (s != XRLAYER_SLOT_RELOAD && overlaps(g_cell[s], c[0], c[1], RING_DIM)) clear = false;
+            if (!clear) continue;
+            g_cell[XRLAYER_SLOT_RELOAD] = Cell{(int32_t)c[0], (int32_t)c[1], (int32_t)RING_DIM};
+            break;
+        }
+        if (g_cell[XRLAYER_SLOT_RELOAD].dim <= 0) logf("no slack in the atlas for the reload ring's cell -- it will not present.");
+    }
+
     // THE TEXT PANEL'S ROW (slot 11), laid UNDER everything above -- so every existing cell keeps its
     // exact rectangle -- and the one cell that is not square. Unlike the guide it cannot live in slack:
     // readable lines of text need a wide cell, and the slack is 128px tall. It is the FIRST thing to go
@@ -2516,6 +2877,24 @@ void build_atlas_layout() {
         }
     }
 
+    // THE RELOAD PROMPT'S ROW (slot 14), under the text panel's on the same terms: laid last, so no cell above moves,
+    // and the first to go when the cap is tight. 256 x 160, the text panel's 8:5, so the prompt's layout is unchanged.
+    {
+        constexpr int PW = 256, PH = 160;
+        const int nw = (PW > g_sc_w) ? PW : g_sc_w;
+        if (!g_cfg.reload_prompts) {
+            logf("reload prompt: off (reloadprompts=0) -- no cell reserved.");
+        } else if (g_sc_h + PH > CAP || nw > CAP) {
+            logf("reload prompt: a %dx%d row would make the atlas %dx%d, over the %d cap -- no reload prompts this session.",
+                 PW, PH, nw, g_sc_h + PH, CAP);
+        } else {
+            g_cell[XRLAYER_SLOT_PROMPT] = Cell{0, (int32_t)g_sc_h, (int32_t)PW, (int32_t)PH};
+            g_sc_h += PH;
+            g_sc_w = nw;
+            logf("reload prompt: cell %dx%d at y=%d.", PW, PH, g_cell[XRLAYER_SLOT_PROMPT].y);
+        }
+    }
+
     // The guide is stated POSITIVELY here, not left to be inferred from the absence of the "no
     // slack" warning above. Inferring presence from a missing line is the weaker evidence, and it
     // reads identically to "that code never ran" -- which is exactly the ambiguity that cost a
@@ -2523,13 +2902,16 @@ void build_atlas_layout() {
     const Cell& gc = g_cell[XRLAYER_SLOT_GUIDE];
     const Cell& tc = g_cell[XRLAYER_SLOT_TEXT];
     const Cell& vc = g_cell[XRLAYER_SLOT_VEHAIM];
+    const Cell& rlc = g_cell[XRLAYER_SLOT_RELOAD];
     logf("atlas: %dx%d -- cell 0 reticule %dpx at (0,0), %d navpoint cells %dpx from y=%d, "
-         "pane %dpx at y=%d%s, guide %dpx at (%d,%d)%s, text %dx%d at y=%d%s, vehicle marker %dpx at (%d,%d)%s",
+         "pane %dpx at y=%d%s, guide %dpx at (%d,%d)%s, text %dx%d at y=%d%s, vehicle marker %dpx at (%d,%d)%s, "
+         "reload ring %dpx at (%d,%d)%s",
          g_sc_w, g_sc_h, g_ret_dim, XRLAYER_NAV_COUNT, nd, g_ret_dim,
          pane, g_ret_dim + rows * nd, pane > 0 ? "" : " (none)",
          gc.dim, gc.x, gc.y, gc.dim > 0 ? "" : " (NONE -- no atlas slack, guide will not present)",
          tc.dim, cell_h(tc), tc.y, tc.dim > 0 ? "" : " (none)",
-         vc.dim, vc.x, vc.y, vc.dim > 0 ? "" : " (none)");
+         vc.dim, vc.x, vc.y, vc.dim > 0 ? "" : " (none)",
+         rlc.dim, rlc.x, rlc.y, rlc.dim > 0 ? "" : " (none)");
 }
 
 // HOW MANY COMPOSITION LAYERS WILL THIS RUNTIME ACCEPT? Ask it. GAME THREAD, once.
@@ -2573,6 +2955,28 @@ void query_max_layers() {
         return;
     }
     g_max_layers = sp.graphicsProperties.maxLayerCount;
+}
+
+// WHICH RUNTIME. Only for workarounds of one runtime's behaviour (keep places is SteamVR's); nothing else may
+// branch on it. GAME THREAD, at bring-up, next to the layer budget and through the same resolved entry point.
+void query_runtime_name() {
+    if (g_xr.get_instance_props == nullptr) {
+        logf("xrGetInstanceProperties did not resolve -- the runtime counts as unknown");
+        return;
+    }
+    auto* p = API::get()->param();
+    if (p == nullptr || p->openxr == nullptr) return;
+    const XrInstance inst = (XrInstance)p->openxr->get_xr_instance();
+    if (inst == XR_NULL_HANDLE) return;
+    XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES};
+    if (XR_FAILED(g_xr.get_instance_props(inst, &ip))) {
+        logf("xrGetInstanceProperties failed -- the runtime counts as unknown");
+        return;
+    }
+    ip.runtimeName[XR_MAX_RUNTIME_NAME_SIZE - 1] = 0;
+    const bool steamvr = strstr(ip.runtimeName, "SteamVR") != nullptr;
+    g_runtime_steamvr.store(steamvr ? 1 : 0, std::memory_order_relaxed);
+    logf("OpenXR runtime: \"%s\" (SteamVR: %s)", ip.runtimeName, steamvr ? "yes" : "no");
 }
 
 // The budget for OUR layers on this frame: what the runtime accepts, minus what UEVR already put in
@@ -2653,6 +3057,7 @@ bool bring_up(const Mirror& m) {
     // dependency outright. A source is still checked against the real number in xrlayer_set_source().
     build_atlas_layout();
     query_max_layers();
+    query_runtime_name();
 
     // SWAPCHAIN FIRST, then the bitmap. The runtime picks the format, and the format decides both
     // the channel order the bitmap must be written in and the footprint format the copy must use.
@@ -2756,6 +3161,70 @@ void reticule_front_clamp(XrCompositionLayerQuad& q, XrSpace space, XrTime when)
     q.size.height *= s;
 }
 
+// HAND-BORNE QUADS IN THE CONTROLLER'S SPACE (xrlayerhandspace). Set on the game thread from the cfg,
+// read on the submit thread; a frame late is harmless.
+std::atomic<int>  g_m_hand_space{0};
+std::atomic<bool> g_m_aim_left{false};
+std::atomic<uint64_t> g_hand_rebased{0};   // quads handed over in the controller's space (status line)
+
+// SUBMIT THREAD. Re-expresses a quad placed in `space` as the same pose relative to the aiming
+// controller's aim space, at the frame's own display time, and submits it in that space. The runtime
+// then places it from the controller's pose on every frame it composites -- including the frames a
+// streamer synthesises between ours (Virtual Desktop's SSW), where a quad in the stage space stays put
+// for a frame and shows as a lagging double of itself.
+//
+// TWO CLOCKS: this is the doctrine's last step done by the runtime. The pose we computed is right for
+// the display time; the offset from the controller at that same time is what carries it forward.
+//
+// Fails closed to the old behaviour: no controller space (layer too old, not created yet), no
+// xrLocateSpace, or an untracked controller -> the quad is left exactly as it was.
+void hand_space_rebase(XrCompositionLayerQuad& q, XrSpace space, XrTime when) {
+    if (g_xr.locate_space == nullptr || space == XR_NULL_HANDLE) return;
+    const uint32_t hand = g_m_aim_left.load(std::memory_order_relaxed) ? 0u : 1u;
+    const XrSpace ctrl = xrbridge_hand_space(hand, /*kind=aim*/ 0u);
+    {
+        static XrSpace s_said_space = (XrSpace)(uintptr_t)1;   // anything but a real answer, so the first is logged
+        if (ctrl != s_said_space) {
+            s_said_space = ctrl;
+            if (ctrl == XR_NULL_HANDLE) {
+                logf("hand space: no %s-hand aim space from the API layer (layer too old, or not created yet) -- "
+                     "the crosshair and the zoom picture stay in the room's space", hand == 0 ? "left" : "right");
+            } else {
+                logf("hand space: the crosshair and the zoom picture ride the %s-hand aim space (%p)",
+                     hand == 0 ? "left" : "right", (void*)ctrl);
+            }
+        }
+    }
+    if (ctrl == XR_NULL_HANDLE) return;
+
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    const XrResult r = g_xr.locate_space(ctrl, space, when, &loc);
+    constexpr XrSpaceLocationFlags kValid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (!XR_SUCCEEDED(r) || (loc.locationFlags & kValid) != kValid) {
+        static uint32_t s_says = 0;
+        if (s_says < 3) {
+            ++s_says;
+            logf("hand space: the controller could not be located this frame (XrResult %d, flags 0x%llx) -- this "
+                 "frame's quads stay in the room's space. CAPPED AT 3 PRINTS.",
+                 (int)r, (unsigned long long)loc.locationFlags);
+        }
+        return;
+    }
+    // rel = inverse(controller) * quad
+    const XrQuaternionf ci{-loc.pose.orientation.x, -loc.pose.orientation.y, -loc.pose.orientation.z,
+                           loc.pose.orientation.w};
+    const XrVector3f d{q.pose.position.x - loc.pose.position.x, q.pose.position.y - loc.pose.position.y,
+                       q.pose.position.z - loc.pose.position.z};
+    XrPosef rel;
+    rel.orientation = xr_mul(ci, q.pose.orientation);
+    rel.position    = xr_rotate(ci, d);
+    if (!(std::isfinite(rel.position.x) && std::isfinite(rel.position.y) && std::isfinite(rel.position.z) &&
+          std::isfinite(rel.orientation.w))) return;
+    q.pose  = rel;
+    q.space = ctrl;
+    g_hand_rebased.fetch_add(1, std::memory_order_relaxed);
+}
+
 // PRODUCE OUR LAYERS FOR THIS FRAME. SUBMIT THREAD. Returns how many pointers it wrote into
 // `out`, at most `out_capacity`; 0 means "nothing to add" and is the fail-open answer at every
 // gate below.
@@ -2811,9 +3280,696 @@ void pane_submit_pending() {
 #endif
 }
 
+// THE AIM FRAME'S PICTURE: the whole of the first eye's image in UEVR's swapchain, cut to the quad's shape
+// about its centre. WHOLE, NOT THE VIEW'S RECTANGLE: UEVR renders a symmetric frustum and submits each eye a
+// crop of it (left eye x 0..0.805 on a headset with outward-biased lenses). The frustum's centre is the image's
+// centre, not the crop's, and showing the crop put the real aim point about 12% of the frame's width off to one
+// side. Double-wide: the eyes' rectangles run from the left half's start to the right half's end, so half that
+// span is one eye. Separate swapchains (the alternating methods): the whole swapchain of the view chosen by
+// frame_pick_eye, the one really rendered for this submit; without the layer's sizes, the width from the
+// frustum's wider tangent, kept inside the views' own rectangles.
+// One image shows to both eyes (SteamVR drops per-eye quads, see the NOTE on eyeVisibility below): the left on
+// a double-wide swapchain, the rendered one on separate swapchains. If no projection arrives the cell stays,
+// which is at worst a frame of the scope's old art.
+// THE LARGEST projection layer is the eye image. UEVR can submit a second one first, a few pixels of
+// dummy swapchain for Virtual Desktop and SteamVR's overlay; the first one there gave a black frame.
+const XrCompositionLayerProjection* eye_projection(const XrFrameEndInfo* info) {
+    const XrCompositionLayerProjection* proj = nullptr;
+    int64_t best_area = 0;
+    for (uint32_t i = 0; i < info->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+        if (p->views == nullptr || p->viewCount < 1) continue;
+        const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
+        const int64_t area = (int64_t)e.width * e.height;
+        if (area > best_area) {
+            best_area = area;
+            proj = p;
+        }
+    }
+    return proj;
+}
+
+// THE FRAME'S QUAD MUST COME FROM THE SAME RENDERED FRAME AS ITS PICTURE. Both are placed along the aim
+// sampled in the view callback of one frame, but the submit thread takes the newest snapshot, and the game
+// thread can already have published the next frame's by then, or not yet: a coin toss each frame. While
+// the aim moves, the picture then jumps against its own quad by about one frame of aim travel, back and
+// forth, which reads as a lower framerate only while aiming. So each frame's pane and reticule placements
+// are kept with the head pose they were computed from, and the submit picks the one whose head pose
+// matches the head pose the submitted image was rendered from. UEVR exposes no frame number to plugins;
+// the head pose is the shared key, located once per frame and carried into that frame's submit.
+struct FramePair {
+    XrPosef  head{};
+    Snapshot pane{}, ret{};
+    uint64_t at_ms = 0;
+    uint32_t frame = 0;        // the engine frame being set up when this was placed (our UEVR build only)
+    bool     has_frame = false;
+};
+// Eight: the view callback publishes once per rendered eye, so a stereo frame takes two entries, and the
+// image presented can be two frames older than the newest placement.
+constexpr uint32_t    kPairRing = 8;
+FramePair             g_pair[kPairRing];
+std::atomic<uint32_t> g_pair_seq[kPairRing]{};   // per entry: odd = being written, 0 = never written
+std::atomic<uint32_t> g_pair_next{0};
+#if HALO_VR_DEV
+int g_dev_quad_window = 0;   // submit thread only: frames left in the FRAMEQUADS window
+bool g_dev_list_track = false;   // submit thread only: FRAMEQUADS is on, so the submitted list is kept
+int  g_dev_list_say = 0;         // submit thread only: 1 = log this frame's list, 2 = and the one before
+std::atomic<uint32_t> g_pair_exact{0}, g_pair_exact_miss{0};
+std::atomic<uint32_t> g_pair_exact_age[4]{};   // which placement the presented frame number found, by age
+#endif
+
+// Game thread (the view callback).
+void pair_publish(const XrPosef& head, const Snapshot& pane, const Snapshot& ret, uint32_t frame, bool has_frame) {
+    const uint32_t n = g_pair_next.load(std::memory_order_relaxed);
+    const uint32_t i = n % kPairRing;
+    const uint32_t seq = g_pair_seq[i].load(std::memory_order_relaxed);
+    g_pair_seq[i].store(seq + 1, std::memory_order_release);
+    std::atomic_thread_fence(std::memory_order_release);
+    g_pair[i].head = head;
+    g_pair[i].pane = pane;
+    g_pair[i].ret = ret;
+    g_pair[i].at_ms = GetTickCount64();
+    g_pair[i].frame = frame;
+    g_pair[i].has_frame = has_frame;
+    std::atomic_thread_fence(std::memory_order_release);
+    g_pair_seq[i].store(seq + 2, std::memory_order_release);
+    g_pair_next.store(n + 1, std::memory_order_release);
+}
+
+bool pair_read(uint32_t i, FramePair* out) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const uint32_t a = g_pair_seq[i].load(std::memory_order_acquire);
+        if (a == 0) return false;
+        if ((a & 1u) != 0u) continue;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        *out = g_pair[i];
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (g_pair_seq[i].load(std::memory_order_acquire) == a) return true;
+    }
+    return false;
+}
+
+// Game thread: the head pose compute_pose() places quads against, in the space they are submitted in.
+bool head_pose_layer_space(XrPosef* out) {
+    const Mirror m = mirror_load();
+    if (m.space == 2) return false;
+    auto* p = API::get()->param();
+    if (p == nullptr || p->vr == nullptr) return false;
+    UEVR_Vector3f hp{};
+    UEVR_Quaternionf hq{};
+    p->vr->get_pose(p->vr->get_hmd_index(), &hp, &hq);
+    XrQuaternionf q{hq.x, hq.y, hq.z, hq.w};
+    XrVector3f pos{hp.x, hp.y, hp.z};
+    if (m.space == 1) {
+        UEVR_Vector3f so{};
+        UEVR_Quaternionf ro{};
+        p->vr->get_standing_origin(&so);
+        p->vr->get_rotation_offset(&ro);
+        const XrQuaternionf inv{-ro.x, -ro.y, -ro.z, ro.w};
+        q = xr_mul(inv, q);
+        pos = xr_rotate(inv, pos);
+        pos.x += so.x; pos.y += so.y; pos.z += so.z;
+    }
+    out->orientation = q;
+    out->position = pos;
+    return true;
+}
+
+// Submit thread: replace the pane's and the reticule's placements with the ones made for the frame this
+// image was rendered in. No match close enough leaves the newest, as before.
+// WHICH PLACEMENT GOES WITH THIS IMAGE. On our UEVR build the presented frame's engine number is known, and
+// every placement carries the number of the frame it was made for: take that one, exactly. Matching by
+// head pose (below) is the fallback, and it cannot tell frames apart while the head is still and only the
+// hand moves -- every recent placement then has the same head, the newest wins the tie, and the frame
+// is drawn where the hand is now around an image rendered where it was a frame or two ago: the border
+// leads the picture while sweeping and agrees the moment the hand stops.
+void frame_match_pane(const XrFrameEndInfo* info, Frame* fr, const halo::FrameViewInfo* presented) {
+    if (presented != nullptr) {
+        const uint64_t now_ms = GetTickCount64();
+#if HALO_VR_DEV
+        // Which placement each presented frame got, by age (0 = the newest), every ~5 s while the frame is up.
+        static uint64_t s_exact_said = 0;
+        if (s_exact_said == 0) s_exact_said = now_ms;
+        if (now_ms - s_exact_said > 5000) {
+            s_exact_said = now_ms;
+            logf("AIM FRAME pairing by frame number: %u exact (age 0:%u 1:%u 2:%u 3+:%u), %u not found",
+                 g_pair_exact.exchange(0), g_pair_exact_age[0].exchange(0), g_pair_exact_age[1].exchange(0),
+                 g_pair_exact_age[2].exchange(0), g_pair_exact_age[3].exchange(0), g_pair_exact_miss.exchange(0));
+        }
+#endif
+        const uint32_t next_e = g_pair_next.load(std::memory_order_acquire);
+        for (uint32_t age = 0; age < kPairRing && age < next_e; ++age) {
+            FramePair e{};
+            if (!pair_read((next_e - 1u - age) % kPairRing, &e) || now_ms - e.at_ms > 200) continue;
+            if (!e.has_frame || e.frame != presented->frame) continue;
+            // The newest entry for that frame: under stereo the second eye's, whose head has both eyes.
+            if (e.pane.valid) fr->slot[XRLAYER_SLOT_PANE] = e.pane;
+            if (e.ret.valid) fr->slot[XRLAYER_SLOT_RETICULE] = e.ret;
+#if HALO_VR_DEV
+            g_pair_exact.fetch_add(1, std::memory_order_relaxed);
+            g_pair_exact_age[age < 4 ? age : 3].fetch_add(1, std::memory_order_relaxed);
+#endif
+            return;
+        }
+#if HALO_VR_DEV
+        g_pair_exact_miss.fetch_add(1, std::memory_order_relaxed);
+#endif
+    }
+    const XrCompositionLayerProjection* proj = eye_projection(info);
+    if (proj == nullptr) return;
+    // The image's head: the views' midpoint, and their orientations averaged (equal unless the panels
+    // are canted, where the average is the head's).
+    XrVector3f hp = proj->views[0].pose.position;
+    XrQuaternionf hq = proj->views[0].pose.orientation;
+    if (proj->viewCount >= 2) {
+        const XrPosef& b = proj->views[1].pose;
+        hp = XrVector3f{0.5f * (hp.x + b.position.x), 0.5f * (hp.y + b.position.y), 0.5f * (hp.z + b.position.z)};
+        const float s = (hq.x * b.orientation.x + hq.y * b.orientation.y + hq.z * b.orientation.z +
+                         hq.w * b.orientation.w) < 0.0f ? -1.0f : 1.0f;
+        hq = XrQuaternionf{hq.x + s * b.orientation.x, hq.y + s * b.orientation.y, hq.z + s * b.orientation.z,
+                           hq.w + s * b.orientation.w};
+        const float l = std::sqrt(hq.x * hq.x + hq.y * hq.y + hq.z * hq.z + hq.w * hq.w);
+        if (l < 1e-6f) return;
+        hq = XrQuaternionf{hq.x / l, hq.y / l, hq.z / l, hq.w / l};
+    }
+    const uint64_t now = GetTickCount64();
+    const uint32_t next = g_pair_next.load(std::memory_order_acquire);
+    int best_age = -1;
+    float best_cost = 1e9f, best_dpos = 0.0f, best_dang = 0.0f;
+    FramePair best{};
+    for (uint32_t age = 0; age < kPairRing && age < next; ++age) {
+        FramePair e{};
+        if (!pair_read((next - 1u - age) % kPairRing, &e) || now - e.at_ms > 200) continue;
+        const float dx = e.head.position.x - hp.x, dy = e.head.position.y - hp.y, dz = e.head.position.z - hp.z;
+        const float dpos = std::sqrt(dx * dx + dy * dy + dz * dz);
+        float c = std::fabs(e.head.orientation.x * hq.x + e.head.orientation.y * hq.y +
+                            e.head.orientation.z * hq.z + e.head.orientation.w * hq.w);
+        c = c > 1.0f ? 1.0f : c;
+        const float dang = 2.0f * std::acos(c);
+        const float cost = dpos + dang;   // a centimetre against a hundredth of a radian: one frame of either
+        if (cost < best_cost) {
+            best_cost = cost;
+            best_age = (int)age;
+            best_dpos = dpos;
+            best_dang = dang;
+            best = e;
+        }
+    }
+    const bool matched = best_age >= 0 && best_dpos < 0.03f && best_dang < 0.05f;
+    if (matched) {
+        if (best.pane.valid) fr->slot[XRLAYER_SLOT_PANE] = best.pane;
+        if (best.ret.valid) fr->slot[XRLAYER_SLOT_RETICULE] = best.ret;
+    }
+#if HALO_VR_DEV
+    // Which frame the image matched, by age (0 = the newest placement), every ~5 s while the frame is up.
+    static uint32_t s_by_age[kPairRing + 1] = {0};
+    static float s_worst_dpos = 0.0f, s_worst_dang = 0.0f;
+    static uint64_t s_said = 0;
+    ++s_by_age[matched ? (uint32_t)best_age : kPairRing];
+    if (matched) {
+        if (best_dpos > s_worst_dpos) s_worst_dpos = best_dpos;
+        if (best_dang > s_worst_dang) s_worst_dang = best_dang;
+    }
+    if (s_said == 0) s_said = now;
+    if (now - s_said > 5000) {
+        s_said = now;
+        logf("AIM FRAME pairing: image matched placement age 0:%u 1:%u 2:%u 3:%u none:%u; worst match %.2f mm "
+             "%.4f deg (age 0 = newest; any other age is a frame the newest-only placement would have got wrong)",
+             s_by_age[0], s_by_age[1], s_by_age[2], s_by_age[3], s_by_age[kPairRing], s_worst_dpos * 1000.0f,
+             s_worst_dang * 57.29578f);
+        for (uint32_t& v : s_by_age) v = 0;
+        s_worst_dpos = s_worst_dang = 0.0f;
+    }
+#endif
+}
+
+// WHICH EYE'S IMAGE, WHEN THE EYES ARE ON TWO SWAPCHAINS (the alternating methods: UEVR's AFR and
+// Synchronized Sequential, PureDark's AFW). Only one of the two holds a picture rendered for the frame being
+// submitted: under AFW the other is the frame warper's synthesised eye, which while zoomed is the aim-locked
+// picture reprojected toward the head, i.e. garbage; under AFR it is a frame older. The application copies
+// the eyes in an order the API layer's release counter sees, for this exact submit, with no game-thread
+// pairing. The order means opposite things on the two families:
+//   AFW (viewmode_backend_warps): every frame is submitted; the rendered eye is copied first, the warper's
+//     second. The FIRST released is the rendered one.
+//   AFR / Synchronized: one submit per pair of frames; the left eye is copied on its frame, the right on the
+//     next, then the submit. Both are released since the last submit, so the LAST released is the newer one.
+// scopeframeeye=0 picks by that rule; 3 / 4 force first / last for an A/B. Only one released keeps that one;
+// neither released keeps the last choice; an older layer without swapchain_info keeps view 0, the behaviour
+// before the rule.
+struct FrameEyePick {
+    uint32_t view = 0;
+    int      mode = 0;
+    bool     info = false;
+    uint32_t width[2] = {0, 0}, height[2] = {0, 0};
+    uint64_t seq[2] = {0, 0}, mark = 0;
+};
+#if HALO_VR_DEV
+std::atomic<uint32_t> g_pick_n[4]{};   // chose view 0, chose view 1, neither released, info unavailable
+#endif
+
+FrameEyePick frame_pick_eye(const XrCompositionLayerProjection* proj) {
+    CFG_HOOK_READ;   // the submit thread
+    static uint32_t s_last = 0;
+    FrameEyePick p{};
+    p.mode = g_cfg.scope_frame_eye;
+    uint64_t mark1 = 0;
+    p.info = xrbridge_swapchain_info(proj->views[0].subImage.swapchain, &p.width[0], &p.height[0], &p.seq[0], &p.mark) &&
+             xrbridge_swapchain_info(proj->views[1].subImage.swapchain, &p.width[1], &p.height[1], &p.seq[1], &mark1);
+    int why = 3;
+    if (p.mode == 1) {
+        p.view = 0;
+        why = 0;
+    } else if (p.mode == 2) {
+        p.view = 1;
+        why = 1;
+    } else if (!p.info) {
+        p.view = 0;
+        p.width[0] = p.width[1] = 0;   // a half-answered pair is not trusted for the rectangle either
+        static bool s_said = false;
+        if (!s_said) {
+            s_said = true;
+            logf("AIM FRAME: the API layer cannot say which eye was rendered (swapchain_info unavailable: an "
+                 "older layer, or a swapchain it did not see created); the frame shows view 0");
+        }
+    } else {
+        const bool fresh0 = p.seq[0] > p.mark, fresh1 = p.seq[1] > p.mark;
+        if (fresh0 && fresh1) {
+            const bool first0 = p.seq[0] < p.seq[1];
+            const bool want_first = (p.mode == 3) ? true : (p.mode == 4) ? false : viewmode_backend_warps();
+            p.view = (first0 == want_first) ? 0u : 1u;
+            why = (int)p.view;
+        } else if (fresh0 || fresh1) {
+            p.view = fresh0 ? 0u : 1u;
+            why = (int)p.view;
+        } else {
+            p.view = s_last;
+            why = 2;
+        }
+    }
+    s_last = p.view;
+#if HALO_VR_DEV
+    g_pick_n[why].fetch_add(1, std::memory_order_relaxed);
+#else
+    (void)why;
+#endif
+    return p;
+}
+
+
+// `quiet`: no log lines, for the copy a plain frame parks (PLACES IN THE LAYER LIST).
+void frame_show_eye_image(const XrFrameEndInfo* info, const Snapshot& sn, XrSwapchainSubImage* sub,
+                          bool quiet = false) {
+    (void)quiet;
+#if HALO_VR_DEV
+    // WHAT THE FRAME'S QUAD IS GIVEN, about every 2 s while it is up: the answer when the frame is black.
+    static uint64_t s_said_at = 0;
+    const uint64_t now_ms = GetTickCount64();
+    const bool say = !quiet && now_ms - s_said_at > 2000;
+    if (say) s_said_at = now_ms;
+    if (say) {
+        char kinds[96] = {0};
+        size_t kn = 0;
+        for (uint32_t i = 0; i < info->layerCount && kn + 12 < sizeof(kinds); ++i) {
+            const XrCompositionLayerBaseHeader* b = info->layers[i];
+            kn += (size_t)_snprintf_s(kinds + kn, sizeof(kinds) - kn, _TRUNCATE, "%s%d", i ? "," : "",
+                                      b != nullptr ? (int)b->type : -1);
+        }
+        logf("AIM FRAME picture: %u app layer(s), types [%s] (projection = %d, quad = %d)", info->layerCount,
+             kinds, (int)XR_TYPE_COMPOSITION_LAYER_PROJECTION, (int)XR_TYPE_COMPOSITION_LAYER_QUAD);
+    }
+#endif
+    const XrCompositionLayerProjection* proj = eye_projection(info);
+    if (proj != nullptr) {
+        const bool separate = proj->viewCount >= 2 && proj->views[1].subImage.swapchain != proj->views[0].subImage.swapchain;
+        FrameEyePick pick{};
+        if (separate) pick = frame_pick_eye(proj);
+        const uint32_t k = pick.view;
+        XrSwapchainSubImage out = proj->views[k].subImage;
+        if (proj->viewCount >= 2 && !separate) {
+            const XrRect2Di r = proj->views[1].subImage.imageRect;
+            const int32_t span = r.offset.x + r.extent.width - out.imageRect.offset.x;
+            if (span >= out.imageRect.extent.width) out.imageRect.extent.width = span / 2;
+        } else if (separate && pick.width[k] > 0) {
+            // The whole swapchain: the zoomed frustum is symmetric and fills it, the view's rectangle is its crop.
+            out.imageRect.offset.x = 0;
+            out.imageRect.extent.width = (int32_t)pick.width[k];
+        } else {
+            const XrFovf f = proj->views[k].fov;
+            const float tl = tanf(f.angleLeft), tr = tanf(f.angleRight);
+            const float wider = -tl > tr ? -tl : tr;
+            if (tr - tl > 0.0f) {
+                const float px = (float)out.imageRect.extent.width / (tr - tl);
+                const int32_t x = out.imageRect.offset.x + (int32_t)((-tl - wider) * px);
+                out.imageRect.offset.x = x > 0 ? x : 0;
+                out.imageRect.extent.width = (int32_t)(2.0f * wider * px + 0.5f);
+                if (separate) {
+                    // Size unknown (older layer): never past the furthest edge either view covers, or the runtime
+                    // refuses the rectangle and the frame falls back to the app's raw projection.
+                    const XrRect2Di& r0 = proj->views[0].subImage.imageRect;
+                    const XrRect2Di& r1 = proj->views[1].subImage.imageRect;
+                    const int32_t e0 = r0.offset.x + r0.extent.width, e1 = r1.offset.x + r1.extent.width;
+                    const int32_t edge = e0 > e1 ? e0 : e1;
+                    if (out.imageRect.offset.x + out.imageRect.extent.width > edge) {
+                        out.imageRect.extent.width = edge - out.imageRect.offset.x;
+                    }
+                }
+            }
+        }
+        // PIXELS ARE NOT SQUARE IN ANGLE. The runtime sizes the eye image for its own panel, so a pixel can
+        // cover less angle down than across (measured on one headset: 750 px per unit tangent across, 922 down).
+        // The zoom keeps that shape, and the quad shows pixels as square, so the cut must be taller by the same
+        // ratio or everything above and below the centre is drawn too far from it (that headset: 23% too tall).
+        // The submitted view's own FOV and rectangle give the ratio, for either swapchain layout.
+        float tall = 1.0f;
+        {
+            const XrFovf f = proj->views[k].fov;
+            const XrExtent2Di e = proj->views[k].subImage.imageRect.extent;
+            const float span_x = tanf(f.angleRight) - tanf(f.angleLeft);
+            const float span_y = tanf(f.angleUp) - tanf(f.angleDown);
+            if (span_x > 0.0f && span_y > 0.0f && e.width > 0 && e.height > 0) {
+                const float r = ((float)e.height / span_y) / ((float)e.width / span_x);
+                if (r > 0.5f && r < 2.0f) tall = r;
+            }
+        }
+        if (sn.size_h_m > 0.0f && sn.size_m > 0.0f) {
+            const int32_t want =
+                (int32_t)((float)out.imageRect.extent.width * tall * sn.size_h_m / sn.size_m + 0.5f);
+            if (want > 0 && want < out.imageRect.extent.height) {
+                out.imageRect.offset.y += (out.imageRect.extent.height - want) / 2;
+                out.imageRect.extent.height = want;
+            }
+        }
+#if HALO_VR_DEV
+        if (say) {
+            const XrSwapchainSubImage& a = proj->views[0].subImage;
+            const XrSwapchainSubImage* b = proj->viewCount >= 2 ? &proj->views[1].subImage : nullptr;
+            logf("AIM FRAME picture: views %u; view0 swapchain %p array %u rect (%d,%d %dx%d); view1 swapchain %p "
+                 "rect (%d,%d %dx%d); shown rect (%d,%d %dx%d) (pixels %.3f taller in angle); quad %.2f x %.2f m",
+                 proj->viewCount,
+                 (void*)a.swapchain, a.imageArrayIndex, a.imageRect.offset.x, a.imageRect.offset.y,
+                 a.imageRect.extent.width, a.imageRect.extent.height, b ? (void*)b->swapchain : nullptr,
+                 b ? b->imageRect.offset.x : 0, b ? b->imageRect.offset.y : 0, b ? b->imageRect.extent.width : 0,
+                 b ? b->imageRect.extent.height : 0, out.imageRect.offset.x, out.imageRect.offset.y,
+                 out.imageRect.extent.width, out.imageRect.extent.height, tall, sn.size_m, sn.size_h_m);
+            if (separate) {
+                logf("AIM FRAME picture: separate swapchains, showing view %u (scopeframeeye=%d); swapchain sizes "
+                     "%ux%u / %ux%u; released since the last submit: view0 %lld, view1 %lld (seq - mark; <= 0 = not "
+                     "this submit); since last line: chose0 %u chose1 %u neither %u info-unavailable %u",
+                     k, pick.mode, pick.width[0], pick.height[0], pick.width[1], pick.height[1],
+                     pick.info ? (long long)(pick.seq[0] - pick.mark) : -999LL,
+                     pick.info ? (long long)(pick.seq[1] - pick.mark) : -999LL,
+                     g_pick_n[0].exchange(0), g_pick_n[1].exchange(0), g_pick_n[2].exchange(0),
+                     g_pick_n[3].exchange(0));
+            }
+        }
+#endif
+        *sub = out;
+        return;
+    }
+#if HALO_VR_DEV
+    if (say) logf("AIM FRAME picture: NO projection layer in this frame -- the quad keeps its cell");
+#endif
+}
+
+// THE GAME'S HUD, ZOOM ART INCLUDED, ON THE FRAME. UEVR presents it as its own quads; the API layer drops
+// those while the frame is up, and the same images go here, on the frame's plane and a little nearer.
+XrCompositionLayerQuad g_frame_hud[2];
+
+uint32_t frame_emit_hud(const XrFrameEndInfo* info, const XrCompositionLayerQuad& frame, XrSpace space,
+                        const XrCompositionLayerBaseHeader** out, uint32_t room) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < info->layerCount && n < room && n < 2; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
+        XrCompositionLayerQuad& q = g_frame_hud[n];
+        q = *reinterpret_cast<const XrCompositionLayerQuad*>(base);
+        q.next = nullptr;
+        q.space = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.pose = frame.pose;
+        const XrVector3f n_view = xr_rotate(frame.pose.orientation, XrVector3f{0.0f, 0.0f, 0.05f});
+        q.pose.position.x += n_view.x;
+        q.pose.position.y += n_view.y;
+        q.pose.position.z += n_view.z;
+        q.size = frame.size;
+        q.size.width *= g_frame_hud_width.load(std::memory_order_relaxed);
+        out[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+    }
+    return n;
+}
+
+// PLACES IN THE LAYER LIST THAT KEEP THEIR PICTURE (scopeframekeepplaces).
+//
+// SteamVR's OpenXR runtime copies each quad's picture into shared textures it keeps per quad, numbered by
+// the quad's PLACE in the submitted list, and rebuilds a place's textures when the picture submitted there
+// changes size (its client log: "Created shared texture 'Scene resize ...'", three per place, at every
+// switch). On the frame it rebuilds them it shows the place's PREVIOUS picture on the new quad. Going into
+// the Aim Frame changed what every place held: the place of the app's HUD quad took the frame, the first
+// marker's took the HUD copy and the next one's took the reticule. So for one frame the frame showed the
+// HUD on black, the HUD copy showed a marker's icon across the whole frame, and a marker sat on the
+// reticule.
+//
+// With this on both kinds of frame submit the same list, place for place:
+//
+//   plain frame       app HUD quad         | frame picture, parked | HUD copy, parked | markers         | reticule
+//   Aim Frame frame   app HUD quad, parked | the frame             | HUD copy         | markers, parked | reticule
+//
+// (the API layer drops the app's own quads on an Aim Frame frame, so the parked copy there is ours). Each
+// place then holds the same picture at the same size on both sides of the switch, and only poses and
+// sizes change. A parked quad is a millimetre across and far below the floor: it keeps its place and its
+// picture and covers no pixel. List order is unchanged for a runtime that composites in list order.
+XrCompositionLayerQuad g_keep_pane;                   // plain frames: the frame's picture, parked
+XrCompositionLayerQuad g_keep_app[2];                 // the app's quads, parked
+XrCompositionLayerQuad g_keep_mark[XRLAYER_SLOTS];    // Aim Frame frames: the last plain frame's markers, parked
+int      g_keep_mark_slot[XRLAYER_SLOTS];             // submit thread only: those markers' slots, in list order
+uint32_t g_keep_mark_n = 0;
+// THE MARKER PLACES ARE PADDED TO A FIXED COUNT, so the reticule after them keeps ITS place too. Markers come
+// and go during play (a waypoint appears, an ally leaves the view), and without this every change moved the
+// reticule one place up or down the list: SteamVR then rebuilt that place for the reticule's bigger picture
+// and could show a marker's icon in the reticule for a frame (its log: 128x128 <-> 256x256 resizes with no
+// zoom anywhere near). The places are every slot but the reticule and the frame, so no quad coming or going
+// (a marker, the text panel, a prompt, a holster marker) changes the count. An unused place carries, parked,
+// the picture of the quad that last held it (a marker cell's until anything has), so a quad leaving changes
+// nothing in its place but the pose, and one arriving changes only the pose when it is the kind that held
+// the place before. The Aim Frame frame mirrors pads and quads alike.
+constexpr uint32_t kKeepPlaces = (uint32_t)XRLAYER_SLOTS - 2u;
+XrCompositionLayerQuad g_keep_pad[kKeepPlaces];   // plain frames: the unused places, parked
+uint32_t g_keep_pad_n = 0;                        // submit thread only: how many this frame
+int      g_keep_place_slot[kKeepPlaces] = {};     // submit thread only: the slot that last held each place,
+                                                  // 0 (the reticule's, never a place) = none yet
+
+void park_quad(XrCompositionLayerQuad* q) {
+    q->pose.orientation = XrQuaternionf{0.0f, 0.0f, 0.0f, 1.0f};
+    q->pose.position = XrVector3f{0.0f, -20.0f, 0.0f};
+    q->size = XrExtent2Df{0.001f, 0.001f};
+}
+
+uint32_t app_quad_count(const XrFrameEndInfo* info) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < info->layerCount && n < 2; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base != nullptr && base->type == XR_TYPE_COMPOSITION_LAYER_QUAD) ++n;
+    }
+    return n;
+}
+
+// The same quads frame_emit_hud copies, in the same order, parked.
+uint32_t keep_emit_app(const XrFrameEndInfo* info, XrSpace space, const XrCompositionLayerBaseHeader** out,
+                       uint32_t room) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < info->layerCount && n < room && n < 2; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
+        XrCompositionLayerQuad& q = g_keep_app[n];
+        q = *reinterpret_cast<const XrCompositionLayerQuad*>(base);
+        q.next = nullptr;
+        q.space = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        park_quad(&q);
+        out[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+    }
+    return n;
+}
+
+#if HALO_VR_DEV
+// THE WHOLE LIST AROUND A SWITCH (switchtiming >= 1): every quad of the frame before a switch and the three
+// after it, in the order submitted, with the picture each one shows. A place whose picture or picture size
+// differs between the "before" list and the first "after" list is one SteamVR rebuilds on the switch.
+struct DevQuad { bool app; void* sc; int32_t x, y, w, h; float sw, sh; uint64_t flags; };
+constexpr uint32_t kDevQuads = 24;
+DevQuad  g_dev_list_prev[kDevQuads];
+uint32_t g_dev_list_prev_n = 0, g_dev_list_prev_frame = 0;
+
+void dev_list_say(const char* when, uint32_t frame, bool eye, const DevQuad* list, uint32_t n) {
+    logf("FRAMEQUADS list %s: frame %u %s, %u quad(s) in list order%s", when, frame, eye ? "AIM FRAME" : "plain", n,
+         eye ? " (the API layer drops the app's own)" : "");
+    for (uint32_t i = 0; i < n; ++i) {
+        const DevQuad& d = list[i];
+        logf("FRAMEQUADS   [%u] %s swapchain %p rect (%d,%d %dx%d) quad %.3f x %.3f m %s", i, d.app ? "app " : "ours",
+             d.sc, d.x, d.y, d.w, d.h, d.sw, d.sh, d.flags ? "alpha-blended" : "OPAQUE");
+    }
+}
+
+void dev_list_note(const XrFrameEndInfo* info, const XrCompositionLayerBaseHeader* const* ours, uint32_t n_ours,
+                   uint32_t frame, bool eye) {
+    DevQuad  cur[kDevQuads];
+    uint32_t n = 0;
+    auto add = [&](const XrCompositionLayerBaseHeader* base, bool app) {
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_QUAD || n >= kDevQuads) return;
+        const auto* q = reinterpret_cast<const XrCompositionLayerQuad*>(base);
+        cur[n++] = DevQuad{app, (void*)q->subImage.swapchain, q->subImage.imageRect.offset.x,
+                           q->subImage.imageRect.offset.y, q->subImage.imageRect.extent.width,
+                           q->subImage.imageRect.extent.height, q->size.width, q->size.height,
+                           (uint64_t)q->layerFlags};
+    };
+    for (uint32_t i = 0; i < info->layerCount; ++i) add(info->layers[i], true);
+    for (uint32_t i = 0; i < n_ours; ++i) add(ours[i], false);
+    if ((g_dev_list_say & 2) != 0 && g_dev_list_prev_n > 0) {
+        dev_list_say("before", g_dev_list_prev_frame, !eye, g_dev_list_prev, g_dev_list_prev_n);
+    }
+    if (g_dev_list_say != 0) dev_list_say("after", frame, eye, cur, n);
+    g_dev_list_say = 0;
+    memcpy(g_dev_list_prev, cur, sizeof(DevQuad) * n);
+    g_dev_list_prev_n = n;
+    g_dev_list_prev_frame = frame;
+}
+#endif
+
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
     if (info == nullptr || out == nullptr) return 0;
+
+    // WHICH FRAME THIS IS, FIRST. Read once: the mode sent on return and the list built below must agree on
+    // what this frame is.
+    const bool owns_mode = submit_owns_layer_mode();
+    if (owns_mode) {
+        const uint64_t now_ms = GetTickCount64();
+        const uint64_t seen = g_submit_seen_ms.load(std::memory_order_relaxed);
+        if (seen == 0 || now_ms - seen >= kSubmitFreshMs) g_layer_mode_sent = -1;   // the game thread had it
+        g_submit_seen_ms.store(now_ms, std::memory_order_release);
+    }
+    halo::FrameViewInfo presented{};
+    const bool fv_frame = owns_mode && halo::frameview_presented(&presented);
+    const bool fv_eye_frame = fv_frame && presented.tag == halo::kFrameViewTagAimFrame;
+    const bool eye_frame = fv_frame ? fv_eye_frame : g_pane_is_eye_image.load(std::memory_order_acquire);
+    // THE LAYER MODE GOES OUT ON RETURN, from what this frame really submits. The API layer reads it after this
+    // callback returns, so it still applies to this very frame, on every path. Mode 7 drops the app's layers,
+    // so it is sent only when the frame quad really carries the eye image; an Aim Frame frame that could not
+    // draw it (an early return below, a pane snapshot gone stale in a hitch, no projection to show, a session
+    // rebuilt under us) shows the app's own one-view picture instead: a flat, full-view zoom for that frame
+    // rather than a black one, and a usable picture rather than a black zoom if the cause persists.
+    bool frame_quad_out = false;
+    struct ModeOnReturn {
+        bool owns, eye;
+        const bool* quad_out;
+        ~ModeOnReturn() {
+            if (!owns) return;
+            const bool drop_app = eye && *quad_out;
+            const int want = drop_app ? 7 : g_layer_mode_game.load(std::memory_order_relaxed);
+            if (want != g_layer_mode_sent && xrbridge_set_projection_mono(want)) g_layer_mode_sent = want;
+            if (eye && !drop_app) {
+                static uint32_t s_said = 0;
+                const uint32_t n = g_frame_no_quad.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (s_said < 5 && (n == 1 || n % 100 == 0)) {
+                    ++s_said;
+                    logf("Aim Frame frame without its frame quad (%u so far): showed the app's own picture for it "
+                         "instead of dropping it", n);
+                }
+            }
+        }
+    } mode_on_return{owns_mode, eye_frame, &frame_quad_out};
+#if HALO_VR_DEV
+    // THE WITNESS FOR "FRAME-EXACT": the frame number the submit first presents as the Aim Frame's (and first
+    // presents as not), to set against the FRAMEVIEW setup line the view callback writes when the same frame
+    // is latched. Equal numbers = the switch landed on the frame it was asked for. Also counted: a presented
+    // Aim Frame frame that was not rendered as one view while one was asked for, and frame numbers skipped.
+    // Only with switchtiming on: its lines are flushed from this thread on exactly the frames being judged.
+    {
+    CFG_HOOK_READ;   // the submit thread: see core/config/CfgRead.hpp
+    if (fv_frame && g_cfg.switch_timing >= 1) {
+        halo::switch_timing_present(g_device, g_queue, presented.mono ? 1 : 0, presented.frame);
+        static bool     s_said_eye = false;
+        static uint32_t s_last_frame = 0, s_skips = 0, s_wrong = 0;
+        static uint32_t s_drawn_agree = 0, s_drawn_disagree = 0, s_drawn_unknown = 0;
+        if (s_last_frame != 0 && presented.frame != s_last_frame && presented.frame != s_last_frame + 1) ++s_skips;
+        if (fv_eye_frame && g_cfg.scope_frame_mono && !presented.mono) ++s_wrong;
+        // What the engine actually drew for this frame number: 1 view = mono, 2 = stereo.
+        const int drawn = halo::frameview_dev_views_of(presented.frame);
+        if (drawn < 0) {
+            ++s_drawn_unknown;
+        } else if ((drawn == 1) == presented.mono) {
+            ++s_drawn_agree;
+        } else {
+            if (s_drawn_disagree < 20) {
+                logf("FRAMEVIEW MISMATCH: frame %u presented as %s but the engine drew %d view(s) for it",
+                     presented.frame, presented.mono ? "mono" : "stereo", drawn);
+            }
+            ++s_drawn_disagree;
+        }
+        static uint64_t s_tally_at = 0;
+        const uint64_t tally_now = GetTickCount64();
+        if (tally_now - s_tally_at > 10000) {
+            s_tally_at = tally_now;
+            logf("FRAMEVIEW tally: presented mode agrees with the views drawn %u, DISAGREES %u, no count %u; "
+                 "%u frame-number skips", s_drawn_agree, s_drawn_disagree, s_drawn_unknown, s_skips);
+        }
+        // FRAME GAPS: the time between consecutive submits, per kind of frame, and the worst gap in the ten
+        // frames after each switch -- a hitch from the switch (an engine reallocation, a pipeline flush) shows
+        // there and nowhere else.
+        static double   s_qpc_ms = 0.0;
+        static int64_t  s_prev_qpc = 0;
+        static double   s_gap_sum[2] = {0.0, 0.0}, s_gap_max[2] = {0.0, 0.0};
+        static uint32_t s_gap_n[2] = {0, 0};
+        static int      s_after_switch = -1;
+        static double   s_after_max = 0.0;
+        LARGE_INTEGER qpc{};
+        QueryPerformanceCounter(&qpc);
+        if (s_qpc_ms == 0.0) {
+            LARGE_INTEGER f{};
+            QueryPerformanceFrequency(&f);
+            s_qpc_ms = 1000.0 / (double)f.QuadPart;
+        }
+        const double gap = (s_prev_qpc != 0) ? (double)(qpc.QuadPart - s_prev_qpc) * s_qpc_ms : 0.0;
+        s_prev_qpc = qpc.QuadPart;
+        if (fv_eye_frame != s_said_eye) {
+            const int was = s_said_eye ? 1 : 0;
+            if (s_gap_n[was] > 0) {
+                logf("FRAMEVIEW gaps while %s: %u frames, mean %.2f ms, max %.2f ms", was ? "the Aim Frame was up"
+                     : "plain", s_gap_n[was], s_gap_sum[was] / s_gap_n[was], s_gap_max[was]);
+            }
+            s_gap_sum[was] = s_gap_max[was] = 0.0;
+            s_gap_n[was] = 0;
+            s_after_switch = 0;
+            s_after_max = 0.0;
+        }
+        if (gap > 0.0) {
+            const int k = fv_eye_frame ? 1 : 0;
+            if (s_after_switch < 0) {   // the ten frames after a switch are reported on their own
+                s_gap_sum[k] += gap;
+                ++s_gap_n[k];
+                if (gap > s_gap_max[k]) s_gap_max[k] = gap;
+            } else {
+                if (gap > s_after_max) s_after_max = gap;
+                if (++s_after_switch >= 10) {
+                    logf("FRAMEVIEW gaps: worst of the 10 frames after the switch to %s: %.2f ms",
+                         fv_eye_frame ? "the Aim Frame" : "plain", s_after_max);
+                    s_after_switch = -1;
+                }
+            }
+        }
+        if (fv_eye_frame != s_said_eye) {
+            s_said_eye = fv_eye_frame;
+            logf("FRAMEVIEW presented: frame %u is the first %s (mono %d, zoom tan %.3f); previous presented %u; "
+                 "since start: %u frame-number skips, %u Aim Frame frames presented NOT mono", presented.frame,
+                 fv_eye_frame ? "Aim Frame frame -> mode 7 + the frame quad" : "plain frame -> projection",
+                 presented.mono ? 1 : 0, presented.zoom_tan_half_h, s_last_frame, s_skips, s_wrong);
+        }
+        s_last_frame = presented.frame;
+    }
+    }
+#endif
 
     const Mirror m = mirror_load();
     if (!m.enabled) return 0;
@@ -2832,7 +3988,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     if (g_pane_fence != nullptr && g_queue != nullptr) pane_submit_pending();
 
     Frame fr{};
-    if (!read_snapshot(&fr)) return 0;
+    if (!(fv_frame ? read_snapshot_kind(fv_eye_frame ? 1 : 0, &fr) : read_snapshot(&fr))) return 0;
 
     const XrSpace space = (m.space == 2) ? g_view_space : g_stage_space;
     if (space == XR_NULL_HANDLE) return 0;
@@ -2856,6 +4012,61 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const uint64_t hold      = (uint64_t)g_m_hold_ms.load(std::memory_order_relaxed);
     const uint32_t game_tick = g_game_tick.load(std::memory_order_relaxed);
 
+    if (eye_frame) frame_match_pane(info, &fr, fv_frame ? &presented : nullptr);
+#if HALO_VR_DEV
+    // THE QUADS AROUND A SWITCH (switchtiming >= 1): the frame and the reticule as submitted, for the frame
+    // before each switch and the three after it -- to catch a quad that is the wrong size for one frame.
+    {
+        CFG_HOOK_READ;
+        static int  s_last_kind = -1, s_after = 99;
+        static bool s_have_prev = false;
+        static char s_prev[320];
+        g_dev_list_track = fv_frame && g_cfg.switch_timing >= 1;
+        if (fv_frame && g_cfg.switch_timing >= 1) {
+            const int kind = fv_eye_frame ? 1 : 0;
+            if (s_last_kind != -1 && kind != s_last_kind) {
+                s_after = 0;
+                if (s_have_prev) logf("FRAMEQUADS before: %s", s_prev);
+                g_dev_list_say |= 2;
+            }
+            s_last_kind = kind;
+            uint32_t n_quad = 0, n_proj = 0;
+            int32_t pw = -1, ph = -1, pvc = 0;   // the first projection layer's view 0 rectangle
+            for (uint32_t i = 0; i < info->layerCount; ++i) {
+                const XrCompositionLayerBaseHeader* lb = info->layers[i];
+                if (lb == nullptr) continue;
+                if (lb->type == XR_TYPE_COMPOSITION_LAYER_QUAD) ++n_quad;
+                if (lb->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+                    const auto* pl = reinterpret_cast<const XrCompositionLayerProjection*>(lb);
+                    if (n_proj++ == 0 && pl->views != nullptr && pl->viewCount > 0) {
+                        pw = pl->views[0].subImage.imageRect.extent.width;
+                        ph = pl->views[0].subImage.imageRect.extent.height;
+                        pvc = (int32_t)pl->viewCount;
+                    }
+                }
+            }
+            const Snapshot& p = fr.slot[XRLAYER_SLOT_PANE];
+            const Snapshot& r = fr.slot[XRLAYER_SLOT_RETICULE];
+            char line[320];
+            _snprintf_s(line, sizeof(line), _TRUNCATE,
+                        "frame %u %s: pane %s %.2f m %.1f deg at (%.2f %.2f %.2f) tick %u; reticule %s %.3f m %.2f deg "
+                        "at (%.2f %.2f %.2f) tick %u; app quads %u; app projections %u (view 0 %dx%d, %d views); game tick %u",
+                        presented.frame, kind ? "AIM FRAME" : "plain", p.valid ? "on" : "off", p.size_m,
+                        p.ang * 57.29578f, p.pose.position.x, p.pose.position.y, p.pose.position.z, p.tick,
+                        r.valid ? "on" : "off", r.size_m, r.ang * 57.29578f, r.pose.position.x, r.pose.position.y,
+                        r.pose.position.z, r.tick, n_quad, n_proj, pw, ph, pvc, g_game_tick.load(std::memory_order_relaxed));
+            if (s_after < 3) {
+                logf("FRAMEQUADS +%d: %s", s_after, line);
+                ++s_after;
+                g_dev_quad_window = 1;
+                g_dev_list_say |= 1;
+            }
+            memcpy(s_prev, line, sizeof(s_prev));
+            s_have_prev = true;
+        }
+    }
+#endif
+
     struct Draw { int slot; float ang; int prio; };
     Draw draw[XRLAYER_SLOTS];
     int  n_draw = 0;
@@ -2864,6 +4075,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     for (int s = 0; s < XRLAYER_SLOTS; ++s) {
         const Snapshot& sn = fr.slot[s];
         g_slot_drop[s].store(0, std::memory_order_relaxed);
+        // The frame replaces the view, so markers placed for that view have no meaning on it.
+        if (eye_frame && s != XRLAYER_SLOT_PANE && s != XRLAYER_SLOT_RETICULE) continue;
+        const bool frame_pane = eye_frame && s == XRLAYER_SLOT_PANE;
         if (!sn.valid) { g_slot_drop[s].store(1, std::memory_order_relaxed); continue; }
         g_slot_cand[s].fetch_add(1, std::memory_order_relaxed);   // had a pose: a real candidate
         // No fresh pose for a while means the drive path is not running (menu, cutscene, loading).
@@ -2871,7 +4085,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         if (game_tick - sn.tick > 8) { g_slot_drop[s].store(2, std::memory_order_relaxed);
                                        g_slot_gate[s][2].fetch_add(1, std::memory_order_relaxed);
                                        g_slot_dropn[s].fetch_add(1, std::memory_order_relaxed); continue; }
-        if (g_cell[s].dim <= 0) { g_slot_drop[s].store(3, std::memory_order_relaxed);
+        if (g_cell[s].dim <= 0 && !frame_pane) { g_slot_drop[s].store(3, std::memory_order_relaxed);
                                   g_slot_gate[s][3].fetch_add(1, std::memory_order_relaxed);
                                   g_slot_dropn[s].fetch_add(1, std::memory_order_relaxed); continue; }
 
@@ -2890,12 +4104,14 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
 
         if (s == XRLAYER_SLOT_RETICULE) {
             ret_stale = !fresh;
-        } else if (s == XRLAYER_SLOT_TEXT) {
+        } else if (frame_pane) {
+            // EXEMPT: its picture is this frame's eye image, which has no capture to go stale.
+        } else if (s == XRLAYER_SLOT_TEXT || s == XRLAYER_SLOT_PROMPT) {
             // EXEMPT, like the guide below: generated art (XrText.cpp rasterises it), nothing to
             // capture, so the beat never moves. The pose's liveness above is the real gate.
-        } else if (s == XRLAYER_SLOT_VEHAIM) {
-            // EXEMPT, like the guide: the generated ring, nothing to capture. Posed every frame while
-            // wanted and retired when not, so the pose's liveness above is the whole gate.
+        } else if (s == XRLAYER_SLOT_VEHAIM || s == XRLAYER_SLOT_RELOAD) {
+            // EXEMPT, like the guide: generated rings, nothing to capture. Posed while wanted and
+            // retired when not, so the pose's liveness above is the whole gate.
         } else if (s == XRLAYER_SLOT_GUIDE) {
             // EXEMPT, for the same reason slot 0 is: its art is GENERATED, not captured.
             //
@@ -3029,6 +4245,43 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         n_use = budget;
     }
 
+    // PLACES IN THE LAYER LIST (above produce_layers). Decided here, before the swapchain is touched, like the
+    // budget: a frame without room for its parked quads submits the list as before.
+    bool keep = false;
+    XrSwapchainSubImage keep_sub{};
+    if (owns_mode && g_frame_keep_places.load(std::memory_order_relaxed)) {
+        bool pane_listed = false;
+        for (uint32_t k = 0; k < n_use; ++k) pane_listed = pane_listed || draw[k].slot == XRLAYER_SLOT_PANE;
+        const uint32_t n_app = app_quad_count(info);
+        if (eye_frame) {
+            // The frame and the reticule, the HUD copies, the app's quads parked, the markers parked.
+            keep = pane_listed && n_use + 2 * n_app + g_keep_mark_n <= budget;
+        } else if (!pane_listed && g_layer_mode_game.load(std::memory_order_relaxed) == 0) {
+            Snapshot shape{};
+            shape.size_m = 1.0f;
+            shape.size_h_m = g_frame_keep_aspect.load(std::memory_order_relaxed);
+            frame_show_eye_image(info, shape, &keep_sub, true);
+            keep = keep_sub.swapchain != XR_NULL_HANDLE && n_use + 1 + n_app <= budget;
+        }
+    }
+    if (!keep && !eye_frame) g_keep_mark_n = 0;   // this plain frame parks nothing, so there is nothing to mirror
+    // The places' padding (g_keep_pad above): what the budget leaves of the fixed count. The room keeps back the
+    // n_app more quads an Aim Frame frame lists (the app's parked AND the HUD copies) so the mirror of this
+    // frame always fits there. Where the budget is the limit the count is still fixed (the budget is), so
+    // nothing coming or going moves the reticule either way.
+    g_keep_pad_n = 0;
+    if (keep && !eye_frame && g_cell[XRLAYER_SLOT_NAV_BASE].dim > 0) {
+        uint32_t n_marks = 0;
+        for (uint32_t k = 0; k < n_use; ++k) {
+            n_marks += (draw[k].slot != XRLAYER_SLOT_RETICULE && draw[k].slot != XRLAYER_SLOT_PANE) ? 1u : 0u;
+        }
+        const uint32_t n_app = app_quad_count(info);
+        const uint32_t used = n_use + 1 + 2 * n_app;
+        const uint32_t room = budget > used ? budget - used : 0;
+        const uint32_t want = n_marks < kKeepPlaces ? kKeepPlaces - n_marks : 0;
+        g_keep_pad_n = want < room ? want : room;
+    }
+
     // ---- acquire / wait / blit / release ----
     uint32_t idx = 0;
     XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -3073,6 +4326,14 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     if (text_upload_step(now)) {
         for (size_t i = 0; i < g_image_dirty.size(); ++i) g_image_dirty[i] = true;
     }
+    // The reload ring: a new fill step into the staging buffer (never waits).
+    if (ring_upload_step()) {
+        for (size_t i = 0; i < g_image_dirty.size(); ++i) g_image_dirty[i] = true;
+    }
+    // The reload prompt: a new picture or the next step of its fade (never waits).
+    if (prompt_upload_step(now)) {
+        for (size_t i = 0; i < g_image_dirty.size(); ++i) g_image_dirty[i] = true;
+    }
 
     // The generated atlas never changes, so while nothing has been captured each image is written
     // once and then reused -- acquire/wait/release and nothing else. Once real art is arriving the
@@ -3095,9 +4356,17 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     const bool vehaim_cell = from_atlas &&
                              g_tgt_live[XRLAYER_SLOT_VEHAIM].load(std::memory_order_relaxed) &&
                              g_cell[XRLAYER_SLOT_VEHAIM].dim > 0;
+    // The reload ring's cell, on the guide's terms: re-laid over captured art while posed.
+    const bool reload_cell = from_atlas &&
+                             g_tgt_live[XRLAYER_SLOT_RELOAD].load(std::memory_order_relaxed) &&
+                             g_cell[XRLAYER_SLOT_RELOAD].dim > 0;
+    // The reload prompt's cell, on the guide's terms: re-laid over captured art while posed.
+    const bool prompt_cell = from_atlas &&
+                             g_tgt_live[XRLAYER_SLOT_PROMPT].load(std::memory_order_relaxed) &&
+                             g_cell[XRLAYER_SLOT_PROMPT].dim > 0;
     const bool need_copy  = from_atlas || (idx < g_image_dirty.size() && g_image_dirty[idx]);
     if (need_copy && idx < g_images.size()) {
-        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell) &&
+        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell, reload_cell, prompt_cell) &&
             idx < g_image_dirty.size()) {
             g_image_dirty[idx] = false;
         }
@@ -3157,7 +4426,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         // the capture's alpha is ~0 and blending by it makes the whole pane disappear except where
         // the captured reticule wrote alpha -- the exact bug this per-slot flag was added to fix.
         // So the flag follows the mask having RUN, never merely the mask being configured.
-        q.layerFlags    = (s == XRLAYER_SLOT_PANE && !scopemask_applied())
+        q.layerFlags    = (s == XRLAYER_SLOT_PANE && (eye_frame || !scopemask_applied()))
                         ? 0
                         : XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         q.space         = space;
@@ -3166,6 +4435,19 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         q.subImage.imageRect.offset = {c.x, c.y};
         q.subImage.imageRect.extent = {c.dim, cell_h(c)};
         q.subImage.imageArrayIndex  = 0;
+        if (s == XRLAYER_SLOT_PANE && eye_frame) frame_show_eye_image(info, fr.slot[s], &q.subImage);
+#if HALO_VR_DEV
+        // WHAT THE FRAME'S QUAD SHOWED on the frames FRAMEQUADS just logged: the eye image, or its own atlas
+        // cell (opaque, so a reticule or ring in that corner of the atlas fills the frame).
+        if (s == XRLAYER_SLOT_PANE && g_dev_quad_window > 0) {
+            g_dev_quad_window = 0;
+            logf("FRAMEQUADS   pane quad: %s, eye_frame %d, swapchain %p rect (%d,%d %dx%d), cell dim %d, %s",
+                 q.subImage.swapchain == g_swapchain ? "OUR ATLAS CELL" : "the eye image", eye_frame ? 1 : 0,
+                 (void*)q.subImage.swapchain, q.subImage.imageRect.offset.x, q.subImage.imageRect.offset.y,
+                 q.subImage.imageRect.extent.width, q.subImage.imageRect.extent.height, c.dim,
+                 q.layerFlags ? "alpha-blended" : "OPAQUE");
+        }
+#endif
         q.pose = fr.slot[s].pose;
         // Non-square when the caller asked for it (the grab guide); square otherwise, which is
         // every other slot and is what size_h_m == 0 means.
@@ -3175,13 +4457,73 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         return q;
     };
     int k_ret = -1, k_pane = -1;
+    if (keep && !eye_frame) {
+        // The frame's picture and the HUD copy, parked in the places they take while the frame is up.
+        XrCompositionLayerQuad& q = g_keep_pane;
+        q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags    = 0;   // as the frame's own quad
+        q.space         = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.subImage      = keep_sub;
+        park_quad(&q);
+        out[n_ours++] = (const XrCompositionLayerBaseHeader*)&q;
+        n_ours += keep_emit_app(info, space, out + n_ours, out_capacity - n_ours);
+        g_keep_mark_n = 0;
+    }
     for (int k = (int)n_use - 1; k >= 0; --k) {
         const int s = draw[k].slot;
         if (s == XRLAYER_SLOT_RETICULE) { k_ret  = k; continue; }
         if (s == XRLAYER_SLOT_PANE)     { k_pane = k; continue; }
+        if (keep && !eye_frame && g_keep_mark_n < XRLAYER_SLOTS) {
+            if (g_keep_mark_n < kKeepPlaces) g_keep_place_slot[g_keep_mark_n] = s;
+            g_keep_mark_slot[g_keep_mark_n++] = s;
+        }
         emit_slot(k);
     }
-    if (k_pane >= 0) emit_slot(k_pane);
+    // The unused places, parked with the picture of the quad that last held each (g_keep_pad above), ahead of
+    // the reticule.
+    for (uint32_t i = 0; keep && !eye_frame && i < g_keep_pad_n; ++i) {
+        if (n_ours + (k_ret >= 0 ? 1u : 0u) >= out_capacity || g_keep_mark_n >= XRLAYER_SLOTS) break;
+        int ps = g_keep_mark_n < kKeepPlaces ? g_keep_place_slot[g_keep_mark_n] : 0;
+        if (ps <= 0 || ps >= XRLAYER_SLOTS || g_cell[ps].dim <= 0) ps = XRLAYER_SLOT_NAV_BASE;
+        const Cell& c = g_cell[ps];
+        XrCompositionLayerQuad& q = g_keep_pad[i];
+        q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags    = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        q.space         = space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.subImage.swapchain        = g_swapchain;
+        q.subImage.imageRect.offset = {c.x, c.y};
+        q.subImage.imageRect.extent = {c.dim, cell_h(c)};
+        q.subImage.imageArrayIndex  = 0;
+        park_quad(&q);
+        out[n_ours++] = (const XrCompositionLayerBaseHeader*)&q;
+        g_keep_mark_slot[g_keep_mark_n++] = ps;   // the Aim Frame frame mirrors it with the same picture
+    }
+    if (k_pane >= 0) {
+        // The app's quads, parked, in the places the app's own hold on a plain frame.
+        if (keep && eye_frame) n_ours += keep_emit_app(info, space, out + n_ours, out_capacity - n_ours);
+        const XrCompositionLayerQuad& pane_q = emit_slot(k_pane);
+        // The eye image, not our atlas cell (what the quad keeps when no projection was found to show).
+        if (eye_frame) frame_quad_out = pane_q.subImage.swapchain != g_swapchain;
+        if (eye_frame) n_ours += frame_emit_hud(info, pane_q, space, out + n_ours, out_capacity - n_ours);
+        // The last plain frame's markers, parked, so the reticule keeps its place too.
+        for (uint32_t i = 0; keep && eye_frame && i < g_keep_mark_n; ++i) {
+            if (n_ours + (k_ret >= 0 ? 1u : 0u) >= out_capacity) break;
+            const Cell& c = g_cell[g_keep_mark_slot[i]];
+            XrCompositionLayerQuad& q = g_keep_mark[i];
+            q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+            q.layerFlags    = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            q.space         = space;
+            q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            q.subImage.swapchain        = g_swapchain;
+            q.subImage.imageRect.offset = {c.x, c.y};
+            q.subImage.imageRect.extent = {c.dim, cell_h(c)};
+            q.subImage.imageArrayIndex  = 0;
+            park_quad(&q);
+            out[n_ours++] = (const XrCompositionLayerBaseHeader*)&q;
+        }
+    }
 
     // ---- SCOPE PANE RETICULE -------------------------------------------------------------------
     //
@@ -3194,7 +4536,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // feature on, pane actually drawn this frame, reticule cell exists, and room in the array. The
     // room test keeps a place for the reticule, which is appended after this quad: the reticule
     // was counted in the slot budget and this quad never was, so it must not take the reticule's.
-    if (g_m_scope_ret.load(std::memory_order_relaxed) != 0 &&
+    if (!eye_frame && g_m_scope_ret.load(std::memory_order_relaxed) != 0 &&
         n_ours + (k_ret >= 0 ? 1u : 0u) < out_capacity) {
         const bool pane_drawn = (k_pane >= 0);
         const Cell& rc = g_cell[XRLAYER_SLOT_RETICULE];
@@ -3404,6 +4746,33 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // was left for it.
     if (k_ret >= 0) reticule_front_clamp(emit_slot(k_ret), space, info->displayTime);
 
+    // HAND-BORNE QUADS INTO THE CONTROLLER'S SPACE (xrlayerhandspace=1): the reticule, the scope / Aim
+    // Frame pane and the pane's crosshair -- the quads that move with the aiming hand. LAST, after every
+    // placement above (the front clamp included), so it carries the final pose. Markers, prompts and the
+    // parked keep-places quads stay in the room's space.
+    if (g_m_hand_space.load(std::memory_order_relaxed) != 0) {
+        for (uint32_t i = 0; i < n_ours; ++i) {
+            const auto* p = reinterpret_cast<const XrCompositionLayerQuad*>(out[i]);
+            if (p == &g_scope_ret_quad) {
+                hand_space_rebase(g_scope_ret_quad, space, info->displayTime);
+                continue;
+            }
+            // The HUD copies drawn over the Aim Frame's picture ride with it.
+            if (p == &g_frame_hud[0] || p == &g_frame_hud[1]) {
+                hand_space_rebase(*const_cast<XrCompositionLayerQuad*>(p), space, info->displayTime);
+                continue;
+            }
+            if (p >= &g_quads[0] && p < &g_quads[0] + n_draw) {
+                const int k = (int)(p - &g_quads[0]);
+                const int s = draw[k].slot;
+                if (s == XRLAYER_SLOT_RETICULE || s == XRLAYER_SLOT_PANE) hand_space_rebase(g_quads[k], space, info->displayTime);
+            }
+        }
+    }
+
+#if HALO_VR_DEV
+    if (g_dev_list_track) dev_list_note(info, out, n_ours, presented.frame, fv_eye_frame);
+#endif
     return n_ours;
 }
 
@@ -3540,6 +4909,7 @@ bool install_bridge_callback() {
         return false;
     }
     g_bridge_cb = true;
+    g_bridge_cb_live.store(true, std::memory_order_release);
     logf("end-frame callback registered with the API layer. REGISTERED IS NOT RUNNING: the layer "
          "counts its own frames, and the watchdog below reads those rather than trusting this line.");
     return true;
@@ -3570,6 +4940,15 @@ void remove_hook() {
             api->set_end_frame_callback(nullptr, nullptr);
         }
         g_bridge_cb = false;
+        g_bridge_cb_live.store(false, std::memory_order_release);
+        g_submit_seen_ms.store(0, std::memory_order_release);
+        // The submit no longer sets the layer mode. It may have left 7 (the app's layers dropped) with no
+        // quad to show the picture; hand back the game thread's wish. No submit is in flight any more: the
+        // clear above waited for it.
+        if (g_layer_mode_sent != -1) {
+            xrbridge_set_projection_mono(g_layer_mode_game.load(std::memory_order_relaxed));
+            g_layer_mode_sent = -1;
+        }
     }
     if (g_hook_id >= 0) {
         auto* p = API::get()->param();
@@ -3635,6 +5014,28 @@ void xrlayer_text_cell(int* w, int* h) {
 
 bool xrlayer_text_is_bgra() { return g_is_bgra; }
 
+void xrlayer_prompt_cell(int* w, int* h) {
+    const Cell& pc = g_cell[XRLAYER_SLOT_PROMPT];
+    if (w != nullptr) *w = (g_state.load(std::memory_order_relaxed) == State::Armed) ? pc.dim : 0;
+    if (h != nullptr) *h = (g_state.load(std::memory_order_relaxed) == State::Armed) ? cell_h(pc) : 0;
+}
+
+bool xrlayer_prompt_set(const uint8_t* rgba, int w, int h, uint64_t t0_ms,
+                        uint32_t fade_in_ms, uint32_t hold_ms, uint32_t fade_out_ms) {
+    const Cell& pc = g_cell[XRLAYER_SLOT_PROMPT];
+    if (rgba == nullptr || pc.dim <= 0 || w != pc.dim || h != cell_h(pc)) return false;
+    {
+        std::lock_guard<std::mutex> lk(g_prompt_mx);
+        g_prompt_px.assign(rgba, rgba + (size_t)w * (size_t)h * 4);
+    }
+    g_prompt_in_ms.store(fade_in_ms, std::memory_order_relaxed);
+    g_prompt_hold_ms.store(hold_ms, std::memory_order_relaxed);
+    g_prompt_out_ms.store(fade_out_ms, std::memory_order_relaxed);
+    g_prompt_t0.store(t0_ms != 0 ? t0_ms : 1, std::memory_order_relaxed);
+    g_prompt_gen.fetch_add(1, std::memory_order_release);   // RELEASE LAST, as the text panel's
+    return true;
+}
+
 bool xrlayer_text_set(const uint8_t* rgba, int w, int h, uint64_t t0_ms,
                       uint32_t fade_in_ms, uint32_t hold_ms, uint32_t fade_out_ms) {
     const Cell& tc = g_cell[XRLAYER_SLOT_TEXT];
@@ -3667,6 +5068,14 @@ void xrlayer_retire_quad(int slot) {
     g_slot_orient_on[slot].store(false, std::memory_order_release);
     // Same reasoning for room-relative: the next user of the slot must opt in, not inherit it.
     g_tgt_viewrel[slot].store(false, std::memory_order_relaxed);
+    g_tgt_devrel[slot].store(false, std::memory_order_relaxed);
+    g_piv_r[slot].store(0.0f, std::memory_order_relaxed); g_piv_u[slot].store(0.0f, std::memory_order_relaxed);
+}
+
+void xrlayer_set_quad_pivot(int slot, float right_cm, float up_cm) {
+    if (slot < 0 || slot >= XRLAYER_SLOTS) return;
+    g_piv_r[slot].store(std::isfinite(right_cm) ? right_cm : 0.0f, std::memory_order_relaxed);
+    g_piv_u[slot].store(std::isfinite(up_cm) ? up_cm : 0.0f, std::memory_order_relaxed);
 }
 
 void xrlayer_invalidate_capture(int slot) {
@@ -3703,6 +5112,24 @@ void xrlayer_set_quad_head_relative(int slot, bool on) {
 void xrlayer_set_quad_view_relative(int slot, bool on) {
     if (slot < 0 || slot >= XRLAYER_SLOTS) return;
     g_tgt_viewrel[slot].store(on, std::memory_order_relaxed);
+}
+
+void xrlayer_set_quad_device_relative(int slot, bool on, int device_index, bool use_aim, const Vec3& local_m, float up_cm,
+                                      const Vec3& view_off_m) {
+    if (slot < 0 || slot >= XRLAYER_SLOTS) return;
+    if (on) {
+        g_dev_vx[slot].store(std::isfinite(view_off_m.x) ? view_off_m.x : 0.0f, std::memory_order_relaxed);
+        g_dev_vy[slot].store(std::isfinite(view_off_m.y) ? view_off_m.y : 0.0f, std::memory_order_relaxed);
+        g_dev_vz[slot].store(std::isfinite(view_off_m.z) ? view_off_m.z : 0.0f, std::memory_order_relaxed);
+        g_dev_idx[slot].store(device_index, std::memory_order_relaxed);
+        g_dev_aim[slot].store(use_aim, std::memory_order_relaxed);
+        g_dev_lx[slot].store(local_m.x, std::memory_order_relaxed);
+        g_dev_ly[slot].store(local_m.y, std::memory_order_relaxed);
+        g_dev_lz[slot].store(local_m.z, std::memory_order_relaxed);
+        g_dev_up[slot].store(std::isfinite(up_cm) ? up_cm : 0.0f, std::memory_order_relaxed);
+    }
+    // RELEASE LAST: the render side reads the flag first, then the frame it describes.
+    g_tgt_devrel[slot].store(on && device_index >= 0, std::memory_order_release);
 }
 
 void xrlayer_note_view_base(float pitch, float yaw, float roll) {
@@ -3832,6 +5259,14 @@ bool xrlayer_mono_view_pos(Vec3* out_world) {
     return true;
 }
 
+bool xrlayer_head_pos(Vec3* out_world) {
+    if (out_world == nullptr) return false;
+    if (!g_head_have.load(std::memory_order_acquire)) return false;
+    *out_world = Vec3{g_head_x.load(std::memory_order_relaxed), g_head_y.load(std::memory_order_relaxed),
+                      g_head_z.load(std::memory_order_relaxed)};
+    return true;
+}
+
 bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
     if (fwd_world == nullptr || up_world == nullptr) return false;
     if (!g_view_have.load(std::memory_order_acquire)) return false;
@@ -3845,6 +5280,42 @@ bool xrlayer_view_basis(Vec3* fwd_world, Vec3* up_world) {
                                    g_view_roll.load(std::memory_order_relaxed));
     *fwd_world = quat_rotate(q, Vec3{1.0f, 0.0f, 0.0f});   // UE forward is +X
     *up_world  = quat_rotate(q, Vec3{0.0f, 0.0f, 1.0f});   // UE up      is +Z
+    return true;
+}
+
+void xrlayer_set_pane_is_eye_image(bool on) { g_pane_is_eye_image.store(on, std::memory_order_release); }
+
+bool xrlayer_layer_mode_per_frame() { return submit_owns_layer_mode_now(); }
+
+void xrlayer_set_layer_mode_game(int mode) { g_layer_mode_game.store(mode, std::memory_order_relaxed); }
+
+void xrlayer_set_frame_render_dir(const Vec3& dir, float dist_cm) {
+    if (!std::isfinite(dir.x) || !std::isfinite(dir.y) || !std::isfinite(dir.z) || !(dist_cm > 0.0f)) return;
+    g_frd_x.store(dir.x, std::memory_order_relaxed);
+    g_frd_y.store(dir.y, std::memory_order_relaxed);
+    g_frd_z.store(dir.z, std::memory_order_relaxed);
+    g_frd_dist.store(dist_cm, std::memory_order_relaxed);
+    g_frd_at_ms.store(GetTickCount64(), std::memory_order_release);
+}
+
+void xrlayer_clear_frame_render_dir() { g_frd_at_ms.store(0, std::memory_order_release); }
+void xrlayer_set_frame_hud_width(float multiple) { g_frame_hud_width.store(multiple, std::memory_order_relaxed); }
+void xrlayer_set_frame_keep_places(int mode, float height_over_width) {
+    // 1 (the default) = SteamVR only: the workaround is for its per-place picture copies, and elsewhere the parked
+    // quads are cost for nothing (on Virtual Desktop's runtime a compute pass per plain frame, see Config.hpp).
+    // An unknown runtime keeps them, the behaviour that was tested. 2 = every runtime.
+    const int steamvr = g_runtime_steamvr.load(std::memory_order_relaxed);
+    const bool on = mode >= 2 || (mode == 1 && steamvr != 0);
+    g_frame_keep_aspect.store(height_over_width, std::memory_order_relaxed);
+    g_frame_keep_places.store(on, std::memory_order_relaxed);
+}
+
+bool xrlayer_rig_frame(Vec3* pos, Vec3* fwd, Vec3* right, Vec3* up) {
+    if (!g_rig_have.load(std::memory_order_acquire)) return false;
+    *pos   = Vec3{g_rig_px.load(std::memory_order_relaxed), g_rig_py.load(std::memory_order_relaxed), g_rig_pz.load(std::memory_order_relaxed)};
+    *fwd   = Vec3{g_rig_fx.load(std::memory_order_relaxed), g_rig_fy.load(std::memory_order_relaxed), g_rig_fz.load(std::memory_order_relaxed)};
+    *right = Vec3{g_rig_rx.load(std::memory_order_relaxed), g_rig_ry.load(std::memory_order_relaxed), g_rig_rz.load(std::memory_order_relaxed)};
+    *up    = Vec3{g_rig_ux.load(std::memory_order_relaxed), g_rig_uy.load(std::memory_order_relaxed), g_rig_uz.load(std::memory_order_relaxed)};
     return true;
 }
 
@@ -3944,6 +5415,7 @@ void xrlayer_notice_reticule(const Vec3& world_pos, float apparent_scale) {
             }
         }
         xrlayer_retire_quad(XRLAYER_SLOT_RETICULE);
+        xrlayer_retire_quad(XRLAYER_SLOT_RELOAD);
         return;
     }
     // Not hiding this pass -- reset the watchdog so the next scope-in starts a fresh window, and
@@ -3977,6 +5449,57 @@ void xrlayer_notice_reticule(const Vec3& world_pos, float apparent_scale) {
     } else {
         xrlayer_clear_quad_orientation(XRLAYER_SLOT_RETICULE);
     }
+
+    // THE RELOAD RING rides the reticule: the same point, the same anchoring (head-relative or not, as
+    // layer_anchor just set it for slot 0) and the same orientation, a little larger. A view-relative
+    // reticule (a vehicle camera) carries no ring: no weapon of ours is in the hands there.
+    if (g_ring_level.load(std::memory_order_relaxed) >= 0 && g_cell[XRLAYER_SLOT_RELOAD].dim > 0 &&
+        !g_tgt_viewrel[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed)) {
+        g_tgt_headrel[XRLAYER_SLOT_RELOAD].store(g_tgt_headrel[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                                                 std::memory_order_relaxed);
+        if (g_slot_orient_on[XRLAYER_SLOT_RETICULE].load(std::memory_order_acquire)) {
+            xrlayer_set_quad_orientation(XRLAYER_SLOT_RELOAD,
+                Vec3{g_slot_fwd_x[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_fwd_y[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_fwd_z[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed)},
+                Vec3{g_slot_up_x[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_up_y[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed),
+                     g_slot_up_z[XRLAYER_SLOT_RETICULE].load(std::memory_order_relaxed)});
+        } else {
+            xrlayer_clear_quad_orientation(XRLAYER_SLOT_RELOAD);
+        }
+        float scale = g_cfg.reload_ring_scale; if (scale < 0.5f) scale = 0.5f; if (scale > 4.0f) scale = 4.0f;
+        xrlayer_notice_quad(XRLAYER_SLOT_RELOAD, world_pos, widget_cm * scale, /*hold_cm=*/0.0f, /*priority=*/1);
+    } else if (g_tgt_live[XRLAYER_SLOT_RELOAD].load(std::memory_order_relaxed)) {
+        xrlayer_retire_quad(XRLAYER_SLOT_RELOAD);
+    }
+}
+
+void xrlayer_reload_ring(float fill) {
+    int level = -1;
+    if (fill >= 0.0f) {
+        if (fill > 1.0f) fill = 1.0f;
+        level = (int)(fill * (float)kRingSteps + 0.5f);
+    }
+    float a = g_cfg.reload_ring_alpha; if (a < 0.05f) a = 0.05f; if (a > 1.0f) a = 1.0f;
+    // The band's width (reloadringthick), applied on a change like the opacity: a re-upload, never per frame.
+    float th = g_cfg.reload_ring_thick; if (th < 0.1f) th = 0.1f; if (th > 4.0f) th = 4.0f;
+    if (std::fabs(th - g_ring_thick.load(std::memory_order_relaxed)) > 1e-4f) {
+        g_ring_thick.store(th, std::memory_order_relaxed);
+        g_ring_reupload.store(true, std::memory_order_relaxed);
+    }
+    if (std::fabs(a - g_ring_alpha.load(std::memory_order_relaxed)) > 1e-4f) {
+        g_ring_alpha.store(a, std::memory_order_relaxed);
+        g_ring_reupload.store(true, std::memory_order_relaxed);
+    }
+    g_ring_level.store(level, std::memory_order_relaxed);
+}
+
+void xrlayer_slot_counts(int slot, uint32_t* cand, uint32_t* dropped, int* last_reason) {
+    if (slot < 0 || slot >= XRLAYER_SLOTS) return;
+    if (cand != nullptr) *cand = g_slot_cand[slot].load(std::memory_order_relaxed);
+    if (dropped != nullptr) *dropped = g_slot_dropn[slot].load(std::memory_order_relaxed);
+    if (last_reason != nullptr) *last_reason = (int)g_slot_drop[slot].load(std::memory_order_relaxed);
 }
 
 bool xrlayer_slot_ready(int slot) {
@@ -4089,6 +5612,10 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
     s_prev_off  = Vec3{eye_pos.x - mono_view_pos.x, eye_pos.y - mono_view_pos.y, eye_pos.z - mono_view_pos.z};
     s_prev_seq  = seq;
     s_prev_have = true;
+    g_head_x.store(head.x, std::memory_order_relaxed);
+    g_head_y.store(head.y, std::memory_order_relaxed);
+    g_head_z.store(head.z, std::memory_order_relaxed);
+    g_head_have.store(true, std::memory_order_release);
 
     // FLATTEN TO INFINITY under the Mono rendering method (compute_pose explains why). Gated on
     // everything viewmode_is_mono() requires (ViewMode.hpp lists the five): the observed topology,
@@ -4130,7 +5657,24 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         // scope built from a sheared basis is one you describe as "blurry".
         XrQuaternionf        orient{};
         const XrQuaternionf* orient_p = nullptr;
-        if (g_slot_orient_on[s].load(std::memory_order_acquire)) {
+        // THE AIM FRAME FOLLOWS THE HAND (xrlayer_set_frame_render_dir): this frame's direction, built
+        // from the hand at render rate. The frame faces along it, level with the world; the reticule
+        // is turned onto it below.
+        Vec3  frame_dir{};
+        float frame_dist_cm = 0.0f;
+        const bool frame_live = (s == XRLAYER_SLOT_PANE || s == XRLAYER_SLOT_RETICULE) &&
+                                g_pane_is_eye_image.load(std::memory_order_acquire) &&
+                                frame_render_dir(&frame_dir, &frame_dist_cm);
+        if (frame_live && s == XRLAYER_SLOT_PANE) {
+            Vec3 right{-frame_dir.y, frame_dir.x, 0.0f};   // world up x the look
+            const float rl = std::sqrt(right.x * right.x + right.y * right.y);
+            right = rl > 1e-4f ? Vec3{right.x / rl, right.y / rl, 0.0f} : Vec3{0.0f, 1.0f, 0.0f};
+            const Vec3 up{frame_dir.y * right.z - frame_dir.z * right.y, frame_dir.z * right.x - frame_dir.x * right.z,
+                          frame_dir.x * right.y - frame_dir.y * right.x};
+            const XrVector3f fwd_l = ue_offset_to_xr(frame_dir, view_yaw, view_pitch, view_roll, 1.0f);
+            const XrVector3f up_l = ue_offset_to_xr(up, view_yaw, view_pitch, view_roll, 1.0f);
+            if (xr_look_rotation(fwd_l, up_l, &orient)) orient_p = &orient;
+        } else if (g_slot_orient_on[s].load(std::memory_order_acquire)) {
             const Vec3 fwd_w{g_slot_fwd_x[s].load(std::memory_order_relaxed),
                              g_slot_fwd_y[s].load(std::memory_order_relaxed),
                              g_slot_fwd_z[s].load(std::memory_order_relaxed)};
@@ -4230,6 +5774,55 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
             tgt.x += mono_view_pos.x; tgt.y += mono_view_pos.y; tgt.z += mono_view_pos.z;
         }
 
+        // DEVICE-RELATIVE: the point rides a tracked device (a controller), rebuilt from that device's pose READ NOW.
+        // A frame anchored to anything the game tick moves (the rig: posed from the hand only on the tick) steps at the
+        // tick rate while the hand moves; the controller's own pose is as fresh as this frame. The point goes from the
+        // device's frame into the room, then from the head into the world exactly as room_to_world does it (forward =
+        // -room z, right = room x, up = room y, turned by the view base), so walking and turning cancel as well.
+        if (g_tgt_devrel[s].load(std::memory_order_acquire)) {
+            Vec3 dp{}, hp{};
+            Quat dq{}, hq{};
+            const int idx = g_dev_idx[s].load(std::memory_order_relaxed);
+            if (idx >= 0 && get_pose((UEVR_TrackedDeviceIndex)idx, &dp, &dq, g_dev_aim[s].load(std::memory_order_relaxed)) &&
+                get_pose(API::VR::get_hmd_index(), &hp, &hq, /*use_aim=*/false)) {
+                Vec3 rl = quat_rotate(dq, Vec3{g_dev_lx[s].load(std::memory_order_relaxed),
+                                                g_dev_ly[s].load(std::memory_order_relaxed),
+                                                g_dev_lz[s].load(std::memory_order_relaxed)});
+                // The offset that stays out of the device's rotation, turned by the head's yaw read with it.
+                {
+                    const float vx = g_dev_vx[s].load(std::memory_order_relaxed), vy = g_dev_vy[s].load(std::memory_order_relaxed),
+                                vz = g_dev_vz[s].load(std::memory_order_relaxed);
+                    if (vx != 0.0f || vy != 0.0f || vz != 0.0f) {
+                        const Vec3 f = quat_rotate(hq, Vec3{0.0f, 0.0f, -1.0f});
+                        const float n = std::sqrt(f.x * f.x + f.z * f.z);
+                        if (n > 1e-3f) {
+                            const float fx = f.x / n, fz = f.z / n;   // forward on the floor; right = (-fz, 0, fx), back = -forward
+                            rl.x += vx * -fz + vz * -fx;
+                            rl.y += vy;
+                            rl.z += vx * fx + vz * -fz;
+                        }
+                    }
+                }
+                const double cm = (double)uevr_cm_per_metre_cached();
+                const double lx = -((double)dp.z + rl.z - hp.z) * cm;
+                const double ly = ((double)dp.x + rl.x - hp.x) * cm;
+                const double lz = ((double)dp.y + rl.y - hp.y) * cm + (double)g_dev_up[s].load(std::memory_order_relaxed);
+                const double D2R = 0.01745329252;
+                const double p = (double)g_vb_pitch.load(std::memory_order_relaxed) * D2R;
+                const double y = (double)g_vb_yaw.load(std::memory_order_relaxed) * D2R;
+                const double r = (double)g_vb_roll.load(std::memory_order_relaxed) * D2R;
+                const double cp = std::cos(p), sp = std::sin(p), cy = std::cos(y), sy = std::sin(y);
+                const double cr = std::cos(r), sr = std::sin(r);
+                const double X[3] = { cp * cy, cp * sy, sp };
+                const double Y[3] = { sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp };
+                const double Z[3] = { -(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp };
+                const Vec3 t{mono_view_pos.x + (float)(lx * X[0] + ly * Y[0] + lz * Z[0]),
+                             mono_view_pos.y + (float)(lx * X[1] + ly * Y[1] + lz * Z[1]),
+                             mono_view_pos.z + (float)(lx * X[2] + ly * Y[2] + lz * Z[2])};
+                if (std::isfinite(t.x) && std::isfinite(t.y) && std::isfinite(t.z)) tgt = t;
+            }
+        }
+
         // RIG-RELATIVE: rebuild the world point from the rig AS IT IS THIS FRAME.
         //
         // The offset is held in the rig's own basis, so rotating the weapon carries the quad with it
@@ -4259,13 +5852,63 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
                          + g_rig_rz.load(std::memory_order_relaxed) * b
                          + g_rig_uz.load(std::memory_order_relaxed) * c};
         }
+        // The frame, and the reticule on its centre, along this frame's direction from the eye. The frame
+        // at its own distance; the reticule keeps its distance (its size was set for it) and only turns:
+        // the slide below then puts it just in front of the frame.
+        // FROM THE EYE (`head`), the point the player looks from and compute_pose views from. Anchored
+        // on the game camera instead, the reticule (a few metres out) sat below the frame's centre by
+        // atan(eye-to-camera / distance) whenever the head was off the camera.
+        if (frame_live) {
+            float d = frame_dist_cm;
+            if (s == XRLAYER_SLOT_RETICULE) {
+                const float ox = tgt.x - head.x, oy = tgt.y - head.y, oz = tgt.z - head.z;
+                d = std::sqrt(ox * ox + oy * oy + oz * oz);
+            }
+            if (d > 1.0f) {
+                tgt = Vec3{head.x + frame_dir.x * d, head.y + frame_dir.y * d, head.z + frame_dir.z * d};
+            }
+        }
 
+        // THE RETICULE IN FRONT OF THE AIM FRAME. Mono flattening put both at the same 100 m, with the
+        // frame's HUD quads 5 cm nearer, and a compositor that orders quads by depth (SteamVR) then
+        // z-fought the reticule with the frame and hid it behind the HUD. Slid along its own ray to
+        // just short of the frame (last frame's distance), it keeps its direction and apparent size.
+        float slot_flat = flat_m;
+        if (s == XRLAYER_SLOT_RETICULE && g_pane_is_eye_image.load(std::memory_order_acquire) &&
+            g_frame_dist_m > 0.0f) {
+            slot_flat = g_frame_dist_m * 0.9f;
+        }
+        // The reticule and the reload ring riding it face the eye even when roll-locked; the other oriented
+        // quads (frame, pane, wrist panels, vehicle ring) keep exactly the orientation they asked for. Under
+        // the Aim Frame the reticule stays as it is: parallel to the frame it sits in front of.
+        const bool face_eye = (s == XRLAYER_SLOT_RETICULE || s == XRLAYER_SLOT_RELOAD) &&
+                              !g_pane_is_eye_image.load(std::memory_order_acquire);
         sn.valid = compute_pose(tgt,
                                 head, view_yaw, view_pitch, view_roll,
                                 g_tgt_cm[s].load(std::memory_order_relaxed),
                                 g_tgt_hold[s].load(std::memory_order_relaxed),
-                                flat_m,
-                                &sn.pose, &sn.size_m, &sn.ang, orient_p);
+                                slot_flat,
+                                &sn.pose, &sn.size_m, &sn.ang, orient_p,
+                                g_piv_r[s].load(std::memory_order_relaxed), g_piv_u[s].load(std::memory_order_relaxed),
+                                face_eye);
+        if (s == XRLAYER_SLOT_PANE) {
+            // Size over angular size is the distance it was finally placed at, flattened or not.
+            g_frame_dist_m = (sn.valid && sn.ang > 0.0f) ? sn.size_m / sn.ang : 0.0f;
+#if HALO_VR_DEV
+            if (eye_index == 0 && sn.valid && g_pane_is_eye_image.load(std::memory_order_acquire)) {
+                Vec3 dir{tgt.x - mono_view_pos.x, tgt.y - mono_view_pos.y, tgt.z - mono_view_pos.z};
+                const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+                if (len > 1e-3f) {
+                    dir = Vec3{dir.x / len, dir.y / len, dir.z / len};
+                    frame_trace_step(g_tgt_tick[s].load(std::memory_order_relaxed), dir,
+                                     Vec3{g_rig_fx.load(std::memory_order_relaxed),
+                                          g_rig_fy.load(std::memory_order_relaxed),
+                                          g_rig_fz.load(std::memory_order_relaxed)},
+                                     view_yaw, view_pitch, view_roll);
+                }
+            }
+#endif
+        }
         // Second extent, through the SAME cm_per_m compute_pose used for the first -- read back off
         // size_m rather than re-deriving, so the two axes cannot end up on different scales if the
         // world-scale handling in compute_pose ever changes.
@@ -4273,7 +5916,17 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         const float cm_h = g_tgt_cm_h[s].load(std::memory_order_relaxed);
         sn.size_h_m = (cm_h > 0.0f && cm_w > 0.0f) ? (sn.size_m * (cm_h / cm_w)) : 0.0f;
     }
-    publish(f);
+    publish(f, g_pane_is_eye_image.load(std::memory_order_acquire) ? 1 : 0);
+    // This frame's pane and reticule placements, keyed by the head pose they were made against, for the
+    // submit to pair with this frame's image (frame_match_pane).
+    if (g_pane_is_eye_image.load(std::memory_order_acquire) && f.slot[XRLAYER_SLOT_PANE].valid) {
+        XrPosef head{};
+        halo::FrameViewInfo setup{};
+        const bool has_frame = halo::frameview_available() && halo::frameview_setup(&setup);
+        if (head_pose_layer_space(&head)) {
+            pair_publish(head, f.slot[XRLAYER_SLOT_PANE], f.slot[XRLAYER_SLOT_RETICULE], setup.frame, has_frame);
+        }
+    }
 }
 
 // The publish-gate breadcrumb, rendered. Kept next to the reporter because the two only make sense
@@ -4474,6 +6127,26 @@ void xrlayer_tick() {
     // which runs before the Mirror is even loaded, and a torn value here is one frame of a slightly
     // different hold window -- harmless. Live-tunable like everything else in the mirror.
     g_m_hold_ms.store((uint32_t)g_cfg.xr_layer_hold_ms, std::memory_order_relaxed);
+    {
+        const int hs = g_cfg.xr_layer_hand_space;
+        if (g_m_hand_space.exchange(hs, std::memory_order_relaxed) != hs) {
+            logf("hand space: %s (xrlayerhandspace=%d)", hs != 0
+                 ? "ON -- the crosshair and the zoom picture are handed to the runtime as an offset from the aiming controller"
+                 : "off -- every quad in the room's space", hs);
+        }
+        g_m_aim_left.store(g_cfg.aim_left_hand, std::memory_order_relaxed);
+    }
+    {
+        // UEVR'S VIRTUAL DESKTOP FIX ON STEAMVR (xrlayervdfixdrop): handed to the API layer on change,
+        // and retried until a layer that knows the call takes it (it may come up after the first poll).
+        static int s_vd_drop_applied = -1;
+        const int want = g_cfg.xr_layer_vd_fix_drop != 0 ? 1 : 0;
+        if (want != s_vd_drop_applied && xrbridge_set_vd_fix_drop(want != 0)) {
+            s_vd_drop_applied = want;
+            logf("Virtual Desktop Fix on SteamVR: %s (xrlayervdfixdrop=%d)",
+                 want ? "dropped from the frame whenever UEVR turns it on" : "kept as UEVR sets it", want);
+        }
+    }
 
     // THE RETICULE FRONT CLAMP -> real metres for the submit thread. Auto (-1) sits 30 cm inside
     // UEVR's UI quad. UI_Distance is a UEVR setting the player moves by hand, so it is re-read every
@@ -4786,7 +6459,7 @@ void xrlayer_tick() {
 
         logf("state=%d tier=%s live=%d submitted=%u cm/m=%.1f src=%s captures=%u skips=%u "
              "ringfalls=%u held=%ums/%ums atlas=%dx%d slots=0x%03X drops=%u budget=%s "
-             "cohskip=%u cohdrawn=%u drops[%s]",
+             "cohskip=%u cohdrawn=%u handq=%llu drops[%s]",
              (int)g_state.load(std::memory_order_relaxed), tier_name(g_tier),
              (int)g_live.load(), submitted,
              g_cm_per_m.load(std::memory_order_relaxed),
@@ -4802,6 +6475,7 @@ void xrlayer_tick() {
              (m.budget > 0) ? "FORCED" : "queried",
              g_coh_skips.load(std::memory_order_relaxed),
              g_coh_drawn.load(std::memory_order_relaxed),
+             (unsigned long long)g_hand_rebased.load(std::memory_order_relaxed),
              [] {
                  // "0:ok 1:nopose ..." for every slot whose last verdict was not ok. Silent when
                  // everything is being submitted, which is the common case.
@@ -4812,8 +6486,8 @@ void xrlayer_tick() {
                  // at "8:]" and the GUIDE's counters, the one thing being investigated, were the
                  // bytes that fell off the end. A truncated instrument does not read as broken; it
                  // reads as "slot 10 is absent", which is a FINDING, and I nearly reported it as
-                 // one. 11 slots * 40 bytes + slack.
-                 static char buf[1400];
+                 // one. Each entry is now ~95 bytes, and with the reload ring there are 14 slots.
+                 static char buf[2048];
                  buf[0] = 0;   // NUL terminator, written as 0: a char escape here has
                  for (int s2 = 0; s2 < XRLAYER_SLOTS; ++s2) {
                      const uint32_t cn = g_slot_cand[s2].load(std::memory_order_relaxed);

@@ -82,6 +82,17 @@ struct TwoHandTuning {
     float release_radius_m = 0.30f;
     float release_seconds  = 0.25f;
 
+    // ---- THE GRAB WINDOW. A NEW hold is taken only if the grip went down at most this long before the
+    // hand reached the grab zone: squeeze, then bring the hand onto the gun within the window -- or squeeze
+    // with it already there. A grip held from further back (a magazine carried up from the belt, a hand that
+    // let go of the gun with the grip still closed) never takes the gun by drifting near it.
+    //
+    // Field report 2026-11-12: with the grip held, merely bringing the hand near the support grip took it, so
+    // a magazine carried up to the well was grabbed as a two-handed hold. 0.20 s by default (the user's
+    // number); negative = any time while the grip is held (the old rule). Retention is untouched: once held,
+    // the hold keeps as before.
+    float grab_window_s = 0.20f;
+
     // How many METRES one unit of the positions you pass in represents.
     //
     // The zone above is authored in metres because that is what a person can reason about in a
@@ -211,6 +222,9 @@ private:
     bool m_has_last_forward = false;
     // Seconds the latched hand has been past the break-away distance (see TwoHandTuning).
     float m_far_s = 0.0f;
+    // Seconds the grip has been held without a break BEFORE this frame (the grab window). A property of the
+    // button, not of the hold: reset() leaves it, so a grip held through a reset cannot take a fresh hold.
+    float m_grip_s = 0.0f;
 };
 
 } // namespace halo::palettearm

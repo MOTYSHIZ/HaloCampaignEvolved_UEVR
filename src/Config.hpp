@@ -61,6 +61,8 @@ struct WeaponAnim {
     bool     builtin = false;       // seed_builtin_weapon_anims(): a player line MERGES over it
 };
 constexpr int kMaxWeaponAnim = 32;
+// A player wpnanim line equal to its weapon's built-in line becomes that built-in again (Config.cpp).
+bool weapon_anim_back_to_builtin(WeaponAnim& a);
 
 #include "core/config/ConfigTypes.inl"   // the fork's cfg value types (core)
 // One per-weapon SCOPE trim. Deltas on the global scope fit, not replacements -- see
@@ -108,6 +110,12 @@ struct WeaponGrip {
     // window for no benefit and would make a capture taken at an unusual reach permanently harder
     // to satisfy. It is here so a log line can say what the capture actually saw.
     float at_x  = 0.0f;
+    // THE ZONE'S OWN SIZE FOR THIS WEAPON (user 2026-11-15: the support grip zone calibration sizes the tube per weapon).
+    // Optional trailing fields on the same line -- wpngrip=<match>,<offy>,<offz>,<atx>,<radius>,<min>,<max> -- in the
+    // units of the global keys they stand in for (twohandradius / twohandmin / twohandmax: metres). A line without them
+    // keeps the global zone, so every grip calibrated before keeps exactly what it had.
+    bool  has_zone = false;
+    float zone_radius_m = 0.0f, zone_min_m = 0.0f, zone_max_m = 0.0f;
     // Player capture, or a shipped baseline? Same load-bearing reason as WeaponFix::captured: the
     // writer rewrites its file IN FULL, so without this the first capture would copy the shipped
     // baseline into the player's file, where it would outlive the value it was copied from.
@@ -293,6 +301,15 @@ struct Config {
     // Sanity rail on the correction, degrees. Anything past this is a bad range or a bad offset, not
     // geometry -- and a confidently wrong large correction is a weapon that fires sideways.
     float aim_converge_max_deg = 30.0f;
+    // MOVING-SHOOTER LEAD (AimConverge.hpp). The shot leaves from where the sim has the body, which
+    // runs ahead of the drawn camera while moving; the correction aims from there. Off = the shot is
+    // displaced along the direction of travel by about a head's width at running speed.
+    bool  aim_move_lead = true;
+    // The lag in ms to build the lead from: <0 = measured render lag + one sim step (the default);
+    // >=0 = this fixed total instead (A/B and tuning).
+    float aim_move_lead_ms = -1.0f;
+    // One sim step in ms, added to the measured render lag: the shot leaves after the next tick moves.
+    float aim_move_lead_step_ms = 33.3f;
     // AIMCONV diagnostic: log the offset, the range and the resulting bend every N ticks. 0 = off.
     // Dev builds only.
     int   aim_conv_log = 0;
@@ -1204,6 +1221,34 @@ struct Config {
     // old tick-rate direct write, kept for A/B.
     bool  nav_render  = true;
 
+    // HEAD-RELATIVE MOTION TRACKER (trackerhead). The HUD tracker draws its contacts relative to
+    // the game camera's yaw, and the aim driver points that camera along the WEAPON, while the HUD
+    // itself rides the head (UI_FollowView). So "up" on the tracker was wherever the gun pointed:
+    // sweep the weapon and every contact swung around the disc with nothing having moved. The fix
+    // turns the widget that paints the contacts (HaloUIMotionTrackerImage, inside
+    // WBP_MotionTracker) by aim yaw minus rendered view yaw, so up is where the player LOOKS. Only
+    // the contacts turn; the disc art stays as drawn. Applied at render rate, released to zero in
+    // stick mode, in menus and whenever the view lock is not the one composing the view. 0 = the
+    // game's own aim-relative tracker.
+    // The wrist HUD's tracker (wristradar) is deliberately NOT covered: that panel is fixed to the
+    // hand or the weapon, where weapon-forward-up is the physically consistent reading.
+    bool  tracker_head = true;
+    // Rotation sense of the correction. +1 = UMG's clockwise-positive angle matches UE's
+    // clockwise-positive yaw (the derivation); -1 is the A/B if contacts turn the wrong way --
+    // a wrong sign is invisible with the gun dead ahead and doubles as it sweeps away.
+    float tracker_head_sign = 1.0f;
+    // Render transform pivot, as fractions of the contact widget's box. The contacts are assumed
+    // to orbit its centre; if they visibly orbit some other point while the weapon sweeps, the
+    // disc is drawn off-centre in the box and this is the steer-by-eye corrector.
+    float tracker_head_pivot[2] = {0.5f, 0.5f};
+    // THE TRACKER'S NORTH ARROW (trackercompass, a part of trackerhead). The arrow that orbits the
+    // disc is not one of the contacts: the tracker blueprint feeds the game's compass yaw to the
+    // background material, so turning the contact widget leaves it following the gun. On, the
+    // blueprint's own setter is called each frame with the compass as it would read at the head's
+    // yaw. How the compass relates to the camera yaw is measured in play, not assumed, and the
+    // arrow stays as the game draws it until that is known. 0 = contacts only.
+    bool  tracker_compass = true;
+
     // WORLD-SPACE NAVPOINTS -- the lane with no angular ceiling (the flat quad spans only
     // ??20.7??????12??, so no screen-space math can put a marker on an enemy 30?? off-centre). One
     // mesh marker per live navpoint, placed along the true world direction recovered by
@@ -1397,8 +1442,17 @@ struct Config {
     // cullfix/culldist). The wake side (creatures freezing when aimed away) is NOT fixed by
     // this and continues post-release -- the whole named cvar surface was exhausted without
     // effect (EffectThrottling.Enabled, DisableAnimationOnNoMotion, Throttling.Enabled).
-    bool  cull_fix    = true;
+    // DEFAULT OFF (2026-12-02, user decision, after playing with cullfix=0 since 11-28): head-keyed
+    // culling (head_cull below) cures the aim-keyed vanishing on its own, so the 400 m override is
+    // only frame-time cost. Kept as a player key for anyone who still sees distant pop-out.
+    bool  cull_fix    = false;
     float cull_dist   = 40000.0f;
+
+    // THE MUZZLE FLASH FIX (2026-11-25). Niagara culls effects against the GAME camera's frustum,
+    // which the aim driver points along the controller, so a muzzle flash vanished whenever the gun
+    // was turned ~60-90 deg sideways although the headset saw the muzzle. 1 = clear view-frustum
+    // culling on the weapon flash effect type (ViewFix.cpp fx_cull_fix_tick); 0 = stock, restored live.
+    bool  fx_cull_fix = true;
 
     // REFUTED 2026-08-15, kept for the record: the UE-side relevancy terms (ByUEVisibility,
     // CheckUELastRenderedTime) are registered cvars and the writes land, but restart-disciplined
@@ -1408,6 +1462,24 @@ struct Config {
     // effect; the key stays only so a future build with different semantics can be probed
     // without a code change.
     bool  cull_head   = false;
+
+    // HEAD-KEYED CULLING (HeadCull.cpp). Three of the game's culls judge "in view" against the GAME
+    // camera, which the aim driver points along the controller, so things vanish when the gun points
+    // away from them although the headset sees them. Each lane hands its cull a frustum built from the
+    // rendered head view instead:
+    //   head_cull_obj  object relevancy: past the cull distance, an object counts as seen if it is in
+    //                  the head frustum (or Blam's own view, as before); also the facing weight
+    //   head_cull_fx   Blam effect culling (effects past 30 m and outside the view are never spawned)
+    //   head_cull_nia  Niagara view-frustum culling, every effect type
+    // head_cull is the master; the lane keys exist for A/B. head_cull_fov is the frustum's full angle,
+    // both axes, wider than any headset on purpose: the margin covers a fast head turn before the
+    // culled thing is spawned again. head_cull_log = a summary every ~10 s.
+    bool  head_cull     = true;
+    bool  head_cull_obj = true;
+    bool  head_cull_fx  = true;
+    bool  head_cull_nia = true;
+    float head_cull_fov = 140.0f;
+    bool  head_cull_log = false;
 
     // DEV: one-shot navpoint/CHUD recon dump (edge-triggered on value change) -- the waypoint
     // lever-1 design input. Parsed always, acts only in HALO_VR_DEV builds.
@@ -2001,6 +2073,20 @@ struct Config {
     // 1500 sits between the two with room on both sides. It was a hardcoded 250 ms, which is BELOW
     // this title's worst hitch, so every hitch flashed the ring. Lower it only to reproduce that.
     int   xr_layer_hold_ms = 1500;
+    // HAND-BORNE QUADS IN THE CONTROLLER'S OWN SPACE (xrlayerhandspace). 0 = every quad in the stage
+    // space, as always. 1 = the reticule, the scope/Aim Frame pane and the pane's crosshair are handed
+    // to the runtime as an offset from the aiming controller's aim space, so the runtime re-places them
+    // from that controller on every frame it composites -- including the in-between frames Virtual
+    // Desktop's Synchronous Spacewarp makes, where a stage-space quad stays put and shows doubled.
+    // Experimental, off by default: needs the API layer that reports the controller spaces.
+    int   xr_layer_hand_space = 0;
+    // UEVR'S VIRTUAL DESKTOP FIX ON STEAMVR (xrlayervdfixdrop). 1 = the API layer leaves the fix's
+    // dummy projection layer out of each frame, which turns the fix off. UEVR switches it on by itself
+    // at every launch through SteamVR while Virtual Desktop's Streamer runs -- its own "Ignore Virtual
+    // Desktop Checks" is loaded too late to stop that -- even with the headset on Steam Link, and with
+    // current Virtual Desktop it makes head turns judder. SteamVR's runtime only; elsewhere the fix is
+    // left as UEVR or the player set it. 0 = keep it (the menu then warns).
+    int   xr_layer_vd_fix_drop = 1;
     // WHEN IN THE GAME FRAME THE COMPOSITOR ATLAS IS COPIED (xrsrcphase). 1 = at the END of the
     // engine tick (on_post_engine_tick), 0 = at its START (inside update(), the old place).
     // WHY IT MATTERS: a scene capture clears its target and writes the image at the end of its own
@@ -2063,6 +2149,16 @@ struct Config {
     // clamp exactly as the in-scene lane does, so this changes where the marker LIVES, not how big
     // it looks.
     float xr_layer_nav_dist = 400.0f;
+    // EXPERIMENT (dev): run the waypoint trace on the layer route too, and draw the marker just in
+    // front of the first surface between the eye and it. A layer is never occluded, so this is not
+    // about hiding; it is about frame synthesis that works on the flattened picture (Virtual
+    // Desktop's SSW). That gives the marker's pixels the motion of whatever is BEHIND them, so a
+    // marker at 4 m over a wall at 1 m trails and doubles while you walk. At the wall's depth the
+    // two move together. Angular size is unchanged; only the marker's stereo depth moves.
+    // 0 = off (the layer skips the trace, as before). Stand-off from the surface, cm:
+    // xr_layer_nav_trace_surf (small on purpose: nothing has to clear the surface's geometry).
+    int   xr_layer_nav_trace = 0;
+    float xr_layer_nav_trace_surf = 10.0f;
     // FORCED composition-layer budget, 0 = use what xrGetSystemProperties reported.
     //
     // Its real job is testability. The drop ordering only runs when a runtime is short of layers,
@@ -2256,11 +2352,16 @@ struct Config {
     //   DPAD_UP 0x0001  DOWN 0x0002  LEFT 0x0004  RIGHT 0x0008
     //   START 0x0010  BACK 0x0020  LTHUMB 0x0040  RTHUMB 0x0080
     //   LB 0x0100  RB 0x0200  A 0x1000  B 0x2000  X 0x4000  Y 0x8000
-    // Right stick UP acts as the D-PAD SHIFT, replacing the capacitive thumbrest: while held, the
-    // LEFT stick's directions become d-pad presses and left-stick movement is suppressed. Same
-    // behaviour as UEVR's "Right Thumbrest + Left Joystick", but on a deliberate input rather than
-    // one a resting thumb triggers by accident.
-    bool  map_dpad_shift  = true;
+    // map_dpad_shift = right stick UP acts as the D-PAD SHIFT, replacing the capacitive thumbrest:
+    // while held, the LEFT stick's directions become d-pad presses and left-stick movement is
+    // suppressed. Same behaviour as UEVR's "Right Thumbrest + Left Joystick", but on a deliberate
+    // input rather than one a resting thumb triggers by accident.
+    //
+    // OFF BY DEFAULT: right stick up is SPRINT (map_rstick_up below), and the d-pad is reached by
+    // bringing a hand to your head (dpad_head), which keeps the left stick walking. Setting this
+    // gives stick-up back to the shift and stands the sprint down -- one stick direction, one job.
+    // It governs the STICK GESTURE only: a binddpadshift button works whatever this says.
+    bool  map_dpad_shift  = false;
 
     // ---- HEAD-PROXIMITY D-PAD SHIFT ------------------------------------------------------------
     //
@@ -2291,7 +2392,15 @@ struct Config {
     // also steps no vehicle camera), dead, in a cutscene, loading -- and in the pause menu, where the
     // same START resumes, so one gesture pauses and unpauses.
     bool  pause_head      = true;
+    // PAUSE BY Y+B, as in the MCC VR mod: left Y and right B pressed together (the second within 250 ms of
+    // the first) send START once, and neither reaches the game until both are let go. Everywhere but the
+    // frontend, like the head-tap, so the same chord resumes from the pause menu.
+    bool  pause_chord     = true;
     int   map_rstick_down = 0x2000;   // right stick DOWN -> B, crouch on this game's pad map
+    // right stick UP -> LTHUMB (left-stick click), SPRINT on this game's pad map. Held for as long
+    // as the stick is, so it works whether the game treats sprint as a press or a hold. Stands down
+    // while map_dpad_shift owns stick-up, and while the right stick is the head-proximity d-pad.
+    int   map_rstick_up   = 0x0040;
     float map_rstick_dz   = 0.65f;    // deflection needed; high so turning never trips it
     float map_dpad_dz     = 0.50f;    // left-stick deflection needed to count as a d-pad direction
 
@@ -2346,6 +2455,19 @@ struct Config {
     // Log every XInput button-mask change, so the Quest->XInput mapping can be READ rather than
     // assumed. Off by default; it is noisy.
     bool  map_btn_log     = false;
+
+    // ---- VR CONTROLS INDEPENDENT OF THE GAME'S CONTROLLER LAYOUT (core/ControlsLayout, MCC VR parity)
+    //
+    // Every pad mask in this file is the button the game's DEFAULT controller layout uses for the
+    // action. With this on, the plugin reads the layout the game actually applied (reflection, both
+    // store builds) and the last pass of the XInput hook re-sends each finished pad state in the
+    // player's layout -- so a player on another preset, or with swapped actions, keeps the same VR
+    // controls and the menu's labels stay true. On the default layout it is an exact identity.
+    // 0 = send the default-layout buttons as they are: the VR buttons then follow whatever layout
+    // the game is set to, which is how every release before this behaved.
+    bool  vr_mapping      = true;
+    // Dev: dump the default and every newly applied layout table to the log (HALO_VR_DEV builds).
+    bool  layout_log      = false;
 
     // ---- ACTION BINDS (the in-game "Halo VR Controls" panel) --------------------------------
     //
@@ -2630,7 +2752,9 @@ struct Config {
     // report prints both plus the record's read-back at one instant. Default 4000 (~1.5 s at the
     // getter's ~2600 calls/sec) because the fault is intermittent and per-session -- waiting to
     // enable it after noticing means reproducing it again.
-    int   blam_ctl_log = 4000;
+    // 0 (was 4000) since 2026-12-01: dev builds are what gets played, and the aim drive runs 10,000+ times a
+    // second, so every-4000th was 3-4 synchronously flushed lines a second in normal play.
+    int   blam_ctl_log = 0;
 
     // Yaw sign for the above. The record stores BLAM yaw, the negation of the UE-convention yaw
     // that desired_aim_now() returns, so this defaults to -1. Separate knob so it can be flipped
@@ -2792,8 +2916,9 @@ struct Config {
     // WHAT THE GRAB GUIDE DRAWS. 0 = the "Grip" LABEL at the off hand (default: it makes no claim
     // about WHICH object, so it cannot be wrong about one). 1 = the BEAM from hand to latch point,
     // which answers "which one" and becomes the better answer once grenades and magazines are
-    // grabbable and there is more than one candidate.
-    int   grab_guide_mode = 0;
+    // grabbable and there is more than one candidate. 2 = NONE (the default since Player IK draws the
+    // left arm: the hand on the barrel is its own cue; user 2026-11-21).
+    int   grab_guide_mode = 2;
     // WHICH BASIS THE BEAM QUAD IS BUILT FROM. 0 is derived from xr_look_rotation's actual
     // convention (z = -fwd, x = cross(up, z)), so x -- the quad's WIDTH, which is the axis scaled
     // to the beam's length -- lands along the beam while the quad still faces the viewer.
@@ -3276,6 +3401,55 @@ struct Config {
 
     // Research knobs (catalogued in halo_vr_dev.cfg, not shipped in halo_vr.cfg):
     float scope_base_fov    = 70.0f; // pane lens at 1x, deg horizontal
+    // AIM FRAME ZOOM (scopeframe). The left trigger reaches the game, and its real zoom shows on a plane
+    // on the aim line, with its own art and no scene capture. See AimFrame.hpp. 0 = the lens.
+    bool  scope_frame = true;
+    // The left trigger's zoom in the frame, as in the MCC VR mod: a quick TAP toggles the zoom on and leaves
+    // it on, another tap steps to the weapon's next level (the sniper's second) or, without one, zooms out,
+    // and a tap at the last level zooms out. A HOLD longer than zoom_tap_ms zooms while held, first level
+    // only, and zooms out on release. 0 = the game's own hold-to-zoom, the trigger passed straight through.
+    bool  zoom_tap_hold = true;
+    float zoom_tap_ms = 250.0f;          // a press shorter than this is a tap
+    float scope_frame_size = 100.0f;    // frame width, degrees as seen from the eye
+    // ONE RENDERED VIEW WHILE THE FRAME IS UP (scopeframemono). Both eyes see the same picture on the frame,
+    // so UEVR renders one centre-eye view instead of two while zoomed: about half the GPU work, switched on
+    // the exact frames the frame is shown. Needs our UEVR build (it does nothing on others) and Native Stereo
+    // as the Rendering Method. 0 = both eyes rendered while zoomed, as before.
+    bool  scope_frame_mono = true;
+    float scope_frame_strength = 1.0f;  // multiplies the game's zoom; 1 = the flat game's picture
+    float scope_frame_hud_width = 1.0f; // the game's HUD across the frame: above 1 moves its elements outward
+    // THE LAYER LIST KEEPS ITS SHAPE ACROSS THE SWITCH (scopeframekeepplaces). SteamVR's OpenXR runtime keeps
+    // its copy of each quad's picture by the quad's place in the submitted list, and for one frame shows a
+    // place's previous picture on a quad that took it over. Going into the Aim Frame every place changed hands,
+    // so the frame's first frame showed a marker's icon across the whole frame. 1 = plain frames carry the
+    // frame's picture and HUD as parked quads and Aim Frame frames carry the plain frame's quads parked, so
+    // each place holds the same picture on both sides of the switch. Costs the runtime two more full-size
+    // pictures per plain frame (no cost was felt in a headset, none measured). 1 = on SteamVR's runtime only
+    // (the default; an unknown runtime counts as SteamVR), 2 = on every runtime, 0 = the list as before.
+    // NOT EVERY RUNTIME, and Virtual Desktop's (VDXR) is the case that decided it, read from its source: it
+    // keeps no per-place copies (it resolves each swapchain once per frame), so there is no flash to prevent;
+    // it runs an alpha-clear compute pass over every opaque quad above the first layer, and the parked frame
+    // quad is one, over the eye image, on every plain frame; and with its upscaling or sharpening on it skips
+    // committing the eye swapchain for the projection, so a quad that shares that swapchain is handed an
+    // image that was never committed.
+    int   scope_frame_keep_places = 1;
+    // [dev build] Holds the frame up at this game FOV with the aim along the view, with no trigger and no
+    // on-foot aim, so the plane, the layers and the HUD can be seen headless. 0 = off.
+    float scope_frame_force = 0.0f;
+    // ALTERNATING RENDERING (AFR, PureDark's AFW). Kill switches for the two rules that keep the frame's
+    // picture steady there; both stay compiled in release. See frame_show_eye_image in XrLayer.cpp.
+    // scopeframeeye: which eye image the frame shows when the two eyes are on separate swapchains.
+    // 0 = the newest real picture: under AFW the eye released FIRST for this submit (the rendered one, never
+    // the frame warper's), under AFR / Synchronized the one released LAST (the eye rendered on the newer
+    // frame); 1 = always view 0 (the behaviour before the rule), 2 = always view 1, 3 = always the one
+    // released first, 4 = always the one released last.
+    int   scope_frame_eye = 0;
+    // scopeframecentre: while the frame is up under an alternating method, every view is rendered from the
+    // head's centre, so the frames shown by turns do not jump an IPD sideways. 0 = each eye's own position.
+    bool  scope_frame_centre = true;
+    // [dev build] Records the frame's placement for this many rendered frames while it is up, then writes
+    // aimframe_trace_frames.csv / aimframe_trace_ticks.csv to the profile folder. 0 = off.
+    int   scope_frame_trace = 0;
     int   scope_capture_src = 2;     // ESceneCaptureSource byte; 0 = SCS_SceneColorHDR (linear,
                                      // exposure-free -- pairs with the HDR RT + emissive lens;
                                      // 2 = FinalColorLDR was measured orders-of-magnitude dark
@@ -3681,6 +3855,21 @@ struct Config {
     // shape of the doubling (two full copies, a full plus a half, one half) is a fact about a
     // single eye image, and only the pixels can say which. Compiled out of player builds.
     int   cutscene_dump   = 0;
+    // ---- SWITCH TIMING (switchtiming, DEV ONLY) -------------------------------------------------
+    // Frame timing around every switch between one and two rendered views (core/dev/SwitchTiming.hpp).
+    // 1 = per-frame rows (present, game tick, render thread, GPU) for the frames around each switch;
+    // 2 = also sample the render and present threads' stacks for 250 ms after each switch and in steady
+    // stereo, which SUSPENDS those threads every millisecond while it runs. Compiled out of player builds.
+    int   switch_timing   = 0;
+    // ---- DEV DIAGNOSTIC COSTS, OFF UNLESS ASKED FOR (2026-12-01) ---------------------------------------
+    // Dev builds are what gets played, so diagnostics that run on their own cost frame time in normal play.
+    // diaglog: the periodic state lines (SCOPEDEV, HMDLEASH, SIGHTLINE, RIGTRACK, MESHDOWN, HITWHAT, the
+    //   Aim Frame aim/follow lines). Each is a synchronous log flush; together ~10 a second.
+    // blamzoomprobe: the Blam zoom probe, a walk of the whole UObject array (~296k objects) every 64 ticks.
+    // retwidgetprobe: the Aim Frame reticule-widget probe (reflection every 8 ticks, picture dumps).
+    int   diag_log        = 0;
+    int   blam_zoom_probe = 0;
+    int   retwidget_probe = 0;
     float scope_blit_y    = 0.5f;
 
     // ---- [dev build] THE BLACK-FINAL-COLOUR LEVERS --------------------------------------------
@@ -4460,7 +4649,13 @@ struct Config {
     //    turned that into a rubber arm. 1 = the old behaviour (pastretch applies to it as well).
     float pa_melee_thrust_cm = 60.0f;  // DEV KEY pameleethrust
     int   pa_join_stretch   = 0;       // DEV KEY pajoinstretch
-    int   pa_equip_anim    = 1;       // DEV KEY paequipanim
+    // 3 (no animation) by default: a weapon taken out is simply in your hand. Per weapon, the menu's
+    // "Play equip animation" writes equip mode 1 (the gun hand only, the default before) into that
+    // weapon's wpnanim line in halo_vr_weapons.cfg.
+    int   pa_equip_anim    = 3;       // DEV KEY paequipanim
+    // Each weapon's rest pose as learned in play, kept in halo_vr_restposes.txt and adopted from the
+    // first draw of the next session (what mode 3 holds the gun to). 0 = neither read nor written.
+    int   pa_rest_memory   = 1;       // DEV KEY parestmemory
     int   pa_sprint_anim   = 0;       // DEV KEY pasprintanim
     int   pa_sprint_mask   = 0x0040;  // DEV KEY pasprintmask: XInput LEFT_THUMB, the sprint button on the default pad map
     // THE GRENADE THROW'S TAIL (headset, same run: "a live tunable for how many seconds to trim off
@@ -4514,6 +4709,11 @@ struct Config {
     // calibrating, and latched only when it has held still, so neither recoil nor a reload reaches
     // the other hand. DEV KEY pasupmirror. 0 = the authored convention (the behaviour to date).
     bool  pa_support_mirror = true;
+    // ...AT A SET VALUE. 1 = the free support hand takes the baked relation (measured with the Assault Rifle on the
+    // shipped calibration) on every gun and nothing is learned, so it never moves on its own. 0 = learn it from the aim
+    // hand while that holds still (the behaviour to 2026-11-21), which moved the empty hand 3-8 cm whenever the aim hand
+    // settled somewhere new. DEV KEY pasupfixed; live.
+    bool  pa_support_fixed = true;
     // DEV: record the STOCK first-person palette (every node, before this route edits it) to
     // <profile>\data\handrec.bin, one frame per live build, while > 0. The value is a cap in frames
     // (60/s), so a forgotten key cannot fill the disk. Used to lift hand shapes (open hand, fist)
@@ -4616,7 +4816,7 @@ struct Config {
     //
     // A one-handed weapon held with a second hand on a barrel it does not have is not a feature,
     // it is the aim wandering off for no reason the player can see. Halo's one-handers are the
-    // pistols, the Needler and the sword.
+    // pistols, the Needler, the sword and the SMG.
     //
     // ?????? THESE NAMES ARE UNVERIFIED against this title's actual class names -- they are the
     // obvious spellings, not measured ones. Check them with a weapon in hand (the per-weapon
@@ -4626,7 +4826,7 @@ struct Config {
     //
     // Substrings are chosen not to collide: "PlasmaRifle" rather than "Rifle", which would also
     // deny the Assault Rifle.
-    char  two_hand_deny[256] = "Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword";
+    char  two_hand_deny[256] = "Magnum,PlasmaPistol,PlasmaRifle,Needler,Sword,SMG";
 
     // THE NEAR EDGE OF THE GRAB ZONE FOR ONE-HANDED WEAPONS, in metres along the aim ray.
     //
@@ -4660,6 +4860,13 @@ struct Config {
     bool  two_hand_aim    = true;
     bool  two_hand_rig    = true;
     bool  two_hand_log    = false;
+    // Dev: during a full hold the aim's swing is rebuilt from the hands at each read (live_swing in
+    // TwoHandAim.cpp) instead of the tick's swing applied to the aim hand's newer pose, which turned the
+    // aim with the wrist between ticks. 0 = the tick's swing everywhere, as before.
+    bool  two_hand_live   = true;
+    // Dev: TWOHANDPROBE -- during a two-handed hold, log every Nth aim computation (sim thread) and
+    // reticle ray (game tick): grip roll, live swing on/used, live-vs-tick swing, aim out. 0 = off.
+    int   two_hand_probe  = 0;
 
     // Which bone to hide. Shoulder_L takes the whole arm; Elbow_L leaves the upper arm in place
     // and takes forearm downwards; Wrist_L takes just the hand. Configurable because which one
@@ -4846,7 +5053,9 @@ struct Config {
     // belt and bring it to the gun. See the state machine in Gesture.hpp for why the game's own
     // reload is DEFERRED rather than driven -- Halo's reload is one atomic animation with no
     // magazine object to manipulate, so the physicality has to come from making you earn it.
-    bool  reload_vr       = false;
+    // ON BY DEFAULT since the manual reload rework (the user's call, 2026-11-17): out of Experimental,
+    // Stable in the registry, so this initialiser IS the shipped default. reloadvr=0 gives the game's reload back.
+    bool  reload_vr       = true;
 
     // Pad mask that STARTS the reload. Default 0x4000 = X, this game's reload.
     //
@@ -4904,9 +5113,11 @@ struct Config {
     // player reloads again if they still want to. Firing a reload the player did not ask for, in a
     // firefight, seconds after they stopped gesturing, would be its own bug.
     //
-    // 6 s is several times the ~1-2 s a completed gesture takes, so it cannot cut short a reload
-    // that is merely slow.
-    float reload_timeout_s = 6.0f;
+    // OFF BY DEFAULT since 2026-11-12 (user: "I grab a mag and hold it and don't insert it, it eventually just
+    // places itself in the mag well"): a held magazine waits for the hands. The player's own count keeps the
+    // trigger honest whatever the gesture's state, so the old reason for the net (a dead trigger with no way
+    // out) no longer needs a clock. 6 restores the old net.
+    float reload_timeout_s = 0.0f;
 
     // The left grip belongs to US, not to the game.
     //
@@ -4989,15 +5200,25 @@ struct Config {
     int   grenade_from    = 0x0000;
     int   grenade_action  = 0x0100;
 
-    // How long the reload button must be held before it stops being a reload and becomes the
-    // game's own action, milliseconds.
+    // The longest press of the reload button that still counts as a TAP (the manual reload's
+    // magazine drop), milliseconds. Longer presses are the game's: swap, board, interact.
     //
-    // Both buttons this feature borrows already have jobs. The reload button is ALSO Interact and
-    // Enter Vehicle; a full playthrough with it swallowed unconditionally meant no vehicles and no
-    // interaction for the whole chapter. Tap starts the VR reload, hold passes through -- and past
-    // the threshold the press is released to the game, so it arrives slightly late rather than
-    // never.
-    int   reload_hold_ms  = 500;
+    // Kept under the game's own swap hold (a 110 ms press did not pick up a ground weapon, 350 ms
+    // did), so a press long enough to swap is rarely also a tap; the weapon check at the tap
+    // (reload_engine_press_ignored) catches the rest.
+    int   reload_hold_ms  = 250;
+
+    // WITHHOLD the reload button from the game until the press is too long to be a tap (the old
+    // behaviour, reloadwithhold=1). Off by default (user 2026-11-17: "the game naturally requires a
+    // hold for the interact, why are we doubling up?").
+    //
+    // The game acts on B the moment it goes down: it tries the interact, reloads when there is
+    // nothing to interact with, and swaps once its own hold time has passed. Withholding the press
+    // so a tap could not start the game's reload meant every hold action waited reload_hold_ms AND
+    // THEN the game's own hold. The original manual reload needed that, because the game's reload
+    // was the one you saw. Now the engine hides every game reload it did not send ("HIDDEN: the game
+    // reloads by itself"), so the press goes straight through and only the tap is ours.
+    bool  reload_withhold = false;
 
     // Log every state transition. The tuning instrument for the belt zone and join distance.
     bool  reload_log      = false;
@@ -5117,6 +5338,13 @@ struct Config {
     //   holsteryawrate: recentre speed, deg/s (0 = only the drag moves the body).
     float holster_yaw_dead = 45.0f;
     float holster_yaw_rate = 10.0f;
+    // THE CONE HOLDS ONLY WHILE YOU LOOK DOWN AT YOUR GEAR (user 2026-11-16, as other VR games do): looking at it, the
+    // gear must not slide around as the head moves; looking up and around, it should be where it always is relative to
+    // where you face, for muscle memory. So the dead zone (and its slow recentre) applies only while the head is at least
+    // holsteryawlookdown degrees below level; above that, the body eases onto the head's yaw with time constant
+    // holsteryawcatch seconds (0 = at once). -90 = the cone always holds (the old behaviour).
+    float holster_yaw_lookdown = 30.0f;
+    float holster_yaw_catch = 0.12f;
 
     // ---- NECK PIVOT (torso tier 1). The zones used to hang off the head's POSITION, and the
     // head's position arcs ~20 cm forward when you nod -- the eyes rotate about the neck, the
@@ -5206,6 +5434,9 @@ struct Config {
     float reload_mag_radius = 0.15f;
     // World scale on the mag mesh. 1.0 = the asset's authored size.
     float reload_mag_scale = 1.0f;
+    // hudreservescale: the weapon display's reserve number drawn in the rounds' colour and brightness, at this many
+    // times its own size (it grows away from the rounds). 0 = as the game draws it (small and dim).
+    float hud_reserve_scale = 1.3f;
     #include "core/config/ConfigFields.inl"   // the fork's cfg fields (core, read by features and core)
 };
 
@@ -5279,6 +5510,8 @@ extern char g_status_path[MAX_PATH];
 // the trigger edges in Plugin.cpp; the update() gesture block treats an armed mode as a held
 // calibration key.
 extern std::atomic<int> g_menu_calib_mode;
+// Set one active `key=` line in halo_vr_user.cfg (a calibration saving a player setting). Game thread.
+bool user_cfg_set_line(const char* key, const char* line);
 
 // The SUPPORT-HAND gesture's hold, published by the same game-thread block that derives the pose
 // and aim holds -- because the left-trigger "save and re-arm" half of the gesture is only visible

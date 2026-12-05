@@ -33,6 +33,16 @@ Vec3            s_pos{};        // View: the offset from the mono view position,
 float           s_w_cm = 0.0f, s_h_cm = 0.0f;
 std::vector<uint8_t> s_px;      // reused between notices
 
+// ---- a pinned picture (xrtext_pin) ------------------------------------------------------------------
+bool            s_pinned = false;       // the panel shows a caller's picture, not a notice
+bool            s_pin_out = false;      // ...and it is fading out
+const uint8_t*  s_pin_key = nullptr;    // the caller's pixels last handed in: the same again only moves it
+std::vector<uint8_t> s_pin_px;          // a copy, for the fade-out (which re-hands the layer its pixels)
+int             s_pin_w = 0, s_pin_h = 0;
+uint64_t        s_pin_fresh_ms = 0;     // last refreshed: an owner that stops ticking lets it fade by itself
+XrTextPinAt     s_pin_at{};             // where it sits, rebuilt every frame by the layer
+constexpr uint64_t kPinStaleMs = 250;
+
 } // namespace
 
 XrTextPlacement xrtext_default_placement() {
@@ -123,6 +133,9 @@ bool xrtext_show(const std::string& markup, const XrTextPlacement& where, const 
     const uint32_t fot = (uint32_t)std::max(0, when.fade_out_ms);
     if (!xrlayer_text_set(s_px.data(), w, h, now, fin, hld, fot)) return false;
 
+    s_pinned = false;     // a notice takes the panel over from a pinned picture
+    s_pin_out = false;
+    s_pin_key = nullptr;
     s_anchor = where.anchor;
     s_pos = pos;
     s_w_cm = std::max(1.0f, where.width_cm) * (float)ws;
@@ -134,19 +147,87 @@ bool xrtext_show(const std::string& markup, const XrTextPlacement& where, const 
     return true;
 }
 
+bool xrtext_notice_showing() { return s_showing && !s_pinned; }
+
+bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const XrTextPinAt& at, float width_cm, int fade_in_ms) {
+    if (!g_cfg.xr_text || !g_cfg.xr_layer) return false;
+    if (s_showing && !s_pinned) return false;   // a notice is up: it keeps the panel
+    int cw = 0, ch = 0;
+    xrlayer_text_cell(&cw, &ch);
+    if (cw <= 0 || cw != w || ch != h || px.size() != (size_t)w * (size_t)h * 4) return false;
+    const uint64_t now = GetTickCount64();
+    if (!s_pinned || s_pin_out || px.data() != s_pin_key) {
+        // New, or back while it was fading out: fades in from nothing, then holds until unpinned.
+        if (!xrlayer_text_set(px.data(), w, h, now, (uint32_t)std::max(1, fade_in_ms), 0xFFFFFFFFu, 0)) return false;
+        s_pin_px = px;
+        s_pin_key = px.data();
+        s_pin_w = w; s_pin_h = h;
+        xrlayer_clear_quad_orientation(XRLAYER_SLOT_TEXT);   // no orientation = it faces you
+    }
+    const double ws = (double)uevr_world_scale();
+    s_pinned = true;
+    s_pin_out = false;
+    s_showing = true;
+    s_end_ms = UINT64_MAX;
+    s_anchor = XrTextAnchor::World;
+    s_pin_at = at;
+    s_pos = at.world;
+    s_w_cm = std::max(1.0f, width_cm) * (float)ws;
+    s_h_cm = s_w_cm * (float)h / (float)w;
+    s_pin_fresh_ms = now;
+    return true;
+}
+
+void xrtext_unpin(int fade_out_ms) {
+    if (!s_pinned || s_pin_out) return;
+    const uint64_t now = GetTickCount64();
+    const uint32_t fot = (uint32_t)std::max(1, fade_out_ms);
+    // From full, down over the fade: no fade-in and no hold left (a pin caught mid fade-in steps up first).
+    if (s_pin_px.size() == (size_t)s_pin_w * (size_t)s_pin_h * 4 && xrlayer_text_set(s_pin_px.data(), s_pin_w, s_pin_h, now, 0, 0, fot)) {
+        s_pin_out = true;
+        s_end_ms = now + fot;
+    } else {
+        s_end_ms = now;   // nothing to fade with: gone at the next tick
+        s_pin_out = true;
+    }
+}
+
 void xrtext_tick() {
     if (!s_showing) return;
+    if (s_pinned && !s_pin_out && GetTickCount64() - s_pin_fresh_ms > kPinStaleMs) xrtext_unpin(250);   // its owner stopped
     if (!g_cfg.xr_text || GetTickCount64() >= s_end_ms) {
         xrlayer_retire_quad(XRLAYER_SLOT_TEXT);
         s_showing = false;
+        s_pinned = false;
+        s_pin_out = false;
+        s_pin_key = nullptr;
         return;
     }
+    // A PINNED PICTURE is rebuilt every rendered frame in its own frame (XrTextPinAt): the room's, or a device's.
+    if (s_pinned) {
+        xrlayer_set_quad_head_relative(XRLAYER_SLOT_TEXT, false);
+        if (s_pin_at.device) {
+            xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, false);
+            // TWO-CLOCKS: device (xrlayer_set_quad_device_relative below) -- a pin in the hand, rebuilt from the controller's pose every frame
+            xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pin_at.world, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
+            xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, true, s_pin_at.device_index, s_pin_at.use_aim, s_pin_at.local_m,
+                                             s_pin_at.up_cm);
+        } else {
+            xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, false, -1, false, Vec3{}, 0.0f);
+            xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, true);
+            // TWO-CLOCKS: room (view-relative) -- a pin on the body, rebuilt against the view base every frame
+            xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pin_at.room_cm, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
+        }
+        return;
+    }
+    xrlayer_set_quad_device_relative(XRLAYER_SLOT_TEXT, false, -1, false, Vec3{}, 0.0f);
     // Re-published every tick: the layer drops a quad whose pose has gone stale, which is how it tells
     // a live notice from a forgotten one. A View panel is ROOM-relative (its offset is in the view
     // base's axes); a World panel is neither.
     const bool view = (s_anchor == XrTextAnchor::View);
     xrlayer_set_quad_head_relative(XRLAYER_SLOT_TEXT, false);
     xrlayer_set_quad_view_relative(XRLAYER_SLOT_TEXT, view);
+    // TWO-CLOCKS: room (view-relative) for a View notice, world for a World one -- placed once and faces you
     xrlayer_notice_quad(XRLAYER_SLOT_TEXT, s_pos, s_w_cm, 0.0f, /*priority=*/1, s_h_cm);
 }
 

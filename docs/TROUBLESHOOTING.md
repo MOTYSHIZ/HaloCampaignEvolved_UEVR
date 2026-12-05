@@ -1,5 +1,8 @@
 # Troubleshooting
 
+The in-game **Halo VR** menu has a **Troubleshooting** page too: frame rate, injection, motion
+controls and what to send with a bug report, with the link to ask for help at its foot.
+
 ## Install
 
 **Nothing the mod does is happening — no motion controls, and changing settings has no effect.**
@@ -9,7 +12,7 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 ```
 [PluginLoader] Loaded ...\UnrealVRMod\HaloCampaignEvolved\plugins\halo_vr.dll
-[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.7.0  (halo_vr.dll)
+[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.9.0  (halo_vr.dll)
 [Halo-CampE-UEVR] UEVR backend: tag=... branch=... commit=...
 ```
 
@@ -32,7 +35,8 @@ earlier version left behind stays and keeps applying, and that mixed folder is n
 was tested as. If the mod behaves oddly right after an update, this is the first thing to rule out.
 
 You can copy `halo_vr_user.cfg` (your settings) and your calibration files — `halo_vr_calib.cfg`,
-`halo_vr_weapons.cfg`, `halo_vr_handposes.json`, and `halo_vr_vehcams.json` if you edited your vehicle
+`halo_vr_weapons.cfg`, `halo_vr_handposes.json`, `halo_vr_reloads.json` (how each weapon reloads by
+hand), `halo_vr_restposes.txt`, and `halo_vr_vehcams.json` if you edited your vehicle
 cameras — out first and put them back afterwards, but that is
 a convenience and not a guarantee: settings change between releases, and an old value can behave
 differently on a new build. If anything feels wrong after restoring them, delete them and use the
@@ -58,7 +62,7 @@ please say which store you play on when you report it.
 
 **Vehicles feel different since 0.7, and I want the old camera and controls back.**
 From 0.7 a vehicle seat gives you the mod's own cameras, and the vehicle aims where your controller
-points. In **Halo VR User Settings**, untick **Vehicle cameras** (`vehtp=0`) for the game's own chase
+points. On the **Halo VR** menu's **Vehicles** page, untick **Vehicle cameras** (`vehtp=0`) for the game's own chase
 camera with gamepad controls, or untick only **Aim vehicles with your hand** (`vehaim=0`) to keep the
 cameras and aim with the right stick. In a single seat, clicking the left stick switches between
 hand and stick aim. See [Controls in vehicles and turrets](../README.md#controls-in-vehicles-and-turrets).
@@ -85,7 +89,7 @@ It happens, and it is intermittent rather than a setup problem. Two shapes:
 Same remedy for both: force-kill the game, relaunch, and inject again at the main menu. A retry
 normally works, and nothing needs reconfiguring in between.
 
-**For the hang, use our UEVR build.** `UEVR-HaloVR-01139.zip`, attached to each release, fixes the
+**For the hang, use our UEVR build.** `UEVR-HaloVR-AFW-01139.zip`, attached to each release, fixes the
 causes we found for it, and injecting has been far more reliable with it — see
 [Our UEVR build](../README.md#our-uevr-build-recommended) in the README. If you are on stock UEVR,
 switching is the first thing to try.
@@ -104,9 +108,10 @@ Check the runtime selection in the UEVR frontend before assuming SteamVR is brok
 between the requested runtime and what is actually running looks exactly like a corrupt install.
 On a SteamVR-only setup, an OpenXR selection has been seen to leave `vrcompositor` never starting.
 That is the one case where trying `Frontend_RequestedRuntime=openvr_api.dll` in the profile's
-`config.txt` is worth it — but expect the control layout to come through wrong on OpenVR, so treat
-it as a diagnostic rather than a fix, and report it. **OpenXR remains the supported runtime**; see
-the README's runtime section.
+`config.txt` is worth it — but OpenVR is not supported: the control layout comes through wrong, and
+the Aim Frame zoom, the crisp reticule, the waypoint markers and the text notes are missing (the mod
+shows a panel saying so at the main menu). Treat it as a diagnostic rather than a fix, and report
+it. **OpenXR is the supported runtime**; see the README's runtime section.
 
 **My antivirus flags the DLL.**
 Injection tooling is exactly what AV heuristics look for. Verify your download against the SHA-256
@@ -153,19 +158,20 @@ Three known causes:
 3. On the **OpenXR** runtime, losing session focus (opening the SteamVR dashboard, an overlay app,
    remoting into the PC) stops controller poses updating at the runtime level. Give the game focus
    and press something to recover. OpenVR is not exposed to this, since it sources poses from the
-   compositor — but it mis-assigns the control layout, which is the worse problem, so OpenXR is
-   the supported runtime and this is a known trade-off rather than a reason to switch.
+   compositor — but the mod does not support OpenVR (wrong control layout, and much of the mod
+   missing), so this is a known trade-off rather than a reason to switch.
 
 **My view is at the wrong height, or Chief crouches when I sit down.**
 Auto height (on by default) puts your view at your real head height above your real floor, and
 physical crouch crouches Chief whenever your head drops below 80% of your standing height. Both
 assume you play standing, so sitting down reads as a crouch.
 
-- **Playing seated:** in **Halo VR User Settings**, set **Height fit** to `seated`
-  (`heightmode=seated`), or untick **Crouch when you duck** (`heightcrouch=0`).
+- **Playing seated:** on the **Halo VR** menu, pick the **Seated** controls preset, or set **How you
+  play** to **Seated** on the **Height and crouch** page (`heightmode=seated`), or untick **Physical
+  crouch: duck to crouch** (`heightcrouch=0`).
 - **The height feels off:** press **Calibrate height** (beside the Auto height switch), close the
   menu, and stand up straight for a moment.
-- **Switching between standing and seated mid-session:** change **Height fit** to match, then
+- **Switching between standing and seated mid-session:** change **How you play** to match, then
   calibrate again. Your standing height is only ever raised, never lowered, so a standing
   measurement still applies after you sit.
 - **Chief stays crouched after a very quick duck:** the game's controller crouch is a toggle by
@@ -214,15 +220,22 @@ this — the built-in default should be changed to whatever survives.
 **The reticle/ring is the wrong colour or too big.**
 `aimmeshcr/cg/cb` and `aimmeshscale` in `halo_vr_user.cfg`, live.
 
-**The scope won't open.**
-The scope needs both hands on the weapon: put your left hand where you'd really hold the front of
+**Zoom won't work.**
+Zooming needs both hands on the weapon: put your left hand where you'd really hold the front of
 the gun — the foregrip on a rifle, the front handle on weapons like the rocket launcher and sentinel
-beam, just under your firing hand on a pistol — and squeeze the left grip until the "Grip" prompt
-takes hold, then hold the left trigger. Without the grip, the left trigger throws a grenade. If a
-weapon never takes hold where you naturally hold it, record its handle with **Calibrate weapon
-grip** in the Halo VR Calibration panel.
-If it never opens, check that `scope=1` and `twohand=1` (both the defaults) — an old
-`halo_vr_user.cfg` carried over from a previous release is the usual reason for either to be off.
+beam, just under your firing hand on a pistol — and squeeze the left grip until it takes hold (the
+controller buzzes), then tap or hold the left trigger. Without the grip, the left trigger throws a
+grenade. If a weapon never takes hold where you naturally hold it, record its handle with
+**Calibrate weapon grip** on the Halo VR menu's **Calibration** page.
+
+- **Check two-handed aiming.** `twohand=1` is the default; an old `halo_vr_user.cfg` carried over
+  from a previous release is the usual reason for it to be off.
+- **A tap zooms and stays zoomed.** Tap again to step to the next zoom level or to zoom out, or hold
+  the trigger to zoom only while held. `zoomtaphold=0` gives the flat game's hold-only zoom.
+- **You get a lens on the gun instead of the Aim Frame.** The Aim Frame needs the headset-drawn
+  layer on OpenXR (see the next section). On OpenVR, with `xrlayer=0`, or with **Aim Frame Zoom**
+  unticked (`scopeframe=0`), the older lens takes its place. The lens also needs **Zoom with the
+  left trigger** (`scope=1`, the default) on the **Weapons** page.
 
 **Menus respond to the wrong buttons.**
 Menu handling needs `menudetect=1` (default). In menus, right-controller B is Back and the

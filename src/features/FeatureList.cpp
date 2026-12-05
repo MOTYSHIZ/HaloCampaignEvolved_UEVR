@@ -28,11 +28,14 @@
 #include "core/FireInput.hpp"
 #include "core/MarkerFaces.hpp"
 #include "core/dev/CutsceneDump.hpp"
+#include "core/dev/SwitchTiming.hpp"
+#include "core/dev/AmmoProbe.hpp"
 #include "core/dev/DriverProbe.hpp"
 #include "core/PalettePose.hpp"
 #include "core/UnitState.hpp"
 #include "core/WeaponObject.hpp"
 #include "core/reload/ReloadEngine.hpp"
+#include "features/roomscale/Roomscale.hpp"   // rs_standing_origin_lock
 #include "features/worldscalefollow/WorldScaleFollow.hpp"
 #include "core/fixes/HmdPoseGate.hpp"
 #include "core/fixes/MeleeInstruments.hpp"
@@ -178,6 +181,7 @@ void features_render_frame() {
     for (const FeatureHooks* f : kFeatureList)
         if (f->render_frame != nullptr) { SlotTimer st_(f, PROBE_LANE_RENDER); f->render_frame(); }
     if (reload_engine_active()) gesture_render_tick();
+    ammo_probe_render_frame();   // core/dev: the render callback's thread, for the ammoprobe pass
 }
 
 void features_stereo_post_eye(int index, UEVR_Vector3f* position, bool is_double) {
@@ -201,6 +205,8 @@ bool features_leash_block_wanted() {
         if (f->leash_block_wanted != nullptr && f->leash_block_wanted()) return true;
     return false;
 }
+
+std::unique_lock<std::mutex> features_standing_origin_lock() { return rs_standing_origin_lock(); }
 
 bool features_hmd_pose_plausible(const Vec3& hp) {
     return !service_active(SVC_LEASH_GATE) || hmd_pose_plausible(hp);
@@ -264,19 +270,32 @@ void features_sim_unit_state_end(uintptr_t obj) {
         if (f->sim_unit_state_end != nullptr) { SlotTimer st_(f, PROBE_LANE_SIM); f->sim_unit_state_end(obj); }
 }
 
+// The settings menu's "Mark: the hand drifted" (padrift:mark): taken once by the Player IK build's drift probe.
+std::atomic<bool> s_padrift_mark{false};
+bool features_pa_drift_mark_take() { return s_padrift_mark.exchange(false, std::memory_order_relaxed); }
+
 bool features_menu_command(const std::string& line) {
+    if (line == "padrift:mark") {
+        s_padrift_mark.store(true, std::memory_order_relaxed);
+        uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT mark asked from the settings menu");
+        return true;
+    }
     for (const FeatureHooks* f : kFeatureList)
         if (f->menu_command != nullptr && f->menu_command(line)) return true;
     return false;
 }
 
+// Every feature's line, one per line (the menu matches each by its own key).
 std::string features_menu_status_line() {
+    std::string out;
     for (const FeatureHooks* f : kFeatureList) {
         if (f->menu_status_line == nullptr) continue;
         std::string s = f->menu_status_line();
-        if (!s.empty()) return s;
+        if (s.empty()) continue;
+        if (!out.empty()) out += "\r\n";
+        out += s;
     }
-    return std::string();
+    return out;
 }
 
 bool features_asset_load_recently_failed(const char* path) {
@@ -456,6 +475,7 @@ void features_reload_disabled() { if (reload_engine_active()) reload_engine_disa
 void features_reload_update_begin() { if (reload_engine_active()) reload_engine_update_begin(); }
 void features_reload_timed_out() { if (reload_engine_active()) reload_engine_timed_out(); }
 void features_reload_buttons_read() { if (reload_engine_active()) reload_engine_swap_cancel(); }
+void features_reload_weapon_before_press() { if (reload_manual_available()) reload_engine_weapon_before_press(); }
 bool features_reload_grip_held() { return reload_manual_available() && reload_engine_grip_held(); }
 bool features_reload_fetch_pose(bool pose_ok, Vec3* hand_l, const Vec3* head) {
     return reload_manual_available() ? reload_engine_fetch_pose(pose_ok, hand_l, head) : pose_ok;
@@ -463,7 +483,10 @@ bool features_reload_fetch_pose(bool pose_ok, Vec3* hand_l, const Vec3* head) {
 bool features_reload_press_ignored() { return reload_manual_available() && reload_engine_press_ignored(); }
 void features_reload_press_accepted() { if (reload_manual_available()) reload_engine_press_accepted(); }
 bool features_reload_belt_grab_ok(bool belt) { return reload_manual_available() ? reload_engine_belt_grab_ok(belt) : belt; }
-void features_reload_grabbed(float hand_y) { if (reload_manual_available()) reload_engine_grabbed(hand_y); }
+void features_reload_grabbed(const Vec3& hand) { if (reload_manual_available()) reload_engine_grabbed(hand); }
+bool features_reload_shell_grab(bool grip) { return reload_manual_available() && reload_engine_shell_grab(grip); }
+bool features_holster_pouch_open() { return reload_manual_available() && reload_engine_pouch_open(); }
+bool features_holster_belt_stocked() { return !reload_manual_available() || reload_engine_belt_stocked(); }
 bool features_reload_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r, const Vec3* head) {
     return reload_manual_available() && reload_engine_seat(have_left, hand_l, hand_r, head);
 }
@@ -474,15 +497,35 @@ void features_gesture_reset() {
         if (f->gesture_reset != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_TICK_IN); f->gesture_reset(); }
 }
 void features_reload_ticks(bool poses_ok, const Vec3& hpos) { if (reload_engine_active()) reload_engine_ticks(poses_ok, hpos); }
-bool features_two_hand_support_blocked() {
-    return reload_engine_active() && g_slide_zone_hot.load(std::memory_order_relaxed);
+int  features_reload_ma_held(bool grip, bool have_left, const Vec3& hand_l) {
+    return reload_manual_available() ? reload_engine_ma_held(grip, have_left, hand_l) : 0;
 }
+bool features_reload_ma_grip_release() { return reload_manual_available() && reload_engine_ma_grip_release(); }
+bool features_reload_bolt_release_ready() { return reload_manual_available() && reload_engine_bolt_release_ready(); }
+bool features_two_hand_support_blocked() {
+    return reload_engine_active() && ((g_slide_zone_hot.load(std::memory_order_relaxed) && reload_engine_rack_has_work()) ||
+                                      reload_engine_support_hand_busy());
+}
+bool features_two_hand_handover() { return reload_engine_active() && reload_engine_two_hand_handover(); }
+bool features_off_grip_owned() { return reload_engine_active() && reload_engine_off_grip_owned(); }
+int  features_reload_cal_mode() { return reload_engine_active() ? reload_engine_cal_mode() : 0; }
 uevr::API::UObject* features_holster_mag_mesh(int* out_rank) { return reload_manual_available() ? reload_engine_mag_mesh(out_rank) : nullptr; }
 Vec3 features_holster_mag_belt_point(const Vec3& his_offset) { return reload_manual_available() ? reload_engine_mag_belt_point() : his_offset; }
+float features_holster_mag_belt_radius(float his_radius) { return reload_manual_available() ? reload_engine_mag_belt_radius() : his_radius; }
+Quat features_holster_mag_belt_quat() { return reload_manual_available() ? reload_engine_mag_belt_quat() : Quat{0.0f, 0.0f, 0.0f, 1.0f}; }
+bool features_holster_cal_belt_carry(const Vec3& hand_w, const Quat& hand_q, const Vec3& belt_w, const Quat& belt_q,
+                                     const Quat& plain_q, const Vec3& anchor, float yaw_cos, float yaw_sin,
+                                     const Vec3& hpos, Vec3* out_w, Quat* out_q) {
+    return reload_manual_available() &&
+           reload_engine_cal_belt_carry(hand_w, hand_q, belt_w, belt_q, plain_q, anchor, yaw_cos, yaw_sin, hpos, out_w, out_q);
+}
 bool features_holster_mag_cands_stale(int rank) { return reload_manual_available() && reload_engine_mag_cands_stale(rank); }
 void features_holster_mag_zone_measured(float dist_m, const Vec3& hand_body, const Vec3& belt_body,
                                         const Vec3& anchor, float yaw_cos, float yaw_sin) {
     if (reload_manual_available()) reload_engine_mag_zone_measured(dist_m, hand_body, belt_body, anchor, yaw_cos, yaw_sin);
+}
+void features_holster_mag_stow_measured(const Vec3& hand_body, const Vec3& anchor, float yaw_cos, float yaw_sin) {
+    if (reload_manual_available()) reload_engine_mag_stow_measured(hand_body, anchor, yaw_cos, yaw_sin);
 }
 bool features_holster_mag_repick(const char* wk, const char* stored) {
     if (!reload_manual_available()) return wk != nullptr && wk[0] != 0 && (stored == nullptr || strcmp(wk, stored) != 0);
@@ -711,6 +754,7 @@ void features_engine_tick_end() {
     for (const FeatureHooks* f : kFeatureList)
         if (f->engine_tick_end != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_TICK_OUT); f->engine_tick_end(); }
     driver_probe_engine_tick_end();   // core/dev: the driverprobe key's edge, and the author's buckets for this tick
+    ammo_probe_tick();                // core/dev: the ammoprobe measurement pass
 }
 void features_post_engine_tick() {
     for (const FeatureHooks* f : kFeatureList)
@@ -776,6 +820,16 @@ void features_pa_aim_wrist_keep(bool is_aim, bool is_capture_bank, palettearm::V
         if (f->pa_aim_wrist_keep != nullptr && f->enabled != nullptr && f->enabled())
             f->pa_aim_wrist_keep(is_aim, is_capture_bank, wrist_target, desired_wrist);
 }
+// THE SUPPORT HAND IN A MANUAL RELOAD. Each enabled slot sees the previous one's answer.
+void features_pa_support_hand(bool is_capture_bank, palettearm::SupportHandAsk& ask) {
+    for (const FeatureHooks* f : kFeatureList)
+        if (f->pa_support_hand != nullptr && f->enabled != nullptr && f->enabled())
+            f->pa_support_hand(is_capture_bank, ask);
+}
+float features_pa_shot_recoil_gain() { return reload_engine_active() ? reload_engine_shot_recoil_gain() : 1.0f; }
+void features_pa_hand_offset_note(const float note[12]) { if (reload_engine_active()) reload_engine_cal_hand_offset_note(note); }
+bool features_pa_reload_owns_hands() { return reload_engine_active() && reload_engine_owns_hands(); }
+void features_pa_grip_note(const float note[12]) { if (reload_engine_active()) reload_engine_cal_grip_note(note); }
 void features_pa_drive_done(const PaDriveDone& done) { render_time_note_build(done); }
 void features_pa_bank_mirrored(palettearm::BlamMatrix4x3* bank, std::uint32_t node_count,
                                std::int32_t model_tag, std::int32_t weapon_slot, std::uint8_t bank_index) {
@@ -802,6 +856,8 @@ void features_stereo_pre_eye_rendered(int index) {
         markers_render_place();
         for (const FeatureHooks* f : kFeatureList)
             if (f->render_refresh != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_RESTAMP); f->render_refresh(); }
+        if (reload_engine_active()) reload_engine_render_held();   // after the registry: it overrides the held magazine's place
+        if (reload_engine_active()) reload_flash_render_trace();   // dev: after every writer, what this frame draws
     }
     for (const FeatureHooks* f : kFeatureList)
         if (f->stereo_pre_eye_meters != nullptr && f->enabled != nullptr && f->enabled()) { SlotTimer st_(f, PROBE_LANE_RENDER); f->stereo_pre_eye_meters(index); }
@@ -810,6 +866,7 @@ void features_stereo_pre_eye_rendered(int index) {
 void features_render_callbacks_register() {
     // Dev-only eye dump (a no-op stub in player builds): a render callback, so registered here.
     cutscene_dump_register();
+    switch_timing_register();   // dev-only, a stub in player builds
 }
 
 bool features_menu_command_file_absent(const char* path) {

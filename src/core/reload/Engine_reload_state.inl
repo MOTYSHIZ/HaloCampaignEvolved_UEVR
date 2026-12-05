@@ -3,10 +3,10 @@
 // ---- RELOAD STATE PER WEAPON (reloadstate, Config.hpp) -----------------------------------------
 // The old memory had four holes, and each one hands a weapon back "mag in, racked":
 //  1. it saved only when the weapon changed WHILE a reload was in flight, so a seated magazine
-//     waiting for the rack, a locked-back slide or the phantom round followed the player;
+//     waiting for the rack, a locked-back slide or the hidden reload's empty lock followed the player;
 //  2. gesture_reset (stick mode: vehicles, cutscenes, death; calibration) forced Idle and cleared
 //     the flags without saving anything;
-//  3. slide_phantom_tick dropped the phantom flag on the key change, on the very tick the
+//  3. the hidden reload's tick dropped its empty lock on the key change, on the very tick the
 //     restore had put it back;
 //  4. the magazine hide landed once on one component, and a swap spawns new components.
 // Here the state is kept per weapon identity, saved on every exit path (and mirrored every tick
@@ -18,12 +18,13 @@ struct RsRec {
     uint32_t    epoch = 0;
     long long   touched = 0;
     ReloadState state = ReloadState::Idle;
-    float       grab_y = 0.0f;
+    Vec3        grab_pos{};
+    bool        grab_live = true;
     int         chamber_left = 0;
     int32_t     lock_frame = 0;
-    int         coop_lock_rounds = 1;
     bool        empty_at_drop = false, locked_back = false, lock_pending = false, reload_due = false;
     bool        pressed_early = false, press_pending = false, true_empty = false, hide_display = false;
+    bool        fwd_empty = false;     // the slide closed on an empty chamber (s_sl_fwd_empty)
 };
 constexpr int RS_MAX = 16;
 RsRec         s_rs_recs[RS_MAX];
@@ -39,6 +40,7 @@ std::string   s_rs_recent[2];            // the last two identities held
 std::string   s_rs_carry[2];             // reloadstate 3: those two, frozen at the last level change
 long long     s_rs_carry_until = 0;
 bool          s_rs_death_cleared = false;
+bool          s_rs_dead_seen = false;    // the death camera was up since the last tick alive (reload_state_track)
 std::string   s_rs_hands[2];             // the two types carried, the one in hand first
 bool          s_rs_after_reset = false;  // the next identity adoption follows a gesture reset
 bool          s_rs_live_no_manual = false;   // the weapon in hand has no manual reload (reloadskipweapons)
@@ -55,34 +57,36 @@ int32_t rs_read_datum(API::UObject* wpn) {
     return *p;
 }
 void rs_capture(RsRec& r) {
-    r.state = s_reload; r.grab_y = s_grab_y;
-    r.chamber_left = s_sl_chamber_left; r.lock_frame = s_sl_lock_frame; r.coop_lock_rounds = s_coop_lock_rounds;
+    r.state = s_reload; r.grab_pos = s_grab_pos; r.grab_live = s_grab_live;
+    r.chamber_left = s_sl_chamber_left; r.lock_frame = s_sl_lock_frame;
     r.empty_at_drop = s_sl_empty_at_drop; r.locked_back = s_sl_locked_back; r.lock_pending = s_sl_lock_pending;
     r.reload_due = s_sl_reload_due; r.pressed_early = s_sl_pressed_early;
     // A press scheduled 150 ms after the chambered shot belongs to THIS gun: carried as pending,
     // it goes out at the seat instead of into whichever weapon is in hand when the timer runs out.
     r.press_pending = s_sl_press_pending || s_sl_press_due_at != 0;
-    r.true_empty = s_true_empty; r.hide_display = s_hide_display;
+    r.true_empty = s_true_empty; r.hide_display = s_hide_display; r.fwd_empty = s_sl_fwd_empty;
 }
 bool rs_clean(const RsRec& r) {
     return r.state == ReloadState::Idle && !r.locked_back && !r.lock_pending && !r.reload_due && !r.pressed_early
-        && !r.press_pending && !r.true_empty && !r.hide_display;
+        && !r.press_pending && !r.true_empty && !r.hide_display && !r.fwd_empty;
 }
 bool rs_same(const RsRec& a, const RsRec& b) {
-    return a.state == b.state && a.grab_y == b.grab_y && a.chamber_left == b.chamber_left && a.lock_frame == b.lock_frame
-        && a.coop_lock_rounds == b.coop_lock_rounds && a.empty_at_drop == b.empty_at_drop && a.locked_back == b.locked_back
+    return a.state == b.state && a.grab_pos.x == b.grab_pos.x && a.grab_pos.y == b.grab_pos.y && a.grab_pos.z == b.grab_pos.z
+        && a.grab_live == b.grab_live && a.chamber_left == b.chamber_left && a.lock_frame == b.lock_frame
+        && a.empty_at_drop == b.empty_at_drop && a.locked_back == b.locked_back
         && a.lock_pending == b.lock_pending && a.reload_due == b.reload_due && a.pressed_early == b.pressed_early
-        && a.press_pending == b.press_pending && a.true_empty == b.true_empty && a.hide_display == b.hide_display;
+        && a.press_pending == b.press_pending && a.true_empty == b.true_empty && a.hide_display == b.hide_display
+        && a.fwd_empty == b.fwd_empty;
 }
 void rs_log(const char* verb, const char* why, const RsRec& r) {
     if (!g_cfg.reload_state_log) return;
     API::get()->log_info("[Halo-CampE-UEVR] RSTATE %s (%s) id=%s type=%s datum=0x%08X epoch=%u | state=%s chamber=%d "
                          "empty_at_drop=%d locked_back=%d lock_pending=%d reload_due=%d pressed_early=%d press_pending=%d "
-                         "true_empty=%d hide_display=%d lock_frame=%d coop_lock=%d grab_y=%.3f",
+                         "true_empty=%d hide_display=%d lock_frame=%d grab=(%.3f %.3f %.3f)",
                          verb, why, r.id.c_str(), r.type.c_str(), (unsigned)r.datum, (unsigned)r.epoch, state_name(r.state),
                          r.chamber_left, (int)r.empty_at_drop, (int)r.locked_back, (int)r.lock_pending, (int)r.reload_due,
                          (int)r.pressed_early, (int)r.press_pending, (int)r.true_empty, (int)r.hide_display,
-                         (int)r.lock_frame, r.coop_lock_rounds, r.grab_y);
+                         (int)r.lock_frame, r.grab_pos.x, r.grab_pos.y, r.grab_pos.z);
 }
 RsRec* rs_find(const std::string& id) {
     if (id.empty()) return nullptr;
@@ -99,6 +103,7 @@ RsRec* rs_slot() {
     return oldest;
 }
 void rs_forget_all(const char* why) {
+    am_forget_all(why);   // the player's own count goes with the records (death, level load, switched off)
     for (auto& rec : s_rs_recs) rec = RsRec{};
     s_rs_hands[0].clear(); s_rs_hands[1].clear();
     s_rs_loaded_datum = -1;
@@ -164,6 +169,11 @@ void rs_save(const char* why, bool quiet_if_same) {
 // exactly the same five, rather than one of them depending on the other happening to fire.
 void reload_release_windows(const char* why) {
     if (!g_cfg.reload_reset_holds) return;
+    // Stick mode resets the gesture EVERY tick (vehicles, cutscenes, death, controllers not tracking), so the line is
+    // only worth writing when a window was actually open: it was 30 lines a second in a vehicle.
+    const bool any_open = g_reload_hold_until.load(std::memory_order_relaxed) != 0 || s_sl_press_at != 0 ||
+                          s_sh_until != 0 || s_anim_rate_until > 1 || s_akm_until != 0 ||
+                          g_reload_pose_hold_until.load(std::memory_order_relaxed) != 0;
     g_reload_hold_until.store(0, std::memory_order_relaxed);
     s_sl_press_at = 0;
     s_sh_until = 0; s_sh_inst = TrackedObject{};
@@ -174,7 +184,7 @@ void reload_release_windows(const char* why) {
     // control comes back must not fire it.
     s_reset_drop_tap = true;
     s_reset_drop_at = now_ticks();
-    if (g_cfg.reload_vr_log || g_cfg.reload_state_log)
+    if (any_open && (g_cfg.reload_vr_log || g_cfg.reload_state_log))
         API::get()->log_info("[Halo-CampE-UEVR] RELOAD released the press, the state hold, the rate clamp, the sound mute and the pose hold (%s)", why);
 }
 // The live state back to "nothing in progress" for the weapon now in hand.
@@ -183,7 +193,7 @@ void rs_live_fresh(const char* why) {
     s_sl_chamber_left = 0; s_sl_empty_at_drop = false; s_sl_locked_back = false; s_sl_lock_pending = false;
     s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
     s_sl_lock_frame = 0; s_sl_rack_done = false;
-    s_true_empty = false; s_hide_display = false; s_coop_lock_rounds = 1;
+    s_true_empty = false; s_hide_display = false; s_sl_fwd_empty = false;
     // A hand on the slide does not travel with the gun: the weapon left the hand.
     s_sl_held = false; s_sl_racked = false; s_sl_th = false; s_sl_release_at = 0;
     g_slide_pull.store(0.0f, std::memory_order_relaxed);
@@ -194,8 +204,8 @@ void rs_live_load(const RsRec& r, const char* why) {
     s_sl_chamber_left = r.chamber_left; s_sl_empty_at_drop = r.empty_at_drop; s_sl_locked_back = r.locked_back;
     s_sl_lock_pending = r.lock_pending; s_sl_reload_due = r.reload_due; s_sl_pressed_early = r.pressed_early;
     s_sl_press_pending = r.press_pending; s_sl_press_due_at = 0; s_sl_lock_frame = r.lock_frame; s_sl_rack_done = false;
-    s_true_empty = r.true_empty; s_hide_display = r.hide_display; s_coop_lock_rounds = r.coop_lock_rounds;
-    s_grab_y = r.grab_y;
+    s_true_empty = r.true_empty; s_hide_display = r.hide_display; s_sl_fwd_empty = r.fwd_empty;
+    s_grab_pos = r.grab_pos; s_grab_live = r.grab_live;
     if (r.state != ReloadState::Idle) {
         s_reload_weapon = s_rs_live_type;
         s_restoring_mag_out = true;   // no second magazine falls and no press goes out on a restore
@@ -206,6 +216,24 @@ void rs_live_load(const RsRec& r, const char* why) {
 }
 void reload_state_track() {
     const long long nowt = now_ticks();
+    // THE RESPAWN: A DEATH REVERTS TO THE CHECKPOINT, and the game puts every gun back as the checkpoint saved it -- under
+    // the SAME object index, so the counts kept for those guns would carry over (user 2026-11-22: "it feels weird to still
+    // have an unloaded weapon when I reload a checkpoint if it was unloaded when I died"). Forgotten as the death camera
+    // ends, each gun is taken as the game has it when it is next in hand. The forget as the death camera BEGINS (below,
+    // reload_state_on_reset) was latched until a gesture reset made while alive, which an ordinary respawn never makes:
+    // 9 of ~45 deaths in that session cleared anything. The latch now ends with the death camera too.
+    {
+        const bool dead_now = g_dbg_persp.load(std::memory_order_relaxed) == 2;
+        if (dead_now) {
+            s_rs_dead_seen = true;
+        } else {
+            s_rs_death_cleared = false;
+            if (s_rs_dead_seen) {
+                s_rs_dead_seen = false;
+                if (g_cfg.reload_state_death == 1) rs_forget_all("respawn: every gun as the checkpoint left it");
+            }
+        }
+    }
     // A replaced PlayerController is a map load (the aim reference keys off the same change).
     if (auto* pc = API::get()->get_player_controller(0)) {
         if (pc != s_rs_pc) {
@@ -294,7 +322,7 @@ void reload_state_track() {
     RsRec live; rs_capture(live);
     const bool live_dirty = !rs_clean(live);
     s_rs_live_id = id; s_rs_live_datum = datum;
-    s_rs_live_no_manual = weapon_in_list(g_cfg.reload_skip_weapons);
+    s_rs_live_no_manual = weapon_in_list(g_cfg.reload_skip_weapons) || rw_manual_off();
     const bool after_reset = s_rs_after_reset; s_rs_after_reset = false;
     s_rs_loaded_datum = -1;
     if (s_rs_recent[0] != id) { s_rs_recent[1] = s_rs_recent[0]; s_rs_recent[0] = id; }
@@ -340,6 +368,7 @@ void reload_state_on_reset() {
         s_rs_live_id.clear(); s_rs_live_type.clear(); s_rs_live_datum = -1;
         s_rs_after_reset = true;
     }
+    if (dead) s_rs_dead_seen = true;   // reload_state_track forgets again as the death camera ends
     if (dead && g_cfg.reload_state_death == 1 && !s_rs_death_cleared) {
         // A death drops the guns; the respawn loadout starts with nothing in progress.
         rs_forget_all("death camera");
@@ -351,16 +380,15 @@ void reload_state_mirror() {
     if (g_cfg.reload_state_id == 0 || g_cfg.reload_state_save != 1) return;
     rs_save("mirror", true);
 }
-// MANUAL RELOAD SWITCHED OFF. Every lock the reload keeps (the phantom round, the dry stop, the hidden
-// reload, the lock-back waiting for the rack) is ended only by the gesture, and with reloadvr off the
+// MANUAL RELOAD SWITCHED OFF. Every lock the reload keeps (the hidden reload's empty lock, the
+// lock-back waiting for the rack) is ended only by the gesture, and with reloadvr off the
 // gesture never runs: the gun stayed dead, and with the per-weapon records the flag no longer even
 // dropped on a swap. The game's own reload runs unmanaged while it is off, so no record or legacy
 // memory may survive to hand a gun back "mag out" when the switch comes on again.
 void reload_release_all(const char* why) {
-    const bool coop = g_cfg.coop_auto && net_is_coop();
-    if (s_true_empty && !coop && !reload_hidden_mode()) {
-        if (auto* r = rounds_field()) { if (*r == 1) *r = 0; }   // the phantom round back to the honest count
-    }
+    s_ma_switching_off = true;
+    ma_reset(why);
+    s_ma_switching_off = false;
     if (s_sl_lock_pending) {
         if (auto* animbp = reload_weapon_anim_instance())
             if (auto* p = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame"))
@@ -370,7 +398,7 @@ void reload_release_all(const char* why) {
     s_sl_chamber_left = 0; s_sl_empty_at_drop = false; s_sl_locked_back = false; s_sl_lock_pending = false;
     s_sl_reload_due = false; s_sl_pressed_early = false; s_sl_press_pending = false; s_sl_press_due_at = 0;
     s_sl_lock_frame = 0; s_sl_rack_done = false;
-    s_true_empty = false; s_hide_display = false; s_coop_lock_rounds = 1;
+    s_true_empty = false; s_hide_display = false; s_sl_fwd_empty = false;
     g_wristhud_hide_cradle.store(false, std::memory_order_relaxed);
     for (auto& m : s_wpn_mem) m = WpnMem{};
     rs_forget_all(why);

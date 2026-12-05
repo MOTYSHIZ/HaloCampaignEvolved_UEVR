@@ -6,6 +6,7 @@
 #include "NodeMap.hpp"
 #include "PaletteHook.hpp"
 #include "PaletteMath.hpp"
+#include "PoseLibrary.hpp"      // frames of the game's own reloads a hold or a rack grip is chosen from
 #include "TwoHand.hpp"
 #include "features/hooks/PaletteArmHooks.hpp"
 
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <new>
 #include <string>
 
@@ -550,11 +552,18 @@ std::atomic_bool           s_rigw_frozen{false};// a calibration hold is pinning
 // first real measurement is EASED onto it. Without it the hand spent the first half second of every
 // session in the old convention and then popped, and a weapon whose idle never holds still enough
 // to latch would have kept the old convention for good.
+// THE OFFSET STAYS NEAR THE BAKED ONE (kOffsetReachM). The aim wrist's place on its controller carries the WEAPON FIT
+// (wpnoff and the per-weapon fits put the gun, and so the authored hand, where the player calibrated it), which says
+// nothing about where an EMPTY support hand sits on its own controller. Mirrored whole, a fit that carries the gun 18 cm
+// forward put the free left hand 18 cm off its controller (drift mark 2026-11-14 15:06, the Battle Rifle: base
+// (-7 1 9) -> (18 10 21) cm, the basis within a degree of the default). The turn is learned in full.
 struct GripRelation {
+    static constexpr float kOffsetReachM = 0.05f;
+    static pa::Vec3 default_offset() { return pa::Vec3{ -0.002f / 304.8f, -7.553f / 304.8f, 6.262f / 304.8f }; }   // cm -> Blam units
     pa::Mat3 basis{ pa::Vec3{0.07812f, -0.98184f, -0.17286f},
                     pa::Vec3{0.31734f,  0.18886f, -0.92931f},
                     pa::Vec3{0.94509f,  0.01774f,  0.32633f} };
-    pa::Vec3 offset{ -0.002f / 304.8f, -7.553f / 304.8f, 6.262f / 304.8f };   // cm -> Blam units
+    pa::Vec3 offset = default_offset();
     bool     have = true;
     pa::Mat3 cand_basis{};
     pa::Vec3 cand_offset{};
@@ -569,10 +578,17 @@ struct GripRelation {
         const float moved = pa::length(o - cand_offset) * pa::kMetresPerBlamUnit;
         if (align > 0.99990f && moved < 0.004f) {            // ~0.8 deg, 4 mm
             if (++stable >= 30) {
-                if (!have) { basis = cand_basis; offset = cand_offset; have = true; }
+                pa::Vec3 o = cand_offset;
+                {
+                    const pa::Vec3 d0 = default_offset();
+                    const pa::Vec3 d = o - d0;
+                    const float dm = pa::length(d) * pa::kMetresPerBlamUnit;
+                    if (dm > kOffsetReachM) o = d0 + d * (kOffsetReachM / dm);
+                }
+                if (!have) { basis = cand_basis; offset = o; have = true; }
                 else {
                     basis  = pa::blend_basis(basis, cand_basis, 0.15f);
-                    offset = offset + (cand_offset - offset) * 0.15f;
+                    offset = offset + (o - offset) * 0.15f;
                 }
                 if (stable > 1000000) stable = 30;
 #if HALO_VR_DEV
@@ -595,6 +611,15 @@ struct GripRelation {
     void reset() { have = false; stable = 0; cand_basis = pa::Mat3{}; cand_offset = pa::Vec3{}; }
 };
 GripRelation s_aim_relation;
+// THE SET VALUE (pasupfixed, default on). The free support hand is an EMPTY hand on its own controller, so where it sits
+// there does not depend on the gun in the other hand. Learning the relation per gun moved it on its own whenever the aim
+// hand settled somewhere new on the same gun (drift probe 2026-11-21: 3-8 cm base moves every 15-80 s with no takeover,
+// flipping between two places on the Sniper). With the key on, the free hand takes the baked relation and nothing is
+// learned; 0 = learn from the aim hand as before.
+const GripRelation& support_relation() {
+    static const GripRelation baked{};
+    return g_cfg.pa_support_fixed ? baked : s_aim_relation;
+}
 std::atomic<float> s_dbg_mirror_pos_cm{-1.0f}, s_dbg_mirror_rot_deg{-1.0f};   // dev: left vs mirrored right
 float s_sup_curl = 0.0f;                        // the support hand's current curl, eased (0 = relaxed)
 // EMPTY-HAND GESTURES (pagesture; see Config.hpp). The controller inputs are sampled on the GAME
@@ -603,11 +628,203 @@ float s_sup_curl = 0.0f;                        // the support hand's current cu
 std::atomic<bool> s_in_grip[2]{}, s_in_trig[2]{}, s_in_thumb[2]{};
 std::atomic<bool> s_unarmed{false};             // on foot with no weapon (palettearm_note_unarmed)
 pa::HandPoseBlend s_pose_blend[2]{};            // eased weight of each tuned pose, per hand
+// ---- THE MANUAL RELOAD'S SUPPORT HAND (features_pa_support_hand), eased on the live build's clock and read
+// by the banks as they are. The shape and the placement keep their last kind while they fade out.
+pa::HeldShape s_rh_shape = pa::HeldShape::None;
+float s_rh_shape_w = 0.0f;                      // the held shape's weight over the fingers
+int   s_rh_finger_pose = -1;                    // the chosen frame of the game's reload for those fingers (-1 = the shape's own)
+int   s_rh_grip_pose = -1;                      // place 2: the chosen frame for the hand on the rack part (-1 = the built-in grip)
+int   s_rh_grip_pose2 = -1;                     //   ...the next frame of its clip, and how far toward it (a grip played by time)
+float s_rh_grip_blend = 0.0f;
+int   s_rh_finger_pose2 = -1;                   // the same for the fingers
+float s_rh_finger_blend = 0.0f;
+// The second frame only when it is the very next frame of the first one's clip: the two halves of the ask are read
+// apart, and a blend toward any other frame would be a jump.
+const pa::PoseFrame* rh_next_frame(int first, int second, float blend) {
+    if (second < 0 || !(blend > 0.0f) || blend >= 1.0f) return nullptr;
+    const pa::PoseFrame* a = pa::pose_at(first);
+    const pa::PoseFrame* b = pa::pose_at(second);
+    if (a == nullptr || b == nullptr || a->kind != b->kind || std::strcmp(a->clip, b->clip) != 0 || b->src != a->src + 1) return nullptr;
+    return b;
+}
+char  s_rh_override[48] = {0};                  // the pose override's name (handPoseOverride / rack.handPoseOverride), kept as the shape fades
+bool     s_rh_hgrip_ok = false;                 // place 2 with no frame: the grip from the player's own hand (rack.handGrip)
+pa::Vec3 s_rh_grip_off{};                       // the nudge on a grip from an animation (marker frame, palette units)
+pa::Vec3 s_rh_hgrip_pos{};
+pa::Mat3 s_rh_hgrip_basis{};
+int   s_rh_place = 0;                           // 1 the pump's rest on the foregrip, 2 the charging-handle grip
+float s_rh_place_w = 0.0f;
+float s_rh_rack_w = 0.0f;                       // the hand works the rack part (a pump grabbed without the hold)
+float s_rh_pull = 0.0f;                         // palette units back along the barrel
+float s_rh_noact_w = 0.0f;                      // the game's own reload / shot pump may not take the hand
+float s_rh_push = 0.0f;                         // a pinched shell going home: 0 the pinch .. 1 the push
+float s_rh_path = 0.0f;                         // place 3: the shell's way along the port
+bool  s_rh_anchor_ok = false;                   // place 2: the gripped point of the weapon's own rack part
+pa::Vec3 s_rh_anchor{};
+pa::Vec3 s_rh_rel_pos{};                        // place 4: the wrist on the magazine going into the well
+pa::Mat3 s_rh_rel_basis{};
+bool     s_rh_gun_rel_ok = false;               // place 4 on a magazine on the gun: the wrist in the marker's frame
+pa::Vec3 s_rh_gun_rel_pos{};
+pa::Mat3 s_rh_gun_rel_basis{};
+int      s_rh_gun_verdict = 0;                  // this follow: 0 = not yet checked, 1 = the gun frame agrees, -1 = refused
+uint32_t s_rh_gun_key = 0;                      // the weapon this follow's gun frame was worked out on
+uint32_t s_rh_gun_proven = 0;                   // the last weapon on which the gun frame agreed (0 = none yet)
+bool     s_rh_last_ok = false;                  // the support wrist as last drawn (the target the solve was given)
+pa::Vec3 s_rh_last_pos{};
+pa::Mat3 s_rh_last_basis{};
+// THE HAND NEVER LEAVES THE GUN IN ONE FRAME (2026-11-29, headset clip: pulling the Spike Rifle's magazine from a
+// two-handed hold, "when I pop it out it's always really weird like that" -- at 60 fps the hand opened and dropped
+// off the magazine for ~8 frames, then closed on it again). The pull resets the two-handed hold, which takes the
+// hand off the gun at once, while the magazine's hold eases in from nothing (and its place arrives a tick later):
+// in between the hand went back to the controller, open. So when the hand's on-gun weight falls away in one frame,
+// it eases from where it was last DRAWN, kept in the gun's frame, to wherever it is going (kHandOverS); and a held
+// shape that starts as it lets go starts closed. s_rh_last_g*: last frame's drawn wrist in the gun's frame.
+constexpr float kHandOverS = 0.15f;
+bool     s_rh_last_g_ok = false;
+pa::Vec3 s_rh_last_g_pos{};
+pa::Mat3 s_rh_last_g_basis{};
+float    s_rh_ongun_prev = 0.0f;                // last live frame's on-gun weight (s_dbg_grab_w)
+std::chrono::steady_clock::time_point s_rh_ongun_at{};   // the last live frame with the hand on the gun
+bool     s_rh_hold_from_gun = false;            // a held shape started this frame from a hand on the gun
+bool     s_rh_ho_on = false;                    // a hand-over ease is running...
+std::chrono::steady_clock::time_point s_rh_ho_t0{};      // ...since then...
+pa::Vec3 s_rh_ho_pos{};                         // ...from this wrist, in the gun's frame
+pa::Mat3 s_rh_ho_basis{};
+pa::SupportHandAsk s_rh_ask{};                  // this build's ask, for the hold offset and the freeze below
+float    s_rh_hoff_w = 0.0f;                    // the hold offset's eased weight, and the last offset (kept while it fades)
+pa::Vec3 s_rh_hoff_pos{};
+pa::Mat3 s_rh_hoff_basis{};
+int      s_rh_prev_place = 0;                   // the place being crossfaded out as a new one takes the hand
+float    s_rh_prev_w = 0.0f;
+long long s_rh_path_t0 = 0;                     // place 3: the push's start (steady clock), its length and its share onto the door
+float    s_rh_path_ms = 0.0f, s_rh_path_onto = 0.0f;
+#if HALO_VR_DEV
+// ---- THE SUPPORT HAND'S DRIFT PROBE (dev builds; user 2026-11-12: "the support hand sometimes drifts away from
+// its configured offset from the controller"). Every live build the support wrist is measured at four stages, in
+// the CONTROLLER's own frame (cm): BASE, the controller-driven target with its configured offset; the TARGET after
+// every takeover (hold offset, gun, rack, animations); and SOLVED, where the arm actually put it. Which stage moved
+// says which part of the build pulled the hand: base itself moving is the configured offset changing (the learned
+// aim relation, the stage offset); target - base is a takeover; solved - target is the arm not reaching. A sample
+// every 0.25 s goes into a 20 s ring, and three alarms log once each time they trip (half a second over, back under
+// half the limit to re-arm):
+//   ONSET     -- the solved wrist 4 cm off the base while NOTHING is meant to move the hand (no reload place, rack,
+//                action, animation gate, two-hand hold or grab, no calibration freeze). The base includes the
+//                magazine hold's calibrated offset, which is the hand's configured offset while it holds one.
+//   BASE MOVED-- the base itself, in that free state, 3 cm from where it last settled: the configured offset
+//                changed under the player (the learned aim relation, the stage offset, a mirror switch).
+//   REACH     -- the solved wrist 4 cm off its own final target in any state: the arm could not get there.
+// The settings menu's "Mark: the support hand drifted" dumps the ring and the build's state now.
+struct DriftSample {
+    float t;                       // seconds since the probe started
+    float base[3], tgt[3], sol[3]; // controller frame, cm
+    float grab_w, place_w, rack_w, noact_w, act_w, join_w, off_w, hold_w, stock_w, th_w, hoff_w;
+    int   place;
+    bool  mirror, relation, hoff, freeze;
+};
+bool drift_free_hand(const DriftSample& d) {
+    const float k = 0.05f;
+    return d.grab_w < k && d.place_w < k && d.rack_w < k && d.act_w < k && d.join_w < k && d.off_w < k &&
+           d.hold_w < k && d.stock_w < k && d.th_w < k && !d.freeze;
+}
+DriftSample s_drift_ring[80];
+int  s_drift_n = 0, s_drift_at = 0;
+std::chrono::steady_clock::time_point s_drift_t0{}, s_drift_last{};
+bool s_drift_t0_set = false;
+struct DriftAlarm { bool on = false; float over_s = 0.0f; };
+DriftAlarm s_drift_onset, s_drift_reach, s_drift_basemv;
+bool  s_drift_ref_have = false;
+float s_drift_ref[3] = {0.0f, 0.0f, 0.0f};          // where the free hand's base last settled
+// One alarm: over `limit` for half a second trips it (logged once), under half the limit re-arms it.
+bool drift_alarm(DriftAlarm& a, float v, float limit, float dt) {
+    a.over_s = v > limit ? a.over_s + dt : 0.0f;
+    if (!a.on && a.over_s >= 0.5f) { a.on = true; return true; }
+    if (a.on && v < limit * 0.5f) a.on = false;
+    return false;
+}
+float drift_len(const float a[3], const float b[3]) {
+    const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return std::sqrt(x * x + y * y + z * z);
+}
+void drift_log_sample(const char* tag, const DriftSample& d) {
+    uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT %s t=%.2f base=(%.1f %.1f %.1f) target-base=(%.1f %.1f %.1f) solved-target=(%.1f %.1f %.1f) "
+                               "| place=%d w=%.2f grab=%.2f rack=%.2f noact=%.2f action=%.2f join=%.2f off=%.2f hold=%.2f stock=%.2f twohand=%.2f mirror=%d rel=%d hoff=%d freeze=%d",
+                               tag, d.t, d.base[0], d.base[1], d.base[2],
+                               d.tgt[0] - d.base[0], d.tgt[1] - d.base[1], d.tgt[2] - d.base[2],
+                               d.sol[0] - d.tgt[0], d.sol[1] - d.tgt[1], d.sol[2] - d.tgt[2],
+                               d.place, d.place_w, d.grab_w, d.rack_w, d.noact_w, d.act_w, d.join_w, d.off_w, d.hold_w, d.stock_w, d.th_w,
+                               (int)d.mirror, (int)d.relation, (int)d.hoff, (int)d.freeze);
+}
+void drift_probe(const DriftSample& d_in) {
+    const auto now = std::chrono::steady_clock::now();
+    if (!s_drift_t0_set) { s_drift_t0 = now; s_drift_last = now; s_drift_t0_set = true; }
+    DriftSample d = d_in;
+    d.t = std::chrono::duration<float>(now - s_drift_t0).count();
+    const float dt = std::clamp(std::chrono::duration<float>(now - s_drift_last).count(), 0.0f, 0.1f);
+    const bool free_hand = drift_free_hand(d);
+    if (drift_alarm(s_drift_onset, free_hand ? drift_len(d.sol, d.base) : 0.0f, 4.0f, dt))
+        drift_log_sample("ONSET (the free hand is off its controller offset)", d);
+    if (drift_alarm(s_drift_reach, drift_len(d.sol, d.tgt), 4.0f, dt))
+        drift_log_sample("REACH (the arm did not reach its own target)", d);
+    if (free_hand && d.hoff_w < 0.05f) {   // a held magazine's offset moves the base on purpose
+        if (!s_drift_ref_have) { std::copy(d.base, d.base + 3, s_drift_ref); s_drift_ref_have = true; }
+        if (drift_alarm(s_drift_basemv, drift_len(d.base, s_drift_ref), 3.0f, dt)) {
+            uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT BASE MOVED: the configured offset went from (%.1f %.1f %.1f) cm",
+                                       s_drift_ref[0], s_drift_ref[1], s_drift_ref[2]);
+            drift_log_sample("BASE MOVED (to this)", d);
+            std::copy(d.base, d.base + 3, s_drift_ref);   // settle on the new one: each move logs once
+            s_drift_basemv = DriftAlarm{};
+        }
+    }
+    // The ring, every 0.25 s.
+    static float s_ring_acc = 0.0f;
+    s_ring_acc += std::chrono::duration<float>(now - s_drift_last).count();
+    s_drift_last = now;
+    if (s_ring_acc >= 0.25f) {
+        s_ring_acc = 0.0f;
+        s_drift_ring[s_drift_at] = d;
+        s_drift_at = (s_drift_at + 1) % 80;
+        if (s_drift_n < 80) ++s_drift_n;
+    }
+    if (::halo::features_pa_drift_mark_take()) {
+        uevr::API::get()->log_info("[Halo-CampE-UEVR] PADRIFT MARK: the player saw the support hand drift. The last %.0f s, oldest first, then now:", s_drift_n * 0.25f);
+        const int first = (s_drift_at - s_drift_n + 80) % 80;
+        for (int i = 0; i < s_drift_n; ++i) drift_log_sample("ring", s_drift_ring[(first + i) % 80]);
+        drift_log_sample("NOW", d);
+    }
+}
+#endif
+// THE SLIDE-GRAB CALIBRATION'S PLAYBACK (SupportHandAsk::replay_pose): a recorded frame of the game's own pull laid
+// over the live palette, every node but the root, so the arms and the gun show that moment of the animation and the
+// drive treats it as the game's own (the aim hand rides the gun, the support hand joins it, as with the manual reload
+// off). Nothing is LEARNED from it: the rest pose, the hand relations and the mirror relation would take a held
+// frame for the gun at rest.
+bool s_replay_on = false;
+void replay_recorded(const pa::PaletteAccess& access, std::uint32_t root, const float* rec) {
+    const pa::BlamMatrix4x3 r = access.palette[root];
+    const pa::Mat3 rb = pa::orthonormal_basis(r);
+    if (!pa::valid_basis(rb)) return;
+    const auto world = [&](const float* v) { return rb.forward * v[0] + rb.left * v[1] + rb.up * v[2]; };
+    for (std::uint32_t i = 0; i < access.node_count; ++i) {
+        if (i == root) continue;
+        const float* n = rec + i * 13u;
+        pa::BlamMatrix4x3& m = access.palette[i];
+        m.scale    = n[0] * r.scale;
+        m.forward  = world(n + 1);
+        m.left     = world(n + 4);
+        m.up       = world(n + 7);
+        m.position = r.position + world(n + 10);
+    }
+}
+bool     s_rh_frz_have = false;                 // the calibration's freeze: the wrist held where it was
+pa::Vec3 s_rh_frz_pos{};
+pa::Mat3 s_rh_frz_basis{};
 float             s_aim_gesture_w = 0.0f;       // eased 0..1: how much of the aim hand is the gesture's
 // THE POSE TABLE, from halo_vr_handposes.json (palettearm_hand_poses_poll). Double-buffered: the poll
 // fills the back copy and flips the index, the drive copies the front one -- a reload never hands the
 // drive a half-written table. Starts as the built-in poses, so a missing file changes nothing.
-struct PoseTable { pa::HandPose p[pa::kHandPoseCount]; };
+// ...and the poses of the player's own (any other name in the file): the reload's pose overrides, by name.
+constexpr int kMaxCustomPoses = 32;
+struct PoseTable { pa::HandPose p[pa::kHandPoseCount]; int ncustom = 0; pa::CustomHandPose custom[kMaxCustomPoses]; };
 PoseTable         s_pose_tables[2]{};
 std::atomic<int>  s_pose_front{-1};             // -1 = not loaded yet: use the built-in table
 char              s_pose_path[MAX_PATH]{};
@@ -629,6 +846,16 @@ pa::RestRelation   s_aim_rest;
 pa::RestNode       s_aim_fingers[pa::kMaxPaletteNodes];
 pa::RestNode       s_sup_fingers[pa::kMaxPaletteNodes];
 bool               s_aim_fingers_have = false, s_sup_fingers_have = false;
+// THE SUPPORT ARM AT REST (user 2026-11-16: "the internal reload still affects the left arm, just not the hand ... I see
+// the arm twisting as if it is doing the hidden anim"). The IK places only the wrist; the arm above it -- its roll, a
+// quarter of its pole, the forearm twist's zero -- is the game's animation of the frame, which during the hidden reload
+// is that reload. The gun is drawn from a captured rest frame then (hold_w); this is the arm's: the whole shoulder
+// subtree, root-relative, captured with the hand's finger rest (gun and hand at rest), blended in by s_rh_noact_w.
+pa::RestNode       s_sup_arm_rest[pa::kMaxPaletteNodes];
+std::int32_t       s_sup_arm_rest_tag = 0;
+std::size_t        s_sup_arm_rest_n = 0;
+bool               s_sup_arm_rest_have = false;
+bool               s_sup_arm_held_said = false;
 // The pad, as the game is about to receive it (palettearm_note_pad): steady_clock ticks of the last
 // poll each mask was seen down, 0 = never. Written by the XInput hook, read by the live drive.
 std::atomic<long long> s_pad_melee_ticks{0}, s_pad_swap_ticks{0}, s_pad_throw_ticks{0},
@@ -743,6 +970,14 @@ constexpr BakedRest kBakedRest[] = {
     { "BP_FP_SMG_WeaponActor_C",            {0.153560f,-0.034333f,-0.062148f}, {0.007838f,-0.997391f,0.071767f}, {0.999837f,0.008984f,0.015654f}, {-0.016258f,0.071632f,0.997299f},  {-0.023792f,0.040801f,-0.005012f}, {0.868535f,-0.457680f,0.190202f}, {-0.434867f,-0.887817f,-0.150572f}, {0.237778f,0.048064f,-0.970129f},  {0.020873f,-0.037571f,-0.002026f}, {0.994146f,0.067459f,0.084396f}, {-0.083131f,0.976529f,0.198697f}, {-0.069011f,-0.204550f,0.976420f} },
     { "BP_FP_Shotgun_WeaponActor_C",        {0.100838f,-0.060300f,-0.108161f}, {0.049288f,-0.998683f,0.014269f}, {0.996443f,0.050145f,0.067730f}, {-0.068357f,0.010880f,0.997602f},  {-0.015349f,0.125291f,0.006442f}, {-0.069859f,0.155641f,0.985340f}, {-0.670998f,-0.738239f,0.069037f}, {0.738161f,-0.656338f,0.156007f},  {0.010704f,-0.032683f,0.007254f}, {0.960876f,-0.272215f,0.051141f}, {0.271173f,0.962167f,0.026455f}, {-0.056407f,-0.011552f,0.998341f} },
     { "BP_FP_SniperRifle_WeaponActor_C",    {0.089370f,-0.056139f,-0.088666f}, {-0.002500f,-0.999334f,-0.036408f}, {0.999975f,-0.002738f,0.006491f}, {-0.006586f,-0.036391f,0.999316f},  {-0.012422f,0.116214f,0.004272f}, {0.235216f,-0.235897f,0.942882f}, {-0.661722f,-0.749415f,-0.022418f}, {0.711898f,-0.618652f,-0.332372f},  {0.011897f,-0.026977f,0.011099f}, {0.990247f,-0.117272f,0.075217f}, {0.114242f,0.992504f,0.043402f}, {-0.079743f,-0.034386f,0.996222f} },
+    // Covenant weapons, from PALETTE REST BAKE lines in headset sessions up to 2026-11-29 (repeated
+    // learns of one class within ~4 mm). Two of the Spike Rifle's four learns rested the marker ~55
+    // degrees off every other weapon's (a pause in some animation, learned as rest); the row is one
+    // of the other two, which agree with each other.
+    { "BP_FP_PlasmaPistol_WeaponActor_C",   {0.179976f,-0.053274f,-0.053189f}, {0.039502f,-0.999118f,0.014233f}, {0.998956f,0.039815f,0.022391f}, {-0.022938f,0.013334f,0.999648f},  {-0.020560f,0.033422f,-0.054371f}, {0.409121f,-0.410967f,0.814694f}, {-0.612279f,-0.785635f,-0.088836f}, {0.676561f,-0.462475f,-0.573047f},  {0.005402f,-0.033817f,-0.015685f}, {0.947739f,-0.302188f,0.102338f}, {0.267773f,0.927791f,0.259810f}, {-0.173460f,-0.218829f,0.960222f} },
+    { "BP_FP_PlasmaRifle_WeaponActor_C",    {0.196119f,-0.046881f,-0.079476f}, {0.072218f,-0.996859f,0.032513f}, {0.995106f,0.074218f,0.065230f}, {-0.067439f,0.027643f,0.997340f},  {-0.017135f,0.029538f,-0.059280f}, {0.083451f,-0.121680f,0.989055f}, {-0.693939f,-0.719411f,-0.029956f}, {0.715182f,-0.683844f,-0.144474f},  {0.022181f,-0.027235f,0.001593f}, {0.983692f,0.170443f,0.057442f}, {-0.179305f,0.954414f,0.238629f}, {-0.014151f,-0.245037f,0.969410f} },
+    { "BP_FP_NeedleRifleWeaponActor_C",     {0.050952f,-0.062237f,-0.085636f}, {0.021100f,-0.999645f,-0.016290f}, {0.999665f,0.020851f,0.015322f}, {-0.014976f,-0.016608f,0.999750f},  {-0.017580f,0.135970f,-0.011737f}, {0.225944f,-0.142639f,0.963641f}, {-0.611173f,-0.791063f,0.026207f}, {0.758562f,-0.594873f,-0.265913f},  {0.015027f,-0.027150f,0.015278f}, {0.992347f,0.108859f,0.058291f}, {-0.114517f,0.987896f,0.104634f}, {-0.046195f,-0.110509f,0.992801f} },
+    { "BP_FP_SpikeRifle_WeaponActor_C",     {0.160783f,-0.076587f,-0.059045f}, {0.052693f,-0.997320f,-0.050752f}, {0.995924f,0.048758f,0.075886f}, {-0.073208f,-0.054544f,0.995824f},  {-0.021004f,0.051072f,-0.055138f}, {0.333695f,-0.246214f,0.909960f}, {-0.537542f,-0.842671f,-0.030883f}, {0.774400f,-0.478837f,-0.413545f},  {0.018676f,-0.038845f,-0.011735f}, {0.998616f,0.031890f,-0.041821f}, {-0.031546f,0.999463f,0.008841f}, {0.042080f,-0.007509f,0.999086f} },
 };
 const BakedRest* baked_rest_for(const char* cls) {
     if (cls == nullptr || cls[0] == 0) return nullptr;
@@ -756,13 +991,104 @@ void adopt_baked(const BakedRest& b) {
     s_action.hand.adopt(V(b.sup), B(b.sf, b.sl, b.su));
     s_aim_rest.adopt(V(b.aim), B(b.af, b.al, b.au));
 }
-// The class has to read the SAME, non-empty, for this many frames before a baked rest is adopted:
+// Every rest pose seen across eleven weapons rests the marker's forward axis within 5 degrees of
+// Blam -Y (the gun's long axis is the marker's LEFT). A learn far off that is a pause in some
+// animation taken for rest (the Spike Rifle has done it), and is never kept for a later session.
+bool rest_marker_plausible(const pa::Mat3& m) { return m.forward.y < -0.966f; }   // within 15 degrees
+
+// ---- REST POSES KEPT ACROSS SESSIONS (halo_vr_restposes.txt, 2026-11-29; user: "couldn't you take
+// the learned rest and save it so that it doesn't need to be learned every session? some weapons
+// the equip anim is still a bit annoying"). The baked rows above cover the weapons someone has
+// pasted in; everything else started each session from nothing, so its first draw (and every
+// pickup of it off the floor) played the equip animation: mode 3 holds the gun to its rest pose and
+// has none to hold to. What a session LEARNS for a weapon class (all three rests) is kept here and
+// adopted ahead of the baked row the next time. User-owned, written by the plugin, never shipped:
+// deleting it forgets them. The palette offers and adopts (rare: a learn, a weapon change), the
+// config poll writes the file on the game thread, so the lock is only ever held for a copy.
+struct SavedRest {
+    char     cls[96];
+    pa::Vec3 pos[3];      // 0 = the stock marker at rest; 1 = the support wrist, 2 = the aim wrist, in its frame
+    pa::Mat3 basis[3];
+    std::chrono::steady_clock::time_point saved_at{};   // this session's last re-save; not in the file
+};
+constexpr int kMaxSavedRest = 48;
+// A learned rest keeps refining while the weapon is held, and in play it crosses 5 mm / 3 deg every
+// few seconds: re-saving each time rewrote the file on every config poll (~2 s). A moved rest is
+// re-saved at most this often per weapon; a new one is saved at once.
+constexpr float kRestResaveS = 60.0f;
+SavedRest* s_saved       = nullptr;   // heap, once (a static array of these is .data -- see Taught)
+int        s_saved_n     = 0;
+bool       s_saved_dirty = false;
+std::mutex s_saved_mu;
+char       s_saved_path[MAX_PATH]{};
+
+SavedRest* saved_slots() {
+    if (s_saved == nullptr) s_saved = new (std::nothrow) SavedRest[kMaxSavedRest];
+    return s_saved;
+}
+SavedRest* saved_find_locked(const char* cls) {
+    if (s_saved == nullptr) return nullptr;
+    for (int i = 0; i < s_saved_n; ++i) if (std::strcmp(s_saved[i].cls, cls) == 0) return &s_saved[i];
+    return nullptr;
+}
+// The rest a weapon class taught in an earlier session, adopted like a baked row. True = there was one.
+bool saved_rest_adopt(const char* cls) {
+    if (cls == nullptr || cls[0] == 0) return false;
+    std::lock_guard<std::mutex> lock(s_saved_mu);
+    const SavedRest* r = saved_find_locked(cls);
+    if (r == nullptr) return false;
+    s_recoil.adopt(r->pos[0], r->basis[0]);
+    s_action.hand.adopt(r->pos[1], r->basis[1]);
+    s_aim_rest.adopt(r->pos[2], r->basis[2]);
+    return s_recoil.have_ref;
+}
+// What the weapon in hand has LEARNED this session (all three rests), kept when it is new or has
+// moved: 5 mm or 3 degrees, and no more than once per kRestResaveS for the same weapon.
+void saved_rest_offer(const char* cls) {
+    if (cls == nullptr || cls[0] == 0 || std::strlen(cls) >= sizeof(SavedRest::cls)) return;
+    if (!rest_marker_plausible(s_recoil.ref_basis)) return;
+    const pa::Vec3 p[3] = { s_recoil.ref_pos, s_action.hand.pos, s_aim_rest.pos };
+    const pa::Mat3 b[3] = { s_recoil.ref_basis, s_action.hand.basis, s_aim_rest.basis };
+    for (int k = 0; k < 3; ++k) if (!pa::finite(p[k]) || !pa::valid_basis(b[k])) return;
+    std::lock_guard<std::mutex> lock(s_saved_mu);
+    if (saved_slots() == nullptr) return;
+    SavedRest* r = saved_find_locked(cls);
+    bool added = false;
+    const auto now = std::chrono::steady_clock::now();
+    if (r == nullptr) {
+        if (s_saved_n >= kMaxSavedRest) return;
+        r = &s_saved[s_saved_n++];
+        strcpy_s(r->cls, sizeof(r->cls), cls);
+        added = true;
+    } else {
+        if (r->saved_at.time_since_epoch().count() != 0 &&
+            std::chrono::duration<float>(now - r->saved_at).count() < kRestResaveS) return;
+        bool moved = false;
+        for (int k = 0; k < 3 && !moved; ++k) {
+            const float a = (std::min)((std::min)(pa::dot(r->basis[k].forward, b[k].forward), pa::dot(r->basis[k].left, b[k].left)),
+                                       pa::dot(r->basis[k].up, b[k].up));
+            moved = pa::length(r->pos[k] - p[k]) * pa::kMetresPerBlamUnit > 0.005f || a < 0.99863f;   // cos 3 deg
+        }
+        if (!moved) return;
+    }
+    for (int k = 0; k < 3; ++k) { r->pos[k] = p[k]; r->basis[k] = b[k]; }
+    r->saved_at   = now;
+    s_saved_dirty = true;
+    API::get()->log_info("[Halo-CampE-UEVR] REST POSES: %s %s -- kept for the next session", cls,
+                         added ? "learned" : "learned again (moved)");
+}
+// The class has to read the SAME, non-empty, for a few frames before a rest is adopted for it:
 // it blips empty at every actor swap, and the class is published by the game tick while the
 // palette runs on the animation update, so the frame the model changes may still carry the old
 // weapon's class -- adopting the Magnum's rest onto the rifle would hand the free hand over to
-// an idle. Reset on every model change.
-char s_bake_cls[128] = {0};
-int  s_bake_stable   = 0;
+// an idle. s_bake_stable counts frames since the LATER of the model change and the class's last
+// change; s_cls_settled is the class that had settled under the previous model. A class that
+// differs from it is the new weapon's (2 frames); one that matches may still be stale (10).
+char s_bake_cls[128]       = {0};
+int  s_bake_stable         = 0;
+char s_cls_settled[128]    = {0};
+char s_prev_model_cls[128] = {0};
+bool s_rest_tried          = false;   // this model's adoption ran (found a row or not)
 // The preferences in force for the weapon in hand -- the globals, with whatever a wpnanim line for
 // its class sets (halo_vr_weapons.cfg; substring of the class name, case-insensitive, FIRST match,
 // the way wpnoff is matched). A few strstr calls a frame.
@@ -1044,9 +1370,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
         s_drive_stage = "no tracking snapshot"; return false;
     }
     TrackingSnapshot tracking = s_tracking;
+    bool tracking_fresh = false;   // re-read here, not the tick's snapshot (see the two-hand bend)
+    // The aim hand on its grip with the gun at rest, this build: the only state the support hand's mirror relation
+    // may learn in (s_aim_relation, below).
+    bool aim_on_grip = false;
     if (s_fresh_poses && !access.is_capture_bank) {
         TrackingSnapshot fresh{};
-        if (capture_tracking_into(fresh)) tracking = fresh;
+        if (capture_tracking_into(fresh)) { tracking = fresh; tracking_fresh = true; }
     }
 
     // THE AIM THE PALETTE IS CORRECTED AGAINST. Default: the lock delta and camera pitch as the
@@ -1102,15 +1432,30 @@ bool drive_palette(const pa::PaletteAccess& access) {
             s_dump_prev = want;
         });
 
-    // The guard, now with a cascade in front of it. Rung 1 derives the map from THIS palette; both
-    // rungs are then judged by the same nodemap_validate(), which does not ask "did the numbers
-    // change" but "does the thing at this index behave like a wrist". A null return leaves the
-    // stock pose alone, which is the correct fail-closed answer.
-    // Resolve ONLY when we have no map, or the skeleton changed. A null result deliberately does
-    // NOT update the key: with no map we pose nothing, so the palette stays stock and retrying next
+    // The guard, now with a cascade in front of it. Rung 1 is the measured table, rung 2 derives
+    // the map from THIS palette; both are judged by the same nodemap_validate(), which does not ask
+    // "did the numbers change" but "does the thing at this index behave like a wrist". A null
+    // return leaves the stock pose alone, which is the correct fail-closed answer.
+    // Resolve when we have no map, or the skeleton changed. A null result deliberately does NOT
+    // update the key: with no map we pose nothing, so the palette stays stock and retrying next
     // frame is both safe and the only way back.
+    // ...and every kRetryInterval live frames while the map is a DISCOVERED one, so the resolver
+    // can hand over to the table as soon as it passes. Keyed on the skeleton alone, a discovered
+    // map taken from one odd frame (the first palette after a respawn) was kept until the next
+    // weapon change: crossed hands and a gun nobody placed.
+    static std::uint32_t s_discovered_frames = 0;
+    bool recheck_discovered = false;
+    if (s_map_cached != nullptr && !access.is_capture_bank &&
+        s_node_map.tier() == pa::NodeMapTier::Discovered) {
+        if (++s_discovered_frames >= pa::NodeMapResolver::kRetryInterval) {
+            s_discovered_frames = 0;
+            recheck_discovered  = true;
+        }
+    } else if (!access.is_capture_bank) {
+        s_discovered_frames = 0;
+    }
     if (s_map_cached == nullptr || access.model_tag != s_map_key_tag
-        || access.node_count != s_map_key_nodes) {
+        || access.node_count != s_map_key_nodes || recheck_discovered) {
         const pa::NodeMap* resolved = s_node_map.resolve(access.palette, access.node_count);
         if (resolved != nullptr) {
             s_map_cached    = resolved;
@@ -1146,6 +1491,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
             "%u nodes left stock as unattributable).",
             pa::nodemap_tier_name(s_node_map.tier()), access.node_count,
             map->right.wrist, map->left.wrist, (unsigned)s_node_map.unattributed());
+    }
+
+    // ---- THE SLIDE-GRAB CALIBRATION'S PLAYBACK, before anything reads the palette (see replay_recorded). The ask is
+    // the last build's: a frame late at most, while the player scrubs.
+    s_replay_on = false;
+    if (const int rp = s_rh_ask.replay_pose; rp >= 0) {
+        if (const float* rec = pa::pose_palette(rp, access.node_count)) { replay_recorded(access, map->root, rec); s_replay_on = true; }
     }
 
     // ---- ONE SOLVE, BOTH BANKS -- see s_bank_mirror. A bank drive copies the live solve; which
@@ -1518,7 +1870,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
 
     ::halo::Quat aim_q{tracking.aim_aim_rotation.x, tracking.aim_aim_rotation.y,
                        tracking.aim_aim_rotation.z, tracking.aim_aim_rotation.w};
-    ::halo::two_hand_bend_orientation(&aim_q);
+    // The two-handed swing FOR THE POSE IT IS APPLIED TO. The tick's swing belongs to the tick's
+    // poses; applied to poses re-read here, later, it turned the hand with the wrist between ticks
+    // and pulled it back onto the hands' line at each tick, so turning the aim grip during a
+    // two-handed hold rocked the hand at the tick rate. Re-read poses take the swing rebuilt from
+    // the hands now; the tick's snapshot keeps the tick's swing.
+    if (tracking_fresh) ::halo::two_hand_bend_orientation_live(&aim_q);
+    else                ::halo::two_hand_bend_orientation(&aim_q);
 
     HandPlan plans[2] = {
         { &aim_arm,     pa::Quat{aim_q.x, aim_q.y, aim_q.z, aim_q.w},
@@ -1572,6 +1930,96 @@ bool drive_palette(const pa::PaletteAccess& access) {
         }
     }
     ::halo::features_pa_anim_gates(access.is_capture_bank, join_w, off_w, stock_w_all, hold_w);
+    // ---- WHAT A MANUAL RELOAD ASKS OF THE SUPPORT HAND (features_pa_support_hand): a held magazine or
+    // shell, the hand on the rack, the game's own reload kept off it. Eased over ~60 ms so a grab closes the
+    // hand rather than snapping it; the pull is taken as it comes, because the hand must stay on the part.
+    {
+        pa::SupportHandAsk ask{};
+        ::halo::features_pa_support_hand(access.is_capture_bank, ask);
+        s_rh_ask = ask;
+        if (!access.is_capture_bank) {
+            static std::chrono::steady_clock::time_point s_rh_t{};
+            const auto now = std::chrono::steady_clock::now();
+            float dt = std::chrono::duration<float>(now - s_rh_t).count();
+            s_rh_t = now;
+            if (!(dt > 0.0f) || dt > 0.1f) dt = 0.1f;
+            const float k = 1.0f - std::exp(-dt / 0.06f);
+            const auto ease = [k](float& v, float target) { v += (target - v) * k; if (std::fabs(target - v) < 0.002f) v = target; };
+            // The hand was on the gun a moment ago (a two-handed hold the pull has just reset): it is already closed on it.
+            const bool from_gun = s_rh_ongun_at.time_since_epoch().count() != 0 &&
+                                  std::chrono::duration<float>(now - s_rh_ongun_at).count() < 0.2f;
+            if (ask.shape != pa::HeldShape::None && ask.shape != s_rh_shape) {
+                // A different hold: from what the hand has now, not from the old shape's weight.
+                if (s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.0f) s_rh_shape_w = 0.0f;
+                else if (s_rh_shape == pa::HeldShape::None && from_gun) {   // starts closed; the hand eases over (kHandOverS)
+                    s_rh_shape_w = 1.0f;
+                    s_rh_hold_from_gun = true;
+                }
+                s_rh_shape = ask.shape;
+            }
+            ease(s_rh_shape_w, ask.shape != pa::HeldShape::None ? 1.0f : 0.0f);
+            if (s_rh_shape_w <= 0.0f) s_rh_shape = pa::HeldShape::None;
+            if (ask.shape != pa::HeldShape::None) {
+                s_rh_finger_pose = ask.finger_pose;   // kept while the shape fades out
+                s_rh_finger_pose2 = (ask.finger_pose == ask.grip_pose) ? ask.grip_pose2 : -1;
+                s_rh_finger_blend = std::isfinite(ask.grip_blend) ? ask.grip_blend : 0.0f;
+                std::snprintf(s_rh_override, sizeof(s_rh_override), "%s", ask.pose_override);
+            }
+            // A NEW PLACE CROSSFADES with the old one: the old keeps its relation and fades out while the new eases
+            // in. Swapping straight to the shotgun pump's place (near nothing unless two-handing) snapped the hand off
+            // the shell door back to the controller; making the old fade out FIRST delayed a slide grabbed just after
+            // a seat by a third of a second (review 2026-11-13).
+            if (ask.place != 0 && ask.place != s_rh_place) {
+                if (s_rh_place != 0 && s_rh_place_w > 0.02f) { s_rh_prev_place = s_rh_place; s_rh_prev_w = s_rh_place_w; }
+                s_rh_place = ask.place;
+                // From a hand that was on the gun the hand-over ease does the blending: the place is taken whole.
+                s_rh_place_w = (from_gun && (s_rh_ho_on || s_rh_hold_from_gun) && s_rh_prev_w <= 0.02f) ? 1.0f : 0.0f;
+            }
+            ease(s_rh_place_w, ask.place != 0 ? 1.0f : 0.0f);
+            if (s_rh_place_w <= 0.0f) s_rh_place = 0;
+            ease(s_rh_prev_w, 0.0f);
+            if (s_rh_prev_w <= 0.0f) s_rh_prev_place = 0;
+            if (ask.hoff_apply && pa::finite(ask.hoff_pos) && pa::valid_basis(ask.hoff_basis)) { s_rh_hoff_pos = ask.hoff_pos; s_rh_hoff_basis = ask.hoff_basis; }
+            ease(s_rh_hoff_w, ask.hoff_apply ? 1.0f : 0.0f);
+            ease(s_rh_rack_w, ask.on_rack ? 1.0f : 0.0f);
+            ease(s_rh_noact_w, ask.no_action ? 1.0f : 0.0f);
+            s_rh_grip_off = pa::finite(ask.grip_off) ? ask.grip_off : pa::Vec3{};
+            if (ask.place != 0) s_rh_pull = std::isfinite(ask.pull_u) ? ask.pull_u : 0.0f;
+            if (ask.place == 3) {
+                s_rh_path = std::isfinite(ask.path_u) ? std::clamp(ask.path_u, 0.0f, 1.0f) : 0.0f;
+                s_rh_path_t0 = ask.path_t0; s_rh_path_ms = ask.path_ms; s_rh_path_onto = ask.path_onto;
+            }
+            if (ask.place == 2) {
+                s_rh_anchor_ok = ask.anchor_ok && pa::finite(ask.anchor); if (s_rh_anchor_ok) s_rh_anchor = ask.anchor;
+                s_rh_grip_pose = ask.grip_pose;
+                s_rh_grip_pose2 = ask.grip_pose2;
+                s_rh_grip_blend = std::isfinite(ask.grip_blend) ? ask.grip_blend : 0.0f;
+                s_rh_hgrip_ok = ask.hand_grip_ok && pa::finite(ask.hand_grip_pos) && pa::valid_basis(ask.hand_grip_basis);
+                if (s_rh_hgrip_ok) { s_rh_hgrip_pos = ask.hand_grip_pos; s_rh_hgrip_basis = ask.hand_grip_basis; }
+            }
+            if (ask.place == 4 && pa::finite(ask.rel_pos) && pa::valid_basis(ask.rel_basis)) { s_rh_rel_pos = ask.rel_pos; s_rh_rel_basis = ask.rel_basis; }
+            // The gun relation outlives the ask while place 4 fades out (s_rh_place stays 4 until its weight is gone), and over
+            // a tick or three the engine could not measure it: dropping it there put the hand back on the controller
+            // placement at nearly full weight -- a snap by the whole gun-vs-controller gap at the end of every trusted
+            // follow, and a one-tick flick (plus a fresh verdict) mid-follow. Only once the follow has fully ended is the
+            // next one checked afresh.
+            static int s_rh_gun_miss = 0;
+            const bool gun_now = ask.place == 4 && ask.gun_rel_ok && pa::finite(ask.gun_rel_pos) && pa::valid_basis(ask.gun_rel_basis);
+            if (gun_now) {
+                if (s_rh_gun_rel_ok && ask.gun_rel_key != s_rh_gun_key) s_rh_gun_verdict = 0;   // another weapon: checked afresh
+                s_rh_gun_rel_ok = true; s_rh_gun_miss = 0;
+                s_rh_gun_rel_pos = ask.gun_rel_pos; s_rh_gun_rel_basis = ask.gun_rel_basis; s_rh_gun_key = ask.gun_rel_key;
+            } else if (s_rh_gun_rel_ok && s_rh_place == 4 && (ask.place != 4 || ++s_rh_gun_miss <= 3)) {
+                // the last relation stands
+            } else {
+                s_rh_gun_rel_ok = false; s_rh_gun_miss = 0;
+                s_rh_gun_verdict = 0;   // the next follow on a magazine is checked afresh
+            }
+            // The push follows the shell as it goes in (the engine already eases it); taken as it comes.
+            s_rh_push = (ask.shape == pa::HeldShape::ShellPinch && std::isfinite(ask.push_u))
+                            ? std::clamp(ask.push_u, 0.0f, 1.0f) : (ask.shape == pa::HeldShape::None ? s_rh_push : 0.0f);
+        }
+    }
     float    melee_gun_w  = 0.0f;                            // `hold`, once the rest pose is known
     float    melee_left_w = off_w;                           // `off`
     pa::Vec3 gun_eff_pos{};
@@ -1682,7 +2130,8 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     s_sprint.reset();
                     s_recoil_tag = access.model_tag; s_recoil_have_tag = true;
                     weapon_changed = true;
-                    s_bake_stable = 0; s_bake_cls[0] = 0;
+                    s_bake_stable = 0; s_rest_tried = false;
+                    strcpy_s(s_prev_model_cls, sizeof(s_prev_model_cls), s_cls_settled);
                     s_stock_model_serial.fetch_add(1, std::memory_order_relaxed);
 #if HALO_VR_DEV
                     API::get()->log_info("[Halo-CampE-UEVR] PALETTE MEMORY: model %d in hand -- %s",
@@ -1693,26 +2142,35 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     (void)known;
 #endif
                 }
-                // A model never seen before starts from the BAKED rest for its weapon class (see
-                // kBakedRest), once the class has read the same, non-empty, for 10 frames.
-                if (live && !s_recoil.have_ref && !s_action.hand.have) {
+                // THE WEAPON CLASS, settling (see s_bake_stable): a few string compares a frame.
+                if (live) {
                     const char* cls = ::halo::weapon_offset_current_class();
                     if (cls != nullptr && cls[0] != 0 && std::strncmp(cls, s_bake_cls, sizeof(s_bake_cls) - 1) == 0) {
-                        if (++s_bake_stable == 10) {
-                            if (const BakedRest* b = baked_rest_for(cls)) {
-                                adopt_baked(*b);
-#if HALO_VR_DEV
-                                API::get()->log_info("[Halo-CampE-UEVR] PALETTE MEMORY: model %d is %s -- baked rest pose "
-                                                     "and hand relations adopted (re-anchored by the first still third of a second)",
-                                                     (int)access.model_tag, cls);
-#endif
-                            }
-                        }
+                        if (s_bake_stable < 1000000) ++s_bake_stable;
                     } else {
                         std::strncpy(s_bake_cls, cls != nullptr ? cls : "", sizeof(s_bake_cls) - 1);
                         s_bake_cls[sizeof(s_bake_cls) - 1] = 0;
                         s_bake_stable = 0;
                     }
+                    if (s_bake_stable == 30 && s_bake_cls[0] != 0) strcpy_s(s_cls_settled, sizeof(s_cls_settled), s_bake_cls);
+                }
+                // A model never seen this session starts from the rest its weapon class taught in an
+                // earlier one (halo_vr_restposes.txt), else the BAKED rest (kBakedRest), as soon as the
+                // class is known to be the new weapon's.
+                if (live && !s_rest_tried && !s_recoil.have_ref && !s_action.hand.have && s_bake_cls[0] != 0 &&
+                    (s_bake_stable >= 10 || (s_bake_stable >= 2 && std::strcmp(s_bake_cls, s_prev_model_cls) != 0))) {
+                    s_rest_tried = true;
+                    const char* from = nullptr;
+                    if (g_cfg.pa_rest_memory != 0 && saved_rest_adopt(s_bake_cls)) from = "the rest pose it learned in an earlier session";
+                    else if (const BakedRest* b = baked_rest_for(s_bake_cls)) { adopt_baked(*b); from = "the baked rest pose"; }
+#if HALO_VR_DEV
+                    if (from != nullptr)
+                        API::get()->log_info("[Halo-CampE-UEVR] PALETTE MEMORY: model %d is %s -- %s and hand relations "
+                                             "adopted %d frame(s) after it settled (re-anchored by the first still third of a second)",
+                                             (int)access.model_tag, s_bake_cls, from, s_bake_stable);
+#else
+                    (void)from;
+#endif
                 }
                 const bool frozen = s_rigw_frozen.load(std::memory_order_relaxed);
                 const bool had    = s_recoil.have_ref;
@@ -1728,8 +2186,10 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 // the animation. The aim hand rides the gun (pahandgun), so both travel together.
                 const float thrust_cap_cm = g_cfg.pa_recoil_max_cm +
                     (std::max)(0.0f, g_cfg.pa_melee_thrust_cm - g_cfg.pa_recoil_max_cm) * melee_join_w;
-                kick = s_recoil.update(marker_now, stock_w, frozen ? 0.0f : g_cfg.pa_recoil,
-                                       thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active);
+                // The manual reload's shot trim (shotAnimTrimMs): after the recoil the shotgun's shot is its pump,
+                // which the hand does itself, so the gun stops following it.
+                kick = s_recoil.update(marker_now, stock_w, frozen ? 0.0f : g_cfg.pa_recoil * ::halo::features_pa_shot_recoil_gain(),
+                                       thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active && !s_replay_on);
                 if (live) {
                     // The STOCK support wrist in the STOCK marker's frame: neither has been touched
                     // yet (the carry is applied below, the arms after that).
@@ -1748,23 +2208,29 @@ bool drive_palette(const pa::PaletteAccess& access) {
                         take(pad_age_s(s_pad_reload_ticks)); take(pad_age_s(s_pad_melee_ticks)); take(pad_age_s(s_pad_throw_ticks));
                         s_sprint.update(pad_age_s(s_pad_sprint_ticks), pad_age_s(s_pad_move_ticks), s_recoil, adt, other);
                     }
-                    const bool teach = s_recoil.at_rest() && !s_sprint.active;
+                    const bool teach = s_recoil.at_rest() && !s_sprint.active && !s_replay_on;
                     s_action.update(s_recoil, pa::transform_vector(minv, swn.position - marker_now),
                                     pa::multiply(minv, pa::orthonormal_basis(swn)),
                                     g_cfg.pa_sup_anim_gate, adt, pad_age_s(s_pad_melee_ticks),
                                     pad_age_s(s_pad_reload_ticks), pad_age_s(s_pad_throw_ticks),
                                     prefs.grenade_trim_s);
-                    if (s_sprint.active) s_action.hand.stable = 0;       // no rest is learned through a sprint
+                    if (s_sprint.active || s_replay_on) s_action.hand.stable = 0;   // no rest is learned through a sprint or a playback
                     // ...the AIM wrist's rest relation, for the modes that hold it to the gun...
                     const auto& awn = access.palette[aim_arm.wrist];
                     s_aim_rest.learn(teach, pa::transform_vector(minv, awn.position - marker_now),
                                      pa::multiply(minv, pa::orthonormal_basis(awn)));
                     // ...both hands' rest SHAPES, refreshed whenever the gun and that hand are at rest
                     // (a shape captured mid-animation would be held instead of the grip)...
-                    if (teach && s_aim_rest.have && s_aim_rest.dev_m < 0.005f && s_aim_rest.stable >= 20)
+                    aim_on_grip = teach && s_aim_rest.have && s_aim_rest.dev_m < 0.005f && s_aim_rest.stable >= 20;
+                    if (aim_on_grip)
                         s_aim_fingers_have = pa::capture_hand_rest(access.palette, aim_arm, s_aim_fingers, pa::kMaxPaletteNodes) || s_aim_fingers_have;
-                    if (teach && s_action.hand.have && s_action.hand.dev_m < 0.005f && s_action.hand.stable >= 20)
+                    if (teach && s_action.hand.have && s_action.hand.dev_m < 0.005f && s_action.hand.stable >= 20) {
                         s_sup_fingers_have = pa::capture_hand_rest(access.palette, support_arm, s_sup_fingers, pa::kMaxPaletteNodes) || s_sup_fingers_have;
+                        // ...and the whole support arm at that same rest, for the hidden reload (s_sup_arm_rest).
+                        if (pa::capture_arm_rest(access.palette, map->root, support_arm, s_sup_arm_rest, pa::kMaxPaletteNodes)) {
+                            s_sup_arm_rest_n = support_arm.shoulder_count; s_sup_arm_rest_tag = access.model_tag; s_sup_arm_rest_have = true;
+                        }
+                    }
                     // ...and the gates themselves, off the presses the game is being handed. Each
                     // also ends on the OTHER actions' presses: a reload asked for after the swing,
                     // or straight off the draw, is a reload, and the gate would otherwise hold the
@@ -1777,6 +2243,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                    youngest(reload_age, throw_age));
                     s_equip.update(pad_age_s(s_pad_swap_ticks), weapon_changed, s_recoil, adt,
                                    youngest(youngest(reload_age, throw_age), melee_age));
+                    // What this weapon taught, kept for the next session (saved_rest_offer): all three
+                    // rests LEARNED, under a class settled since this model came in. Every 16th frame.
+                    static unsigned s_offer_n = 0;
+                    if (g_cfg.pa_rest_memory != 0 && ((++s_offer_n & 15u) == 0u) && s_bake_stable >= 30 &&
+                        s_recoil.have_ref && !s_recoil.remembered && s_action.hand.have && !s_action.hand.remembered &&
+                        s_aim_rest.have && !s_aim_rest.remembered && !s_sprint.active && !s_replay_on)
+                        saved_rest_offer(s_bake_cls);
 #if HALO_VR_DEV
                     // One line as the hand is taken and one as it is given back, with what tripped
                     // it -- the way to tell, from a headset log, whether plain SHOTS tug the hand.
@@ -1829,6 +2302,37 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                                  (int)access.model_tag);
                         }
                         s_reload_age_was = reload_age;
+                    }
+                    // One line as a draw or put-away starts and one as it ends: the mode in force, whether a
+                    // rest pose was there to hold the gun to (mode 3 needs one), and how far the hold engaged.
+                    {
+                        static bool  s_eq_was = false;
+                        static float s_eq_peak_hold = 0.0f;
+                        if (s_equip.active && !s_eq_was) {
+                            s_eq_peak_hold = 0.0f;
+                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: %s starts -- equip mode %d, rest pose %s, model %d",
+                                                 s_equip.draw ? "draw" : "put-away", prefs.equip_anim,
+                                                 !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"),
+                                                 (int)access.model_tag);
+                        }
+                        // A swap's put-away lasts until the next weapon's model appears; from there it is that weapon's
+                        // draw, under that weapon's mode. Report each half on its own.
+                        if (s_equip.active && s_eq_was && weapon_changed) {
+                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: next weapon drawn (model %d) -- equip mode %d, "
+                                                 "rest pose %s; the put-away before it peaked at hold %.2f",
+                                                 (int)access.model_tag, prefs.equip_anim,
+                                                 !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"),
+                                                 s_eq_peak_hold);
+                            s_eq_peak_hold = 0.0f;
+                        }
+                        // The hold APPLIED: mode 3 holds only with a rest pose to hold to.
+                        if (s_equip.active) s_eq_peak_hold = (std::max)(s_eq_peak_hold, s_recoil.have_ref ? hold_w : 0.0f);
+                        if (!s_equip.active && s_eq_was) {
+                            API::get()->log_info("[Halo-CampE-UEVR] PALETTE EQUIP: ends -- peak hold %.2f since the last line "
+                                                 "(1 = the gun held at rest, 0 = the animation played), rest pose %s", s_eq_peak_hold,
+                                                 !s_recoil.have_ref ? "NONE" : (s_recoil.remembered ? "remembered" : "learned"));
+                        }
+                        s_eq_was = s_equip.active;
                     }
                     // The row kBakedRest is filled from: once per weapon class per session, the
                     // first time all three rest poses are LEARNED (not adopted). Paste it in.
@@ -1893,7 +2397,13 @@ bool drive_palette(const pa::PaletteAccess& access) {
             // with it. Needs a rest pose: the draw of a new weapon has none yet, so it plays.
             gun_eff_pos   = marker_now;
             gun_eff_basis = stock_w;
-            melee_gun_w   = s_recoil.have_ref ? sprint_hold_w : 0.0f;
+            // THE SHOT TRIM HOLDS IT TOO (shotAnimTrimMs). This carry keeps the marker's authored ROTATION on top of the
+            // controller by design, and RecoilPass only ever cancels translation, so after the trim the shotgun still
+            // took its shot animation's hidden pump as a turn: the stock marker pitches up ~12 deg 0.5-1.0 s after the
+            // shot (handrec-03; user 2026-11-13: "I was still seeing the weapon pitch up from the hidden pump"). From
+            // the cut the gun is held at its rest pose, the same hold mode 3 gives a melee, faded in with the cut.
+            const float trim_hold_w = 1.0f - ::halo::features_pa_shot_recoil_gain();
+            melee_gun_w   = s_recoil.have_ref ? (std::max)(sprint_hold_w, trim_hold_w) : 0.0f;
             if (melee_gun_w > 0.001f) {
                 gun_eff_pos   = marker_now + (s_recoil.ref_pos - marker_now) * melee_gun_w;
                 gun_eff_basis = pa::slerp_basis(stock_w, s_recoil.ref_basis, melee_gun_w);
@@ -2296,6 +2806,22 @@ bool drive_palette(const pa::PaletteAccess& access) {
         // THE GROUND TRUTH. The stock wrist is the game's own hand, authored ONTO the weapon --
         // so where it sits is where our target OUGHT to land. Recording it next to the computed
         // target turns "the hand is in the wrong place" into a measured error vector.
+        // THE SUPPORT ARM FROM ITS REST while the game's reload (or the shot's pump) runs hidden: everything below reads
+        // this arm -- the anchor, the pole, the solve, the forearm twist's zero -- so it reads the rest, not the reload.
+        if (!plan.is_aim) {
+            const bool hold = s_rh_noact_w > 0.001f && s_sup_arm_rest_have && s_sup_arm_rest_tag == access.model_tag &&
+                              s_sup_arm_rest_n == plan.arm->shoulder_count;
+            if (hold) pa::blend_arm_to_rest(access.palette, map->root, *plan.arm, s_sup_arm_rest, s_sup_arm_rest_n, s_rh_noact_w);
+            if (g_cfg.reload_vr_log && !access.is_capture_bank) {
+                const bool want = s_rh_noact_w > 0.5f;
+                if (want != s_sup_arm_held_said) {
+                    s_sup_arm_held_said = want;
+                    if (want) uevr::API::get()->log_info("[Halo-CampE-UEVR] PALETTE SUPPORT ARM REST: %s (model %d)",
+                                                         hold ? "held over the game's reload" : "NOT held, no rest captured yet", (int)access.model_tag);
+                    else uevr::API::get()->log_info("[Halo-CampE-UEVR] PALETTE SUPPORT ARM REST: released");
+                }
+            }
+        }
         const pa::Vec3 stock_wrist_pos = access.palette[plan.arm->wrist].position;
         const pa::Mat3 stock_wrist_basis = pa::orthonormal_basis(access.palette[plan.arm->wrist]);
         // ...and the authored hand-to-forearm relation with it: the zero the forearm twist is
@@ -2366,17 +2892,17 @@ bool drive_palette(const pa::PaletteAccess& access) {
             // The relation is a RIGHT hand's (it is only ever measured off a right aim hand, and the
             // baked default is one). A LEFT support hand takes its mirror image; a RIGHT support
             // hand -- left-handed aim -- takes it as it stands.
-            const pa::Mat3& r = s_aim_relation.basis;
+            const GripRelation& rel = support_relation();
+            const pa::Mat3& r = rel.basis;
             if (plan.left_side) {
                 const pa::Mat3 mirrored{ pa::Vec3{-r.forward.x, r.forward.y, -r.forward.z},
                                          pa::Vec3{-r.left.x,    r.left.y,    -r.left.z},
                                          pa::Vec3{-r.up.x,      r.up.y,      -r.up.z} };
                 desired_wrist = pa::multiply(pa::multiply(stage_basis, controller_raw), mirrored);
-                mirror_offset = pa::Vec3{s_aim_relation.offset.x, -s_aim_relation.offset.y,
-                                         s_aim_relation.offset.z};
+                mirror_offset = pa::Vec3{rel.offset.x, -rel.offset.y, rel.offset.z};
             } else {
                 desired_wrist = pa::multiply(pa::multiply(stage_basis, controller_raw), r);
-                mirror_offset = s_aim_relation.offset;
+                mirror_offset = rel.offset;
             }
         }
         if (!pa::valid_basis(desired_wrist)) { HALO_VR_DEV_ONLY(if (!plan.is_aim) ++s_bail[4];); continue; }
@@ -2417,6 +2943,44 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                         mirror_free ? mirror_offset : wrist_local))
                 : (root_position + pa::transform_vector(root_basis, delta_blam) +
                    pa::transform_vector(pa::multiply(root_basis, controller), wrist_local));
+
+#if HALO_VR_DEV
+        pa::Vec3 drift_base_target = wrist_target;   // the configured offset (plus the hold offset, below)
+#endif
+        // ---- THE HAND WHILE IT HOLDS A MAGAZINE OR A SHELL (features_pa_support_hand; user 2026-11-12: "calibrate
+        // the motion controller/mesh offset -- the feeling of holding the item; the hand pose stays derived from
+        // the animation"). The item sits in the drawn hand as the game's own reload holds it; what the calibration
+        // moves is where that hand sits on the CONTROLLER: hoff_pos / hoff_basis, in the controller's own palette
+        // axes. While the calibration's grip is held, the hand stays where it was (in palette space) and the
+        // controller moves; what letting go would give is sent back every frame (features_pa_hand_offset_note).
+        if (!plan.is_aim && aim_is_right && g_cfg.pa_target_frame >= 1) {
+            const pa::Vec3 c_pos   = root_position + pa::transform_vector(stage_basis, stage_off);
+            const pa::Mat3 c_basis = pa::multiply(stage_basis, controller_raw);
+            if (s_rh_hoff_w > 0.001f && pa::valid_basis(c_basis) && pa::valid_basis(s_rh_hoff_basis)) {
+                const pa::Vec3 hp = c_pos + pa::transform_vector(c_basis, s_rh_hoff_pos);
+                wrist_target  = wrist_target + (hp - wrist_target) * s_rh_hoff_w;
+                desired_wrist = pa::slerp_basis(desired_wrist, pa::multiply(c_basis, s_rh_hoff_basis), s_rh_hoff_w);
+            }
+#if HALO_VR_DEV
+            drift_base_target = wrist_target;   // a held magazine's calibrated offset IS the hand's configured offset
+#endif
+            if (s_rh_ask.hoff_freeze) {
+                if (!access.is_capture_bank && !s_rh_frz_have) { s_rh_frz_pos = wrist_target; s_rh_frz_basis = desired_wrist; s_rh_frz_have = true; }
+                if (s_rh_frz_have) {
+                    wrist_target = s_rh_frz_pos; desired_wrist = s_rh_frz_basis;
+                    if (!access.is_capture_bank && pa::valid_basis(c_basis)) {
+                        const pa::Mat3 ci = pa::transpose(c_basis);
+                        const pa::Vec3 op = pa::transform_vector(ci, s_rh_frz_pos - c_pos);
+                        const pa::Mat3 ob = pa::multiply(ci, s_rh_frz_basis);
+                        const float note[12] = {op.x, op.y, op.z, ob.forward.x, ob.forward.y, ob.forward.z,
+                                                ob.left.x, ob.left.y, ob.left.z, ob.up.x, ob.up.y, ob.up.z};
+                        ::halo::features_pa_hand_offset_note(note);
+                    }
+                }
+            } else if (!access.is_capture_bank) {
+                s_rh_frz_have = false;
+            }
+        }
 
         if (chest_route) {
             // pancreations' armRoot o unmod: the authored rest arm, re-expressed in the torso
@@ -2532,15 +3096,29 @@ bool drive_palette(const pa::PaletteAccess& access) {
 
                 // ...and MEASURE how that hand sits on its controller, for the other hand to mirror.
                 // Only off the rig carry (the calibrated one), never while a two-hand swing or a
-                // calibration hold has the gun somewhere the controller alone would not put it.
-                if (!access.is_capture_bank && g_cfg.pa_support_mirror && s_rigw_used.load() &&
+                // calibration hold has the gun somewhere the controller alone would not put it, and only
+                // with the authored hand ON ITS GRIP and the gun at rest: an animation that holds the hand
+                // somewhere else for half a second (the shotgun's shell loads, its reload's end) was learned
+                // as the grip, and the free support hand, mirroring it, sat 30 cm off its controller (the
+                // drift probe's mark 2026-11-13: base (-2 7 13) -> (14 27 21) -> (30 2 30) cm, no takeover).
+                // ...and never while the manual reload has the gun or the hands (a magazine pushed along the weapon's
+                // own reload animation was learned as the grip: drift mark 2026-11-14 15:03, 18 cm in one settle).
+                if (!access.is_capture_bank && g_cfg.pa_support_mirror && !g_cfg.pa_support_fixed && s_rigw_used.load() &&
+                    aim_on_grip && s_action.weight <= 0.0f && !::halo::features_pa_reload_owns_hands() &&
                     !s_rigw_frozen.load(std::memory_order_relaxed) &&
                     ::halo::two_hand_hold_weight() <= 0.0f) {
                     const TrackingSnapshot tk = s_tracking;          // the TICK's sample, see GripRelation
                     const pa::Quat tcomp = pa::normalized(tk.stage_rotation);
                     const pa::Mat3 g_tick = xr_rotation_to_blam_basis(
                         pa::normalized(tcomp * tk.aim_grip_rotation));
-                    if (tk.valid && pa::valid_basis(g_tick)) {
+                    // ...and only while the TURN this build places the hand with is the one the tick sampled: the
+                    // controller comes from the tick, the hand from this build's stage, so through a snap or smooth
+                    // turn the two disagree by the turn since the tick -- steady through a smooth turn, so it held
+                    // still long enough to be learned (drift mark 2026-11-13 17:08: settled at 22 cm forward and up
+                    // a second after a 90 deg turn, no reload or animation playing).
+                    const pa::Quat bcomp = pa::normalized(tracking.stage_rotation);
+                    const float turn_agree = std::fabs(tcomp.x * bcomp.x + tcomp.y * bcomp.y + tcomp.z * bcomp.z + tcomp.w * bcomp.w);
+                    if (tk.valid && pa::valid_basis(g_tick) && turn_agree > 0.99999f) {
                         const pa::Mat3 sinv = pa::transpose(stage_basis);
                         const pa::Mat3 ginv = pa::transpose(g_tick);
                         const pa::Vec3 c_stage =
@@ -2634,6 +3212,17 @@ bool drive_palette(const pa::PaletteAccess& access) {
         } else if (!plan.is_aim) {
             s_grab_rel_valid = false;
         }
+        // ---- THE SLIDE-GRAB CALIBRATION'S "YOUR OWN HAND": where the free hand sits on the gun, sent back for the save
+        // in the frame a grip is placed in (the place-2 composition below, inverted).
+        if (!plan.is_aim && !access.is_capture_bank && aim_is_right && s_rh_ask.grip_note && wpn_delta_valid &&
+            pa::valid_basis(wpn_delta_basis) && pa::valid_basis(gun_eff_basis)) {
+            const pa::Mat3 dt = pa::transpose(wpn_delta_basis), gt = pa::transpose(gun_eff_basis);
+            const pa::Vec3 rp = pa::transform_vector(gt, pa::transform_vector(dt, wrist_target - wpn_delta_pos) - gun_eff_pos);
+            const pa::Mat3 rb = pa::multiply(gt, pa::multiply(dt, desired_wrist));
+            const float note[12] = {rp.x, rp.y, rp.z, rb.forward.x, rb.forward.y, rb.forward.z,
+                                    rb.left.x, rb.left.y, rb.left.z, rb.up.x, rb.up.y, rb.up.z};
+            ::halo::features_pa_grip_note(note);
+        }
         // ...OR AN AUTHORED ACTION IS PLAYING (pasupanim; see Config.hpp). The same hand-over, by the
         // action watch's weight instead of the hold's, and on EVERY weapon: the deny list says which
         // guns take a two-hand HOLD, not which ones have a reload.
@@ -2643,14 +3232,21 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                      ? ::halo::two_hand_hold_weight() : 0.0f;
             float w = hold_w;
             // ...the action hand-over, less whatever the melee preference keeps off it.
-            const float act_w = (prefs.sup_anim != 0) ? s_action.weight * (1.0f - melee_left_w) : 0.0f;
+            // ...and less whatever a manual reload holds off it: the game's own reload is the player's hands
+            // then, and a held-still weapon's shot carries a pump the hand does itself.
+            // A calibration's playback is the animation itself: the hand is wholly on it.
+            const float act_w = s_replay_on ? 1.0f
+                              : (prefs.sup_anim != 0) ? s_action.weight * (1.0f - melee_left_w) * (1.0f - s_rh_noact_w) : 0.0f;
             w = (std::max)(w, act_w);
             w = (std::max)(w, sprint_join_w);                    // pasprintanim 0: the whole animation
             if (w > 0.0f) {
                 // The authored wrist, or the one the hold caught -- unless an authored ACTION has
                 // the hand, whose pose is the animation's and not the player's.
                 const bool     held    = grab_where_held && hold_w >= act_w && hold_w >= sprint_join_w;
-                const pa::Vec3 gw_pos   = held ? s_grab_rel_pos   : gun_wrist_pos;
+                // The calibration's playback takes its nudge on the gun (marker frame, carried as the gun is).
+                const pa::Vec3 gw_pos   = held ? s_grab_rel_pos
+                                        : s_replay_on ? gun_wrist_pos + pa::transform_vector(gun_eff_basis, s_rh_grip_off)
+                                        : gun_wrist_pos;
                 const pa::Mat3 gw_basis = held ? s_grab_rel_basis : gun_wrist_basis;
                 const pa::Vec3 on_gun_pos =
                     wpn_delta_pos + pa::transform_vector(wpn_delta_basis, gw_pos);
@@ -2664,7 +3260,181 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 }
             }
         }
+        // ---- THE MANUAL RELOAD'S HAND ON THE RACK (features_pa_support_hand). The PUMP (place 1): wherever the
+        // hand is on the gun or holds the pump, it sits at its learned REST relation on the foregrip
+        // (s_action.hand) instead of the authored one -- the shotgun's own shot pulls the authored hand 8 cm
+        // back half a second after every shot, and the player pumps now -- carried back along the barrel by
+        // the pull. The HANDLE (place 2): the game's own charging-handle grip (the assault rifle's empty
+        // reload), carried back the same way, while the hand works the handle. The barrel is the marker's
+        // LEFT axis, muzzle-ward, so a pull takes it off the relation's y.
+        if (aim_is_right && !plan.is_aim && wpn_delta_valid && (s_rh_place_w > 0.001f || s_rh_prev_w > 0.001f) &&
+            !s_hfreeze_active.load(std::memory_order_acquire)) {
+          const pa::Vec3 pre_pos   = wrist_target;    // place 4 moves the hand from here
+          const pa::Mat3 pre_basis = desired_wrist;
+          for (int pass = 0; pass < 2; ++pass) {
+            const int   place = pass == 0 ? s_rh_prev_place : s_rh_place;
+            const float pw    = pass == 0 ? s_rh_prev_w : s_rh_place_w;
+            if (place == 0 || pw <= 0.001f) continue;
+            pa::Vec3 rel_pos{};
+            pa::Mat3 rel_basis{};
+            float gate = 0.0f;
+            if (place == 1 && s_action.hand.have) {
+                rel_pos = s_action.hand.pos; rel_basis = s_action.hand.basis;
+                gate = (std::max)(::halo::two_hand_hold_weight(), s_rh_rack_w);
+            } else if (place == 2) {
+                // On the weapon's own rack part where it is known (the Magnum's slide), else the rifle's handle. A grip
+                // the player chose from the game's own pull (rack.handPose) gives the wrist on the part and its axes.
+                const pa::PoseFrame* gf = pa::pose_at(s_rh_grip_pose);
+                if (gf != nullptr && gf->kind == pa::PoseKind::Grip) {
+                    pa::Vec3 off{gf->a[0], gf->a[1], gf->a[2]};
+                    rel_basis.forward = pa::Vec3{gf->basis[0], gf->basis[1], gf->basis[2]};
+                    rel_basis.left    = pa::Vec3{gf->basis[3], gf->basis[4], gf->basis[5]};
+                    rel_basis.up      = pa::Vec3{gf->basis[6], gf->basis[7], gf->basis[8]};
+                    // BETWEEN TWO FRAMES (a grip played by time): the wrist goes on from this frame toward the next by the
+                    // blend, so a 30-frames-a-second animation does not step under a hand moving through it.
+                    if (const pa::PoseFrame* g2 = rh_next_frame(s_rh_grip_pose, s_rh_grip_pose2, s_rh_grip_blend)) {
+                        const float w = s_rh_grip_blend;
+                        off = off + (pa::Vec3{g2->a[0], g2->a[1], g2->a[2]} - off) * w;
+                        pa::Mat3 b2{};
+                        b2.forward = pa::Vec3{g2->basis[0], g2->basis[1], g2->basis[2]};
+                        b2.left    = pa::Vec3{g2->basis[3], g2->basis[4], g2->basis[5]};
+                        b2.up      = pa::Vec3{g2->basis[6], g2->basis[7], g2->basis[8]};
+                        rel_basis = pa::slerp_basis(rel_basis, b2, w);
+                    }
+                    rel_pos = (s_rh_anchor_ok ? s_rh_anchor : pa::rack_handle_rest()) + off;
+                }
+                else if (s_rh_hgrip_ok) {   // the player's own grip (rack.handGrip), from the part's grip point
+                    rel_pos = (s_rh_anchor_ok ? s_rh_anchor : pa::rack_handle_rest()) + s_rh_hgrip_pos;
+                    rel_basis = s_rh_hgrip_basis;
+                }
+                else if (s_rh_anchor_ok) { pa::Vec3 off{}; pa::rack_handle_offset(off, rel_basis); rel_pos = s_rh_anchor + off; }
+                else pa::rack_handle_relation(rel_pos, rel_basis);
+                rel_pos = rel_pos + s_rh_grip_off;   // the nudge (rack.handPoseOffset); none with the hand's own grip
+                gate = 1.0f;
+            } else if (place == 4) {
+                // THE MAGAZINE INTO THE WELL (user 2026-11-12: "the arm should follow the magazine as it slides in,
+                // keeping the hold"): the move the slide gives the hand, in the wrist's own frame (ReloadEngine
+                // hand_follow_publish), applied to the hand the controller carries -- composed below, not on the gun.
+                rel_pos = s_rh_rel_pos; rel_basis = s_rh_rel_basis;
+                gate = 1.0f;
+            } else if (place == 3) {
+                // THE SHELL INTO THE PORT (user 2026-11-12: "when we insert the shell, force that to happen in the
+                // right position"): the hand is the game's own load, on the gun, from the door to home. Worked out
+                // at build rate from the push's start: the game tick steps it a quarter of the port at a time.
+                float u = s_rh_path;
+                if (s_rh_path_t0 != 0 && s_rh_path_ms > 1.0f) {
+                    const long long nowns = std::chrono::steady_clock::now().time_since_epoch().count();
+                    const float t = (float)((double)(nowns - s_rh_path_t0) / 1.0e6) / s_rh_path_ms;
+                    u = s_rh_path_onto < 1.0f ? (t - s_rh_path_onto) / (1.0f - s_rh_path_onto) : 1.0f;
+                    u = std::clamp(u, 0.0f, 1.0f);
+                }
+                pa::shell_port_relation(u, rel_pos, rel_basis);
+                gate = 1.0f;
+            }
+            const float rw = pw * (std::min)(1.0f, gate);
+            if (rw > 0.001f) {
+                pa::Vec3 on_pos{};
+                pa::Mat3 on_basis{};
+                if (place == 4) {
+                    on_pos   = pre_pos + pa::transform_vector(pre_basis, rel_pos);
+                    on_basis = pa::multiply(pre_basis, rel_basis);
+                    // ON THE GUN (a magazine on the gun): the wrist placed on the drawn gun, as the rack grip is, so turning
+                    // the controller cannot slide it off the magazine. TRUSTED ONLY ONCE IT AGREES -- 12 cm, 30 deg -- since
+                    // a frame mistake here once put a hand 50 cm off its gun; refused, the follow keeps the controller
+                    // placement and says why, once. It may agree with the controller placement above OR with where the
+                    // hand was drawn last frame: a two-handed hold has the hand on the gun's grip, away from the
+                    // controller, and the placement above then carries that gap (user 2026-11-15: every pull from a
+                    // two-handed Spike Rifle was refused at 7-14 cm and 13-63 deg while every other pull agreed). The
+                    // conversion depends only on the gun, so once it has agreed on a weapon it is trusted there.
+                    if (s_rh_gun_rel_ok && s_rh_gun_verdict >= 0) {
+                        const pa::Vec3 gp = gun_eff_pos + pa::transform_vector(gun_eff_basis, s_rh_gun_rel_pos);
+                        const pa::Mat3 gb = pa::multiply(gun_eff_basis, s_rh_gun_rel_basis);
+                        const pa::Vec3 g_pos   = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, gp);
+                        const pa::Mat3 g_basis = pa::multiply(wpn_delta_basis, gb);
+                        if (pa::valid_basis(g_basis) && pa::finite(g_pos)) {
+                            if (s_rh_gun_verdict == 0) {
+                                auto gap = [&](const pa::Vec3& p, const pa::Mat3& b, float* cm, float* deg) {
+                                    *cm = pa::length(g_pos - p) * pa::kMetresPerBlamUnit * 100.0f;
+                                    const float cf = std::clamp(pa::dot(g_basis.forward, b.forward), -1.0f, 1.0f);
+                                    const float cu = std::clamp(pa::dot(g_basis.up, b.up), -1.0f, 1.0f);
+                                    *deg = std::acos((std::min)(cf, cu)) * 57.29578f;
+                                };
+                                float c_cm = 0.0f, c_deg = 0.0f, d_cm = 1e9f, d_deg = 180.0f;
+                                gap(on_pos, on_basis, &c_cm, &c_deg);
+                                if (s_rh_last_ok) gap(s_rh_last_pos, s_rh_last_basis, &d_cm, &d_deg);
+                                const bool by_ctrl  = c_cm < 12.0f && c_deg < 30.0f;
+                                const bool by_drawn = d_cm < 12.0f && d_deg < 30.0f;
+                                const bool proven   = s_rh_gun_key != 0 && s_rh_gun_key == s_rh_gun_proven;
+                                s_rh_gun_verdict = (by_ctrl || by_drawn || proven) ? 1 : -1;
+                                if ((by_ctrl || by_drawn) && s_rh_gun_key != 0) s_rh_gun_proven = s_rh_gun_key;
+                                if (s_rh_gun_verdict < 0 || g_cfg.reload_vr_log)
+                                    uevr::API::get()->log_info("[Halo-CampE-UEVR] RELOAD hand on the magazine: the gun's frame %s (%.1f cm, %.0f deg from the controller placement; %.1f cm, %.0f deg from the hand as last drawn)",
+                                                               by_ctrl ? "agrees with the controller, the hand rides the gun"
+                                                               : by_drawn ? "agrees with the drawn hand, the hand rides the gun"
+                                                               : proven ? "already proven on this weapon, the hand rides the gun"
+                                                               : "DISAGREES, the hand stays on the controller",
+                                                               c_cm, c_deg, d_cm < 1e8f ? d_cm : -1.0f, d_deg);
+                            }
+                            if (s_rh_gun_verdict > 0) { on_pos = g_pos; on_basis = g_basis; }
+                        }
+                    }
+                } else {
+                    rel_pos.y -= s_rh_pull;
+                    const pa::Vec3 rp = gun_eff_pos + pa::transform_vector(gun_eff_basis, rel_pos);
+                    const pa::Mat3 rb = pa::multiply(gun_eff_basis, rel_basis);
+                    on_pos   = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, rp);
+                    on_basis = pa::multiply(wpn_delta_basis, rb);
+                }
+                if (pa::valid_basis(on_basis) && pa::finite(on_pos)) {
+                    wrist_target  = wrist_target + (on_pos - wrist_target) * rw;
+                    desired_wrist = pa::slerp_basis(desired_wrist, on_basis, rw);
+                    // The fingers: the pump keeps the gun's own grip, so it counts as on the gun.
+                    if (place == 1) s_dbg_grab_w = (std::max)(s_dbg_grab_w.load(std::memory_order_relaxed), rw);
+                }
+            }
+          }
+        }
 
+        // ---- THE HAND-OVER EASE (kHandOverS): the on-gun weight fell away in one frame, or a held shape started from a
+        // hand on the gun. The wrist eases from where it was last drawn -- kept in the gun's frame, so it rides the gun as
+        // it moves meanwhile -- to wherever this frame puts it. The capture banks draw the same ease; only live frames
+        // start, end or record it.
+        if (!plan.is_aim && wpn_delta_valid && pa::valid_basis(gun_eff_basis)) {
+            const pa::Vec3 g_pos   = wpn_delta_pos + pa::transform_vector(wpn_delta_basis, gun_eff_pos);
+            const pa::Mat3 g_basis = pa::multiply(wpn_delta_basis, gun_eff_basis);
+            const auto     tnow    = std::chrono::steady_clock::now();
+            if (!access.is_capture_bank) {
+                const float ongun   = s_dbg_grab_w.load(std::memory_order_relaxed);
+                const bool  dropped = s_rh_ongun_prev >= 0.5f && ongun < s_rh_ongun_prev - 0.4f;
+                if ((dropped || s_rh_hold_from_gun) && s_rh_last_g_ok) {
+                    s_rh_ho_on = true; s_rh_ho_t0 = tnow; s_rh_ho_pos = s_rh_last_g_pos; s_rh_ho_basis = s_rh_last_g_basis;
+                }
+                s_rh_hold_from_gun = false;
+                if (ongun >= 0.5f) s_rh_ongun_at = tnow;
+                s_rh_ongun_prev = ongun;
+            }
+            if (s_rh_ho_on) {
+                const float t = std::chrono::duration<float>(tnow - s_rh_ho_t0).count() / kHandOverS;
+                if (!(t >= 0.0f) || t >= 1.0f) { if (!access.is_capture_bank) s_rh_ho_on = false; }
+                else {
+                    const float w = t * t * (3.0f - 2.0f * t);
+                    const pa::Vec3 fp = g_pos + pa::transform_vector(g_basis, s_rh_ho_pos);
+                    const pa::Mat3 fb = pa::multiply(g_basis, s_rh_ho_basis);
+                    if (pa::valid_basis(fb) && pa::finite(fp)) {
+                        wrist_target  = fp + (wrist_target - fp) * w;
+                        desired_wrist = pa::slerp_basis(fb, desired_wrist, w);
+                    }
+                }
+            }
+            if (!access.is_capture_bank) {
+                const pa::Mat3 gi = pa::transpose(g_basis);
+                s_rh_last_g_pos   = pa::transform_vector(gi, wrist_target - g_pos);
+                s_rh_last_g_basis = pa::multiply(gi, desired_wrist);
+                s_rh_last_g_ok    = pa::finite(s_rh_last_g_pos) && pa::valid_basis(s_rh_last_g_basis);
+            }
+        } else if (!plan.is_aim && !access.is_capture_bank) {
+            s_rh_last_g_ok = false; s_rh_ho_on = false; s_rh_ongun_prev = 0.0f;
+        }
         // The body-anchored pole direction: torso up (the port's original) or pancreations'
         // out-and-down in the torso frame -- see ArmTuning::pole_out_down.
         pa::Vec3 pole_dir = torso_basis.up;
@@ -2681,6 +3451,12 @@ bool drive_palette(const pa::PaletteAccess& access) {
         // for that hand only; the aim arm and every un-joined frame keep pastretch.
         pa::ArmTuning tune_this = tuning_w;
         if (!plan.is_aim && g_cfg.pa_join_stretch == 0 && join_w > 0.001f) tune_this.stretch_max = 1.0f;
+        if (!plan.is_aim && !access.is_capture_bank && pa::finite(wrist_target) && pa::valid_basis(desired_wrist)) {
+            s_rh_last_pos = wrist_target; s_rh_last_basis = desired_wrist; s_rh_last_ok = true;   // the gun frame's check, next frame
+        }
+#if HALO_VR_DEV
+        const pa::Vec3 drift_final_target = wrist_target;
+#endif
         if (!pa::solve_arm_for_tracked_wrist(access.palette, *plan.arm, wrist_target,
                                              desired_wrist, pole_dir, tune_this)) {
             HALO_VR_DEV_ONLY(if (!plan.is_aim) ++s_bail[5];);
@@ -2688,6 +3464,31 @@ bool drive_palette(const pa::PaletteAccess& access) {
         }
         any_posed = true;
         if (!plan.is_aim) support_posed = true;
+#if HALO_VR_DEV
+        if (!plan.is_aim && !access.is_capture_bank && g_cfg.pa_target_frame >= 1) {
+            const pa::Vec3 c_pos   = root_position + pa::transform_vector(stage_basis, stage_off);
+            const pa::Mat3 c_basis = pa::multiply(stage_basis, controller_raw);
+            if (pa::valid_basis(c_basis)) {
+                const pa::Mat3 ci = pa::transpose(c_basis);
+                const float cm = 304.8f;
+                auto local = [&](const pa::Vec3& p, float out[3]) {
+                    const pa::Vec3 l = pa::transform_vector(ci, p - c_pos);
+                    out[0] = l.x * cm; out[1] = l.y * cm; out[2] = l.z * cm;
+                };
+                DriftSample d{};
+                local(drift_base_target, d.base);
+                local(drift_final_target, d.tgt);
+                local(access.palette[plan.arm->wrist].position, d.sol);
+                d.grab_w = s_dbg_grab_w.load(std::memory_order_relaxed);
+                d.place = s_rh_place; d.place_w = s_rh_place_w; d.rack_w = s_rh_rack_w; d.noact_w = s_rh_noact_w;
+                d.act_w = s_action.weight; d.join_w = join_w; d.off_w = off_w; d.hold_w = hold_w; d.stock_w = stock_w_all; d.hoff_w = s_rh_hoff_w;
+                d.th_w = ::halo::two_hand_hold_weight();
+                d.mirror = mirror_free; d.relation = s_aim_relation.have;
+                d.hoff = s_rh_ask.hoff_apply; d.freeze = s_rh_ask.hoff_freeze;
+                drift_probe(d);
+            }
+        }
+#endif
 
         // ---- THE FOREARM TAKES ITS SHARE OF THE ROLL (paforearmroll; see Config.hpp). After the
         // solve and the exact wrist placement, because it reads the hand the player will see. The
@@ -2925,6 +3726,59 @@ bool drive_palette(const pa::PaletteAccess& access) {
         const float on_gun = s_dbg_grab_w.load(std::memory_order_relaxed);
         if (on_gun > 0.001f)
             pa::blend_hand_to_rest(access.palette, support_arm, s_sup_fingers, pa::kMaxPaletteNodes, melee_left_w * on_gun);
+    }
+    // ---- THE MANUAL RELOAD'S HOLDS (features_pa_support_hand): the magazine, the shell, the charging
+    // handle -- whole shapes from the game's own reload, over whatever the gestures gave the fingers.
+    // A pinched shell eases into the push on top of the pinch: the game's own load, frame 417 into frame 424.
+    if (tracking.support_valid && support_posed && s_rh_shape != pa::HeldShape::None && s_rh_shape_w > 0.001f) {
+        // THE POSE OVERRIDE (handPoseOverride / rack.handPoseOverride; user 2026-11-13: the shotgun's own reload never holds
+        // a shell properly -- it rests on the thumb, off screen until the push): a pose by name from halo_vr_handposes.json,
+        // the player's own or a tuned one, over the fingers. Else a frame of the game's own reload the player chose
+        // (handPose / rack.handPose), else the shape's own.
+        const pa::CustomHandPose* ovr = nullptr;
+        int tuned = -1;
+        if (s_rh_override[0] != 0) {
+            const int front = s_pose_front.load(std::memory_order_acquire);
+            if (front >= 0)
+                for (int i = 0; i < s_pose_tables[front].ncustom && ovr == nullptr; ++i)
+                    if (_stricmp(s_pose_tables[front].custom[i].name, s_rh_override) == 0) ovr = &s_pose_tables[front].custom[i];
+            if (ovr == nullptr)
+                for (int p = 0; p < pa::kHandPoseCount; ++p)
+                    if (_stricmp(pa::hand_pose_name(static_cast<pa::HandPoseId>(p)), s_rh_override) == 0) tuned = p;
+        }
+        if (ovr != nullptr) {
+            float joints[pa::kHandFingers][4][4];
+            pa::custom_hand_pose_joints(*ovr, joints);
+            pa::apply_finger_rotations(access.palette, support_arm, joints, s_rh_shape_w);
+        } else if (tuned >= 0) {
+            const int front = s_pose_front.load(std::memory_order_acquire);
+            pa::HandPose def[pa::kHandPoseCount];
+            if (front < 0) pa::default_hand_poses(def);
+            pa::apply_hand_pose(access.palette, support_arm, front < 0 ? def[tuned] : s_pose_tables[front].p[tuned], 1.0f - s_rh_shape_w);
+        }
+        else if (const pa::PoseFrame* pf = pa::pose_at(s_rh_finger_pose)) {
+            // Between two frames: each joint normalised-lerped toward the next frame's (the same joint, a frame apart).
+            if (const pa::PoseFrame* p2 = rh_next_frame(s_rh_finger_pose, s_rh_finger_pose2, s_rh_finger_blend)) {
+                float joints[5][4][4];
+                const float w = s_rh_finger_blend;
+                for (int f = 0; f < 5; ++f)
+                    for (int j = 0; j < 4; ++j) {
+                        const float* q1 = pf->fingers[f][j];
+                        const float* q2 = p2->fingers[f][j];
+                        const float sgn = (q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3]) < 0.0f ? -1.0f : 1.0f;
+                        float n = 0.0f;
+                        for (int k = 0; k < 4; ++k) { joints[f][j][k] = q1[k] + (sgn * q2[k] - q1[k]) * w; n += joints[f][j][k] * joints[f][j][k]; }
+                        n = n > 1e-12f ? 1.0f / std::sqrt(n) : 1.0f;
+                        for (int k = 0; k < 4; ++k) joints[f][j][k] *= n;
+                    }
+                pa::apply_finger_rotations(access.palette, support_arm, joints, s_rh_shape_w);
+            } else {
+                pa::apply_finger_rotations(access.palette, support_arm, pf->fingers, s_rh_shape_w);
+            }
+        }
+        else pa::apply_held_shape(access.palette, support_arm, s_rh_shape, s_rh_shape_w);
+        if (s_rh_shape == pa::HeldShape::ShellPinch && s_rh_push > 0.001f)
+            pa::apply_held_shape(access.palette, support_arm, pa::HeldShape::Shell, s_rh_shape_w * s_rh_push);
     }
 #if HALO_VR_DEV
     if (g_cfg.two_hand_log && !access.is_capture_bank && tracking.support_valid && support_posed) {
@@ -3631,9 +4485,12 @@ unsigned long long pose_file_stamp(const char* path) {
     return (static_cast<unsigned long long>(fa.ftLastWriteTime.dwHighDateTime) << 32) |
            fa.ftLastWriteTime.dwLowDateTime;
 }
-void publish_pose_table(const pa::HandPose (&t)[pa::kHandPoseCount]) {
+void publish_pose_table(const pa::HandPose (&t)[pa::kHandPoseCount], const std::vector<pa::CustomHandPose>& custom = {}) {
     const int back = (s_pose_front.load(std::memory_order_relaxed) == 0) ? 1 : 0;
     for (int p = 0; p < pa::kHandPoseCount; ++p) s_pose_tables[back].p[p] = t[p];
+    const int n = (std::min)(static_cast<int>(custom.size()), kMaxCustomPoses);
+    for (int i = 0; i < n; ++i) s_pose_tables[back].custom[i] = custom[static_cast<std::size_t>(i)];
+    s_pose_tables[back].ncustom = n;
     s_pose_front.store(back, std::memory_order_release);
 }
 } // namespace
@@ -3675,20 +4532,146 @@ void palettearm_hand_poses_poll() {
     }
     char buf[4096];
     size_t n = 0;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < (64u << 10)) text.append(buf, n);
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < (256u << 10)) text.append(buf, n);
     fclose(f);
-    const pa::HandPoseJsonResult r = pa::hand_poses_from_json(text.c_str(), text.size(), t);
+    std::vector<pa::CustomHandPose> custom;
+    const pa::HandPoseJsonResult r = pa::hand_poses_from_json(text.c_str(), text.size(), t, &custom);
     if (!r.ok) {
         // Keep what is running: a half-typed edit must not snap the hands back to the defaults.
         API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: %s NOT applied -- %s. The previous poses stay "
                              "in use until the file reads cleanly.", s_pose_path, r.error.c_str());
         return;
     }
-    publish_pose_table(t);
+    publish_pose_table(t, custom);
     std::string ign;
     for (const std::string& k : r.ignored) { if (!ign.empty()) ign += ", "; ign += k; }
-    API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: loaded %d value(s) from %s%s%s", r.values, s_pose_path,
+    API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: loaded %d value(s) and %d pose(s) of your own from %s%s%s", r.values,
+                         (std::min)(static_cast<int>(custom.size()), kMaxCustomPoses), s_pose_path,
                          ign.empty() ? "" : " -- IGNORED (no such pose/finger/field): ", ign.c_str());
+}
+
+// ---- halo_vr_restposes.txt (see SavedRest) ----------------------------------------------------
+// One line per weapon class: `<class> gun <12> sup <12> aim <12>`, each 12 = position x y z, then
+// the forward, left and up axes (Blam units, the marker's frame for sup/aim). A line that does not
+// read cleanly is skipped; the file is rewritten whole (temp + replace) when something is learned.
+void palettearm_rest_poses_init(const char* path) {
+    if (path == nullptr || path[0] == 0) return;
+    strcpy_s(s_saved_path, sizeof(s_saved_path), path);
+    FILE* f = nullptr;
+    if (fopen_s(&f, s_saved_path, "rb") != 0 || f == nullptr) {
+        API::get()->log_info("[Halo-CampE-UEVR] REST POSES: no %s yet -- weapons' rest poses are kept there as they are learned",
+                             s_saved_path);
+        return;
+    }
+    std::lock_guard<std::mutex> lock(s_saved_mu);
+    if (saved_slots() == nullptr) { fclose(f); return; }
+    s_saved_n = 0;
+    int skipped = 0;
+    char line[1024];
+    while (std::fgets(line, sizeof(line), f) != nullptr) {
+        const char* p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '#' || *p == '\r' || *p == '\n' || *p == 0) continue;
+        SavedRest r{};
+        int used = 0;
+        if (sscanf_s(p, "%95s%n", r.cls, (unsigned)sizeof(r.cls), &used) != 1) { ++skipped; continue; }
+        p += used;
+        bool ok = true;
+        static const char* kPart[3] = { "gun", "sup", "aim" };
+        for (int k = 0; k < 3 && ok; ++k) {
+            char word[8] = {0};
+            if (sscanf_s(p, "%7s%n", word, (unsigned)sizeof(word), &used) != 1 || std::strcmp(word, kPart[k]) != 0) { ok = false; break; }
+            p += used;
+            float v[12];
+            for (int i = 0; i < 12 && ok; ++i) {
+                char* end = nullptr;
+                v[i] = std::strtof(p, &end);
+                if (end == p || !std::isfinite(v[i])) ok = false;
+                p = end;
+            }
+            if (!ok) break;
+            r.pos[k] = pa::Vec3{v[0], v[1], v[2]};
+            r.basis[k].forward = pa::Vec3{v[3], v[4], v[5]};
+            r.basis[k].left    = pa::Vec3{v[6], v[7], v[8]};
+            r.basis[k].up      = pa::Vec3{v[9], v[10], v[11]};
+            if (!pa::valid_basis(r.basis[k])) ok = false;
+        }
+        if (!ok || !rest_marker_plausible(r.basis[0]) || saved_find_locked(r.cls) != nullptr || s_saved_n >= kMaxSavedRest) {
+            ++skipped; continue;
+        }
+        s_saved[s_saved_n++] = r;
+    }
+    fclose(f);
+    API::get()->log_info("[Halo-CampE-UEVR] REST POSES: %d weapon(s) known from %s%s", s_saved_n, s_saved_path,
+                         skipped > 0 ? " (some lines did not read cleanly and were skipped)" : "");
+}
+
+void palettearm_rest_poses_poll() {
+    if (s_saved_path[0] == 0) return;
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(s_saved_mu);
+        if (!s_saved_dirty || s_saved == nullptr) return;
+        s_saved_dirty = false;
+        text = "# Halo: Campaign Evolved VR -- where each weapon rests in the game's own hold, as learned in play.\r\n"
+               "# The mod writes this file and reads it at start, so a weapon's equip animation can be held off from\r\n"
+               "# its first draw in a session. Delete it to forget them: they are learned again as you play.\r\n"
+               "# <weapon> gun <marker: x y z, forward, left, up> sup <support wrist, same> aim <aim wrist, same>\r\n";
+        char buf[160];
+        for (int i = 0; i < s_saved_n; ++i) {
+            const SavedRest& r = s_saved[i];
+            text += r.cls;
+            static const char* kPart[3] = { " gun", " sup", " aim" };
+            for (int k = 0; k < 3; ++k) {
+                const pa::Vec3 v[4] = { r.pos[k], r.basis[k].forward, r.basis[k].left, r.basis[k].up };
+                text += kPart[k];
+                for (const pa::Vec3& x : v) { std::snprintf(buf, sizeof(buf), " %.6f %.6f %.6f", x.x, x.y, x.z); text += buf; }
+            }
+            text += "\r\n";
+        }
+    }
+    char tmp[MAX_PATH + 8];
+    sprintf_s(tmp, sizeof(tmp), "%s.tmp", s_saved_path);
+    FILE* f = nullptr;
+    bool ok = fopen_s(&f, tmp, "wb") == 0 && f != nullptr;
+    if (ok) { ok = std::fwrite(text.data(), 1, text.size(), f) == text.size(); ok = (std::fclose(f) == 0) && ok; }
+    if (ok) ok = MoveFileExA(tmp, s_saved_path, MOVEFILE_REPLACE_EXISTING) != 0;   // no WRITE_THROUGH: it waits for the disk on the game thread
+    if (!ok) {
+        static bool s_said = false;
+        if (!s_said) { s_said = true; API::get()->log_info("[Halo-CampE-UEVR] REST POSES: could not write %s -- trying again", s_saved_path); }
+        std::lock_guard<std::mutex> lock(s_saved_mu);
+        s_saved_dirty = true;              // the next poll tries again
+    }
+}
+
+bool palettearm_hand_pose_capture(int frame, char* name_out, int name_len, char* why, int why_len) {
+    const auto fail = [&](const char* w) { if (why != nullptr && why_len > 0) snprintf(why, (size_t)why_len, "%s", w); return false; };
+    const pa::PoseFrame* pf = pa::pose_at(frame);
+    if (pf == nullptr) return fail("no frame chosen");
+    if (s_pose_path[0] == 0) return fail("the hand pose file is not known yet");
+    std::string text;
+    if (FILE* f = nullptr; fopen_s(&f, s_pose_path, "rb") == 0 && f != nullptr) {
+        char buf[4096]; size_t n = 0;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+        fclose(f);
+    }
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) text.erase(0, 3);
+    char from[64];
+    pa::pose_name(frame, from, (int)sizeof(from));
+    std::string base_name = std::string("captured-") + pf->clip + "-" + std::to_string(pf->src);
+    std::string used, err;
+    const std::string out = pa::hand_poses_add_custom(text, base_name, from, pf->fingers, &used, &err);
+    if (out.empty()) return fail(("the file does not read: " + err).c_str());
+    // Written whole to a temporary file, then put in place: a crash mid-write never leaves half a file.
+    const std::string tmp = std::string(s_pose_path) + ".tmp";
+    FILE* f = nullptr;
+    if (fopen_s(&f, tmp.c_str(), "wb") != 0 || f == nullptr) return fail("could not write the file");
+    const bool wrote = fwrite(out.data(), 1, out.size(), f) == out.size();
+    fclose(f);
+    if (!wrote || !MoveFileExA(tmp.c_str(), s_pose_path, MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp.c_str()); return fail("could not replace the file"); }
+    if (name_out != nullptr && name_len > 0) snprintf(name_out, (size_t)name_len, "%s", used.c_str());
+    API::get()->log_info("[Halo-CampE-UEVR] HAND POSES: captured '%s' from %s into %s", used.c_str(), from, s_pose_path);
+    return true;
 }
 const char* palettearm_status_geom() { return s_status_geom; }
 bool palettearm_stock_marker_rest_ue(float out_cm[3], float x_axis[3], float y_axis[3], float z_axis[3]) {

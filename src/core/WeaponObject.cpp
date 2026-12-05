@@ -60,7 +60,7 @@ constexpr uintptr_t CAPTURE_CTX_STRIDE     = 0x30600;
 // ADDR-HYGIENE: guarded -- blam_capture_hook_tick() compares OBJ_CAPTURE_PROLOGUE (25 bytes, the 0x108
 // frame size included) at this address before hooking and refuses on a mismatch (SLIDEHOOK: PROLOGUE
 // MISMATCH, hook stays off). Not resolved: nothing scans for a moved function. Installed only while
-// the rack is available (slidevr, Experimental and off by default) and slidehook is on.
+// the rack is available (slidevr, on by default) and slidehook is on.
 constexpr uintptr_t RVA_OBJ_CAPTURE = 0x5ADBC0;
 constexpr uint8_t OBJ_CAPTURE_PROLOGUE[] = {
     0x40, 0x55,                   // push rbp
@@ -106,15 +106,14 @@ void weapon_object_nodes_probe() {
     // The palette-node slide (superseded by the native parts, slideparthide 7) is the only thing
     // this per-frame memory walk served; with native parts it only froze the game every second
     // with its readback (2026-09-06). It runs for its own debug keys, or for a non-native slide.
-    // The weapon OBJECT is resolved whatever the slide does: rounds_field reads it for the phantom,
-    // the dry stop and the hidden reload, and returning here left the last weapon's pointer
-    // published for as long as slidevr stayed off.
+    // The weapon OBJECT is resolved whatever the slide does: returning here left the last weapon's
+    // pointer published for as long as slidevr stayed off.
     const bool rack = service_active(SVC_RACK_AVAILABLE);   // a feature publishes the rack as available
     const bool slide_work = g_cfg.wpn_node_dump || g_cfg.wpn_node_poke >= 0 || rack;
     if (!slide_work) g_slide_node_valid.store(false, std::memory_order_relaxed);
-    // Native slide mode still needs the weapon OBJECT (rounds_field reads it) and the legacy
-    // valid flag the slide tick gates on; only the node scan and the per-second readback are
-    // skipped (the gate that skipped everything killed the racks, 2026-09-06).
+    // Native slide mode still needs the weapon OBJECT and the legacy valid flag the slide tick
+    // gates on; only the node scan and the per-second readback are skipped (the gate that skipped
+    // everything killed the racks, 2026-09-06).
     const bool node_work = g_cfg.wpn_node_dump || g_cfg.wpn_node_poke >= 0 || (rack && g_cfg.slide_part_hide != 7);
     // A Blam datum is salt:index in one dword and reads NEGATIVE as int32 (measured 0xE27C000D
     // for the held pistol); only the all-ones NONE value means "no object".
@@ -367,7 +366,9 @@ uint64_t hooked_capture(uint32_t datum) {
 bool blam_capture_hook_active() { return g_capture_hook_id >= 0; }
 
 void blam_capture_hook_tick() {
-    const bool want = service_active(SVC_RACK_AVAILABLE) && g_cfg.slide_hook;
+    // Only for the palette-node slide: the native rack (slideparthide 7) never reads the node this writes, so the hook
+    // would sit on the sim's hot path doing nothing, at an RVA measured on one build.
+    const bool want = service_active(SVC_RACK_AVAILABLE) && g_cfg.slide_hook && g_cfg.slide_part_hide != 7;
     if (!want) {
         if (g_capture_hook_id >= 0) {
             API::get()->param()->functions->unregister_inline_hook(g_capture_hook_id);

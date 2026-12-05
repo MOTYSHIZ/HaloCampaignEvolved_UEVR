@@ -5,6 +5,10 @@
 // count is a scalar parameter. The component is found once per weapon actor (material 0's name
 // contains "Display"), its scalar parameters are logged once, and every one whose name looks
 // like a count is written to 0 each frame while the hidden reload is pending.
+// DEV BUILDS ONLY (HALO_VR_DEV): this is a search, not a known channel -- it matched by name and by
+// value, and the Battle Rifle's counter turned out to read GetMagazine on the weapon's rounds-changed
+// event (docs: the presented-ammo plan, W1), which no write here reaches. The presented-ammo work
+// replaces it with a hook on that read.
 namespace {
 struct WdField { int32_t off; int kind; };   // kind: 0 float, 1 double, 2 int32, 3 byte
 struct WpnDisplay { API::UObject* actor = nullptr; TrackedObject comp; std::vector<std::wstring> params; bool searched = false;
@@ -16,6 +20,7 @@ void wd_scalar_params(API::UObject* mat, std::vector<std::wstring>& out, std::ws
 // The display component's own Blueprint variables (its BPC_ classes) and its custom primitive
 // data: listed once with values, and whichever equals the live round count is the one written.
 void wd_list_fields(API::UObject* c) {
+#if HALO_VR_DEV
     s_wd.fields.clear();
     std::wstring line; int n = 0;
     for (API::UStruct* st = c->get_class(); st != nullptr && n < 120; st = st->get_super_struct()) {
@@ -47,6 +52,7 @@ void wd_list_fields(API::UObject* c) {
         if (a->data != nullptr && a->num > 0 && a->num < 64 && !IsBadReadPtr(a->data, (size_t)a->num * 4)) for (int32_t i = 0; i < a->num; ++i) { wchar_t b[32]; swprintf_s(b, L" [%d]=%.2f", i, a->data[i]); cl += b; }
         API::get()->log_info("[Halo-CampE-UEVR] WPNDISPLAY custom primitive data (%d):%ls", a->data ? a->num : 0, cl.c_str());
     } else API::get()->log_info("[Halo-CampE-UEVR] WPNDISPLAY: no CustomPrimitiveData property");
+#endif
 }
 double wd_field_read(API::UObject* c, const WdField& f) {
     const uint8_t* base = reinterpret_cast<const uint8_t*>(c) + f.off;
@@ -58,9 +64,9 @@ void wd_field_write0(API::UObject* c, const WdField& f) {
 }
 // Which field or primitive float carries the count: the ones equal to the live rounds (>= 2).
 void wd_match(API::UObject* c) {
+#if HALO_VR_DEV
     if (s_wd.matched) return;
-    const auto* r = rounds_field(); if (r == nullptr) return;
-    const int rounds = (int)*r; if (rounds < 2) return;
+    const int rounds = held_rounds(); if (rounds < 2) return;
     std::wstring line;
     for (const auto& f : s_wd.fields) { const double v = wd_field_read(c, f); if (std::fabs(v - rounds) < 0.01) { s_wd.hits.push_back(f); wchar_t b[48]; swprintf_s(b, L" field@0x%X", (unsigned)f.off); line += b; } }
     if (auto* pcpd = c->get_class()->find_property(L"CustomPrimitiveData")) {
@@ -117,6 +123,7 @@ void wd_match(API::UObject* c) {
     }
     s_wd.matched = true;
     API::get()->log_info("[Halo-CampE-UEVR] WPNDISPLAY count match at rounds %d:%ls", rounds, line.empty() ? L" NONE" : line.c_str());
+#endif
 }
 std::wstring wlower(std::wstring w) { for (auto& ch : w) ch = (wchar_t)towlower(ch); return w; }
 API::UObject* wd_material_at(API::UObject* comp, int32_t slot) {
@@ -178,6 +185,7 @@ void wd_scalar_params(API::UObject* mat, std::vector<std::wstring>& out, std::ws
     }
 }
 void wd_find() {
+#if HALO_VR_DEV
     auto* actor = fp_weapon_actor();
     if (actor == s_wd.actor && (s_wd.searched)) return;
     s_wd = WpnDisplay{}; s_wd.actor = actor; s_wd.searched = true;
@@ -203,6 +211,7 @@ void wd_find() {
     });
     if (auto* c = s_wd.comp.get()) wd_list_fields(c);
     if (s_wd.comp.get() == nullptr) API::get()->log_info("[Halo-CampE-UEVR] WPNDISPLAY: no display material on this weapon");
+#endif
 }
 bool wd_param_is_count(const std::wstring& nm) {
     const std::wstring lo = wlower(nm);
@@ -210,6 +219,7 @@ bool wd_param_is_count(const std::wstring& nm) {
         || lo.find(L"clip") != std::wstring::npos || lo.find(L"bullet") != std::wstring::npos || lo.find(L"mag") != std::wstring::npos;
 }
 void wd_write_zero() {
+#if HALO_VR_DEV
     wd_find();
     auto* c = s_wd.comp.get(); if (c == nullptr) return;
     wd_match(c);
@@ -236,6 +246,7 @@ void wd_write_zero() {
         *reinterpret_cast<float*>(p + pv->get_offset()) = 0.0f;
         c->call_function(L"SetScalarParameterValueOnMaterials", p);
     }
+#endif
 }
 } // namespace
 // ---- THE READOUT THROUGH THE ANIMATION (2026-09-07): no dynamic material, no variables, no
@@ -248,9 +259,9 @@ std::vector<AnimVar> s_ad_hits; bool s_ad_matched = false; API::UObject* s_ad_ai
 void mpc_probe(API::UObject* ctx, int rounds);
 void ad_reset_if_new(API::UObject* animbp) { if (animbp != s_ad_ai) { s_ad_ai = animbp; s_ad_hits.clear(); s_ad_matched = false; } }
 void ad_match(API::UObject* animbp) {
+#if HALO_VR_DEV
     if (s_ad_matched) return;
-    const auto* r = rounds_field(); if (r == nullptr) return;
-    const int rounds = (int)*r; if (rounds < 2) return;
+    const int rounds = held_rounds(); if (rounds < 2) return;
     std::vector<AnimVar> vars; av_collect(animbp, vars);
     std::wstring line, named;
     for (const auto& v : vars) {
@@ -265,6 +276,7 @@ void ad_match(API::UObject* animbp) {
     API::get()->log_info("[Halo-CampE-UEVR] ANIMREADOUT named:%ls", named.empty() ? L" (none)" : named.c_str());
     API::get()->log_info("[Halo-CampE-UEVR] ANIMREADOUT equal to rounds %d:%ls", rounds, line.empty() ? L" NONE" : line.c_str());
     mpc_probe(fp_weapon_actor(), rounds);
+#endif
 }
 void ad_write(API::UObject* animbp, const AnimVar& v, double val) {
     uint8_t* p = reinterpret_cast<uint8_t*>(animbp) + v.off;
@@ -274,6 +286,7 @@ void ad_write(API::UObject* animbp, const AnimVar& v, double val) {
 // digits through. Every collection's scalar parameters are read live through
 // KismetMaterialLibrary.GetScalarParameterValue, listed once, and any equal to the count named.
 void mpc_probe(API::UObject* ctx, int rounds) {
+#if HALO_VR_DEV
     static bool s_done = false; if (s_done || ctx == nullptr) return; s_done = true;
     auto* kml = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.KismetMaterialLibrary");
     auto* fn = kml ? kml->find_function(L"GetScalarParameterValue") : nullptr;
@@ -318,26 +331,33 @@ void mpc_probe(API::UObject* ctx, int rounds) {
         API::get()->log_info("[Halo-CampE-UEVR] MPC %ls (%d scalar):%ls%ls%ls", o->get_fname() ? o->get_fname()->to_string().c_str() : L"?", (int)names.size(), line.c_str(), hits.empty() ? L"" : L"  <-- EQUAL TO ROUNDS:", hits.c_str());
     }
     API::get()->log_info("[Halo-CampE-UEVR] MPC: %d collection(s) listed at rounds %d", ncol, rounds);
+#endif
 }
 void ad_write_zero(bool render_path) {
     auto* animbp = reload_weapon_anim_instance(); if (animbp == nullptr) return;
-    ad_reset_if_new(animbp);
-    ad_match(animbp);
-    const long long nowt = now_ticks();
-    const bool say = nowt - s_ad_said > ms_to_ticks(1000);
-    std::wstring line;
     // The explicit ammo frame, on both paths: the tick write alone left the readout at full, so
     // the game re-sets it after our tick; the render-path write lands after the game's.
     if (auto* pf = animbp->get_property_data<int32_t>(L"PrimaryAmmunition_ExplicitFrame")) {
-        if (!IsBadWritePtr(pf, sizeof(int32_t))) { if (say) { wchar_t b[64]; swprintf_s(b, L" ExplicitFrame=%d", *pf); line += b; } *pf = 0; }
+        if (!IsBadWritePtr(pf, sizeof(int32_t))) *pf = 0;
     }
-    if (s_ad_hits.empty()) { if (say && !line.empty()) { s_ad_said = nowt; API::get()->log_info("[Halo-CampE-UEVR] ANIMREADOUT %s: before the write%ls (0 written)", render_path ? "render" : "tick", line.c_str()); } return; }
+#if HALO_VR_DEV
+    // THE READOUT HUNT (dev): every anim variable that equalled the round count is written 0 too,
+    // and once a second the readback says whether the game re-set it.
+    ad_reset_if_new(animbp);
+    ad_match(animbp);
+    if (s_ad_hits.empty()) return;
+    const long long nowt = now_ticks();
+    const bool say = nowt - s_ad_said > ms_to_ticks(1000);
+    std::wstring line;
     for (const auto& v : s_ad_hits) {
         const double before = av_read(animbp, v.off, v.kind);
         if (say) { wchar_t b[96]; swprintf_s(b, L" %ls=%.1f", v.name.c_str(), before); line += b; }
         ad_write(animbp, v, 0.0);
     }
     if (say) { s_ad_said = nowt; API::get()->log_info("[Halo-CampE-UEVR] ANIMREADOUT %s: before the write%ls (0 written)", render_path ? "render" : "tick", line.c_str()); }
+#else
+    (void)render_path;
+#endif
 }
 } // namespace
 void gesture_render_tick() {

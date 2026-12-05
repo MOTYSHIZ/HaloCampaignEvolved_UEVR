@@ -194,6 +194,7 @@ void markers_render_place() {
         const Vec3 room{r.x.load(std::memory_order_relaxed), r.y.load(std::memory_order_relaxed), r.z.load(std::memory_order_relaxed)};
         const Vec3 w = holster_room_to_world(room, hp);
         if (r.use_rot.load(std::memory_order_relaxed))
+            // TWO-CLOCKS: render rate -- this IS the render pass (markers_render_place)
             holster_marker_place_rot(m, w, r.pd.load(std::memory_order_relaxed), r.yd.load(std::memory_order_relaxed), r.rd.load(std::memory_order_relaxed));
         else
             holster_marker_place(m, w);

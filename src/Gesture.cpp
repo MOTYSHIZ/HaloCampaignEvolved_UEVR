@@ -1,6 +1,7 @@
 #include "Gesture.hpp"
 #include "TwoHandAim.hpp"   // two_hand_latched(): the grip is shared with the barrel hold
 #include "Holster.hpp"      // holster_offhand_busy / holster_offhand_melee_veto: the off-hand melee's stand-downs
+#include "core/reload/ReloadEngine.hpp"   // reload_engine_hand_gripping: the manual reload's grip on the off hand
 
 #include "Config.hpp"
 #include "Math.hpp"
@@ -118,10 +119,15 @@ namespace {
 std::atomic<long long>  s_reload_down_at{0};    // when the reload button went down, 0 = up
 std::atomic<bool>       s_reload_passing{false};// hold threshold crossed: stop swallowing
 std::atomic<bool>       s_reload_tap{false};    // a completed tap, waiting for the tick to consume
+std::atomic<long long>  s_mag_trig_at{0};       // the off hand's trigger pressed on a gripped magazine, 0 = none
 }
 
+void reload_note_mag_trigger() { s_mag_trig_at.store(now_ticks(), std::memory_order_relaxed); }
+
+std::atomic<bool> g_reload_weapon_off{false};
+
 void reload_note_buttons(unsigned short buttons) {
-    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0) {
+    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0 || g_reload_weapon_off.load(std::memory_order_relaxed)) {
         s_reload_down_at.store(0, std::memory_order_relaxed);
         s_reload_passing.store(false, std::memory_order_relaxed);
         return;
@@ -155,9 +161,20 @@ void reload_note_buttons(unsigned short buttons) {
     }
 }
 
+// The pause chord (Y+B) holds B as part of a pause, not a reload: the tap detector above saw the same B first (it reads
+// the buttons before the chord block), so without this a quick chord paused the game AND dropped the magazine. Marking
+// the press as passed makes its release no tap; the next press starts clean.
+void reload_cancel_tap() {
+    if (s_reload_down_at.load(std::memory_order_relaxed) != 0) s_reload_passing.store(true, std::memory_order_relaxed);
+}
+
 bool reload_swallow_reload_button() {
-    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0) return false;
-    // Withhold only while the press is still short enough to be a tap.
+    if (!g_cfg.reload_vr || g_cfg.reload_mask == 0 || g_reload_weapon_off.load(std::memory_order_relaxed)) return false;
+    // By default the press goes straight to the game (reload_withhold, Config.hpp): its own reload
+    // runs hidden, and its own hold time is the only one. Withheld only when asked, and then only
+    // while the press is still short enough to be a tap.
+    // ...and while the tap would release a locked-back slide (the bolt release): the game's own reload would start under it.
+    if (!g_cfg.reload_withhold && !features_reload_bolt_release_ready()) return false;
     return s_reload_down_at.load(std::memory_order_relaxed) != 0 &&
            !s_reload_passing.load(std::memory_order_relaxed);
 }
@@ -217,11 +234,23 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
     s_prev_buttons = btn;
     features_reload_buttons_read();
 
+    // The weapon in hand BEFORE the press, kept while the button is up and no tap waits: the game
+    // sees the press too, and a press long enough to swap must not also drop the new gun's magazine.
+    if (g_cfg.reload_mask != 0 && (btn & (unsigned short)g_cfg.reload_mask) == 0 &&
+        !s_reload_tap.load(std::memory_order_relaxed))
+        features_reload_weapon_before_press();
+
     // A completed TAP, not a rising edge. The rising edge cannot tell a reload from the start of
     // an Interact hold, and treating them alike is what cost a chapter of vehicles.
     const bool reload_pressed = s_reload_tap.exchange(false, std::memory_order_relaxed);
-    const bool grip_held      = features_reload_grip_held() || ((g_cfg.reload_grip_mask != 0) &&
-                                ((btn & (unsigned short)g_cfg.reload_grip_mask) != 0));
+    // The off hand's trigger on a magazine gripped in the gun: the same release as the button. Only a fresh press
+    // counts, so one made while this tick did not run cannot release a magazine gripped later.
+    const long long mag_trig_at = s_mag_trig_at.exchange(0, std::memory_order_relaxed);
+    const bool mag_trig_pressed = mag_trig_at != 0 && now_ticks() - mag_trig_at <= ms_to_ticks(250);
+    // A reload calibration owns the off hand's grip: it grabs nothing here while one runs.
+    const bool grip_held      = !features_off_grip_owned() &&
+                                (features_reload_grip_held() || ((g_cfg.reload_grip_mask != 0) &&
+                                ((btn & (unsigned short)g_cfg.reload_grip_mask) != 0)));
 
     // The LEFT hand is the one that fetches. If aim is left-handed the roles swap, so this asks
     // for "the hand that is not aiming" rather than hardcoding a side.
@@ -237,6 +266,11 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
             // magazine goes in -- that deferral IS the feature.
             features_reload_press_accepted();
             set_state(ReloadState::MagOut, "reload pressed, mag dropped");
+        } else if (features_reload_shell_grab(grip_held && !two_hand_latched()) && have_left) {
+            // A weapon loaded by the shell has no magazine to drop: a fresh grip at its belt pouch
+            // takes one shell straight into the hand.
+            features_reload_grabbed(hand_l);
+            set_state(ReloadState::MagHeld, "shell taken from the pouch");
         }
         break;
 
@@ -261,17 +295,25 @@ static void reload_update(const Vec3* hand_r, const Vec3* head) {
         // anyone whose grip is genuinely double-booked.
         if (grip_held && !two_hand_latched() &&
             features_reload_belt_grab_ok(drop >= g_cfg.reload_belt_drop && horiz <= g_cfg.reload_belt_radius)) {
-            features_reload_grabbed(hand_l.y);
+            features_reload_grabbed(hand_l);
             set_state(ReloadState::MagHeld, "grabbed from belt");
         }
         break;
     }
 
     case ReloadState::MagHeld: {
+        // A magazine on the gun under the hand (pulled out or pushed in along the weapon's own animation) is the
+        // engine's: 1 = it handled this tick, 2 = the grip is ours as always but the seat is the engine's.
+        // A magazine gripped on the gun but not yet released (magazine.gripBeforeRelease): the reload button, or the
+        // off hand's trigger (user 2026-11-29), releases it.
+        if ((reload_pressed || mag_trig_pressed) && features_reload_ma_grip_release()) break;
+        const int ma = features_reload_ma_held(grip_held, have_left, hand_l);
+        if (ma == 1) break;
         if (!grip_held) {
             set_state(ReloadState::MagOut, "grip released, dropped it");
             break;
         }
+        if (ma == 2) break;
         if (features_reload_seat(have_left, hand_l, hand_r, head)) break;
         if (!have_left || hand_r == nullptr) break;
         // Hand to hand, not hand to weapon: the gun is a separate actor whose grip point moves
@@ -442,8 +484,14 @@ void offhand_melee_update(float dt) {
 
     // ---- THE OFF HAND'S DAY JOBS, each a hard stand-down, each named in the log.
     const char* job = nullptr;
-    if      (s_reload != ReloadState::Idle)  job = "reload in progress";
+    // Under the manual reload only the grip below counts: a magazine out with the off hand empty leaves melee free
+    // (user 2026-11-28). The gesture reload keeps the whole reload.
+    if      (s_reload != ReloadState::Idle && !reload_manual_available()) job = "reload in progress";
     else if (two_hand_latched())             job = "two-hand brace";
+    // The off hand is gripping for the manual reload: the rocket launcher's cover, a charge handle, a magazine on the gun
+    // or in the hand (user 2026-11-28: "Should not be able to do this when holding cover or charging handle"). Only while
+    // it grips: an open cover the hand has let go of leaves melee free.
+    else if (reload_engine_hand_gripping())  job = "manual reload grip (magazine, cover or charge handle)";
     else if (holster_offhand_busy())         job = "grenade in pouch/hand";
     else if (holster_offhand_melee_veto())   job = "holster veto";
     if (job != nullptr) {

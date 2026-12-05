@@ -21,7 +21,9 @@
 
 #include "Math.hpp"   // Vec3
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace halo {
 
@@ -56,5 +58,32 @@ bool xrtext_show(const std::string& markup);   // the defaults for both
 
 // Every game tick: keeps the showing panel posed and retires it when its fade is done.
 void xrtext_tick();
+
+// ---- A PINNED PICTURE (the reload prompts) -------------------------------------------------------
+// The panel can carry a caller's own pixels instead of a notice: premultiplied, exactly the panel's cell size
+// (xrlayer_text_cell) and channel order (xrlayer_text_is_bgra), centred at a world point that the caller keeps
+// moving. It fades in when pinned, stays while it is kept fresh, and fades out when unpinned -- or by itself
+// when the caller stops refreshing it, so a feature that stops ticking never leaves one hanging in the air.
+// A NOTICE ALWAYS WINS: xrtext_show replaces a pin, and a pin is refused while a notice shows.
+//
+// WHERE IT SITS is rebuilt every rendered frame, never published as a world point from the game tick (the tick is
+// ~32 Hz, the display 90+; a world point trails by however far it moved since -- the two clocks):
+//   Room:   `room_cm`, an offset from the eye in the room's own axes (UE cm: forward, right, up), for a thing that
+//           belongs to the body (the belt pouch). Walking and turning cancel.
+//   Device: `local_m`, a point in a tracked device's frame (room metres), raised `up_cm`, for a thing in the hand
+//           (the charging handle): rebuilt from the controller's pose at render time. `world` is its fallback.
+// `width_cm` is REAL cm (scaled by the world scale here). Re-pinning the same pixels only moves it.
+struct XrTextPinAt {
+    bool  device = false;
+    Vec3  room_cm{};
+    int   device_index = -1;
+    bool  use_aim = true;
+    Vec3  local_m{};
+    float up_cm = 0.0f;
+    Vec3  world{};
+};
+bool xrtext_pin(const std::vector<uint8_t>& px, int w, int h, const XrTextPinAt& at, float width_cm, int fade_in_ms);
+void xrtext_unpin(int fade_out_ms);
+bool xrtext_notice_showing();
 
 } // namespace halo

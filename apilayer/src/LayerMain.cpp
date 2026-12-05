@@ -72,6 +72,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -100,6 +101,55 @@ std::atomic<PFN_xrEndFrame>            g_next_end_frame{nullptr};
 std::atomic<PFN_xrDestroyInstance>     g_next_destroy_instance{nullptr};
 std::atomic<PFN_xrCreateSession>       g_next_create_session{nullptr};
 std::atomic<PFN_xrDestroySession>      g_next_destroy_session{nullptr};
+std::atomic<PFN_xrCreateSwapchain>      g_next_create_swapchain{nullptr};
+std::atomic<PFN_xrDestroySwapchain>     g_next_destroy_swapchain{nullptr};
+std::atomic<PFN_xrReleaseSwapchainImage> g_next_release_swapchain_image{nullptr};
+std::atomic<PFN_xrCreateAction>         g_next_create_action{nullptr};
+std::atomic<PFN_xrCreateActionSpace>    g_next_create_action_space{nullptr};
+std::atomic<PFN_xrDestroySpace>         g_next_destroy_space{nullptr};
+std::atomic<PFN_xrPathToString>         g_next_path_to_string{nullptr};
+
+// THE APPLICATION'S CONTROLLER SPACES (see hand_space in XrLayerAbi.h). Two small fixed tables:
+// the pose actions the application made (handle -> aim or grip), and the action spaces it made from
+// them (handle -> hand, kind). UEVR makes two pose actions and four spaces, once per session. Writers
+// (create/destroy, a few times a session) take the spinlock; the plugin's read scans without it.
+// A full table or an unknown action is passed through untouched -- this never fails an application call.
+constexpr uint32_t kPoseActions = 16;
+constexpr uint32_t kHandSpaces  = 16;
+struct PoseActionSlot {
+    std::atomic<uint64_t> handle{0};
+    std::atomic<int>      kind{-1};     // 0 aim, 1 grip
+};
+struct HandSpaceSlot {
+    std::atomic<uint64_t> handle{0};
+    std::atomic<int>      hand{-1};     // 0 left, 1 right
+    std::atomic<int>      kind{-1};     // 0 aim, 1 grip
+    std::atomic<uint64_t> serial{0};    // creation order: the newest match wins
+};
+PoseActionSlot        g_pose_actions[kPoseActions];
+HandSpaceSlot         g_hand_spaces[kHandSpaces];
+std::atomic_flag      g_hand_lock = ATOMIC_FLAG_INIT;
+std::atomic<uint64_t> g_hand_serial{0};
+
+// THE APPLICATION'S SWAPCHAINS AND THEIR RELEASE ORDER (see swapchain_info in XrLayerAbi.h). A fixed
+// table: UEVR makes a handful of swapchains (eyes, depth, UI quads) and 32 is far past that. Create, destroy
+// and the release count take the spinlock (uncontended but for a swapchain being made or destroyed, a few
+// times a session), so a release racing a destroy can never stamp the slot a new swapchain just took. Only
+// the plugin's read (swapchain_info) scans without it. A full table or an
+// unknown handle is passed through untouched -- this bookkeeping never fails an application call.
+// Zero-initialised atomics: constant initialisation, so nothing runs at load in a foreign process.
+constexpr uint32_t kSwapchainSlots = 32;
+struct SwapchainSlot {
+    std::atomic<uint64_t> handle{0};
+    std::atomic<uint32_t> width{0};
+    std::atomic<uint32_t> height{0};
+    std::atomic<uint64_t> seq{0};      // g_release_count at this swapchain's last release; 0 = never
+};
+SwapchainSlot         g_swapchains[kSwapchainSlots];
+std::atomic_flag      g_swapchains_lock = ATOMIC_FLAG_INIT;
+std::atomic<uint64_t> g_release_count{0};   // every successful release of a tracked swapchain
+std::atomic<uint64_t> g_release_mark{0};    // g_release_count when the previous xrEndFrame returned
+std::atomic<uint64_t> g_swapchains_untracked{0};   // created while the table was full
 
 // The plugin's per-frame callback, plus the in-flight count that makes clearing it safe. See
 // set_end_frame_callback() for the ordering argument -- it is the interesting part.
@@ -110,6 +160,17 @@ std::atomic<uint32_t>              g_cb_inflight{0};
 // Watchdog counters. "Installed is not running" -- these are how the plugin proves the difference.
 std::atomic<uint64_t> g_frames_seen{0};
 std::atomic<uint64_t> g_layers_appended{0};
+// UEVR'S VIRTUAL DESKTOP FIX (see issue_flags / set_vd_fix_drop in XrLayerAbi.h). g_vd_fix_frame:
+// g_frames_seen at the last frame that carried its dummy projection layer WITHOUT our dropping it,
+// 0 = never -- the warning box's source, so a dropped fix is not a problem to report. Written on the
+// submit thread, read by the plugin's status poll; a frame's staleness either way is invisible to a
+// box that refreshes every 2 s. g_vd_fix_drop: drop the dummy from the frame (default on, so a layer
+// under an older plugin that never sets it still drops).
+std::atomic<uint64_t> g_vd_fix_frame{0};
+std::atomic<int>      g_vd_fix_drop{1};
+std::atomic<int>      g_runtime_steamvr{0};      // the runtime below us is SteamVR's; set at instance creation
+std::atomic<uint64_t> g_vd_fix_dropped{0};       // frames the dummy was left out of, for the status line
+int                   g_vd_fix_logged = 0;       // submit thread only: 1 = "kept" logged, 2 = "dropped" logged
 // MONO PROJECTION (see XrLayerAbi.h, set_projection_mono). Set by the plugin on the game thread,
 // read here on the app's render/submit thread; relaxed is enough because a frame late is invisible
 // and there is nothing to order against. g_mono_patched counts projection layers actually rewritten
@@ -120,6 +181,7 @@ std::atomic<float>    g_mono_size{1.f};        // mode 5: picture scale; 1 = as 
 std::atomic<float>    g_mono_up{0.f};          // mode 6: quad shift along head-local UP, metres (- lowers)
 std::atomic<float>    g_mono_pitch{0.f};       // mode 6: quad tilt about local RIGHT, radians (- top toward viewer)
 std::atomic<uint64_t> g_mono_patched{0};
+std::atomic<uint64_t> g_frame_mode_flips{0};   // the Aim Frame's switches to and from mode 7, not logged
 std::atomic<uint64_t> g_batch_refused{0};   // callback returned more than it was offered
 std::atomic<uint64_t> g_runtime_rejects{0}; // runtime refused the frame WITH our layers in it
 std::atomic<uint64_t> g_passthrough_rejects{0}; // refused for a reason that is NOT ours; returned as-is
@@ -242,6 +304,125 @@ bool gate_ok() {
 }
 
 // ============================================================================================
+// Frame timing (dev builds only)
+// ============================================================================================
+//
+// HOW OLD IS EACH PICTURE WHEN IT IS SUBMITTED. xrWaitFrame tells the app "the frame you are about to
+// make will be shown at predictedDisplayTime D"; the app renders for the head pose at D and submits it
+// with xrEndFrame(displayTime = D). If the submit comes later than the runtime planned for, the picture
+// is shown after D and the runtime rotates it to the newer head pose: the picture's EDGE then lags the
+// head (black borders trailing a head turn). Measured with this machine's own clock, so no OpenXR
+// time-conversion extension is needed: per submitted frame, the time from the xrWaitFrame that returned
+// its D to its xrEndFrame, in display periods. Also the runtime's newest prediction minus D, in periods
+// (how many frames the app is behind the runtime's newest frame). One summary line every ~5 s.
+// Compiled out of player builds: the wait wrapper is not even handed out.
+#if HALO_VR_DEV
+std::atomic<PFN_xrWaitFrame> g_next_wait_frame{nullptr};
+
+struct WaitStamp { int64_t predicted; int64_t period; int64_t qpc; };
+constexpr uint32_t kWaitRing = 32;
+WaitStamp        g_wait_ring[kWaitRing];
+uint32_t         g_wait_head = 0;               // next slot to write
+std::atomic_flag g_wait_lock = ATOMIC_FLAG_INIT;
+
+struct TimingWindow {
+    int64_t  start_qpc = 0;
+    uint32_t frames = 0, matched = 0, unmatched = 0, repeats = 0;
+    double   age_sum = 0, age_min = 1e9, age_max = -1e9;     // wait -> end, in periods
+    double   behind_sum = 0;                                // newest prediction - D, in periods
+    uint32_t age_bucket[4] = {};                            // <1, 1-2, 2-3, >=3 periods
+    int64_t  last_display = 0;
+    int64_t  period = 0;
+};
+TimingWindow g_tw;   // touched only on the submit thread (xrEndFrame)
+
+int64_t qpc_now() { LARGE_INTEGER v; QueryPerformanceCounter(&v); return v.QuadPart; }
+double  qpc_ms(int64_t ticks) {
+    static const double s_freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return (double)f.QuadPart; }();
+    return (double)ticks * 1000.0 / s_freq;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrWaitFrame(XrSession session, const XrFrameWaitInfo* wait_info,
+                                                 XrFrameState* state) {
+    PFN_xrWaitFrame next = g_next_wait_frame.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(session, wait_info, state);
+    if (XR_SUCCEEDED(r) && state != nullptr) {
+        const int64_t now = qpc_now();
+        while (g_wait_lock.test_and_set(std::memory_order_acquire)) {}
+        g_wait_ring[g_wait_head % kWaitRing] = {(int64_t)state->predictedDisplayTime,
+                                                (int64_t)state->predictedDisplayPeriod, now};
+        ++g_wait_head;
+        g_wait_lock.clear(std::memory_order_release);
+    }
+    return r;
+}
+
+// Submit thread. The wait whose prediction this frame was made for: an exact match, else the nearest
+// within half a period (UEVR moves a frame's time on by whole periods when the game thread runs ahead).
+void timing_on_end_frame(const XrFrameEndInfo* info) {
+    if (info == nullptr) return;
+    const int64_t now = qpc_now();
+    const int64_t D   = (int64_t)info->displayTime;
+    WaitStamp match{}, newest{};
+    bool found = false;
+    while (g_wait_lock.test_and_set(std::memory_order_acquire)) {}
+    const uint32_t n = g_wait_head < kWaitRing ? g_wait_head : kWaitRing;
+    if (n > 0) newest = g_wait_ring[(g_wait_head - 1) % kWaitRing];
+    int64_t best = INT64_MAX;
+    for (uint32_t i = 0; i < n; ++i) {
+        const WaitStamp& w = g_wait_ring[(g_wait_head - 1 - i) % kWaitRing];
+        const int64_t d = w.predicted > D ? w.predicted - D : D - w.predicted;
+        if (d < best) { best = d; match = w; }
+    }
+    g_wait_lock.clear(std::memory_order_release);
+    if (n > 0 && match.period > 0 && best * 2 <= match.period) found = true;
+
+    TimingWindow& t = g_tw;
+    if (t.start_qpc == 0) t.start_qpc = now;
+    ++t.frames;
+    if (D == t.last_display) ++t.repeats;
+    t.last_display = D;
+    if (newest.period > 0) {
+        t.period = newest.period;
+        t.behind_sum += (double)(newest.predicted - D) / (double)newest.period;
+    }
+    if (found) {
+        ++t.matched;
+        const double age = qpc_ms(now - match.qpc) / ((double)match.period / 1.0e6);
+        t.age_sum += age;
+        if (age < t.age_min) t.age_min = age;
+        if (age > t.age_max) t.age_max = age;
+        ++t.age_bucket[age < 1.0 ? 0 : age < 2.0 ? 1 : age < 3.0 ? 2 : 3];
+    } else {
+        ++t.unmatched;
+    }
+
+    const double window_ms = qpc_ms(now - t.start_qpc);
+    if (window_ms >= 5000.0) {
+        const double period_ms = (double)t.period / 1.0e6;
+        if (t.matched > 0) {
+            logf("timing: %u frames in %.1f s (%.1f submits/s), display period %.2f ms (%.1f Hz); "
+                 "wait->submit %.2f periods avg (min %.2f, max %.2f) [<1:%u 1-2:%u 2-3:%u >=3:%u]; "
+                 "newest prediction - submitted time %.2f periods avg; unmatched %u, repeated times %u",
+                 t.frames, window_ms / 1000.0, t.frames * 1000.0 / window_ms, period_ms,
+                 period_ms > 0 ? 1000.0 / period_ms : 0.0,
+                 t.age_sum / t.matched, t.age_min, t.age_max,
+                 t.age_bucket[0], t.age_bucket[1], t.age_bucket[2], t.age_bucket[3],
+                 t.frames ? t.behind_sum / t.frames : 0.0, t.unmatched, t.repeats);
+        } else {
+            logf("timing: %u frames in %.1f s, none matched a recent xrWaitFrame prediction (unmatched %u)",
+                 t.frames, window_ms / 1000.0, t.unmatched);
+        }
+        const int64_t keep_last = t.last_display;
+        t = TimingWindow{};
+        t.start_qpc = now;
+        t.last_display = keep_last;
+    }
+}
+#endif
+
+// ============================================================================================
 // Wrapped entry points
 // ============================================================================================
 
@@ -249,7 +430,66 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     PFN_xrEndFrame next = g_next_end_frame.load(std::memory_order_acquire);
     if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;   // cannot happen; not a crash if it does
 
-    g_frames_seen.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t frame_no = g_frames_seen.fetch_add(1, std::memory_order_relaxed) + 1;
+#if HALO_VR_DEV
+    timing_on_end_frame(info);
+#endif
+
+    // UEVR'S VIRTUAL DESKTOP FIX, recognised by its dummy layer: a projection whose views are a few
+    // pixels across (UEVR's DUMMY_VIRTUAL_DESKTOP swapchain is 4x4, 2x4 per eye). No game draws a
+    // real view that small. Read from the APPLICATION's list before anything below rewrites it, and
+    // only the first few layers: UEVR pushes the dummy first.
+    //
+    // DROPPED BY DEFAULT. The fix adds that layer and does nothing else, so leaving it out of the
+    // frame is the fix switched off. UEVR cannot be told to keep it off: it checks for Virtual
+    // Desktop's Streamer when the runtime starts, BEFORE it loads "Ignore Virtual Desktop Checks",
+    // so the saved setting never applies and the fix returns at every launch through SteamVR while
+    // the Streamer runs -- even when the headset is on Steam Link. With current Virtual Desktop it
+    // makes head turns judder at a steady frame rate (measured 2026-12-02), and no other runtime
+    // needs it. The plugin's xrlayervdfixdrop=0 keeps it.
+    int vd_drop_idx = -1;
+    if (info != nullptr && info->layers != nullptr) {
+        const uint32_t scan = info->layerCount < 4u ? info->layerCount : 4u;
+        for (uint32_t i = 0; i < scan; ++i) {
+            const XrCompositionLayerBaseHeader* base = info->layers[i];
+            if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+            const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+            if (p->viewCount == 0 || p->views == nullptr) continue;
+            const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
+            if (e.width > 0 && e.width <= 8 && e.height > 0 && e.height <= 8) {
+                // Only with another projection left to show: a frame of the dummy alone is not
+                // ours to empty.
+                bool other_projection = false;
+                for (uint32_t k = 0; k < info->layerCount && !other_projection; ++k) {
+                    const XrCompositionLayerBaseHeader* o = info->layers[k];
+                    other_projection = k != i && o != nullptr && o->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+                }
+                const bool drop = other_projection && g_vd_fix_drop.load(std::memory_order_relaxed) != 0 &&
+                                  g_runtime_steamvr.load(std::memory_order_relaxed) != 0;
+                if (drop) {
+                    vd_drop_idx = (int)i;
+                    g_vd_fix_dropped.fetch_add(1, std::memory_order_relaxed);
+                } else if (g_runtime_steamvr.load(std::memory_order_relaxed) != 0) {
+                    // Kept on SteamVR (xrlayervdfixdrop=0): the case the menu warns about. On any
+                    // other runtime the player ticked it by hand, and it is theirs.
+                    g_vd_fix_frame.store(frame_no, std::memory_order_relaxed);
+                }
+                const int say = drop ? 2 : 1;
+                if (g_vd_fix_logged != say) {
+                    g_vd_fix_logged = say;
+                    if (drop)
+                        logf("UEVR's Virtual Desktop Fix is on (its %dx%d dummy projection layer is in the frame); "
+                             "leaving that layer out, which turns the fix off (xrlayervdfixdrop=0 keeps it).",
+                             e.width, e.height);
+                    else
+                        logf("UEVR's Virtual Desktop Fix is on (its %dx%d dummy projection layer is in the frame) "
+                             "and is being kept. With current Virtual Desktop it makes head turns judder.",
+                             e.width, e.height);
+                }
+                break;
+            }
+        }
+    }
 
     // INCREMENT BEFORE LOADING THE CALLBACK, not after. The clearing side stores null and then spins
     // until this counter reaches zero; if we loaded first and incremented second, a clear could slip
@@ -264,20 +504,25 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     bool     handled = false;
 
     // MONO is a reason to rebuild the layer list on its own, with or without a plugin callback and
-    // with or without extra quads -- so it is read here, ahead of the callback, and folded into the
-    // same "do we patch this frame" decision the quads use. One rebuild path, not two.
-    const int mono = g_projection_mono.load(std::memory_order_relaxed);
+    // with or without extra quads -- so it is folded into the same "do we patch this frame" decision
+    // the quads use. One rebuild path, not two. READ AFTER THE CALLBACK: the plugin may set it from
+    // inside the callback for the very frame being submitted (the Aim Frame switches per presented
+    // frame), and a load taken before the call would apply that a frame late. Without a callback it
+    // is read once, here, as before.
+    int mono = g_projection_mono.load(std::memory_order_relaxed);
 
-    if (info != nullptr && (cb != nullptr || mono != 0)) {
+    // A dropped Virtual Desktop Fix layer is a reason to rebuild the list too, like mono.
+    if (info != nullptr && (cb != nullptr || mono != 0 || vd_drop_idx >= 0)) {
         const XrCompositionLayerBaseHeader* extra[HALOVR_LAYER_MAX_EXTRA_LAYERS];
         const uint32_t n = (cb != nullptr) ? cb(session, info, extra, HALOVR_LAYER_MAX_EXTRA_LAYERS, user) : 0u;
+        mono = g_projection_mono.load(std::memory_order_relaxed);
 
         if (n > HALOVR_LAYER_MAX_EXTRA_LAYERS) {
             // A caller that returned more than it was offered has miscounted, and the array it wrote
             // into is ours. Discard the whole batch rather than trusting any of it: presenting the
             // application's own frame is always a safe answer, and clamping would hide the bug.
             g_batch_refused.fetch_add(1, std::memory_order_relaxed);
-        } else if (n > 0 || mono != 0) {
+        } else if (n > 0 || mono != 0 || vd_drop_idx >= 0) {
             // One combined array. Sized for the runtime's realistic ceiling plus our own; anything
             // beyond it falls through to the untouched frame rather than truncating the
             // APPLICATION's layers, which would be a visible regression for the player.
@@ -318,6 +563,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
 
                 for (uint32_t i = 0; i < info->layerCount; ++i) {
                     const XrCompositionLayerBaseHeader* base = info->layers[i];
+                    if ((int)i == vd_drop_idx) continue;   // UEVR's Virtual Desktop Fix (see the scan above)
 
                     // MODES 3 AND 4 REMOVE A CLASS OF APP LAYER instead of rewriting one. They
                     // exist because mode 1 rewrote every projection frame on 2026-09-08 and the
@@ -333,6 +579,25 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     if (base != nullptr && mono == 3 && base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
                         static bool s_said3 = false;
                         if (!s_said3) { s_said3 = true; logf("mono mode 3: dropping app layer type=%d (first of them)", (int)base->type); }
+                        g_mono_patched.fetch_add(1, std::memory_order_relaxed);
+                        continue;
+                    }
+                    // MODE 7, THE AIM FRAME: drop all of the app's layers. The plugin's own quads carry
+                    // the same eye image and HUD on the frame. EXCEPT a projection of a few pixels: UEVR's
+                    // dummy, which draws nothing and is there because Virtual Desktop composites every
+                    // layer with the top layer's pose. Keeping it keeps that working under the frame.
+                    if (base != nullptr && mono == 7 && base->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+                        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+                        if (p->views != nullptr && p->viewCount >= 1 &&
+                            (int64_t)p->views[0].subImage.imageRect.extent.width *
+                                    p->views[0].subImage.imageRect.extent.height <= 64) {
+                            static bool s_said7 = false;
+                            if (!s_said7) { s_said7 = true; logf("mono mode 7: keeping the app's dummy projection (a few pixels)"); }
+                            combined[w++] = base;
+                            continue;
+                        }
+                    }
+                    if (base != nullptr && mono == 7) {
                         g_mono_patched.fetch_add(1, std::memory_order_relaxed);
                         continue;
                     }
@@ -635,8 +900,179 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
 
     g_cb_inflight.fetch_sub(1, std::memory_order_release);
 
-    if (handled) return result;
-    return next(session, info);
+    if (!handled) result = next(session, info);
+    // Every release counted from here on belongs to the NEXT submit (swapchain_info). Same thread as the
+    // application's copies, which come after this returns.
+    g_release_mark.store(g_release_count.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return result;
+}
+
+// ---- the swapchain table ------------------------------------------------------------------------
+
+SwapchainSlot* swapchain_find(uint64_t handle) {
+    if (handle == 0) return nullptr;
+    for (SwapchainSlot& s : g_swapchains) {
+        if (s.handle.load(std::memory_order_acquire) == handle) return &s;
+    }
+    return nullptr;
+}
+
+struct SwapchainLock {
+    SwapchainLock() { while (g_swapchains_lock.test_and_set(std::memory_order_acquire)) { Sleep(0); } }
+    ~SwapchainLock() { g_swapchains_lock.clear(std::memory_order_release); }
+};
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateSwapchain(XrSession session, const XrSwapchainCreateInfo* create_info,
+                                                       XrSwapchain* swapchain) {
+    PFN_xrCreateSwapchain next = g_next_create_swapchain.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(session, create_info, swapchain);
+    if (XR_SUCCEEDED(r) && swapchain != nullptr && create_info != nullptr) {
+        const uint64_t h = (uint64_t)*swapchain;
+        SwapchainLock lock;
+        SwapchainSlot* free_slot = nullptr;
+        for (SwapchainSlot& s : g_swapchains) {
+            if (s.handle.load(std::memory_order_relaxed) == 0) { free_slot = &s; break; }
+        }
+        if (free_slot != nullptr && h != 0) {
+            free_slot->width.store(create_info->width, std::memory_order_relaxed);
+            free_slot->height.store(create_info->height, std::memory_order_relaxed);
+            free_slot->seq.store(0, std::memory_order_relaxed);
+            free_slot->handle.store(h, std::memory_order_release);   // last: a reader never sees it half-filled
+        } else {
+            g_swapchains_untracked.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    return r;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroySwapchain(XrSwapchain swapchain) {
+    PFN_xrDestroySwapchain next = g_next_destroy_swapchain.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    {
+        // Forgotten BEFORE the runtime destroys it, so the handle value can be reused by the runtime at once.
+        SwapchainLock lock;
+        if (SwapchainSlot* s = swapchain_find((uint64_t)swapchain)) s->handle.store(0, std::memory_order_release);
+    }
+    return next(swapchain);
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrReleaseSwapchainImage(XrSwapchain swapchain,
+                                                             const XrSwapchainImageReleaseInfo* release_info) {
+    PFN_xrReleaseSwapchainImage next = g_next_release_swapchain_image.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(swapchain, release_info);
+    // Counted only once the runtime has accepted it: a failed release left no new picture behind.
+    if (XR_SUCCEEDED(r)) {
+        SwapchainLock lock;
+        if (SwapchainSlot* s = swapchain_find((uint64_t)swapchain)) {
+            s->seq.store(g_release_count.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        }
+    }
+    return r;
+}
+
+// ---- the controller spaces ----------------------------------------------------------------------
+
+struct HandLock {
+    HandLock() { while (g_hand_lock.test_and_set(std::memory_order_acquire)) { Sleep(0); } }
+    ~HandLock() { g_hand_lock.clear(std::memory_order_release); }
+};
+
+// "grip" anywhere in the name = grip; "aim" anywhere, or exactly "pose" (UEVR's aim action) = aim.
+int pose_action_kind(const char* name) {
+    if (name == nullptr) return -1;
+    char low[XR_MAX_ACTION_NAME_SIZE] = {};
+    for (size_t i = 0; i + 1 < sizeof(low) && name[i] != '\0'; ++i) {
+        const char c = name[i];
+        low[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    if (strstr(low, "grip") != nullptr) return 1;
+    if (strstr(low, "aim") != nullptr || strcmp(low, "pose") == 0) return 0;
+    return -1;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateAction(XrActionSet action_set, const XrActionCreateInfo* create_info,
+                                                    XrAction* action) {
+    PFN_xrCreateAction next = g_next_create_action.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(action_set, create_info, action);
+    if (XR_SUCCEEDED(r) && action != nullptr && create_info != nullptr &&
+        create_info->actionType == XR_ACTION_TYPE_POSE_INPUT) {
+        const int kind = pose_action_kind(create_info->actionName);
+        if (kind >= 0 && *action != XR_NULL_HANDLE) {
+            HandLock lock;
+            for (PoseActionSlot& s : g_pose_actions) {
+                if (s.handle.load(std::memory_order_relaxed) == 0) {
+                    s.kind.store(kind, std::memory_order_relaxed);
+                    s.handle.store((uint64_t)*action, std::memory_order_release);
+                    break;
+                }
+            }
+        }
+    }
+    return r;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateActionSpace(XrSession session, const XrActionSpaceCreateInfo* create_info,
+                                                         XrSpace* space) {
+    PFN_xrCreateActionSpace next = g_next_create_action_space.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(session, create_info, space);
+    if (!XR_SUCCEEDED(r) || space == nullptr || create_info == nullptr || *space == XR_NULL_HANDLE) return r;
+
+    int kind = -1;
+    for (const PoseActionSlot& s : g_pose_actions) {
+        if (s.handle.load(std::memory_order_acquire) == (uint64_t)create_info->action) {
+            kind = s.kind.load(std::memory_order_relaxed);
+            break;
+        }
+    }
+    if (kind < 0) return r;
+
+    // Which hand: the subaction path, as text. A space made without one (XR_NULL_PATH) tracks no
+    // single hand and is left out.
+    int hand = -1;
+    PFN_xrPathToString p2s = g_next_path_to_string.load(std::memory_order_acquire);
+    const XrInstance inst = (XrInstance)g_instance.load(std::memory_order_acquire);
+    if (p2s != nullptr && inst != XR_NULL_HANDLE && create_info->subactionPath != XR_NULL_PATH) {
+        char path[XR_MAX_PATH_LENGTH] = {};
+        uint32_t len = 0;
+        if (XR_SUCCEEDED(p2s(inst, create_info->subactionPath, (uint32_t)sizeof(path), &len, path))) {
+            if (strcmp(path, "/user/hand/left") == 0)  hand = 0;
+            if (strcmp(path, "/user/hand/right") == 0) hand = 1;
+        }
+    }
+    if (hand < 0) return r;
+
+    {
+        HandLock lock;
+        for (HandSpaceSlot& s : g_hand_spaces) {
+            if (s.handle.load(std::memory_order_relaxed) == 0) {
+                s.hand.store(hand, std::memory_order_relaxed);
+                s.kind.store(kind, std::memory_order_relaxed);
+                s.serial.store(g_hand_serial.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+                s.handle.store((uint64_t)*space, std::memory_order_release);   // last: never seen half-filled
+                break;
+            }
+        }
+    }
+    logf("controller space: %s hand, %s pose -> %p", hand == 0 ? "left" : "right", kind == 0 ? "aim" : "grip",
+         (void*)*space);
+    return r;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroySpace(XrSpace space) {
+    PFN_xrDestroySpace next = g_next_destroy_space.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    {
+        // Forgotten BEFORE the runtime destroys it, so the plugin never hands the runtime a dead space.
+        HandLock lock;
+        for (HandSpaceSlot& s : g_hand_spaces) {
+            if (s.handle.load(std::memory_order_relaxed) == (uint64_t)space) s.handle.store(0, std::memory_order_release);
+        }
+    }
+    return next(space);
 }
 
 XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateSession(XrInstance instance,
@@ -663,6 +1099,11 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroySession(XrSession session) {
     if (g_session.load(std::memory_order_acquire) == (uint64_t)session) {
         g_session.store(0, std::memory_order_release);
     }
+    {
+        // Its action spaces die with it, whether or not the application destroyed them first.
+        HandLock lock;
+        for (HandSpaceSlot& s : g_hand_spaces) s.handle.store(0, std::memory_order_release);
+    }
     logf("session destroyed (%p)", (void*)session);
     return next(session);
 }
@@ -683,7 +1124,21 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroyInstance(XrInstance instance) {
         g_next_end_frame.store(nullptr, std::memory_order_release);
         g_next_create_session.store(nullptr, std::memory_order_release);
         g_next_destroy_session.store(nullptr, std::memory_order_release);
+        g_next_create_swapchain.store(nullptr, std::memory_order_release);
+        g_next_destroy_swapchain.store(nullptr, std::memory_order_release);
+        g_next_release_swapchain_image.store(nullptr, std::memory_order_release);
+        g_next_create_action.store(nullptr, std::memory_order_release);
+        g_next_create_action_space.store(nullptr, std::memory_order_release);
+        g_next_destroy_space.store(nullptr, std::memory_order_release);
+        g_next_path_to_string.store(nullptr, std::memory_order_release);
         g_next_gipa.store(nullptr, std::memory_order_release);
+        {
+            SwapchainLock lock;
+            for (SwapchainSlot& s : g_swapchains) s.handle.store(0, std::memory_order_release);
+        }
+        HandLock lock;
+        for (HandSpaceSlot& s : g_hand_spaces) s.handle.store(0, std::memory_order_release);
+        for (PoseActionSlot& s : g_pose_actions) s.handle.store(0, std::memory_order_release);
     }
     logf("instance destroyed (%p) -- frames_seen=%llu layers_appended=%llu mono_patched=%llu",
          (void*)instance,
@@ -714,6 +1169,12 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, 
         *function = (PFN_xrVoidFunction)layer_xrEndFrame;
         return XR_SUCCESS;
     }
+#if HALO_VR_DEV
+    if (strcmp(name, "xrWaitFrame") == 0 && g_next_wait_frame.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrWaitFrame;
+        return XR_SUCCESS;
+    }
+#endif
     if (strcmp(name, "xrCreateSession") == 0) {
         *function = (PFN_xrVoidFunction)layer_xrCreateSession;
         return XR_SUCCESS;
@@ -728,6 +1189,35 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, 
     }
     if (strcmp(name, "xrGetInstanceProcAddr") == 0) {
         *function = (PFN_xrVoidFunction)layer_xrGetInstanceProcAddr;
+        return XR_SUCCESS;
+    }
+    // The swapchain table (swapchain_info). Handed out only when the function below us resolved; a
+    // runtime without it gets its own answer, untouched.
+    if (strcmp(name, "xrCreateSwapchain") == 0 && g_next_create_swapchain.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrCreateSwapchain;
+        return XR_SUCCESS;
+    }
+    if (strcmp(name, "xrDestroySwapchain") == 0 && g_next_destroy_swapchain.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrDestroySwapchain;
+        return XR_SUCCESS;
+    }
+    if (strcmp(name, "xrReleaseSwapchainImage") == 0 &&
+        g_next_release_swapchain_image.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrReleaseSwapchainImage;
+        return XR_SUCCESS;
+    }
+    // The controller spaces (hand_space). Same rule: only when the function below us resolved.
+    if (strcmp(name, "xrCreateAction") == 0 && g_next_create_action.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrCreateAction;
+        return XR_SUCCESS;
+    }
+    if (strcmp(name, "xrCreateActionSpace") == 0 &&
+        g_next_create_action_space.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrCreateActionSpace;
+        return XR_SUCCESS;
+    }
+    if (strcmp(name, "xrDestroySpace") == 0 && g_next_destroy_space.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrDestroySpace;
         return XR_SUCCESS;
     }
     return next(instance, name, function);
@@ -782,6 +1272,17 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCr
     g_next_create_session.store  ((PFN_xrCreateSession)  resolve("xrCreateSession"),  std::memory_order_release);
     g_next_destroy_session.store ((PFN_xrDestroySession) resolve("xrDestroySession"), std::memory_order_release);
     g_next_destroy_instance.store((PFN_xrDestroyInstance)resolve("xrDestroyInstance"),std::memory_order_release);
+    g_next_create_swapchain.store((PFN_xrCreateSwapchain)resolve("xrCreateSwapchain"), std::memory_order_release);
+    g_next_destroy_swapchain.store((PFN_xrDestroySwapchain)resolve("xrDestroySwapchain"), std::memory_order_release);
+    g_next_release_swapchain_image.store((PFN_xrReleaseSwapchainImage)resolve("xrReleaseSwapchainImage"),
+                                         std::memory_order_release);
+    g_next_path_to_string.store((PFN_xrPathToString)resolve("xrPathToString"), std::memory_order_release);
+    g_next_create_action.store((PFN_xrCreateAction)resolve("xrCreateAction"), std::memory_order_release);
+    g_next_create_action_space.store((PFN_xrCreateActionSpace)resolve("xrCreateActionSpace"), std::memory_order_release);
+    g_next_destroy_space.store((PFN_xrDestroySpace)resolve("xrDestroySpace"), std::memory_order_release);
+#if HALO_VR_DEV
+    g_next_wait_frame.store((PFN_xrWaitFrame)resolve("xrWaitFrame"), std::memory_order_release);
+#endif
 
     const uint64_t prev = g_instance.exchange((uint64_t)*instance, std::memory_order_acq_rel);
 
@@ -795,6 +1296,23 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCr
          (void*)*instance,
          info->applicationInfo.applicationName,
          (void*)g_next_end_frame.load());
+
+    // WHICH RUNTIME. Only SteamVR's has the Virtual Desktop Fix dropped: that is the one UEVR switches
+    // it on for by itself (when Virtual Desktop's Streamer is running), and the one where it was
+    // measured to judder. On any other runtime a fix the player ticked by hand is left alone.
+    {
+        int steamvr = 0;
+        const auto get_props = (PFN_xrGetInstanceProperties)resolve("xrGetInstanceProperties");
+        XrInstanceProperties props{XR_TYPE_INSTANCE_PROPERTIES};
+        if (get_props != nullptr && XR_SUCCEEDED(get_props(*instance, &props))) {
+            steamvr = strstr(props.runtimeName, "SteamVR") != nullptr ? 1 : 0;
+            logf("runtime: '%s' (Virtual Desktop Fix %s)", props.runtimeName,
+                 steamvr ? "dropped when UEVR turns it on" : "left as UEVR sets it");
+        } else {
+            logf("runtime: properties unavailable (Virtual Desktop Fix left as UEVR sets it)");
+        }
+        g_runtime_steamvr.store(steamvr, std::memory_order_relaxed);
+    }
 
     if (prev != 0) {
         // ONE INSTANCE IS ASSUMED, and this line is here so the assumption is visible if it ever
@@ -854,14 +1372,33 @@ XRAPI_ATTR uint64_t XRAPI_CALL api_frames_seen(void) {
     return g_frames_seen.load(std::memory_order_relaxed);
 }
 
+XRAPI_ATTR uint32_t XRAPI_CALL api_issue_flags(void) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    uint32_t flags = 0;
+    const uint64_t seen = g_vd_fix_frame.load(std::memory_order_relaxed);
+    // ~2 s at 90 Hz. Unticking the fix (or dropping it again) clears the box once that many frames
+    // pass without a kept dummy layer.
+    if (seen != 0 && g_frames_seen.load(std::memory_order_relaxed) - seen < 180) flags |= HALOVR_ISSUE_VD_FIX;
+    return flags;
+}
+
+XRAPI_ATTR int XRAPI_CALL api_set_vd_fix_drop(int on) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    g_vd_fix_drop.store(on != 0 ? 1 : 0, std::memory_order_relaxed);
+    return 1;
+}
+
 XRAPI_ATTR uint64_t XRAPI_CALL api_layers_appended(void) {
     return g_layers_appended.load(std::memory_order_relaxed);
 }
 
 XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
+    uint32_t tracked = 0;
+    for (const SwapchainSlot& s : g_swapchains) tracked += s.handle.load(std::memory_order_relaxed) != 0 ? 1u : 0u;
     _snprintf_s(g_status_line, sizeof(g_status_line), _TRUNCATE,
                 "%s | gate=%s | instance=%p session=%p next_end_frame=%p | frames=%llu "
-                "appended=%llu refused=%llu rejects=%llu | cb=%s | mono=%d patched=%llu",
+                "appended=%llu refused=%llu rejects=%llu passthrough=%llu | cb=%s | mono=%d patched=%llu "
+                "frameflips=%llu | swapchains=%u untracked=%llu releases=%llu",
                 g_build_stamp, g_gate_reason,
                 (void*)g_instance.load(), (void*)g_session.load(),
                 (void*)g_next_end_frame.load(),
@@ -869,9 +1406,13 @@ XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
                 (unsigned long long)g_layers_appended.load(),
                 (unsigned long long)g_batch_refused.load(),
                 (unsigned long long)g_runtime_rejects.load(),
+                (unsigned long long)g_passthrough_rejects.load(),
                 g_cb.load() != nullptr ? "set" : "none",
                 g_projection_mono.load(std::memory_order_relaxed),
-                (unsigned long long)g_mono_patched.load(std::memory_order_relaxed));
+                (unsigned long long)g_mono_patched.load(std::memory_order_relaxed),
+                (unsigned long long)g_frame_mode_flips.load(std::memory_order_relaxed),
+                tracked, (unsigned long long)g_swapchains_untracked.load(std::memory_order_relaxed),
+                (unsigned long long)g_release_count.load(std::memory_order_relaxed));
     return g_status_line;
 }
 
@@ -885,6 +1426,7 @@ const char* mono_mode_name(int m) {
         case 4:  return "ON mode 4: PROJECTION dropped, app quad layers kept";
         case 5:  return "ON mode 5: view[0] to every eye through one re-centred symmetric fov (fov-shift attempt)";
         case 6:  return "ON mode 6: movie as its own head-locked quad, projection dropped (the fix)";
+        case 7:  return "ON mode 7: all app layers dropped, the Aim Frame carries them";
         default: return "OFF";
     }
 }
@@ -896,12 +1438,18 @@ XRAPI_ATTR int XRAPI_CALL api_set_projection_mono(int on) {
     // 0 = off, 1/2 = left/right eye to every view, 3 = drop app quads, 4 = drop the projection,
     // 5 = one view/one re-centred fov (fov-shift attempt), 6 = movie as its own quad (the fix).
     // Anything outside clamps. See mono_mode_name().
-    const int want = (on <= 0) ? 0 : ((on >= 6) ? 6 : on);
+    const int want = (on <= 0) ? 0 : ((on >= 7) ? 7 : on);
     const int prev = g_projection_mono.exchange(want, std::memory_order_relaxed);
     // Say so in the LAYER's log, on change only. The plugin logs what it asked for; this is the
     // record of what the layer actually accepted, plus how many frames it had rewritten up to the
     // flip -- so an OFF line reads as "N frames went mono", not just "switched".
-    if (prev != want) {
+    //
+    // EXCEPT THE AIM FRAME'S OWN SWITCHES (to or from 7): those come from inside xrEndFrame on every
+    // zoom, and the file write here (open, append, close) is not something to do on the submit
+    // thread each time. Counted instead, and the count rides the status line.
+    if (prev != want && (prev == 7 || want == 7)) {
+        g_frame_mode_flips.fetch_add(1, std::memory_order_relaxed);
+    } else if (prev != want) {
         logf("mono projection %s (layers rewritten/dropped so far=%llu)", mono_mode_name(want),
              (unsigned long long)g_mono_patched.load(std::memory_order_relaxed));
     }
@@ -934,6 +1482,31 @@ XRAPI_ATTR int XRAPI_CALL api_set_mono_place(float up_m, float pitch_rad) {
     return 1;
 }
 
+XRAPI_ATTR int XRAPI_CALL api_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height,
+                                             uint64_t* seq, uint64_t* mark) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    const SwapchainSlot* s = swapchain_find((uint64_t)swapchain);
+    if (s == nullptr) return 0;
+    if (width != nullptr) *width = s->width.load(std::memory_order_relaxed);
+    if (height != nullptr) *height = s->height.load(std::memory_order_relaxed);
+    if (seq != nullptr) *seq = s->seq.load(std::memory_order_relaxed);
+    if (mark != nullptr) *mark = g_release_mark.load(std::memory_order_relaxed);
+    return 1;
+}
+
+XRAPI_ATTR XrSpace XRAPI_CALL api_hand_space(uint32_t hand, uint32_t kind) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return XR_NULL_HANDLE;
+    uint64_t best = 0, best_serial = 0;
+    for (const HandSpaceSlot& s : g_hand_spaces) {
+        const uint64_t h = s.handle.load(std::memory_order_acquire);
+        if (h == 0) continue;
+        if (s.hand.load(std::memory_order_relaxed) != (int)hand || s.kind.load(std::memory_order_relaxed) != (int)kind) continue;
+        const uint64_t ser = s.serial.load(std::memory_order_relaxed);
+        if (ser >= best_serial) { best = h; best_serial = ser; }
+    }
+    return (XrSpace)best;
+}
+
 const HaloVrLayerApi g_api = {
     (uint32_t)sizeof(HaloVrLayerApi),
     HALOVR_LAYER_ABI_VERSION,
@@ -948,6 +1521,10 @@ const HaloVrLayerApi g_api = {
     api_set_projection_mono,   // appended after ABI 1; callers size-check before use
     api_set_mono_screen,       // second append; same discipline
     api_set_mono_place,        // third append; same discipline
+    api_swapchain_info,        // fourth append; same discipline
+    api_hand_space,            // fifth append; same discipline
+    api_issue_flags,           // sixth append; same discipline
+    api_set_vd_fix_drop,       // seventh append; same discipline
 };
 
 }   // namespace
