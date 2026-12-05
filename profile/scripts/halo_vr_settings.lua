@@ -3799,6 +3799,14 @@ local ACT = {
                                       "above, but going from all Ultra to all Low or Very Low might get you an extra 10 " ..
                                       "frames or so.")
                      heading("Injection")
+                     print_text_block("- Injected, but nothing shows in the headset (most often on the Microsoft Store / Game Pass " ..
+                                      "version). UEVR asks Windows' default OpenXR runtime for your headset and finds none if that default " ..
+                                      "isn't the app you play through: for example, Meta Horizon Link (the Oculus app) is the default but " ..
+                                      "you play through Steam Link or Virtual Desktop. The Store version hits this most, because the Xbox " ..
+                                      "app starts it with the Windows default. Close the game, make your app the default OpenXR runtime, " ..
+                                      "then launch and inject again. SteamVR: SteamVR Settings > OpenXR > Set SteamVR as OpenXR Runtime. " ..
+                                      "Virtual Desktop: choose VDXR as the OpenXR runtime in the Virtual Desktop Streamer app. Quest Link / " ..
+                                      "Air Link: in the Meta Horizon Link app, Settings > General > OpenXR Runtime, set it as active.")
                      print_text_block("- The game hangs when you inject. Inject at the main menu, never mid-mission. Our " ..
                                       "UEVR build makes the hang much rarer; if it still hangs, close the game, " ..
                                       "relaunch, and inject again.")
@@ -4375,7 +4383,9 @@ local KEYWORDS = {
                        "synchronous spacewarp space warp reprojection motion smoothing steamvr judder jitter " ..
                        "virtual desktop fix troubleshooting troubleshoot help problem fix hang hangs freeze " ..
                        "frozen inject injection one eye black eye controllers not working hands frozen log logs " ..
-                       "bug report resolution scale steam link alvr",
+                       "bug report resolution scale steam link alvr no headset nothing in headset blank black screen " ..
+                       "openxr runtime default runtime meta oculus horizon link quest link air link microsoft store " ..
+                       "game pass xbox app",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
     hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
