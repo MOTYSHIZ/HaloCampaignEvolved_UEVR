@@ -492,8 +492,14 @@ float mag_belt_radius() {
 
 // ================================================================ THE HOOKS
 
+// slide_weapon_ok() && slide_chamber_ok(), sampled on the game thread for reload_engine_fire_suppressed(), which
+// the input hook calls: both resolve the held weapon's table entry, which rewrites static state, may walk the
+// object array on a weapon change, and reads the table that rw_poll() can replace.
+std::atomic<bool> s_fs_slide_chamber{false};
+
 void reload_engine_tick_begin(float dt, bool active) {
     s_gest_dt = dt;
+    s_fs_slide_chamber.store(active && slide_weapon_ok() && slide_chamber_ok(), std::memory_order_relaxed);
     // RELOADHOLD's window, sampled here and again after am_tick below, nowhere else. Above the `active` return on
     // purpose: an engine that switches off mid-reload must close the window rather than leave it standing.
     reload_hold_window_publish();
@@ -1405,7 +1411,7 @@ int reload_engine_fire_suppressed() {
     // A shell in the hand is not a magazine out: the gun still fires what is chambered (the count's gate
     // below decides), so loading one shell at a time never takes the trigger away.
     if (g_cfg.reload_hold_fire && s_reload != ReloadState::Idle && !g_rw_shell_now.load(std::memory_order_relaxed) && !ma_grip_locked()) {
-        if (!(rack && slide_weapon_ok() && slide_chamber_ok())) return 1;
+        if (!(rack && s_fs_slide_chamber.load(std::memory_order_relaxed))) return 1;
         if (s_sl_chamber_left <= 0) return 1;   // the one chambered round is spent (or never was)
     }
     // THE SLIDE: no shot with the chamber open. Dead while the slide is pulled more than a
