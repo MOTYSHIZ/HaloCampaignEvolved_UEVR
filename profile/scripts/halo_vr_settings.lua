@@ -954,12 +954,14 @@ local function end_child() ui_close("child") end
 -- Sizes follow UEVR's own Font Size setting: `s` is 1 at the default 16 px.
 local UI = { base = 16, s = 1, pad_x = 10, pad_y = 6, gap_x = 10, gap_y = 8, win_pad = 14, scroll_w = 16 }
 local fonts = nil   -- { size, body, title, head, icons }: loaded by UI.load_fonts, never while UEVR's menu is drawn
--- FONTS ARE NEVER LOADED WHILE THE MENU IS ON SCREEN. A load makes UEVR rebuild its font atlas, and on D3D12 UEVR
--- frees the old font texture, pipeline and vertex buffers at once (ImGui_ImplDX12_InvalidateDeviceObjects) without
--- waiting for the GPU, which may still be drawing earlier frames of the menu with them. That is a GPU
--- use-after-free; it can fault the driver, and UEVR then crashes uploading the new atlas. So the page only measures
--- here; the loads happen from the game tick, once UEVR's menu has been closed for a while (see the bottom of this
--- file). Until then the page draws in UEVR's own font, and the badges without logos.
+-- ON STOCK UEVR, FONTS ARE NEVER LOADED WHILE THE MENU IS ON SCREEN. A load makes UEVR rebuild its font atlas, and on
+-- D3D12 stock UEVR frees the old font texture, pipeline and vertex buffers at once
+-- (ImGui_ImplDX12_InvalidateDeviceObjects) without waiting for the GPU, which may still be drawing earlier frames of
+-- the menu with them. That is a GPU use-after-free; it can fault the driver, and UEVR then crashes uploading the new
+-- atlas. So there the page only measures; the loads happen from the game tick, once UEVR's menu has been closed for
+-- a while (see the bottom of this file), and until then the page draws in UEVR's own font, without badge logos.
+-- The mod's own UEVR build waits for the GPU before a rebuild and says so through imgui.font_reload_is_safe(); there
+-- draw_page loads the fonts at once, so the page follows a Font Size change while the menu is open (UI.live_fonts).
 UI.load_fonts = function(base)
     -- The brand's typeface, Barlow (SIL OFL 1.1, licence beside it in fonts\): Medium for the page, SemiBold for the
     -- title and headings. Medium, not Regular: thin strokes shimmer in a headset, and UEVR's own Roboto is a Medium.
@@ -3642,6 +3644,10 @@ end
 -- takes focus from the menu, and is not drawn at all when it would run off the screen.
 UI.credits.window = function()
     UI.credits.shown = false
+    -- Our own UEVR build draws this panel beside its window itself, for every page, while its NitsuJack style is
+    -- on. Stock UEVR has no such key and answers "".
+    local okb, brand = pcall(function() return uevr.params.vr:get_mod_value("FrameworkConfig_NitsuJackStyle") end)
+    if okb and brand == "true" then UI.credits.shown = true return end
     local ok, pos, size, disp = pcall(function()
         return imgui.get_window_pos(), imgui.get_window_size(), imgui.get_display_size()
     end)
@@ -3777,11 +3783,15 @@ local ACT = {
                                "settings above still decide your ceiling. This mod's own draw distance setting is on " ..
                                "the Graphics and performance page.")
                  end },
+    -- Only where no panel beside UEVR's window lists them (no room on the screen).
     credits = { id = "act:credits", label = "Credits", notes = "The people behind the mod.",
+                show = function() return not UI.credits.shown end,
                 draw = function()
                     if UI.credits.shown then
                         dim_block("The people behind the mod are listed in the panel at the right of this window.")
                     else
+                        imgui.spacing()
+                        imgui.text_colored("Credits", C.accent_text)
                         dim_block(UI.credits.intro)
                         imgui.spacing()
                         UI.credits.draw_list()
@@ -3796,19 +3806,14 @@ local ACT = {
                     print_text_block("Internal research settings. Wrong values can break aim or cost frame rate.")
                     pop_col(1)
                 end },
-    -- The developer's note and links. A button sends `open:<name>`; the plugin opens only the addresses
-    -- compiled into it (src\features\supportlinks\SupportLinks.cpp), so add a page there AND here.
-    thanks = (function() local me; me = { id = "act:thanks", label = "From the developer: feedback and support links",
-               notes = "Where to report bugs and send feedback, and how to support the mod.",
+    -- Where to report bugs. A button sends `open:<name>`; the plugin opens only the addresses compiled into it
+    -- (src\features\supportlinks\SupportLinks.cpp), so add a page there AND here. The developer's note and the
+    -- support links are in the About panel of the mod's own UEVR build and its injector, not here.
+    thanks = (function() local me; me = { id = "act:thanks", label = "Report bugs and send feedback",
+               notes = "Where to report bugs and send feedback: the Flat2VR Discord.",
                -- glyph: the platform's logo in halo_vr_brand_icons.ttf (Simple Icons, CC0); col: its brand colour
                links = { { name = "discord", label = "Flat2VR Discord", glyph = "\238\128\128", col = 0x5865F2,
-                           url = "discord.com/channels/747967102895390741/1513840962546434158" },
-                         { name = "patreon", label = "Patreon", glyph = "\238\128\129", col = 0x000000,
-                           url = "patreon.com/cw/NitsuJack" },
-                         { name = "kofi",    label = "Ko-fi",   glyph = "\238\128\130", col = 0xFF6433,
-                           url = "ko-fi.com/nitsujack" },
-                         { name = "youtube", label = "YouTube", glyph = "\238\128\131", col = 0xFF0000,
-                           url = "youtube.com/@nitsujack7720" } },
+                           url = "discord.com/channels/747967102895390741/1513840962546434158" } },
                draw = function()
                    me.hover, me.hover_now = me.hover_now, nil
                    -- A badge: the platform's colour, its logo and its name, over one invisible button.
@@ -3853,40 +3858,8 @@ local ACT = {
                            imgui.set_tooltip("Opens " .. l.url .. " in your browser on the desktop")
                        end
                    end
-                   print_text_block("Thanks so much for trying this mod! I've wanted to bring Halo into VR for nearly " ..
-                                    "as long as I've been a VR game developer, and I hope the care and hundreds of " ..
-                                    "hours I've put into this shows.")
-                   imgui.spacing()
                    print_text_block("Please report bugs and send any feedback you have here:")
                    link(me.links[1])
-                   imgui.spacing()
-                   -- THE CALLOUT, boxed so it stands out (meant to be temporary; the links stay outside it). The box
-                   -- is drawn after the text, so its fill is a faint wash; its right edge sits one padding past the
-                   -- text's wrap width, in the gutter before the scrollbar.
-                   local bp = UI.pad_x
-                   local b0 = imgui.get_cursor_screen_pos()
-                   local bw = avail_w() + bp
-                   imgui.indent(bp)
-                   imgui.spacing()
-                   print_text_block("For most of this mod's life it has had no donations at all, and that was fine " ..
-                                    "while I was employed. However, I was recently caught up in mass layoffs, and the hours " ..
-                                    "this mod takes to build and test are hard to keep up without an income. I'd " ..
-                                    "love to keep doing work like this because it's honestly the most fulfilling " ..
-                                    "work I do.")
-                   imgui.spacing()
-                   print_text_block("The mod is free and always will be, with nothing locked behind a tip. If it's " ..
-                                    "given you a good time and you'd like to help, any support goes straight into " ..
-                                    "making time for it. Thank you!")
-                   imgui.spacing()
-                   imgui.unindent(bp)
-                   local by = imgui.get_cursor_screen_pos().y
-                   stroke(b0.x, (b0.y + by) / 2, b0.x + bw, (b0.y + by) / 2, rgba(0x2F9ECF, 0.07), by - b0.y)
-                   stroke(b0.x, b0.y, b0.x + bw, b0.y, C.hairline_bright, 1)
-                   stroke(b0.x, by, b0.x + bw, by, C.hairline_bright, 1)
-                   stroke(b0.x + bw, b0.y, b0.x + bw, by, C.hairline_bright, 1)
-                   stroke(b0.x + 1.5 * UI.s, b0.y, b0.x + 1.5 * UI.s, by, C.accent, 3 * UI.s)
-                   imgui.spacing()
-                   link(me.links[2]); imgui.same_line(); link(me.links[3]); imgui.same_line(); link(me.links[4])
                    if me.opened ~= nil and frame < (me.opened_until or 0) then
                        dim_block("Opened in your browser on the desktop: " .. me.opened.url)
                        dim_block("The game keeps your controls. The page will be there when you take the headset off.")
@@ -4028,9 +4001,8 @@ local PAGES = {
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
     { id = "support", title = "Support",
-      blurb = "Feedback and support links, the credits, logs for a bug report, and the Developer page.",
-      sections = { { name = "From the developer", items = { ACT.thanks } },
-                   { name = "Credits", items = { ACT.credits } },
+      blurb = "Where to send feedback, logs for a bug report, and the Developer page.",
+      sections = { { items = { ACT.thanks, ACT.credits } },
                    { name = "Bug reports", items = { "perflog", "mapbtnlog", ACT.devpage } } },
       advanced = { { "Diagnostics", { "rigfast", "stabilityfixes" } } }, leftovers = true },
     { id = "dev", title = "Developer",
@@ -4358,7 +4330,7 @@ end
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
     ["act:credits"] = "credits thanks contributors contributor authors author people who made made by",
-    ["act:thanks"] = "donate donation tip tips ko-fi kofi patreon youtube discord flat2vr feedback bug report thanks developer",
+    ["act:thanks"] = "discord flat2vr feedback bug report bugs report a bug help contact developer",
     turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
     ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
@@ -4804,6 +4776,11 @@ local function draw_page(body_h)
     local ok, err = pcall(function()
         refresh()
         ensure_fonts()
+        if UI.live_fonts == nil then   -- asked once: nil on stock UEVR, where the function does not exist
+            local ok, safe = pcall(function() return imgui.font_reload_is_safe() end)
+            UI.live_fonts = ok and safe == true
+        end
+        if UI.live_fonts and (fonts == nil or fonts.size ~= UI.base) then UI.load_fonts(UI.base) end
         push_theme()
         push_font(fonts and fonts.body)   -- the whole page and the credits panel; ui_unwind pops it
         if body_h == 0 then UI.credits.window() else UI.credits.shown = false end   -- beside UEVR's window: our own page only
