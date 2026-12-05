@@ -155,6 +155,22 @@ bool write_matrix(int eye, const UEVR_Matrix4x4f& m) {
     return true;
 }
 
+// The slot is UEVR's only while it holds what the API reads. Rebuilding the runtime (Save Bindings,
+// Reinitialize Runtime, a lost XR session) frees it, and the old address then belongs to someone else:
+// writing there would corrupt the heap. Checked before every write.
+bool slot_is_live(int eye, const UEVR_Matrix4x4f& api_now) {
+    return safe_equal(s_slot[eye], &api_now, kMatrixBytes);
+}
+
+void forget_slots() {
+    s_slot[0] = s_slot[1] = nullptr;
+    s_zoomed = false;
+    s_rewrites = 0;
+    API::get()->log_info("[Halo-CampE-UEVR] Aim Frame: UEVR rebuilt its runtime, so the projection it reads has "
+                         "moved; searching again before the next zoom");
+    s_state.store(kIdle, std::memory_order_release);
+}
+
 } // namespace
 
 void aimframeproj_request() {
@@ -169,6 +185,15 @@ bool aimframeproj_failed() { return s_state.load(std::memory_order_acquire) == k
 
 bool aimframeproj_set(float tan_half_h) {
     if (!aimframeproj_ready()) return false;
+    {
+        UEVR_Matrix4x4f now[2]{};
+        api_matrix(UEVR_LEFT_EYE, &now[0]);
+        api_matrix(UEVR_RIGHT_EYE, &now[1]);
+        if (!slot_is_live(0, now[0]) || !slot_is_live(1, now[1])) {
+            forget_slots();   // nothing to put back either: the new runtime built its own projection
+            return false;
+        }
+    }
     if (!(tan_half_h > 0.0f)) {
         if (!s_zoomed) return true;
         s_zoomed = false;
@@ -215,7 +240,12 @@ void aimframeproj_tick() {
         UEVR_Matrix4x4f now{};
         api_matrix(eye == 0 ? UEVR_LEFT_EYE : UEVR_RIGHT_EYE, &now);
         if (now.m[0][0] == s_written[eye].m[0][0]) continue;
-        // UEVR rebuilt. What it built is the new truth to go back to, and the zoom goes on top of it.
+        if (!slot_is_live(eye, now)) {
+            forget_slots();
+            return;
+        }
+        // UEVR rebuilt the projection in place. What it built is the new truth to go back to, and the
+        // zoom goes on top of it.
         s_real[eye] = now;
         write_matrix(eye, s_written[eye]);
         if (++s_rewrites == 1) {
