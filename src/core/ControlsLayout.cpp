@@ -8,6 +8,7 @@
 
 #include <Windows.h>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -258,8 +259,7 @@ void fail(const char* why) {
     if (text != g_last_text) { g_last_text = text; write_layout_file(text); }
 }
 
-bool read_default() {
-    if (g_def_ok) return true;
+bool read_default_once() {
     API::UObject* imc = load_asset_by_path(kDefaultMappingPath);
     if (imc == nullptr) { fail("the default layout asset did not load"); return false; }
     auto* cls = imc->get_class();
@@ -292,6 +292,21 @@ bool read_default() {
     }
 #endif
     return true;
+}
+
+// A failed read is retried with a growing wait (5 s, doubling to 2 min), not on every poll: the load is a
+// blocking asset load, and a build where the asset moved or changed shape would otherwise pay it every 2 s.
+bool read_default() {
+    if (g_def_ok) return true;
+    static std::chrono::steady_clock::time_point s_retry_at{};
+    static int s_failures = 0;
+    const auto now = std::chrono::steady_clock::now();
+    if (s_failures > 0 && now < s_retry_at) return false;
+    if (read_default_once()) { s_failures = 0; return true; }
+    s_failures = s_failures < 6 ? s_failures + 1 : 6;
+    const int wait_s = 5 << (s_failures - 1);
+    s_retry_at = now + std::chrono::seconds(wait_s < 120 ? wait_s : 120);
+    return false;
 }
 
 void rebuild_and_report() {
