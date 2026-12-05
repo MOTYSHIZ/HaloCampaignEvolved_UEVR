@@ -468,3 +468,16 @@ void mag_drop_tick() {
     s_magdrop = TrackedObject{}; s_magdrop_proxy = TrackedObject{}; s_md_follow = false;
     s_magdrop_at = 0;
 }
+
+// Everything dropped goes now, for an engine switching off: mag_drop_tick, which would expire them, no longer
+// runs, and reload_drop_frame would otherwise keep moving a dropped magazine every rendered frame.
+void mag_drop_release() {
+    if (auto* m = s_magdrop.get()) ue_destroy_component(m);
+    if (auto* b = s_magdrop_proxy.get()) ue_destroy_component(b);
+    s_magdrop = TrackedObject{}; s_magdrop_proxy = TrackedObject{}; s_md_follow = false;
+    s_magdrop_at = 0;
+    for (int i = 0; i < kRoundDrops; ++i) {
+        if (auto* r = s_rounddrop[i].get()) ue_destroy_component(r);
+        s_rounddrop[i] = TrackedObject{}; s_rounddrop_at[i] = 0;
+    }
+}

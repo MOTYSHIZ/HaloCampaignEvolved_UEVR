@@ -1844,6 +1844,7 @@ void reload_engine_released() {
     reload_slide_reset();
     sc_teardown("released");
     sp_teardown("released");
+    mag_drop_release();
     g_slide_zone_hot.store(false, std::memory_order_relaxed);
     g_reload_pose_hold_until.store(0, std::memory_order_release);
     // ...and this round's windows: the port push, the shot trim, the slide held forward after a rack.
