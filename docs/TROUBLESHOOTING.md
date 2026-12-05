@@ -1,5 +1,8 @@
 # Troubleshooting
 
+The in-game **Halo VR** menu has a **Troubleshooting** page too: frame rate, injection, motion
+controls and what to send with a bug report, with the link to ask for help at its foot.
+
 ## Install
 
 **Nothing the mod does is happening — no motion controls, and changing settings has no effect.**
@@ -32,7 +35,8 @@ earlier version left behind stays and keeps applying, and that mixed folder is n
 was tested as. If the mod behaves oddly right after an update, this is the first thing to rule out.
 
 You can copy `halo_vr_user.cfg` (your settings) and your calibration files — `halo_vr_calib.cfg`,
-`halo_vr_weapons.cfg`, `halo_vr_handposes.json`, and `halo_vr_vehcams.json` if you edited your vehicle
+`halo_vr_weapons.cfg`, `halo_vr_handposes.json`, `halo_vr_reloads.json` (how each weapon reloads by
+hand), `halo_vr_restposes.txt`, and `halo_vr_vehcams.json` if you edited your vehicle
 cameras — out first and put them back afterwards, but that is
 a convenience and not a guarantee: settings change between releases, and an old value can behave
 differently on a new build. If anything feels wrong after restoring them, delete them and use the
@@ -104,9 +108,10 @@ Check the runtime selection in the UEVR frontend before assuming SteamVR is brok
 between the requested runtime and what is actually running looks exactly like a corrupt install.
 On a SteamVR-only setup, an OpenXR selection has been seen to leave `vrcompositor` never starting.
 That is the one case where trying `Frontend_RequestedRuntime=openvr_api.dll` in the profile's
-`config.txt` is worth it — but expect the control layout to come through wrong on OpenVR, so treat
-it as a diagnostic rather than a fix, and report it. **OpenXR remains the supported runtime**; see
-the README's runtime section.
+`config.txt` is worth it — but OpenVR is not supported: the control layout comes through wrong, and
+the Aim Frame zoom, the crisp reticule, the waypoint markers and the text notes are missing (the mod
+shows a panel saying so at the main menu). Treat it as a diagnostic rather than a fix, and report
+it. **OpenXR is the supported runtime**; see the README's runtime section.
 
 **My antivirus flags the DLL.**
 Injection tooling is exactly what AV heuristics look for. Verify your download against the SHA-256
@@ -153,8 +158,8 @@ Three known causes:
 3. On the **OpenXR** runtime, losing session focus (opening the SteamVR dashboard, an overlay app,
    remoting into the PC) stops controller poses updating at the runtime level. Give the game focus
    and press something to recover. OpenVR is not exposed to this, since it sources poses from the
-   compositor — but it mis-assigns the control layout, which is the worse problem, so OpenXR is
-   the supported runtime and this is a known trade-off rather than a reason to switch.
+   compositor — but the mod does not support OpenVR (wrong control layout, and much of the mod
+   missing), so this is a known trade-off rather than a reason to switch.
 
 **My view is at the wrong height, or Chief crouches when I sit down.**
 Auto height (on by default) puts your view at your real head height above your real floor, and
@@ -215,15 +220,22 @@ this — the built-in default should be changed to whatever survives.
 **The reticle/ring is the wrong colour or too big.**
 `aimmeshcr/cg/cb` and `aimmeshscale` in `halo_vr_user.cfg`, live.
 
-**The scope won't open.**
-The scope needs both hands on the weapon: put your left hand where you'd really hold the front of
+**Zoom won't work.**
+Zooming needs both hands on the weapon: put your left hand where you'd really hold the front of
 the gun — the foregrip on a rifle, the front handle on weapons like the rocket launcher and sentinel
 beam, just under your firing hand on a pistol — and squeeze the left grip until it takes hold (the
-controller buzzes), then hold the left trigger. Without the grip, the left trigger throws a grenade. If a
-weapon never takes hold where you naturally hold it, record its handle with **Calibrate weapon
-grip** on the Halo VR menu's **Calibration** page.
-If it never opens, check that `scope=1` and `twohand=1` (both the defaults) — an old
-`halo_vr_user.cfg` carried over from a previous release is the usual reason for either to be off.
+controller buzzes), then tap or hold the left trigger. Without the grip, the left trigger throws a
+grenade. If a weapon never takes hold where you naturally hold it, record its handle with
+**Calibrate weapon grip** on the Halo VR menu's **Calibration** page.
+
+- **Check two-handed aiming.** `twohand=1` is the default; an old `halo_vr_user.cfg` carried over
+  from a previous release is the usual reason for it to be off.
+- **A tap zooms and stays zoomed.** Tap again to step to the next zoom level or to zoom out, or hold
+  the trigger to zoom only while held. `zoomtaphold=0` gives the flat game's hold-only zoom.
+- **You get a lens on the gun instead of the Aim Frame.** The Aim Frame needs the headset-drawn
+  layer on OpenXR (see the next section). On OpenVR, with `xrlayer=0`, or with **Aim Frame Zoom**
+  unticked (`scopeframe=0`), the older lens takes its place. The lens also needs **Zoom with the
+  left trigger** (`scope=1`, the default) on the **Weapons** page.
 
 **Menus respond to the wrong buttons.**
 Menu handling needs `menudetect=1` (default). In menus, right-controller B is Back and the

@@ -32,17 +32,22 @@ appropriately.
 - **Waypoints in the world** — objective markers sit out in the world in the direction of the
   objective instead of sliding around with your aim, and they're compositor-drawn too, so a wall
   can't hide them.
+- **Motion tracker follows your head** — up on the tracker is where you look, not where the gun
+  points.
 - **Two-handed aiming** — bring your off hand to the weapon's front handle and squeeze its grip: the
   gun is held at both points and steers like a rifle, including weapons whose handle sits off to the
-  side of the barrel. The controller buzzes when it takes hold, and a "Grip" prompt can show when
-  your hand is in reach (Grip guide style in the settings menu).
+  side of the barrel. The controller buzzes when it takes hold. Pistols, the plasma rifle, the
+  needler and the SMG take the grip for zooming but keep one-handed aim.
 - **Aim follows the barrel** — shots go where the weapon's barrel actually points, measured from the
   weapon itself, so there is no aim calibration to do. Most weapons ship with their barrel
   pre-measured.
-- **Weapon scope** — while you're gripping two-handed (pistols too), hold the left trigger to raise
-  a magnified lens on the gun, aimed down the ray your shots actually follow, with the weapon's own
-  zoom sound. Without the grip, the same trigger throws a grenade. Halo's flat zoom (which hides the
-  weapon and masks your view) stays suppressed.
+- **Aim Frame zoom** — while you're gripping two-handed (pistols too), the left trigger zooms with
+  Halo's own zoom, shown on a large frame on your aim line: each weapon's real magnification, zoom
+  levels, art and sound. Tap to zoom and stay zoomed, or hold to zoom while held (see
+  [How to zoom](#how-to-zoom)). Without the grip, the same trigger throws a grenade. It needs the
+  headset-drawn layer on OpenXR; without it, an older magnified lens on the gun takes its place.
+- **Nothing vanishes when you aim away** — the game's culling follows your head, not your gun, so
+  enemies, bodies and effects stay drawn wherever you point.
 - **Player IK** — your first-person arms follow your real hands: the game's own arm skeleton is
   solved to your controllers, with elbows, forearm twist, weapon recoil, the off hand on the
   weapon's grip when you hold it two-handed, and the off hand joining reloads, melees and grenade
@@ -56,7 +61,8 @@ appropriately.
   `halo_vr_handposes.json`.
 - **Manual reload** — on by default: drop the magazine, take a fresh one from your belt with your
   other hand and push it into the gun, then work the slide, pump or charging handle. Each weapon
-  reloads its own way, and the gun's ammo counter shows the rounds you actually have. Set it up per
+  reloads its own way, and the gun's ammo counter shows the rounds you actually have. A part-used
+  magazine let go at your chest is stowed instead of dropped (`reloadstow`). Set it up per
   weapon in the menu's **Manual reload** section (Calibration, in the order a weapon is set up), or
   switch it off there (`reloadvr=0`) for the game's own reload. Originally contributed by
   [blindcowboy24](https://github.com/blindcowboy24).
@@ -68,22 +74,23 @@ appropriately.
   where the gun points. Snap turn supported.
 - **Roomscale** — walk around your play space and Chief walks with you, through the game's own
   movement, so walls and collision still hold him. Your view height follows your real height, ducking
-  in the room crouches him, and your head is kept out of walls. Calibrate height from the in-game
-  menu; each part can be switched off there.
+  in the room crouches him, and your head is kept out of walls. If your view ends up beside Chief, it
+  slides back over him when you jump, start walking or walk with the stick. Calibrate height from the
+  in-game menu; each part can be switched off there.
 - **Vehicles in VR** — your own cameras in every vehicle seat and turret (at your seat, at the
   Chief's head, or behind the vehicle; held level or turning with it), and you aim the vehicle with
   your hand. Every camera is yours to edit in `halo_vr_vehcams.json`. See
   [Controls in vehicles and turrets](#controls-in-vehicles-and-turrets).
 - **VR control layout** — crouch on right-stick-down, equipment on left-X, and the d-pad on the
-  right stick whenever a hand is near your head (or on the left stick while you hold
-  right-stick-up), all remappable. Menu-aware: in menus your right controller's B acts as *back* and
-  the gameplay remaps stand down.
+  right stick whenever a hand is near your head (or, with `mapdpadshift=1`, on the left stick while
+  you hold right-stick-up), all remappable. Menu-aware: in menus your right controller's B acts as
+  *back* and the gameplay remaps stand down.
 - **Cutscenes and sound that work in VR** — pre-rendered cutscenes play on a single flat screen in
   front of you (size adjustable), and positional audio follows your head rather than your gun.
 - **Pose-match calibration** — optional per-hardware tuning: line your controller up with the visual
-  weapon to calibrate grip, record where a weapon's front handle is, and place the scope lens — all
-  armed from the in-game menu and persisting across sessions, with per-weapon adjustments on top
-  (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
+  weapon to calibrate grip, record where a weapon's front handle is, and place the older zoom lens
+  — all armed from the in-game menu and persisting across sessions, with per-weapon adjustments on
+  top (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
 - **In-game settings** — a settings menu in the UEVR overlay (its own **Halo VR** page) edits your personal
   `halo_vr_user.cfg` live, no restart, and the mod never writes over your choices. Calibration can be
   run from the menu too — no keyboard needed. (When a new release lands, install it fresh — see
@@ -98,8 +105,8 @@ appropriately.
   and the same install steps.
 - **UEVR** — [our UEVR build](#uevr-version) (recommended, attached to each release), or stock
   [nightly-01138 or newer](#uevr-version). Older builds render this game black.
-- A VR headset set to the **OpenXR** runtime — the shipped config selects this for you. OpenVR
-  mis-assigns controller bindings; see [Runtime](#runtime-use-openxr) if yours ends up on it.
+- A VR headset set to the **OpenXR** runtime — the shipped config selects this for you. OpenVR is
+  not supported; see [Runtime](#runtime-use-openxr) if yours ends up on it.
 - A VR controller pair. Developed against Quest touch controllers over Steam Link, and used on
   several other setups since.
 
@@ -185,6 +192,8 @@ copy these out of the folder before deleting it and put them back afterwards:
 | `halo_vr_weapons.cfg` | per-weapon adjustments |
 | `halo_vr_handposes.json` | your edited hand poses |
 | `halo_vr_vehcams.json` | your vehicle cameras, if you edited them |
+| `halo_vr_reloads.json` | how each weapon reloads by hand, including your per-weapon reload calibrations |
+| `halo_vr_restposes.txt` | each weapon's resting pose, as the mod learned it in play (it learns it again if deleted) |
 
 Settings get added, renamed and re-tuned between releases, and a value measured against an older
 build can leave you worse off than the new defaults. So treat restoring them as a convenience, not a
@@ -217,9 +226,12 @@ script from there with `-All`.
 
 **The shipped config already selects OpenXR, so a fresh install needs nothing from you.**
 
-If you end up on OpenVR, your controller buttons come through mapped wrong and the control layout
-below won't match what your controllers actually do. Two ways that happens: you installed an earlier
-build, or your UEVR frontend has a runtime selected from another game.
+**OpenVR is not supported.** The game still runs on it, but much of the mod is missing: the Aim
+Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers and the
+text notes all need OpenXR, and your controller buttons come through mapped wrong, so the control
+layout below won't match what your controllers do. The mod says so: a panel under UEVR's screen at
+the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. Two ways you end up on OpenVR:
+you installed an earlier build, or your UEVR frontend has a runtime selected from another game.
 
 To fix it, either pick **OpenXR** in the UEVR frontend before injecting, or set this in
 `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\config.txt`:
@@ -271,19 +283,20 @@ first time the layer loads into the game.
 | Right stick left/right | Snap turn |
 | Hand **near your head** | Right stick becomes the d-pad (turning, crouch and sprint pause until you lower the hand):<br>**D-pad up** — Flashlight<br>**D-pad right** — Switch grenade<br>**D-pad left** — Equipment<br>**D-pad down (hold)** — Drop weapon |
 | Right stick **down** | Crouch |
-| Right stick **click** | Melee — or squeeze a grip and swing that hand (either hand; `meleegrip=0` to swing without the grip) |
+| Right stick **click** | Melee — or squeeze a grip and swing that hand (either hand; `meleegrip=0` to swing without the grip). Zoomed with the sniper or beam rifle, it steps the zoom, as in the flat game |
 | Right trigger | Fire |
-| Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); the controller buzzes when it takes hold. With [manual reload](#configuration): grip at your belt to take a fresh magazine or shell, and grip the slide, pump or charging handle to rack it |
-| Left trigger | Throw grenade — or, while gripping two-handed, hold for the scope (`scopehold=0` to tap it open and shut; `scope`/`scopezoom` to tune) |
+| Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); the controller buzzes when it takes hold. With [manual reload](#configuration): grip at your belt to take a fresh magazine or shell, grip a magazine in the gun to hold it (on weapons that need it, the reload button then releases it), and grip the slide, pump or charging handle to rack it |
+| Left trigger | Throw grenade — or, while gripping two-handed, zoom: **tap** to zoom and stay zoomed (tap again for the next zoom level or to zoom out), **hold** to zoom while held (see [How to zoom](#how-to-zoom)). While your left hand holds something for a reload it throws no grenade, and on a magazine gripped in the gun it releases it |
 | Right grip | Reach over your right shoulder and squeeze to switch weapons; over your left shoulder or at your right hip to put the weapon away and free your hand (squeeze there again to bring it back) |
 | Right A | Jump |
 | Left Y | Switch weapon — with a controller near your head, **pause** instead |
+| Left Y + right B together | **Pause**, and the same again resumes from the pause menu (`pausechord=0` to turn it off) |
 | Left X | Equipment / overshield |
-| Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). **Hold:** the game's interact, weapon swap and get-into-vehicle, as quick as in the flat game (a press longer than 250 ms, `reloadhold`, is never a tap). A weapon without a manual reload, or `reloadvr=0`, leaves B entirely to the game. In menus: **Back** |
+| Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). On weapons set up for it, a tap with a loaded magazine just seated and the slide locked back releases the slide instead. **Hold:** the game's interact, weapon swap and get-into-vehicle, as quick as in the flat game (a press longer than 250 ms, `reloadhold`, is never a tap). A weapon without a manual reload, or `reloadvr=0`, leaves B entirely to the game. Pressed with left Y: **pause**. In menus: **Back** |
 
 ### How to zoom
 
-The scope needs **both hands on the weapon**:
+Zooming needs **both hands on the weapon**:
 
 1. Put your left hand where you'd really hold the front of the weapon, and squeeze the **left
    grip**. Where that is depends on the weapon:
@@ -291,22 +304,36 @@ The scope needs **both hands on the weapon**:
    - **Weapons with an off-centre front handle** — the rocket launcher, sentinel beam, beam rifle,
      spike rifle, shotgun and flak cannon: the handle itself, not the barrel. The mod ships where
      each of those handles sits and moves the grab spot onto it.
-   - **Pistols and other one-handers:** cup the gun at or just under your firing hand.
+   - **Pistols and other one-handers, and the SMG:** cup the gun at or just under your firing hand.
+     The grip is there for zooming; these keep one-handed aim.
 
-   The controller buzzes when it takes hold; for a "Grip" prompt when you're in reach, pick a Grip
-   guide style in the settings menu. If a
+   The controller buzzes when it takes hold. Nothing is drawn to show the grip is in reach unless
+   you pick a **Grip guide style** (the Weapons page's Advanced settings, `grabguidemode`). If a
    weapon's handle isn't where the mod expects, record it once with **Calibrate weapon grip** (see
    [Custom calibration](#custom-calibration)).
-2. **Hold the left trigger.** A magnified lens rises on the gun, and it drops when you let go.
+2. **Tap or hold the left trigger.** Halo's own zoom appears on a large frame on your aim line, the
+   **Aim Frame**, with the weapon's real magnification, zoom levels, art and sound.
+   - A quick **tap** zooms and stays zoomed. Tap again to step to the next zoom level (sniper rifle
+     and beam rifle) or to zoom out.
+   - A longer **hold** zooms while you hold it and zooms out when you let go.
+   - On those two, the right stick click also steps the zoom while zoomed, as in the flat game.
 
-Without the grip, the left trigger throws a grenade instead, so a scope that "won't open" usually
-means the grip hadn't taken hold yet. Letting go of the grip also closes the scope.
+Without the grip, the left trigger throws a grenade instead, so a zoom that "won't open" usually
+means the grip hadn't taken hold yet. Letting go of the grip also ends the zoom.
 
-If it still never appears, check two switches on the **Weapons** page of the **Halo VR** menu (see
-[Configuration](#configuration)): the **weapon scope** must be on (`scope=1`) and **two-handed
-aiming** must be on (`twohand=1`). Both are on by default, so an older `halo_vr_user.cfg` carried
-across from a previous release is the usual reason for either to be off. Prefer to tap the scope
-open and shut rather than hold it? Set `scopehold=0`.
+On the Halo VR menu's **Weapons** page, under **Zoom**: untick **Tap to stay zoomed, hold to zoom
+while held** (`zoomtaphold=0`) to zoom only while the trigger is held, as the flat game does.
+
+**The older lens.** The Aim Frame needs the headset-drawn layer on OpenXR (see
+[Crisp reticule and waypoints](#crisp-reticule-and-waypoints)). On OpenVR, with `xrlayer=0`, or if
+the frame can't take the zoom, a magnified lens rises on the gun instead, while you hold the
+trigger. Untick **Aim Frame Zoom** (`scopeframe=0`) to always use the lens. Only the lens uses
+**How the zoom trigger works** (`scopehold=0` taps it open and shut), **Zoom with the left
+trigger** (`scope`) and the **Old lens zoom** settings under Advanced, such as `scopezoom`.
+
+If zooming never works, check that **Two-handed aiming** is on (`twohand=1`, the default) on the
+**Weapons** page of the **Halo VR** menu (see [Configuration](#configuration)). An older
+`halo_vr_user.cfg` carried across from a previous release is the usual reason for it to be off.
 
 The mod ships with a working calibration out of the box — try it as-is first. If the weapon doesn't
 sit right in your hand, or shots don't land where you're pointing, see **Custom calibration** below.
@@ -339,7 +366,7 @@ Getting into a vehicle seat or a mounted turret gives you **the mod's own vehicl
 | Right A | Banshee trick — flip/roll (still the hard brake in ground vehicles) |
 | Left trigger (hold) | Handbrake — the sharp, quick turn. **In passenger seats: switch weapon** |
 | Right trigger | Fire |
-| Head | Free look, as always. Left Y with a controller near your head still pauses |
+| Head | Free look, as always. Left Y with a controller near your head, or left Y + right B, still pauses |
 
 Good to know:
 
@@ -353,8 +380,8 @@ Good to know:
 - **The left grip and the passenger trigger must be let go once after you sit down** before they
   act, so one held while boarding does nothing.
 - **The opening Pelican ride** is left to the game's own camera.
-- **Don't want the camera panel?** Untick **Camera readout** under Vehicle cameras in Halo VR User
-  Settings, or set `vehcamreadout=0`. `xrtext=0` turns off every text panel.
+- **Don't want the camera panel?** Untick **Camera readout** on the Halo VR menu's **Vehicles**
+  page, or set `vehcamreadout=0`. `xrtext=0` turns off every text panel.
 - **The panel needs the headset-drawn layer** ([Crisp reticule and waypoints](#crisp-reticule-and-waypoints)),
   so on OpenVR, or with `xrlayer=0`, the cameras work but nothing is shown when they change.
 - **Cutscenes and deaths** still use the game's own camera and gamepad controls. That switch is
@@ -414,8 +441,10 @@ keep a copy if you want to try carrying it over: see
 | `aimwidgetgain` | 5 | Brightness of the hosted crosshair (multiplies with `aimwidgettint`). Unlit UI is scaled down by the scene's exposure, so it needs lifting back; lower it if the crosshair blooms |
 | `hudhide` | 0 | Hide the game's original flat crosshair |
 | `turnmode` / `snapdeg` | 1 / 45 | Snap turn on, 45° per step (`turnmode=2` for smooth turning) |
-| `scope` | 1 | Left-trigger weapon scope (magnified lens on the gun) |
-| `scopezoom` | 16 | Scope magnification |
+| `scopeframe` | 1 | Zoom on the Aim Frame, the game's own zoom on your aim line (0 = the older lens on the gun) |
+| `zoomtaphold` | 1 | Tap to stay zoomed, hold to zoom while held (0 = zoomed only while held) |
+| `scope` | 1 | The older lens on the gun, used when the Aim Frame isn't |
+| `scopezoom` | 16 | The older lens's magnification |
 | `xrlayer` / `xrlayernav` | 1 / 1 | Draw the reticule / waypoints with the headset's compositor (0 = draw them in the world) |
 | `cutscenesize` | 0.75 | Size of the cutscene screen (1.0 = edge to edge) |
 
@@ -432,9 +461,11 @@ on your monitor while it is open, so you can use it there with the mouse and key
 
 - **Pages.** Quick setup (the settings most players change first), Comfort, Height and crouch,
   Controls, Weapons, Manual reload, Crosshair and HUD, Vehicles, Calibration, Graphics and performance,
-  Experimental and Support. Each page shows the settings players usually want, with a line of help
-  under each, and keeps the fine tuning in a closed **Advanced settings** section at its foot.
-  Point at a setting for its full description.
+  Troubleshooting, Experimental and Support. Each page shows the settings players usually want, with
+  a line of help under each, and keeps the fine tuning in a closed **Advanced settings** section at
+  its foot. Point at a setting for its full description.
+- **Troubleshooting**: frame rate, injection, motion controls and what to send with a bug report,
+  with the link to ask for help at its foot.
 - **Search.** The box at the top finds any setting by name, help text or everyday words ("bigger
   crosshair", "fps"). Words can come in any order; `"quotes"` keep words together, `-word` leaves one
   out and `OR` finds either. Each result is the setting itself, so you can change it right there, or
@@ -442,13 +473,14 @@ on your monitor while it is open, so you can use it there with the mouse and key
   desk works while the menu is open).
 - **Controls presets** (Controls page, and Quick setup). Pick a whole control layout at once:
   **Default**, **Seated** (roomscale and physical crouch off, view raised to Chief's height) or
-  **Fewer gestures** (buttons instead of swing melee, holsters and manual reload). Change anything
+  **Fewer gestures** (buttons instead of swing melee, holsters and manual reload, and the d-pad on
+  the left stick while you hold right stick up, instead of reaching for your head). Change anything
   and the menu says so, with **Undo changes**. Save your own as a preset: each is a file in the
   profile's `data\Controls Presets` folder, so you can share it (copy your presets out before a fresh
   install). A preset holds your controls only, never your calibration.
-- **Action buttons** (Controls page): put crouch, melee, reload, the scope toggle, equipment, grenade
-  or the d-pad shift on a button of your choice. Press **Rebind**, close the menu, then press the
-  button: it records what your controller actually sends.
+- **Action buttons** (Controls page): put crouch, melee, reload, the older lens's zoom, equipment,
+  grenade or the d-pad shift on a button of your choice. Press **Rebind**, close the menu, then press
+  the button: it records what your controller actually sends.
 - **Manual reload**: its switches and a few basics, then **Calibration**, numbered in the order you
   set a weapon up (belt spot, the magazine in your hand, grab zones, the charge handle, the
   magazine's animations, sounds), then **Advanced**. Hold the weapon you are setting up; each button
@@ -456,8 +488,8 @@ on your monitor while it is open, so you can use it there with the mouse and key
 - **Calibration**: the calibration gestures as buttons, no keyboard needed. Arm one, close the
   menu (controllers don't reach the game while it's open), line your controller up, then **right
   trigger saves & finishes** or **left trigger saves & re-arms** for another pass. Triggers won't
-  fire your weapon while a calibration is armed. The scope's placement is armed from here too, and
-  the resets back to the shipped fit are at the foot of the page.
+  fire your weapon while a calibration is armed. The older lens's placement is armed from here too,
+  and the resets back to the shipped fit are at the foot of the page.
 - **Experimental**: early previews, every one off until you switch it on: a wrist HUD with the
   motion tracker, a grenade throw on grip release, ForceTube gunstock kicks, a vehicle seat camera
   and more, contributed by [blindcowboy24](https://github.com/blindcowboy24). They are works in
@@ -509,7 +541,7 @@ thing to suspect.
 | **Calibrate weapon pose** | **Pose-match** (grip) | Line your controller up with the frozen on-screen weapon, then save. This aligns the weapon's grip to how you actually hold your controller. |
 | **Calibrate weapon pose — THIS WEAPON only** | **Per-weapon pose** | The same gesture, stored as an adjustment for the weapon in your hands. Every other weapon keeps the global fit. |
 | **Calibrate weapon grip (off-centre handles)** | **Front handle** | Click it and the weapon freezes. Put your support hand where that weapon's front handle really is, then click **SAVE grip**. Only the two-handed hold changes. |
-| **Arm per-weapon scope trim** / **Arm BASE scope calibration** | **Scope placement** | The scope pane stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
+| **Arm per-weapon scope trim** / **Arm BASE scope calibration** | **Lens placement** (the older lens, `scopeframe=0`) | The lens stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
 
 **Aim needs no calibration.** Shots follow the weapon's own barrel. If a particular weapon still
 shoots off its barrel for you, hold it steady where it should point and tap `Page Down` to capture
@@ -580,8 +612,10 @@ delete it and recapture rather than fighting it.
   builds a first-person arm pose at all, so there is nothing for the mod's arm solver to drive;
   what the game does draw is a T-pose, which in VR would sit right in front of you. Once you have a
   weapon, putting it away over your shoulder keeps your hands visible.
-- **The scope's lighting can differ from the scene around it.** By default it leaves Lumen lighting
-  out of its picture, for performance; `scopelumen=1` brings it in at a real GPU cost.
+- **The older lens (`scopeframe=0`):** its lighting can differ from the scene around it, because it
+  leaves Lumen lighting out for performance (`scopelumen=1` brings it in at a real GPU cost). It can
+  also jump out of place after shooting or reloading: switch weapons, then close the lens and open
+  it again.
 - **A very quick duck can leave Chief crouched** after you stand back up, because the game's
   controller crouch is a toggle by default. Duck again to stand him up, or turn on the game's
   **Hold to crouch** controller setting.
@@ -590,11 +624,10 @@ delete it and recapture rather than fighting it.
 - **Auto height needs the headset-drawn reticule on OpenXR.** With it switched off (`xrlayer=0`),
   auto height can't find your real floor, so it follows your eye level instead and physical crouch
   stays off.
-- **The scope pane can jump out of place after shooting or reloading.** To fix it for now: switch
-  weapons, then close the scope and open it again. Work in progress.
 - **PureDark's AFW build of UEVR: doubled reticle and waypoint markers.** 0.6.x drew them doubled
-  there. 0.7.0 changes how the mod reads AFW's alternating eyes, but we have no AFW setup to test it
-  on. If they still double, set `xrlayer=0` and `xrlayernav=0`, and please tell us.
+  there. This release reworks how the mod handles AFW's alternating eyes, and we now test with our
+  own AFW build, but we can't promise it is fixed on yours. If they still double, set `xrlayer=0`
+  and `xrlayernav=0`, and please tell us.
 - **Vehicles:** the first time you board a vehicle in a session can hitch once. Rarely, after
   spawning into a vehicle from a checkpoint, the cameras sit in the wrong place; get out and back in.
   The vehicle cameras were developed on the Steam version and have not been tried on the Microsoft

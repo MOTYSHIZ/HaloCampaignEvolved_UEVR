@@ -277,11 +277,12 @@
 
 # ===================================== WEAPON SCOPE (zoom) ======================================
 # Take the two-handed grip with your other hand (where you would really hold the front of the
-# weapon -- see TWO-HANDED AIMING), then squeeze the left trigger to zoom: a magnifying lens
-# appears on your aim line, showing exactly where the shot will go. Without the grip, the left
-# trigger throws a grenade instead. Needs twohand=1 (the default).
+# weapon -- see TWO-HANDED AIMING), then use the left trigger to zoom: Halo's own zoom appears on
+# the Aim Frame on your aim line. Without the grip, the left trigger throws a grenade instead.
+# Needs twohand=1 (the default).
 #
-# 1 = the scope is available (and the trigger no longer triggers Halo's flat zoom on foot).
+# 1 = the older magnifying lens on the gun is available. It is used when the Aim Frame is off
+# (scopeframe=0) or cannot take the zoom, for example on OpenVR.
 #scope=1
 # 1 = zooming shows the game's own zoom, art included, on a large frame on your aim line. 0 = the lens
 # on the gun, as in earlier versions.
@@ -1278,23 +1279,14 @@
 #armhideall=1
 
 # ---------------------------------------------------------------- VR RELOAD
-# Two-stage reload. Press reload to DROP the mag -- the game is NOT told to
-# reload yet -- then physically fetch a fresh one from your belt and bring it
-# to the gun. The game's reload fires at the moment the mag goes in.
+# Manual reload. Tap reload to drop the magazine, take a fresh one from your
+# belt with your other hand, push it into the gun, then work the slide, pump
+# or charging handle. The trigger is dead while the magazine is out.
 #
-# Halo's reload is one atomic animation with no magazine object to manipulate,
-# so the physicality cannot come from the game. It comes from step one taking
-# the gun away: while the mag is out the trigger is dead and you have to do
-# something about it.
+# The game's own reload runs at the drop, out of sight. The gun stays empty
+# until your hands have finished, and its counter shows the rounds you loaded.
 #
-#   IDLE     -- press reload      --> MAG_OUT   (fire suppressed)
-#   MAG_OUT  -- left hand at belt + grip --> MAG_HELD
-#   MAG_OUT  -- press reload again --> IDLE     (cancel, mag re-seats)
-#   MAG_HELD -- release grip      --> MAG_OUT   (dropped it)
-#   MAG_HELD -- hand to the gun   --> reload fires, back to IDLE
-#
-# No timeout: it holds indefinitely. But it always releases on the kill switch,
-# in vehicles/cutscenes/death, and during calibration.
+# No time limit. It stands down in vehicles, cutscenes, death and calibration.
 #
 # ON BY DEFAULT. The menu's Manual reload section has its switches, its calibrations and its
 # advanced settings. 0 gives you the game's own reload.
