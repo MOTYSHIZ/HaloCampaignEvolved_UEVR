@@ -422,14 +422,6 @@
 # Lens reticle colour. Red, green and blue of the etched reticle in the lens, from 0 to 1.
 #scopereticletint=0.02,0.02,0.02
 
-# ----------------------------------------------------------------- THIRD-PERSON BODY (tpbody)
-# Forward offset. Moves the third-person body forward along the way it faces, in centimetres; negative
-# moves it back. 0 leaves it where the game puts it.
-#tpbodyfwd=0
-# Third-person body shadow. 0 keeps the shown body from casting a shadow, since the game already casts
-# one for your body; 1 lets it cast its own.
-#tpbodyshadow=0
-
 # ------------------------------------------------------------------------ MANUAL RELOAD (reloadvr)
 # Manual reload: each weapon keeps its own reload state (0 the old memory, 1 per weapon type, 2 per weapon, 3 per weapon across a level load).
 #reloadstate=1
