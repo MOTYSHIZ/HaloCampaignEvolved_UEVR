@@ -110,6 +110,12 @@ appropriately.
 - A VR controller pair. Developed against Quest touch controllers over Steam Link, and used on
   several other setups since.
 
+> [!WARNING]
+> **Cracked or pirated copies of the game are not tested and not supported.** This mod is developed
+> and tested against the Steam and Microsoft Store / Game Pass releases only. Much of what it does
+> depends on the exact layout of the game's own binary, which an unofficial build changes, so
+> expect features to be broken or missing, and expect that a report from one can't be diagnosed.
+
 > **If motion controls do nothing, press a trigger or a face button once, in game.** UEVR withholds
 > real controller poses until it has seen controller *input* — waving a controller around is not
 > enough to start it. One click is often the whole fix, and it costs nothing to try before anything
