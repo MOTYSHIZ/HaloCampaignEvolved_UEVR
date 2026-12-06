@@ -261,6 +261,13 @@ const FeatureRow kFeatures[] = {
       "",
       "grenadecode,grenadeswallowlog",
       "", FEATURE_INT(grenade_swallow) },
+    // The third-person body below the neck (features/tpbody). DevExperimental: a first test of whether the
+    // game's full body can stand in for its first-person legs stub, which has no chest.
+    { "tpbody", 1, Tier::DevExperimental, "Arms", "Third-person body",
+      "Shows the game's full third-person body below your neck instead of the first-person legs, so you see a chest when you look down. Its head and arms stay hidden.",
+      "tpbodyfwd,tpbodyshadow",
+      "",
+      "", FEATURE_INT(tp_body) },
     { "holsterpollthrow", 1, Tier::Experimental, "Melee and grenades", "Grenade throw on release",
       "A grenade leaves your hand the instant you open your grip, and the pouches show your real grenade counts.",
       "",
@@ -636,6 +643,7 @@ static const EffectiveKey kEffectiveKeys[] = {
     { "meleeswing",       [] { return (double)g_cfg.melee_swing; } },
     { "meleeleft",        [] { return (double)g_cfg.melee_left; } },
     { "grenadeswallow",   [] { return (double)g_cfg.grenade_swallow; } },
+    { "tpbody",           [] { return (double)g_cfg.tp_body; } },
     { "holster",          [] { return (double)g_cfg.holster_enabled; } },
     { "holsterpollthrow", [] { return (double)g_cfg.holster_poll_throw; } },
     { "scope",            [] { return (double)g_cfg.scope_enabled; } },

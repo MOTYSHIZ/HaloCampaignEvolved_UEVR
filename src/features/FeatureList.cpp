@@ -67,6 +67,7 @@ extern const FeatureHooks kStabilityFixesHooks;
 extern const FeatureHooks kWorldScaleFollowHooks;
 extern const FeatureHooks kGrenadeGunHoldHooks;
 extern const FeatureHooks kHandSmoothHooks;
+extern const FeatureHooks kTpBodyHooks;
 
 namespace {
 
@@ -94,6 +95,7 @@ const FeatureHooks* const kFeatureListStorage[] = {
     &kGrenadeGunHoldHooks,
     // handsmooth after palettewpn: its pose_latched slot must answer only when the latch did not.
     &kHandSmoothHooks,
+    &kTpBodyHooks,
     nullptr,   // end marker: keeps the array non-empty in a build with every feature folder removed
 };
 // The tables, without the end marker. A span, so a build with no feature at all still compiles and every

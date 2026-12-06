@@ -1354,6 +1354,13 @@
     // the LEFT hand's A-face action is down, grenade_code is stripped from the pad (measured: left
     // X arrives as 0x2000 and the game throws on it). The raw code is logged the first time.
     int   grenade_swallow = 0;
+    // tpbody: the third-person body as the VR body below the neck (features/tpbody/TpBody.hpp). The game's
+    // own first-person body is a legs stub with no chest; this shows the third-person mesh instead, with
+    // its head and arms hidden, and hides the stub. tpbodyfwd moves it forward along the body's facing,
+    // UE cm; tpbodyshadow 0 = the shown body casts no shadow (the game's own shadow mesh already does).
+    int   tp_body = 0;
+    float tp_body_fwd = 0.0f;
+    int   tp_body_shadow = 0;
     // worldscalefollow: rig_scale follows UEVR's VR_WorldScale (100 x it), so the arms and the weapon
     // carry match the world UEVR draws. See features/worldscalefollow/WorldScaleFollow.hpp.
     int   world_scale_follow = 0;
