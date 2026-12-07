@@ -3563,9 +3563,14 @@ local num_of = Presets.num_of
 -- Settings that only make sense in one mode show only in that mode (search still finds them). Each condition remembers
 -- what it tests, so a row shown because a search went to it can say why the page usually hides it.
 JUMP.why = setmetatable({}, { __mode = "k" })
+-- Turning is a MODE PICKER, not a feature switch: snap and smooth have one setting each, and a player in the
+-- other mode still needs to see that it exists. Hiding smoothdps put it out of reach of anyone on snap turn
+-- (the default) -- a page places it, so it is not a leftover under Support either, and nothing said where it
+-- had gone. So these rows stay on the page greyed out with their mode named (keep = true). Sub-options of a
+-- switch that is OFF go on hiding: the switch itself is right there to turn on.
 local function when_turn(m)
     local f = function() local v = num_of("turnmode"); return v == nil or v == m end
-    JUMP.why[f] = { key = "turnmode", value = m }
+    JUMP.why[f] = { key = "turnmode", value = m, keep = true }
     return f
 end
 local function when_on(key)
@@ -3579,18 +3584,39 @@ local function when_off(key)
     JUMP.why[f] = { key = key, on = false }
     return f
 end
-function JUMP.why_text(fn)
+-- The dependency a condition tests, worded for the middle of a sentence: 'when "Turn style" is Smooth turn'.
+-- Fields of JUMP rather than locals of the chunk: the main chunk is at Lua's 200-local limit.
+function JUMP.why_clause(fn)
     local w = JUMP.why[fn]
-    if w == nil then return "This page shows it only in some setups; it is here because you went to it." end
+    if w == nil then return nil end
     local e = find_entry(w.key)
     local name = e ~= nil and label_for(e) or w.key
     if w.value ~= nil then
         local h = HINTS[w.key]
         local choice = h ~= nil and h.items ~= nil and h.items[w.value + 1] or tostring(w.value)
         choice = tostring(choice):gsub("^%d+%s*%-%s*", "")
-        return 'Used only when "' .. name .. '" is ' .. choice .. '. Shown here because you went to it.'
+        return 'when "' .. name .. '" is ' .. choice
     end
-    return 'Used only while "' .. name .. '" is ' .. (w.on and "on" or "off") .. '. Shown here because you went to it.'
+    return 'while "' .. name .. '" is ' .. (w.on and "on" or "off")
+end
+
+-- Does an unmet condition keep its row on the page (greyed), instead of hiding it?
+function JUMP.keeps(fn)
+    local w = JUMP.why[fn]
+    return w ~= nil and w.keep == true
+end
+
+-- A row the page keeps and greys out: what to change to use it, with no mention of searching.
+function JUMP.need_text(fn)
+    local c = JUMP.why_clause(fn)
+    if c == nil then return nil end
+    return "Used only " .. c
+end
+
+function JUMP.why_text(fn)
+    local c = JUMP.why_clause(fn)
+    if c == nil then return "This page shows it only in some setups; it is here because you went to it." end
+    return "Used only " .. c .. ". Shown here because you went to it."
 end
 
 -- ---------------------------------------------------------------- credits
@@ -4124,26 +4150,41 @@ end
 -- A custom row (a button, the preset picker): drawn, and found by a search's "Go to" like any setting.
 local function draw_item(it)
     local spec = (type(it) == "string") and { key = it } or it
-    local why = nil
+    local why, need = nil, nil
     if spec.show ~= nil and not spec.show() then
-        -- Hidden in the current mode, but a search went to it: show it while you stay on the page, and say why it
-        -- is usually hidden (the search list shows it either way, so going to it must too).
-        local id = spec.key or spec.id
-        if not (JUMP.wants(id) or (JUMP.land ~= nil and JUMP.land.id == id)) then return end
-        why = JUMP.why_text(spec.show)
+        if JUMP.keeps(spec.show) then
+            -- A mode's own setting: kept on the page, greyed, naming the mode it belongs to. See when_turn.
+            need = JUMP.need_text(spec.show)
+        else
+            -- Hidden in the current mode, but a search went to it: show it while you stay on the page, and say why it
+            -- is usually hidden (the search list shows it either way, so going to it must too).
+            local id = spec.key or spec.id
+            if not (JUMP.wants(id) or (JUMP.land ~= nil and JUMP.land.id == id)) then return end
+            why = JUMP.why_text(spec.show)
+        end
     end
+    -- A dependency notice goes ABOVE the control, as draw_entry's own "Needs X on" does, so it is read before
+    -- the slider is dragged. A search's note stays below the row, where it already was.
     if spec.key ~= nil then
         local e = find_entry(spec.key)
-        if e ~= nil then draw_entry(e, "user") end   -- draw_entry answers a jump itself
+        if e ~= nil then
+            if need ~= nil then imgui.text_colored(need, C.warn) end
+            local dis = begin_disabled(need ~= nil)
+            draw_entry(e, "user")                    -- draw_entry answers a jump itself
+            end_disabled(dis)
+        end
         if why ~= nil then dim_block(why) end
         return
     end
+    if need ~= nil then imgui.text_colored(need, C.warn) end
+    local dis = begin_disabled(need ~= nil)
     JUMP.before(spec.id)
     local p0 = imgui.get_cursor_screen_pos()
     imgui.push_id(spec.id)
     if spec.draw ~= nil then spec.draw() end
     imgui.pop_id()
     JUMP.after(spec.id, p0)
+    end_disabled(dis)
 end
 
 local function section_title(name)
