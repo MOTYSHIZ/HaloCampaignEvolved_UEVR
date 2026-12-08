@@ -3337,15 +3337,48 @@ local function num_of(key) return tonumber(user_value(key)) end
 -- change one, the name box moves to "User Preset N". Saved presets are one file each in data\Controls Presets, so they
 -- can be shared; a key a saved file does not name keeps your current value, so an older preset still means what it
 -- meant. The menu remembers which preset you chose and says when your settings have moved away from it.
+-- The scheme follows MCC VR's (input_preset.cpp): every button and action binding, turning, the head d-pad, physical
+-- crouch, roomscale and how the view is brought back over the Spartan, each gesture with its tuning (melee, two-handed
+-- grab and steadiness, holsters and where they sit, reload), controller vibration and the vehicle seat controls.
+-- Calibration (height, weapon fit, zoom placement, reload poses) and display settings stay out. A saved file names
+-- every key below, so its values stay what you saved when a release changes a default.
 local PRESET_DIR = "Controls Presets"
-local SCHEME = { "turnmode", "snapdeg", "smoothdps", "turndz",
-    "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "maprstickdown", "mapfrom", "mapto", "rgripswallow",
-    "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "binddpadshift", "mapmenuback",
-    "grenadefrom", "gripexclusive",
-    "twohand", "meleeswing", "meleegrip", "meleeleft", "holster", "holstergren", "holstergrenhand",
-    "scopehold", "reloadvr", "slidevr", "reloadhold",
-    "roomscale", "hmdleash", "heightmode", "heightcrouch", "heightstickcrouch",
-    "vehaim", "vehstick", "vehctrlclick", "vehseatgrip", "vehpassswap" }
+local SCHEME = {
+    -- Turning.
+    "turnmode", "snapdeg", "smoothdps", "turndz",
+    -- Buttons: remaps, the mod's action buttons, and which button each action sends.
+    "vrmapping", "maprstickup", "mapdpadshift", "maprstickdown", "mapfrom", "mapto", "rgripswallow", "rgripmask",
+    "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "binddpadshift",
+    "mapmenuback", "grenadefrom", "grenadeaction", "gripexclusive", "meleemask", "holsterswapmask", "holsterthrowmask",
+    "holstergswitchmask", "reloadmask", "reloadgrip",
+    -- Reaching for your head: the d-pad and the pause.
+    "dpadhead", "dpadheadcm", "dpadheadhyst", "dpadheaddwell", "pausehead", "pausechord",
+    -- Zoom.
+    "scopehold", "zoomtaphold", "zoomtapms",
+    -- Two-handed aiming and its steadiness.
+    "twohand", "twohandgrabms", "twohanddeny", "handsmoothline", "handsmoothlinestrength", "handsmoothlinebeta",
+    "handsmoothlinezoom1strength", "handsmoothlinezoom1beta", "handsmoothlinezoom2strength", "handsmoothlinezoom2beta",
+    -- Melee by swinging, and its direction.
+    "meleeswing", "meleegrip", "meleeleft", "meleedisp", "meleespeed", "meleefwd", "meleeext", "meleereach",
+    "meleemaxspeed", "meleemaxreach", "meleetau", "meleecooldown", "meleehold", "meleeaimmode", "meleeaimhold",
+    "meleeaimramp",
+    -- Holsters and grenade pouches: whether they are on, how close you reach, and where they sit on you.
+    "holster", "holstergren", "holstergrenhand", "holsterradius", "holstergradius", "holsterrs", "holsterls",
+    "holsterrh", "holsterlc", "holsterrc", "stabilitygrenminthrow", "holsteraimhold", "holsteryawdead",
+    "holsteryawrate", "holsteryawlookdown", "holsteryawcatch", "holsterneckdown", "holsterneckback",
+    -- Manual reload and racking the slide.
+    "reloadvr", "slidevr", "reloadhold", "reloadwithhold", "reloadtimeout", "reloadcancel", "reloadnofire",
+    "reloadjoin", "reloadbeltdrop", "reloadbeltrad",
+    -- Vibration.
+    "reloadhaptic", "reloadhapticamp", "holsterhaptic",
+    -- Standing or seated: roomscale, bringing the view back over the Spartan, the game camera, height and crouch.
+    "roomscale", "roomscalethrottle", "roomscalethrottleysign", "roomscalegain", "roomscalemin", "roomscaledz",
+    "roomscalerecenterjump", "roomscalerecenterjumptime", "roomscalerecenterstart", "roomscalerecenterstarttime",
+    "roomscalerecenterwalk", "roomscalerecenterwalkspeed", "hmdleash", "hmdleashlat", "hmdleashvert",
+    "heightmode", "heightcrouch", "heightcrouchfrac", "heightstickcrouch",
+    -- Vehicle seats.
+    "vehaim", "vehstick", "vehorbitrate", "vehorbitreturn", "vehcamresethold", "vehctrlclick", "vehseatgrip",
+    "vehpassswap" }
 local SCHEME_SET = {}
 for _, k in ipairs(SCHEME) do SCHEME_SET[k] = true end
 
@@ -3542,9 +3575,11 @@ local function draw_presets(full)
         if name == nil and trim(preset_ui.name or "") ~= "" then
             imgui.text_colored("A name uses letters, digits, spaces, - and _, and is not a built-in's.", C.warn)
         end
-        dim_block("A preset holds your buttons, turning, gestures, reload, holsters, seated or standing play and " ..
-                  "vehicle controls, never your calibration. Saved presets are files in the profile's " ..
-                  "data\\Controls Presets folder: copy one to share it, and copy them out before a fresh install.")
+        dim_block("A preset holds your whole control scheme: everything on this page, the two-handed, zoom, melee " ..
+                  "and holster settings on Weapons, the Manual reload switches and vibration, and the seat controls " ..
+                  "on Vehicles. Never your calibration, crosshair or graphics. A saved preset keeps its values when " ..
+                  "an update changes a default. Saved presets are files in the profile's data\\Controls Presets " ..
+                  "folder: copy one to share it, and copy them out before a fresh install.")
     end
     imgui.pop_id()
 end
@@ -3563,9 +3598,14 @@ local num_of = Presets.num_of
 -- Settings that only make sense in one mode show only in that mode (search still finds them). Each condition remembers
 -- what it tests, so a row shown because a search went to it can say why the page usually hides it.
 JUMP.why = setmetatable({}, { __mode = "k" })
+-- Turning is a MODE PICKER, not a feature switch: snap and smooth have one setting each, and a player in the
+-- other mode still needs to see that it exists. Hiding smoothdps put it out of reach of anyone on snap turn
+-- (the default) -- a page places it, so it is not a leftover under Support either, and nothing said where it
+-- had gone. So these rows stay on the page greyed out with their mode named (keep = true). Sub-options of a
+-- switch that is OFF go on hiding: the switch itself is right there to turn on.
 local function when_turn(m)
     local f = function() local v = num_of("turnmode"); return v == nil or v == m end
-    JUMP.why[f] = { key = "turnmode", value = m }
+    JUMP.why[f] = { key = "turnmode", value = m, keep = true }
     return f
 end
 local function when_on(key)
@@ -3579,18 +3619,39 @@ local function when_off(key)
     JUMP.why[f] = { key = key, on = false }
     return f
 end
-function JUMP.why_text(fn)
+-- The dependency a condition tests, worded for the middle of a sentence: 'when "Turn style" is Smooth turn'.
+-- Fields of JUMP rather than locals of the chunk: the main chunk is at Lua's 200-local limit.
+function JUMP.why_clause(fn)
     local w = JUMP.why[fn]
-    if w == nil then return "This page shows it only in some setups; it is here because you went to it." end
+    if w == nil then return nil end
     local e = find_entry(w.key)
     local name = e ~= nil and label_for(e) or w.key
     if w.value ~= nil then
         local h = HINTS[w.key]
         local choice = h ~= nil and h.items ~= nil and h.items[w.value + 1] or tostring(w.value)
         choice = tostring(choice):gsub("^%d+%s*%-%s*", "")
-        return 'Used only when "' .. name .. '" is ' .. choice .. '. Shown here because you went to it.'
+        return 'when "' .. name .. '" is ' .. choice
     end
-    return 'Used only while "' .. name .. '" is ' .. (w.on and "on" or "off") .. '. Shown here because you went to it.'
+    return 'while "' .. name .. '" is ' .. (w.on and "on" or "off")
+end
+
+-- Does an unmet condition keep its row on the page (greyed), instead of hiding it?
+function JUMP.keeps(fn)
+    local w = JUMP.why[fn]
+    return w ~= nil and w.keep == true
+end
+
+-- A row the page keeps and greys out: what to change to use it, with no mention of searching.
+function JUMP.need_text(fn)
+    local c = JUMP.why_clause(fn)
+    if c == nil then return nil end
+    return "Used only " .. c
+end
+
+function JUMP.why_text(fn)
+    local c = JUMP.why_clause(fn)
+    if c == nil then return "This page shows it only in some setups; it is here because you went to it." end
+    return "Used only " .. c .. ". Shown here because you went to it."
 end
 
 -- ---------------------------------------------------------------- credits
@@ -3919,11 +3980,31 @@ local PAGES = {
                                "aimwidgetscale", { key = "scopehold", show = when_off("scopeframe") },
                                { key = "zoomtaphold", show = when_on("scopeframe") }, "reloadvr", "vehaim", ACT.height } } } },
     { id = "comfort", title = "Comfort",
-      blurb = "Turning, moving around your room, steady hands and cutscenes.",
+      blurb = "Walls, steady hands and cutscenes.",
       sections = {
+          { name = "Walls", items = { "headblock" } },
+          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
+          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
+      advanced = {
+          { "Walls", { "headblockradius" } },
+          { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
+                                "handsmoothdcut", "handsmoothmelee" } },
+          { "Cutscenes", { "cutscenepitch" } },
+} },
+    { id = "height", title = "Height",
+      blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
+      sections = {
+          { name = "Height", items = { "heightcal", ACT.height, "heightmode", "heighttrim" } } },
+      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
+    -- As MCC VR's Controls page: the preset first, then the scheme's movement settings (turning, roomscale, crouch),
+    -- then the buttons. The gestures' own settings stay on Weapons, Manual reload and Vehicles, and the preset says so.
+    { id = "controls", title = "Controls",
+      blurb = "Your control scheme: presets, turning, moving in your room, crouching and buttons.",
+      sections = {
+          { items = { ACT.presets_full } },
           { name = "Turning", items = { "turnmode", { key = "snapdeg", show = when_turn(1) },
                                         { key = "smoothdps", show = when_turn(2) } } },
-          { name = "Moving in your room", items = { "roomscale", "headblock",
+          { name = "Moving in your room", items = { "roomscale",
                                                     { key = "hmdleash", show = function() return num_of("roomscale") == 0 end },
                                                     { key = "roomscalerecenterjump", show = when_on("roomscale") },
                                                     { key = "roomscalerecenterjumptime", show = function() return when_on("roomscale")() and when_on("roomscalerecenterjump")() end },
@@ -3931,31 +4012,15 @@ local PAGES = {
                                                     { key = "roomscalerecenterstarttime", show = function() return when_on("roomscale")() and when_on("roomscalerecenterstart")() end },
                                                     { key = "roomscalerecenterwalk", show = when_on("roomscale") },
                                                     { key = "roomscalerecenterwalkspeed", show = function() return when_on("roomscale")() and when_on("roomscalerecenterwalk")() end } } },
-          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
-          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
-      advanced = {
-          { "Turning", { "turndz" } },
-          { "Roomscale", { "roomscalethrottle", "roomscalegain", "roomscalemin", "roomscaledz", "roomscalethrottleysign" } },
-          { "Walls and the game camera", { "headblockradius", "hmdleashlat", "hmdleashvert" } },
-          { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
-                                "handsmoothdcut", "handsmoothmelee" } },
-          { "Cutscenes", { "cutscenepitch" } },
-} },
-    { id = "height", title = "Height and crouch",
-      blurb = "Your view height, playing seated, and crouching by ducking for real.",
-      sections = {
-          { name = "Height", items = { "heightcal", ACT.height, "heightmode", "heighttrim" } },
           { name = "Crouching", items = { "heightcrouch", { key = "heightcrouchfrac", show = when_on("heightcrouch") },
-                                          "heightstickcrouch" } } },
-      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
-    { id = "controls", title = "Controls",
-      blurb = "Control presets, the mod's action buttons and button gestures.",
-      sections = {
-          { items = { ACT.presets_full } },
+                                          "heightstickcrouch" } },
           { name = "Action buttons", items = { ACT.binds } },
           { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "pausechord",
                                                      "rgripswallow", "gripexclusive", "vrmapping" } } },
       advanced = {
+          { "Turning", { "turndz" } },
+          { "Roomscale", { "roomscalethrottle", "roomscalegain", "roomscalemin", "roomscaledz", "roomscalethrottleysign" } },
+          { "The game camera when roomscale is off", { "hmdleashlat", "hmdleashvert" } },
           { "The d-pad by your head", { "dpadheadcm", "dpadheadhyst", "dpadheaddwell" } },
           { "Sticks", { "mapdpaddz", "maprstickdz", "maprstickdown" } },
           { "Which button each action sends", { "rgripmask", "grenadeaction", "bindcapturems", "meleemask", "holsterswapmask",
@@ -4124,26 +4189,41 @@ end
 -- A custom row (a button, the preset picker): drawn, and found by a search's "Go to" like any setting.
 local function draw_item(it)
     local spec = (type(it) == "string") and { key = it } or it
-    local why = nil
+    local why, need = nil, nil
     if spec.show ~= nil and not spec.show() then
-        -- Hidden in the current mode, but a search went to it: show it while you stay on the page, and say why it
-        -- is usually hidden (the search list shows it either way, so going to it must too).
-        local id = spec.key or spec.id
-        if not (JUMP.wants(id) or (JUMP.land ~= nil and JUMP.land.id == id)) then return end
-        why = JUMP.why_text(spec.show)
+        if JUMP.keeps(spec.show) then
+            -- A mode's own setting: kept on the page, greyed, naming the mode it belongs to. See when_turn.
+            need = JUMP.need_text(spec.show)
+        else
+            -- Hidden in the current mode, but a search went to it: show it while you stay on the page, and say why it
+            -- is usually hidden (the search list shows it either way, so going to it must too).
+            local id = spec.key or spec.id
+            if not (JUMP.wants(id) or (JUMP.land ~= nil and JUMP.land.id == id)) then return end
+            why = JUMP.why_text(spec.show)
+        end
     end
+    -- A dependency notice goes ABOVE the control, as draw_entry's own "Needs X on" does, so it is read before
+    -- the slider is dragged. A search's note stays below the row, where it already was.
     if spec.key ~= nil then
         local e = find_entry(spec.key)
-        if e ~= nil then draw_entry(e, "user") end   -- draw_entry answers a jump itself
+        if e ~= nil then
+            if need ~= nil then imgui.text_colored(need, C.warn) end
+            local dis = begin_disabled(need ~= nil)
+            draw_entry(e, "user")                    -- draw_entry answers a jump itself
+            end_disabled(dis)
+        end
         if why ~= nil then dim_block(why) end
         return
     end
+    if need ~= nil then imgui.text_colored(need, C.warn) end
+    local dis = begin_disabled(need ~= nil)
     JUMP.before(spec.id)
     local p0 = imgui.get_cursor_screen_pos()
     imgui.push_id(spec.id)
     if spec.draw ~= nil then spec.draw() end
     imgui.pop_id()
     JUMP.after(spec.id, p0)
+    end_disabled(dis)
 end
 
 local function section_title(name)
