@@ -15,6 +15,11 @@
 //   * optionally moves the shown body forward along its facing (tpbodyfwd, UE cm), by moving the Body
 //     and the meshes on the biped's root by the same vector in the root's frame. A constant offset in
 //     the parent's frame, so the engine renders it with the body: nothing is published from the tick.
+//   * fits the chest to the IK arms (tpbodyik, on with the feature): a PoseableMeshComponent of ours,
+//     attached to the Body, copies the Body's pose every engine frame, then turns the spine and moves the
+//     body so the chest's shoulder joints land on the first-person arms' shoulders; the shown parts follow
+//     it instead of the Body, and the armour pieces hang on it. Render-only; the solve is pure maths in
+//     TpBodySolve.hpp. With no weapon out there are no arms to meet, and the game's pose shows.
 //
 // WHO OWNS WHAT. In a vehicle, a cutscene, the death camera or any stick-mode state the game shows its
 // third-person body itself, so the feature stands down: it undoes its bone hides, scales, offset and
@@ -22,7 +27,7 @@
 // also puts their visibility back. Every restore is conditional on the value still being ours.
 //
 // FEATURE tpbody (DevExperimental, off by default). Hook slots: parse_key (tpbody*), game_tick_late
-// (resolve, apply, keep, stand down; game thread). Table: kTpBodyHooks.
+// (resolve, apply, keep, pose the chest every engine frame, stand down; game thread). Table: kTpBodyHooks.
 
 #pragma once
 

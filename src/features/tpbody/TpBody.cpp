@@ -7,6 +7,8 @@
 #include "core/UnitState.hpp"          // g_unit_mounted
 #include "core/ViewState.hpp"          // g_view_seat_always
 #include "core/host/PluginState.hpp"
+#include "Rig.hpp"                     // rig_tracked_component, fp_weapon_route_alive: the IK arms' mesh
+#include "TpBodySolve.hpp"
 #include "uevr/API.hpp"
 
 #include <Windows.h>
@@ -26,6 +28,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbody")       == 0) { g_cfg.tp_body        = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyfwd")    == 0) { g_cfg.tp_body_fwd    = clampf((float)v, -60.0f, 60.0f); return true; }
     if (_stricmp(key, "tpbodyshadow") == 0) { g_cfg.tp_body_shadow = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyik")     == 0) { g_cfg.tp_body_ik     = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyikmax")  == 0) { g_cfg.tp_body_ik_max = clampf((float)v, 0.0f, 150.0f); return true; }
     return false;
 }
 
@@ -62,13 +66,13 @@ struct Call {
         fn = cls != nullptr ? cls->find_function(name) : nullptr;
         if (fn == nullptr || fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) { fn = nullptr; ok = false; }
     }
-    API::FProperty* prop(const wchar_t* name) {
+    API::FProperty* prop(const wchar_t* name, size_t n = 24) {
         if (!ok) return nullptr;
         auto* pr = fn->find_property(name);
-        if (pr == nullptr || pr->get_offset() < 0 || pr->get_offset() + 24 > (int)sizeof(p)) { ok = false; return nullptr; }
+        if (pr == nullptr || pr->get_offset() < 0 || pr->get_offset() + (int)n > (int)sizeof(p)) { ok = false; return nullptr; }
         return pr;
     }
-    void put(const wchar_t* name, const void* v, size_t n) { if (auto* pr = prop(name)) std::memcpy(p + pr->get_offset(), v, n); }
+    void put(const wchar_t* name, const void* v, size_t n) { if (auto* pr = prop(name, n)) std::memcpy(p + pr->get_offset(), v, n); }
     void set_bool(const wchar_t* name, bool v) {
         auto* pr = prop(name); if (pr == nullptr) return;
         auto* b = static_cast<API::FBoolProperty*>(pr);
@@ -206,6 +210,10 @@ struct Shown {           // a third-person part made visible
     bool shadow_ours = false;
     bool on_root = false;   // hangs on the biped's root: moves with the forward offset
     double loc_base[3] = {}; bool have_loc = false;
+    bool led_by_body = false;   // a follower of the Body's pose when found: the chest pose leads it instead
+    bool piece = false;         // an armour piece on one of the Body's sockets
+    std::wstring socket;
+    bool led = false, moved = false;   // pointed at our pose / re-hung on it (each undone on stand-down)
 };
 struct Hidden {          // a first-person legs-layer part, scaled away
     TrackedObject o;
@@ -223,6 +231,15 @@ struct State {
     int   shadow_applied = -1;
     ULONGLONG next_try = 0, next_keep = 0, applied_at = 0;
     int   tries = 0, reasserts = 0, checks_logged = 0;
+    // The chest pose (tpbodyik): our PoseableMeshComponent, leading the shown body in the Body's place.
+    TrackedObject pose;
+    bool pose_failed = false;     // refused once: not retried until the body is applied again
+    ULONGLONG next_summary = 0;
+    int witness_logged = 0;
+    struct {
+        uint32_t frames = 0, posed = 0, no_arms = 0, too_far = 0, degenerate = 0, failed = 0, witness_bad = 0;
+        double shift_h = 0, shift_v = 0, turn = 0, width_tp = 0, width_arms = 0, shift_max = 0;
+    } st;
 };
 State s;
 
@@ -243,10 +260,322 @@ void write_offset(float fwd) {
     s.fwd_applied = fwd;
 }
 
+
+// ---------------------------------------------------------------- the chest pose (tpbodyik)
+// The game animates the third-person body from its own aim, not from the headset, so its chest drifts away from the
+// IK arms. The fix poses the body outside the game's animation: a PoseableMeshComponent on the biped, attached to
+// the Body and carrying the Body's mesh, copies the Body's pose every engine frame, then turns and moves the chest
+// so its two shoulder joints land on the IK arms' shoulders; the shown body follows it (SetLeaderPoseComponent)
+// instead of the Body. Render-only: the Body, the game's animation and everything the game reads from them are
+// untouched.
+//
+// FRAMES AND CLOCKS. Both ends are read in UE world space in the same engine tick: the targets are the first-person
+// arms mesh's own Shoulder_L / Shoulder_R as last rendered (the IK arms, wherever their solve put them), and the
+// body's bones are written through SetBoneTransformByName(WorldSpace), which the engine stores relative to the
+// component -- so the chest then moves with the biped for the rest of the frame, as the arms move with the camera.
+// The pose is the previous frame's animation plus this frame's fit; both lags are one engine frame, not one Blam tick.
+//
+// No arms (unarmed, the route dead) = the game's pose, copied as it is. A fit needing more than tpbodyikmax cm of
+// shift (a teleport, a respawn, a read gone wrong) is not applied that frame.
+using tpbody::BoneXf;
+using tpbody::D3;
+using tpbody::DQ;
+
+constexpr uint8_t kWorldSpace   = 0;   // EBoneSpaces::WorldSpace
+constexpr uint8_t kKeepRelative = 0;   // EAttachmentRule
+constexpr uint8_t kSnapToTarget = 2;
+
+const wchar_t* const kPoseBones[] = { L"Root_M", L"Spine1_M", L"Spine2_M", L"Chest_M", L"Neck_M", L"Shoulder_L", L"Shoulder_R" };
+
+// FTransform's members, read from its own reflection once: a build that lays it out differently is refused.
+struct XfLayout { int rot = -1, loc = -1, scale = -1, size = 0; bool tried = false, ok = false; };
+XfLayout g_xf;
+
+bool xf_layout_ok() {
+    if (g_xf.tried) return g_xf.ok;
+    g_xf.tried = true;
+    auto* st = API::get()->find_uobject<API::UScriptStruct>(L"ScriptStruct /Script/CoreUObject.Transform");
+    if (st != nullptr) {
+        auto* r = st->find_property(L"Rotation");
+        auto* t = st->find_property(L"Translation");
+        auto* sc = st->find_property(L"Scale3D");
+        g_xf.size = st->get_struct_size();
+        if (r != nullptr && t != nullptr && sc != nullptr) { g_xf.rot = r->get_offset(); g_xf.loc = t->get_offset(); g_xf.scale = sc->get_offset(); }
+    }
+    // Doubles (UE5): a 4-double quaternion and two 3-double vectors in at most 128 bytes.
+    g_xf.ok = g_xf.rot >= 0 && g_xf.loc >= 0 && g_xf.scale >= 0 && g_xf.size >= 80 && g_xf.size <= 128
+           && g_xf.rot + 32 <= g_xf.size && g_xf.loc + 24 <= g_xf.size && g_xf.scale + 24 <= g_xf.size;
+    API::get()->log_info("%s FTransform layout: rotation +%d, translation +%d, scale +%d, %d bytes -- %s", kTag,
+                         g_xf.rot, g_xf.loc, g_xf.scale, g_xf.size, g_xf.ok ? "ok" : "NOT the expected layout");
+    return g_xf.ok;
+}
+
+void xf_write(uint8_t* dst, const BoneXf& b) {
+    std::memset(dst, 0, (size_t)g_xf.size);
+    double* q = reinterpret_cast<double*>(dst + g_xf.rot);
+    q[0] = b.rot.x; q[1] = b.rot.y; q[2] = b.rot.z; q[3] = b.rot.w;
+    double* l = reinterpret_cast<double*>(dst + g_xf.loc);
+    l[0] = b.loc.x; l[1] = b.loc.y; l[2] = b.loc.z;
+    double* c = reinterpret_cast<double*>(dst + g_xf.scale);
+    c[0] = b.scale.x; c[1] = b.scale.y; c[2] = b.scale.z;
+}
+bool xf_read(const uint8_t* src, BoneXf* b) {
+    const double* q = reinterpret_cast<const double*>(src + g_xf.rot);
+    const double* l = reinterpret_cast<const double*>(src + g_xf.loc);
+    const double* c = reinterpret_cast<const double*>(src + g_xf.scale);
+    for (int i = 0; i < 4; ++i) if (!std::isfinite(q[i])) return false;
+    for (int i = 0; i < 3; ++i) if (!std::isfinite(l[i]) || !std::isfinite(c[i])) return false;
+    b->rot = tpbody::qnorm(DQ{q[0], q[1], q[2], q[3]});
+    b->loc = D3{l[0], l[1], l[2]};
+    b->scale = D3{c[0], c[1], c[2]};
+    return true;
+}
+
+bool bone_get(API::UObject* pc, const wchar_t* bone, BoneXf* out) {
+    Call k(pc, L"GetBoneTransformByName");
+    k.set_name(L"BoneName", bone);
+    k.put(L"BoneSpace", &kWorldSpace, 1);
+    auto* rv = k.prop(L"ReturnValue", (size_t)g_xf.size);
+    if (rv == nullptr || !k.run(pc)) return false;
+    return xf_read(k.p + rv->get_offset(), out);
+}
+bool bone_set(API::UObject* pc, const wchar_t* bone, const BoneXf& b) {
+    Call k(pc, L"SetBoneTransformByName");
+    k.set_name(L"BoneName", bone);
+    auto* tp = k.prop(L"InTransform", (size_t)g_xf.size);
+    if (tp == nullptr) return false;
+    xf_write(k.p + tp->get_offset(), b);
+    k.put(L"BoneSpace", &kWorldSpace, 1);
+    return k.run(pc);
+}
+int32_t bone_index(API::UObject* c, const wchar_t* bone) {
+    Call k(c, L"GetBoneIndex");
+    k.set_name(L"BoneName", bone);
+    auto* rv = k.prop(L"ReturnValue", 4);
+    if (rv == nullptr || !k.run(c)) return -2;
+    return *reinterpret_cast<int32_t*>(k.p + rv->get_offset());
+}
+bool vec_ret(API::UObject* c, Call& k, D3* out) {
+    auto* rv = k.prop(L"ReturnValue", 24);
+    if (rv == nullptr || !k.run(c)) return false;
+    const double* v = reinterpret_cast<const double*>(k.p + rv->get_offset());
+    if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) return false;
+    *out = D3{v[0], v[1], v[2]};
+    return true;
+}
+bool socket_loc(API::UObject* c, const wchar_t* name, D3* out) {
+    Call k(c, L"GetSocketLocation"); k.set_name(L"InSocketName", name); return vec_ret(c, k, out);
+}
+bool comp_loc(API::UObject* c, D3* out) { Call k(c, L"K2_GetComponentLocation"); return vec_ret(c, k, out); }
+bool copy_pose(API::UObject* pc, API::UObject* from) {
+    Call k(pc, L"CopyPoseFromSkeletalComponent"); k.put(L"InComponentToCopy", &from, sizeof(void*)); return k.run(pc);
+}
+bool set_leader(API::UObject* c, API::UObject* leader) {
+    Call k(c, L"SetLeaderPoseComponent");
+    k.put(L"NewLeaderBoneComponent", &leader, sizeof(void*));
+    k.set_bool(L"bForceUpdate", true);
+    return k.run(c);
+}
+bool attach_to(API::UObject* c, API::UObject* parent, const std::wstring& socket, uint8_t rule) {
+    Call k(c, L"K2_AttachToComponent");
+    k.put(L"Parent", &parent, sizeof(void*));
+    k.set_name(L"SocketName", socket.empty() ? L"None" : socket.c_str());
+    k.put(L"LocationRule", &rule, 1); k.put(L"RotationRule", &rule, 1); k.put(L"ScaleRule", &rule, 1);
+    k.set_bool(L"bWeldSimulatedBodies", false);
+    return k.run(c) && attach_parent(c) == parent;
+}
+void destroy_component(API::UObject* c) {
+    Call k(c, L"K2_DestroyComponent"); k.put(L"Object", &c, sizeof(void*)); k.run(c);
+}
+
+// The IK arms' shoulders, in UE world, from the first-person arms mesh as rendered. False when there are none.
+bool arm_shoulders(D3* l, D3* r) {
+    if (!fp_weapon_route_alive()) return false;
+    auto* rig = rig_tracked_component();
+    if (rig == nullptr) return false;
+    D3 o;
+    if (!comp_loc(rig, &o) || !socket_loc(rig, L"Shoulder_L", l) || !socket_loc(rig, L"Shoulder_R", r)) return false;
+    // A bone the mesh lacks answers with the component's own origin.
+    if (tpbody::len3(*l - o) < 0.05 || tpbody::len3(*r - o) < 0.05) return false;
+    const double w = tpbody::len3(*r - *l);
+    return w > 10.0 && w < 90.0;   // UE cm: anything else is not a pair of shoulders
+}
+
+// Hand the shown body back to the Body and remove the pose.
+void pose_remove(const char* why) {
+    auto* pc = s.pose.get();
+    auto* body = s.body.get();
+    int nl = 0, nm = 0;
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get();
+        if (c != nullptr && body != nullptr && pc != nullptr) {
+            if (sh.led && leader_index(c) == s.pose.index && set_leader(c, body)) ++nl;
+            if (sh.moved && attach_parent(c) == pc && attach_to(c, body, sh.socket, kKeepRelative)) ++nm;
+        }
+        sh.led = sh.moved = false;
+    }
+    if (pc != nullptr) destroy_component(pc);
+    if (pc != nullptr || nl > 0 || nm > 0)
+        API::get()->log_info("%s chest pose removed (%s): %d part(s) led by the Body again, %d piece(s) re-hung on it", kTag, why, nl, nm);
+    s.pose = TrackedObject{};
+}
+
+bool pose_create() {
+    if (s.pose.get() != nullptr) return true;
+    if (s.pose_failed) return false;
+    auto fail = [](const char* why) {
+        s.pose_failed = true;
+        API::get()->log_info("%s chest pose OFF: %s -- the body keeps the game's own pose", kTag, why);
+        return false;
+    };
+    if (!xf_layout_ok()) return fail("FTransform is not laid out as expected");
+    auto* body = s.body.get();
+    auto* actor = body != nullptr ? body->get_outer() : nullptr;
+    if (actor == nullptr) return false;
+    auto* cls = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.PoseableMeshComponent");
+    if (cls == nullptr) return fail("no PoseableMeshComponent class");
+    API::UObject* mesh = nullptr;
+    {
+        Call k(body, L"GetSkinnedAsset");
+        auto* rv = k.prop(L"ReturnValue", sizeof(void*));
+        if (rv != nullptr && k.run(body)) mesh = *reinterpret_cast<API::UObject**>(k.p + rv->get_offset());
+    }
+    if (mesh == nullptr) return fail("the Body has no mesh");
+
+    auto* pc = API::get()->add_component_by_class(actor, cls, false);
+    if (pc == nullptr) return fail("add_component_by_class refused");
+    TrackedObject t; t.set(pc);
+    if (t.get() == nullptr) return fail("the new component is not in the object array");
+    auto undo = [&](const char* why) { destroy_component(pc); return fail(why); };
+    {
+        Call k(pc, L"SetSkinnedAssetAndUpdate");
+        k.put(L"NewMesh", &mesh, sizeof(void*));
+        k.set_bool(L"bReinitPose", true);
+        if (!k.run(pc)) return undo("SetSkinnedAssetAndUpdate's parameters are not as expected");
+    }
+    for (const wchar_t* b : kPoseBones) {
+        const int32_t bi = bone_index(pc, b);
+        if (bi < 0) {
+            API::get()->log_info("%s   bone %ls: index %d", kTag, b, (int)bi);
+            return undo("the Body's mesh lacks a spine or shoulder bone");
+        }
+    }
+    { const uint8_t none = 0; Call k(pc, L"SetCollisionEnabled"); k.put(L"NewType", &none, 1); k.run(pc); }   // ECollisionEnabled::NoCollision
+    set_cast_shadow(pc, false);
+    // It draws whatever the Body draws (the leader mesh carries no body of its own): mirror the Body's visibility.
+    const int body_vis = obj_bool(body, L"bVisible"), body_hid = obj_bool(body, L"bHiddenInGame");
+    set_visible(pc, body_vis != 0);
+    { Call k(pc, L"SetHiddenInGame"); k.set_bool(L"NewHidden", body_hid == 1); k.set_bool(L"bPropagateToChildren", false); k.run(pc); }
+    if (!attach_to(pc, body, std::wstring{}, kSnapToTarget)) return undo("attaching it to the Body failed");
+    // A component added at runtime can silently stay at the map origin: read the place back.
+    D3 pl, bl;
+    if (!comp_loc(pc, &pl) || !comp_loc(body, &bl) || tpbody::len3(pl - bl) > 1.0)
+        return undo("it did not land on the Body (placement readback)");
+    // The followers take their hidden bones from their leader: hide the head and arms on it too.
+    for (int b = 0; b < kNumBones; ++b) hide_bone(pc, kHideBones[b], true);
+    if (!copy_pose(pc, body)) return undo("CopyPoseFromSkeletalComponent's parameters are not as expected");
+
+    s.pose = t;
+    int nl = 0, nm = 0;
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
+        if (sh.led_by_body && set_leader(c, pc) && leader_index(c) == t.index) { sh.led = true; ++nl; }
+        if (sh.piece && attach_to(c, pc, sh.socket, kKeepRelative)) { sh.moved = true; ++nm; }
+    }
+    if (nl == 0) { pose_remove("no follower took the new leader"); return fail("SetLeaderPoseComponent did not take"); }
+    s.st = {};
+    s.next_summary = GetTickCount64() + 10000;
+    s.witness_logged = 0;
+    API::get()->log_info("%s chest pose ON: PoseableMeshComponent %ls on the Body (mesh %ls, Body vis %d hidden %d), "
+                         "%d part(s) follow it, %d armour piece(s) re-hung on it; the chest meets the IK arms' shoulders, "
+                         "at most %.0f cm away", kTag, fname_of(pc).c_str(), fname_of(mesh).c_str(), body_vis, body_hid,
+                         nl, nm, (double)g_cfg.tp_body_ik_max);
+    return true;
+}
+
+// Every engine frame while applied: the game's pose, then the chest fitted to the arms.
+void pose_frame() {
+    auto* pc = s.pose.get();
+    auto* body = s.body.get();
+    if (pc == nullptr || body == nullptr) return;
+    auto& st = s.st;
+    ++st.frames;
+    if (!copy_pose(pc, body)) { ++st.failed; return; }
+    tpbody::ChestIn in;
+    if (!arm_shoulders(&in.tgt_l, &in.tgt_r)) { ++st.no_arms; return; }
+    BoneXf neck, sl, sr;
+    if (!bone_get(pc, L"Root_M", &in.root) || !bone_get(pc, L"Spine1_M", &in.spine1) || !bone_get(pc, L"Spine2_M", &in.spine2)
+        || !bone_get(pc, L"Chest_M", &in.chest) || !bone_get(pc, L"Neck_M", &neck)
+        || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; return; }
+    in.neck = neck.loc; in.sh_l = sl.loc; in.sh_r = sr.loc;
+    const tpbody::ChestOut o = tpbody::solve_chest(in);
+    if (!o.ok) { ++st.degenerate; return; }
+    const double shift = tpbody::len3(o.shift);
+    if (shift > (double)g_cfg.tp_body_ik_max) { ++st.too_far; return; }
+    // Parent first: each write is stored against the parent as it now stands.
+    if (!bone_set(pc, L"Root_M", o.root) || !bone_set(pc, L"Spine1_M", o.spine1)
+        || !bone_set(pc, L"Spine2_M", o.spine2) || !bone_set(pc, L"Chest_M", o.chest)) { ++st.failed; return; }
+    ++st.posed;
+    st.shift_h += std::sqrt(o.shift.x * o.shift.x + o.shift.y * o.shift.y);
+    st.shift_v += o.shift.z;
+    st.turn += o.turn_deg;
+    st.width_tp += o.width_tp;
+    st.width_arms += o.width_tgt;
+    if (shift > st.shift_max) st.shift_max = shift;
+}
+
+// Twice a second: the pose still leads, the pieces still hang on it, and a WITNESS that the engine draws what was
+// written -- a follower's chest (read through its leader's rendered bone array) against the pose's own chest (read
+// from what was written). Equal = the leader refreshes; apart = the shown body is not the posed one.
+void pose_keep() {
+    auto* pc = s.pose.get();
+    if (pc == nullptr) return;
+    int relead = 0, rehung = 0;
+    API::UObject* witness = nullptr;
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
+        if (sh.led) {
+            if (leader_index(c) != s.pose.index && set_leader(c, pc)) ++relead;
+            if (witness == nullptr) witness = c;
+        }
+        if (sh.moved && attach_parent(c) != pc && attach_to(c, pc, sh.socket, kKeepRelative)) ++rehung;
+    }
+    if ((relead > 0 || rehung > 0) && s.reasserts++ < 8)
+        API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung", kTag, relead, rehung);
+    if (witness != nullptr && s.st.posed > 0) {
+        D3 fc; BoneXf pcx;
+        if (socket_loc(witness, L"Chest_M", &fc) && bone_get(pc, L"Chest_M", &pcx)) {
+            const double d = tpbody::len3(fc - pcx.loc);
+            if (d > 2.0) ++s.st.witness_bad;
+            if (s.witness_logged < 3 || (d > 2.0 && s.st.witness_bad <= 5)) {
+                ++s.witness_logged;
+                API::get()->log_info("%s witness: %ls's chest is %.1f cm from the posed chest%s", kTag, fname_of(witness).c_str(), d,
+                                     d > 2.0 ? " -- the shown body is NOT following the pose" : "");
+            }
+        }
+    }
+    const ULONGLONG t = GetTickCount64();
+    if (t >= s.next_summary) {
+        s.next_summary = t + 10000;
+        auto& st = s.st;
+        const double n = st.posed > 0 ? (double)st.posed : 1.0;
+        API::get()->log_info("%s chest pose, last 10 s: %u frame(s), %u fitted, %u without arms, %u too far (> %.0f cm), "
+                             "%u degenerate, %u failed; mean shift %.1f cm across, %.1f cm up, max %.1f; mean turn %.1f deg; "
+                             "shoulder width body %.1f vs arms %.1f cm; witness misses %u", kTag, st.frames, st.posed, st.no_arms,
+                             st.too_far, (double)g_cfg.tp_body_ik_max, st.degenerate, st.failed, st.shift_h / n, st.shift_v / n,
+                             st.shift_max, st.turn / n, st.width_tp / n, st.width_arms / n, st.witness_bad);
+        st = {};
+    }
+}
+
 // Put back only what is still ours. `give_back_vis`: also hide the third-person parts again (the
 // feature was turned off on foot). In a game-owned state the game shows them itself: left alone.
 void restore(const char* why, bool give_back_vis) {
     if (!s.applied) return;
+    pose_remove(why);
     int nb = 0, nl = 0, nv = 0, nsh = 0;
     auto* body = s.body.get();
     if (body != nullptr) {
@@ -355,6 +684,8 @@ bool apply() {
         if (!show || n.ns >= kMaxParts) continue;
         auto& sh = n.shown[n.ns];
         sh.o.set(c); if (sh.o.empty()) continue;
+        sh.led_by_body = on_root && leader_index(c) == body_idx;
+        if (!on_root) { sh.piece = true; sh.socket = socket_name(c); }
         sh.vis_was = obj_bool(c, L"bVisible");
         sh.shadow_was = obj_bool(c, L"CastShadow");
         sh.on_root = on_root;
@@ -395,6 +726,7 @@ bool apply() {
     n.next_keep = n.applied_at + 500;
     s = n;
     if (g_cfg.tp_body_fwd != 0.0f) write_offset(g_cfg.tp_body_fwd);
+    if (g_cfg.tp_body_ik != 0) pose_create();
     API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, forward %.1f cm, biped %ls",
                          kTag, s.ns, s.nh, (double)s.fwd_applied, actor->get_full_name().c_str());
     return true;
@@ -444,6 +776,9 @@ void keep() {
         }
         s.shadow_applied = g_cfg.tp_body_shadow;
     }
+    if (g_cfg.tp_body_ik != 0 && s.pose.get() == nullptr && !s.pose_failed) pose_create();
+    else if (g_cfg.tp_body_ik == 0 && s.pose.get() != nullptr) pose_remove("tpbodyik=0");
+    pose_keep();
 }
 
 void tpbody_game_tick_late() {
@@ -465,6 +800,7 @@ void tpbody_game_tick_late() {
         }
         const ULONGLONG t = GetTickCount64();
         if (t >= s.next_keep) { s.next_keep = t + 500; keep(); }
+        pose_frame();
         return;
     }
     if (!on || game_owned || g_in_menu.load()) return;

@@ -1361,6 +1361,10 @@
     int   tp_body = 0;
     float tp_body_fwd = 0.0f;
     int   tp_body_shadow = 0;
+    // tpbodyik 1 = the shown body's chest is turned and moved each frame so its shoulders meet the IK arms'
+    // (no arms: the game's pose); tpbodyikmax = the largest shift, UE cm, it will apply in one frame.
+    int   tp_body_ik = 1;
+    float tp_body_ik_max = 40.0f;
     // worldscalefollow: rig_scale follows UEVR's VR_WorldScale (100 x it), so the arms and the weapon
     // carry match the world UEVR draws. See features/worldscalefollow/WorldScaleFollow.hpp.
     int   world_scale_follow = 0;
