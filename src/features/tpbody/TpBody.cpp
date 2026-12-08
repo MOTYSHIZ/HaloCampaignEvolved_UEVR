@@ -56,6 +56,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyroomstart") == 0) { g_cfg.tp_body_room_start = clampf((float)v, 0.0f, 0.6f); return true; }
     if (_stricmp(key, "tpbodyroomease") == 0)  { g_cfg.tp_body_room_ease = clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "tpbodytgt") == 0)       { g_cfg.tp_body_tgt = (v != 0.0) ? 1 : 0; return true; }
+    if (_stricmp(key, "tpbodytgtfwd") == 0)    { g_cfg.tp_body_tgt_fwd = clampf((float)v, -0.3f, 0.3f); return true; }
     if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (v != 0.0) ? 1 : 0; return true; }
     return false;
 }
@@ -631,7 +632,7 @@ bool head_shoulders(D3* l, D3* r, D3 fit_e[2], bool fit_have[2], D3* lf_out, D3*
         const double nb = (double)g_cfg.holster_neck_back * cm, nd = (double)g_cfg.holster_neck_down * cm;
         head = head + f * (-nb) + u * (-nd) + lf * nb + up * nd;
     }
-    const D3 c = head + lf * (-(double)back * cm) + up * (-(double)down * cm);
+    const D3 c = head + lf * ((double)(g_cfg.tp_body_tgt_fwd - back) * cm) + up * (-(double)down * cm);
     *l = c + rt * (-(double)lat * cm);
     *r = c + rt * ((double)lat * cm);
     *lf_out = lf;

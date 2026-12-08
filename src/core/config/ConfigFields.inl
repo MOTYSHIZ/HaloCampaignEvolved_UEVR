@@ -1408,6 +1408,10 @@
     // tpbodyrender: once per rendered frame, carry the shown body by how far the eye moved since the tick fitted the
     // pose (the two clocks). 0 = the tick's placement only.
     int   tp_body_render = 1;
+    // tpbodytgtfwd: the head-built shoulders moved forward along the head's level forward, room metres. The arms hang
+    // their shoulders from the first-person model's root, not from the eye: measured 12-14 UE cm in front of the eye at
+    // world scale 1.312 (2026-12-08, standing, no shoulder slide), so 0.10 puts the chest where the arms start.
+    float tp_body_tgt_fwd = 0.10f;
     // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
     // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
     float tp_body_ik_lean = 45.0f;
