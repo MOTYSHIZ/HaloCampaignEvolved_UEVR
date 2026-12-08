@@ -1362,9 +1362,22 @@
     float tp_body_fwd = 0.0f;
     int   tp_body_shadow = 0;
     // tpbodyik 1 = the shown body's chest is turned and moved each frame so its shoulders meet the IK arms'
-    // (no arms: the game's pose); tpbodyikmax = the largest shift, UE cm, it will apply in one frame.
+    // (no arms: the game's pose). tpbodyikmax: past this many UE cm of move beyond the spine's bend (into the
+    // waist and pelvis) the fit fades out, over tpbodyikfade more cm, instead of switching off.
     int   tp_body_ik = 1;
     float tp_body_ik_max = 40.0f;
+    float tp_body_ik_fade = 20.0f;
+    // How much of the fit to take against the game's animation, 0..1: tpbodyikrot the chest's turn, tpbodyikpos
+    // its move (bend, waist, pelvis). tpbodyikturn: the most the chest turns away from the animation's, degrees.
+    // tpbodyiksmooth: the time constant smoothing the turn, seconds (0 = none).
+    float tp_body_ik_rot = 1.0f;
+    float tp_body_ik_pos = 1.0f;
+    float tp_body_ik_turn = 75.0f;
+    float tp_body_ik_smooth = 0.05f;
+    // tpbodyneck 1 = while the chest is fitted, the first-person shoulders hang off a NECK point (holsterneckdown /
+    // holsterneckback, as the holsters do) rather than the eyes, and their facing is taken from the head without
+    // the straight-down flip: nodding no longer swings the shoulders, and with them the chest, forward and down.
+    int   tp_body_neck = 1;
     // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
     // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
     float tp_body_ik_lean = 45.0f;

@@ -39,4 +39,8 @@ extern const FeatureHooks kTpBodyHooks;
 
 bool tpbody_parse_key(const char* key, const char* val, double v);
 
+// True while the chest is being fitted and tpbodyneck=1: the first-person shoulders should hang off the neck.
+// Any thread (an atomic).
+bool tpbody_neck_pivot_active();
+
 }  // namespace halo

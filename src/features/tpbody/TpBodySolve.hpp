@@ -89,25 +89,46 @@ struct BoneXf { DQ rot; D3 loc; D3 scale{1, 1, 1}; };
 
 // Inputs, all world space, as the game's own animation left them this frame:
 //   root (pelvis, Root_M; the legs hang off it) -> spine1 -> spine2 -> chest, and the chest's two shoulder joints;
-//   and the two shoulder points the body should meet (where the player's arms start).
+//   and the two shoulder points the body should meet (where the player's shoulders are).
 struct ChestIn {
     BoneXf root, spine1, spine2, chest;
     D3 sh_l, sh_r;
     D3 tgt_l, tgt_r;
+    // The chest's wanted "up". Zero = derive it: the upper body leans from upright toward the targets' midpoint,
+    // capped at lean_max_deg. Set = the caller already knows how the chest is tilted (from the head), and the lean
+    // cap applies to it instead.
+    D3 tgt_up{0, 0, 0};
     D3 world_up{0, 0, 1};
-    double lean_max_deg = 45.0;   // how far the upper body may tilt from upright toward the target (0 = never)
+    double lean_max_deg = 45.0;   // how far the upper body may tilt from upright (0 = never)
     double waist_max = 8.0;       // how far the spine's base may move off the pelvis, cm (stretches the waist)
+    // How much of the fit to take, against the game's animation: 0 = the animation alone, 1 = the fit alone.
+    double weight_rot = 1.0;      // the chest's turn
+    double weight_pos = 1.0;      // the chest's move (bend, waist, pelvis)
+    double turn_max_deg = 90.0;   // the most the chest may turn away from the animation's chest (180 or more = no limit)
+    // The fit fades out, rather than switching off, as it needs to move the chest farther than fade_from cm:
+    // all of it up to fade_from, none of it from fade_to.
+    double fade_from = 40.0, fade_to = 60.0;
 };
 // Outputs: world transforms to write, in this order (each one is a child of the one before), plus what it took.
 struct ChestOut {
     bool ok = false;
     const char* why = "";
     BoneXf root, spine1, spine2, chest;
-    D3 shift;              // everything the fit needed beyond the lean (= waist + pelvis)
+    D3 shift;              // everything the fit needed beyond the turn and bend (= waist + pelvis), after weights
     D3 waist, pelvis;      // that shift, split: taken at the spine's base, and by the pelvis with the legs
-    double turn_deg = 0;   // how far the chest turned
+    double turn_deg = 0;   // how far the chest turned (after the cap and weights)
+    double turn_want_deg = 0;   // ...and how far the full fit wanted it to turn
     double lean_deg = 0;   // how far the upper body tilted from upright
+    double reach = 0;      // how far the full fit had to move the spine's base and pelvis, cm (what the fade reads)
+    double fade = 1;       // the fade's weight this frame (before smoothing)
     double width_tp = 0, width_tgt = 0;   // shoulder widths: the body's and the arms'
+};
+
+// Kept from frame to frame by the caller, for the smoothing.
+struct ChestState {
+    bool have = false;
+    DQ turn;           // the smoothed turn
+    double fade = 0;   // the smoothed fade weight
 };
 
 // The rotation taking direction a to direction b, the short way.
@@ -130,37 +151,46 @@ inline DQ q_clamp(DQ q, double max_deg) {
     const double a = qangle_deg(q);
     return (a > max_deg && a > 1e-9) ? qpart(q, max_deg / a) : q;
 }
+// From a toward b by t (0 = a, 1 = b), the short way.
+inline DQ qslerp(DQ a, DQ b, double t) {
+    return qnorm(qmul(qpart(qnorm(qmul(b, qconj(a))), t), a));
+}
+inline double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
 
-// The upper body (the spine above the pelvis, the chest and its shoulders) is turned about the spine's base so its
-// shoulder line runs along the targets' (levelled: the chest does not roll) and the line from its base to the
-// shoulder midpoint points at the targets' midpoint -- a lean, capped at lean_max_deg from upright. Then:
-//   1. the spine bends to get it there, bone lengths kept: the turn is spread a third / two thirds / all of it over
-//      Spine1, Spine2 and the chest, with Spine1 re-aimed until the chest lands where the turned body puts it;
-//   2. what that cannot reach (the targets nearer or farther than the torso is long, or past the lean cap) moves the
-//      spine's base off the pelvis, up to waist_max (the waist stretches);
-//   3. the rest moves the pelvis, and the legs with it.
-// So the pelvis and legs stay where the game put them unless the shoulders are out of the torso's reach.
-inline ChestOut solve_chest(const ChestIn& in) {
-    ChestOut o;
+// The upper body's wanted turn T (from the animation's chest to the fitted chest) and where it puts the chest.
+// The shoulder line runs along the targets' (levelled: the chest does not roll); "up" is the caller's tgt_up, or
+// the line from the spine's base toward the targets' midpoint (a lean), capped at lean_max_deg from upright.
+struct ChestFit { bool ok = false; const char* why = ""; DQ T; double lean_deg = 0; };
+inline ChestFit fit_chest(const ChestIn& in) {
+    ChestFit f;
     const D3 s1 = in.spine1.loc;
     const D3 mid_now = (in.sh_l + in.sh_r) * 0.5;
     const D3 mid_tgt = (in.tgt_l + in.tgt_r) * 0.5;
     D3 tgt_right = in.tgt_r - in.tgt_l;
     tgt_right = tgt_right - in.world_up * dot3(tgt_right, in.world_up);
-    DQ cur, upright, leaning;
-    if (!frame_from(in.sh_r - in.sh_l, mid_now - s1, &cur)) { o.why = "the body's shoulders or spine are degenerate"; return o; }
-    if (!frame_from(tgt_right, in.world_up, &upright))      { o.why = "the arms' shoulders are degenerate"; return o; }
+    DQ cur, upright, tilted;
+    if (!frame_from(in.sh_r - in.sh_l, mid_now - s1, &cur)) { f.why = "the body's shoulders or spine are degenerate"; return f; }
+    if (!frame_from(tgt_right, in.world_up, &upright))      { f.why = "the target shoulders are degenerate"; return f; }
     DQ lean = {};
-    if (frame_from(tgt_right, mid_tgt - s1, &leaning)) {
+    const bool given = len3(in.tgt_up) > 1e-6;
+    if (frame_from(tgt_right, given ? in.tgt_up : mid_tgt - s1, &tilted)) {
         // Both frames share the shoulder line, so this is a pitch about it: forward or back.
-        lean = qnorm(qmul(leaning, qconj(upright)));
+        lean = qnorm(qmul(tilted, qconj(upright)));
         const double lmax = in.lean_max_deg > 0.0 ? in.lean_max_deg : 0.0;
         lean = lmax > 0.0 ? q_clamp(lean, lmax) : DQ{};
     }
-    const DQ T = qnorm(qmul(qmul(lean, upright), qconj(cur)));   // the whole upper body's turn
-    const D3 chest_goal = mid_tgt - qrot(T, mid_now - in.chest.loc);
+    f.T = qnorm(qmul(qmul(lean, upright), qconj(cur)));
+    f.lean_deg = qangle_deg(lean);
+    f.ok = true;
+    return f;
+}
 
-    // The spine above its base for a base aim A: the rest of the turn (D) is spread a third / two thirds / all.
+// The spine bent to carry the chest, turned by T, to chest_goal, bone lengths kept: the turn is spread a third /
+// two thirds / all of it over Spine1, Spine2 and the chest, with Spine1 re-aimed until the chest lands on the goal.
+// What the bend cannot reach moves the spine's base off the pelvis, up to waist_max, and the rest moves the pelvis
+// (and the legs with it).
+inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o) {
+    const D3 s1 = in.spine1.loc;
     D3 s2, ch;
     DQ q1, q2;
     auto place = [&](DQ A) {
@@ -183,16 +213,70 @@ inline ChestOut solve_chest(const ChestIn& in) {
     const double wmax = in.waist_max > 0.0 ? in.waist_max : 0.0;
     const D3 waist = rl > wmax ? r * (wmax / rl) : r;
     const D3 pelvis = r - waist;
+    o->root   = in.root;   o->root.loc   = in.root.loc + pelvis;
+    o->spine1 = in.spine1; o->spine1.rot = qnorm(qmul(q1, in.spine1.rot)); o->spine1.loc = s1 + r;
+    o->spine2 = in.spine2; o->spine2.rot = qnorm(qmul(q2, in.spine2.rot)); o->spine2.loc = s2 + r;
+    o->chest  = in.chest;  o->chest.rot  = qnorm(qmul(T,  in.chest.rot));  o->chest.loc  = ch + r;
+    o->shift = r;
+    o->waist = waist;
+    o->pelvis = pelvis;
+}
 
-    o.root   = in.root;   o.root.loc   = in.root.loc + pelvis;
-    o.spine1 = in.spine1; o.spine1.rot = qnorm(qmul(q1, in.spine1.rot)); o.spine1.loc = s1 + r;
-    o.spine2 = in.spine2; o.spine2.rot = qnorm(qmul(q2, in.spine2.rot)); o.spine2.loc = s2 + r;
-    o.chest  = in.chest;  o.chest.rot  = qnorm(qmul(T,  in.chest.rot));  o.chest.loc  = ch + r;
-    o.shift = r;
-    o.waist = waist;
-    o.pelvis = pelvis;
-    o.turn_deg = qangle_deg(T);
-    o.lean_deg = qangle_deg(lean);
+// The whole solve. `st` carries the smoothing between frames (nullptr = none); dt is the frame time in seconds and
+// tau_turn / tau_fade the smoothing time constants (0 = none).
+//   1. fit: the turn T the chest wants, capped at turn_max_deg from the animation's chest;
+//   2. measure: how far the full fit must move the spine's base and pelvis past the bend (reach) -> the fade weight, smoothed so the fit never
+//      pops on or off;
+//   3. weights: the turn is taken weight_rot x fade of the way, the move weight_pos x fade of the way, and the
+//      turn is smoothed;
+//   4. bend the spine (and, past the bend, the waist and the pelvis) to put the chest there.
+inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double dt = 0.0, double tau_turn = 0.0,
+                            double tau_fade = 0.0) {
+    ChestOut o;
+    const ChestFit f = fit_chest(in);
+    if (!f.ok) { o.why = f.why; if (st) st->have = false; return o; }
+    o.turn_want_deg = qangle_deg(f.T);
+    const DQ Tcap = q_clamp(f.T, in.turn_max_deg > 0.0 ? in.turn_max_deg : 0.0);
+    const D3 mid_now = (in.sh_l + in.sh_r) * 0.5;
+    const D3 mid_tgt = (in.tgt_l + in.tgt_r) * 0.5;
+    const D3 goal_full = mid_tgt - qrot(Tcap, mid_now - in.chest.loc);
+
+    // The full fit, to measure what it takes.
+    ChestOut full;
+    bend_spine(in, Tcap, goal_full, &full);
+    o.reach = len3(full.shift);   // what the bend cannot cover: the waist and pelvis would take it
+    if (!std::isfinite(o.reach)) { o.why = "the pose is not finite"; if (st) st->have = false; return o; }
+    double fade = 1.0;
+    if (in.fade_to > in.fade_from) fade = clamp01((in.fade_to - o.reach) / (in.fade_to - in.fade_from));
+    else if (o.reach > in.fade_from) fade = 0.0;
+    o.fade = fade;
+
+    auto alpha = [&](double tau) { return (tau > 0.0 && dt > 0.0) ? 1.0 - std::exp(-dt / tau) : 1.0; };
+    double fade_s = fade;
+    DQ Tw = qpart(Tcap, clamp01(in.weight_rot));
+    if (st != nullptr) {
+        if (!st->have) { st->have = true; st->fade = fade; st->turn = Tw; }
+        // Fully out of reach (a respawn, a teleport): gone at once, never carried there by the smoothing; inside
+        // the fade band it eases both ways.
+        if (fade <= 0.0) st->fade = 0.0;
+        else st->fade += (fade - st->fade) * alpha(tau_fade);
+        st->turn = qslerp(st->turn, Tw, alpha(tau_turn));
+        fade_s = st->fade;
+        Tw = st->turn;
+    }
+    const DQ Tf = qpart(Tw, fade_s);
+    // Where the chest goes: the animation's chest, carried toward the fitted place by the position weight.
+    const D3 goal_turned = mid_tgt - qrot(Tf, mid_now - in.chest.loc);   // the fitted place for this turn
+    const double wp = clamp01(in.weight_pos) * fade_s;
+    // With no move weight, the chest still turns about its own place (the turn alone, no bend).
+    D3 goal = in.chest.loc + (goal_turned - in.chest.loc) * wp;
+    // Belt and braces: the chest never moves farther than the fade's far edge plus what bending reaches.
+    const double lim = (in.fade_to > in.fade_from ? in.fade_to : in.fade_from) + len3(mid_now - in.spine1.loc);
+    const double gl = len3(goal - in.chest.loc);
+    if (gl > lim && gl > 1e-9) goal = in.chest.loc + (goal - in.chest.loc) * (lim / gl);
+    bend_spine(in, Tf, goal, &o);
+    o.turn_deg = qangle_deg(Tf);
+    o.lean_deg = f.lean_deg;
     o.width_tp = len3(in.sh_r - in.sh_l);
     o.width_tgt = len3(in.tgt_r - in.tgt_l);
     o.ok = true;

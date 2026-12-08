@@ -32,8 +32,15 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyikmax")  == 0) { g_cfg.tp_body_ik_max = clampf((float)v, 0.0f, 150.0f); return true; }
     if (_stricmp(key, "tpbodyiklean") == 0) { g_cfg.tp_body_ik_lean = clampf((float)v, 0.0f, 90.0f); return true; }
     if (_stricmp(key, "tpbodyikwaist") == 0) { g_cfg.tp_body_ik_waist = clampf((float)v, 0.0f, 40.0f); return true; }
+    if (_stricmp(key, "tpbodyikfade") == 0) { g_cfg.tp_body_ik_fade = clampf((float)v, 0.0f, 100.0f); return true; }
+    if (_stricmp(key, "tpbodyikrot")  == 0) { g_cfg.tp_body_ik_rot  = clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyikpos")  == 0) { g_cfg.tp_body_ik_pos  = clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyikturn") == 0) { g_cfg.tp_body_ik_turn = clampf((float)v, 0.0f, 180.0f); return true; }
+    if (_stricmp(key, "tpbodyiksmooth") == 0) { g_cfg.tp_body_ik_smooth = clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyneck")   == 0) { g_cfg.tp_body_neck   = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     return false;
 }
+
 
 namespace {
 
@@ -238,12 +245,17 @@ struct State {
     bool pose_failed = false;     // refused once: not retried until the body is applied again
     ULONGLONG next_summary = 0;
     int witness_logged = 0;
+    tpbody::ChestState chest;     // the solve's smoothing, frame to frame
+    LARGE_INTEGER last_frame{};   // for the smoothing's frame time
     struct {
-        uint32_t frames = 0, posed = 0, no_arms = 0, too_far = 0, degenerate = 0, failed = 0, witness_bad = 0, pelvis_moved = 0;
-        double waist = 0, pelvis_h = 0, pelvis_v = 0, lean = 0, turn = 0, width_tp = 0, width_arms = 0, shift_max = 0;
+        uint32_t frames = 0, posed = 0, no_arms = 0, faded = 0, off = 0, degenerate = 0, failed = 0, witness_bad = 0, pelvis_moved = 0;
+        double waist = 0, pelvis_h = 0, pelvis_v = 0, lean = 0, turn = 0, turn_want = 0, width_tp = 0, width_arms = 0,
+               shift_max = 0, reach_max = 0;
     } st;
 };
 State s;
+// The chest is being fitted (and tpbodyneck allows the neck pivot): read by the first-person shoulder anchor.
+std::atomic<bool> g_chest_fitted{false};
 
 // The offset vector for `fwd` along the biped root's local X (its facing), in the root's frame: the frame
 // RelativeLocation of anything on the root is in.
@@ -418,6 +430,8 @@ void pose_remove(const char* why) {
         }
         sh.led = sh.moved = false;
     }
+    g_chest_fitted.store(false, std::memory_order_relaxed);
+    s.chest = {};
     if (pc != nullptr) destroy_component(pc);
     if (pc != nullptr || nl > 0 || nm > 0)
         API::get()->log_info("%s chest pose removed (%s): %d part(s) led by the Body again, %d piece(s) re-hung on it", kTag, why, nl, nm);
@@ -489,12 +503,17 @@ bool pose_create() {
     }
     if (nl == 0) { pose_remove("no follower took the new leader"); return fail("SetLeaderPoseComponent did not take"); }
     s.st = {};
+    s.chest = {};
+    s.last_frame.QuadPart = 0;
     s.next_summary = GetTickCount64() + 10000;
     s.witness_logged = 0;
     API::get()->log_info("%s chest pose ON: PoseableMeshComponent %ls on the Body (mesh %ls, Body vis %d hidden %d), "
-                         "%d part(s) follow it, %d armour piece(s) re-hung on it; the chest meets the IK arms' shoulders, "
-                         "at most %.0f cm away", kTag, fname_of(pc).c_str(), fname_of(mesh).c_str(), body_vis, body_hid,
-                         nl, nm, (double)g_cfg.tp_body_ik_max);
+                         "%d part(s) follow it, %d armour piece(s) re-hung on it; the chest meets the IK arms' shoulders "
+                         "(turn %.2f, move %.2f of the fit, turn cap %.0f deg, fades out from %.0f to %.0f cm past the "
+                         "bend; neck pivot %s)", kTag, fname_of(pc).c_str(), fname_of(mesh).c_str(), body_vis, body_hid,
+                         nl, nm, (double)g_cfg.tp_body_ik_rot, (double)g_cfg.tp_body_ik_pos, (double)g_cfg.tp_body_ik_turn,
+                         (double)g_cfg.tp_body_ik_max, (double)(g_cfg.tp_body_ik_max + g_cfg.tp_body_ik_fade),
+                         g_cfg.tp_body_neck ? "on" : "off");
     return true;
 }
 
@@ -503,11 +522,19 @@ void pose_frame() {
     auto* pc = s.pose.get();
     auto* body = s.body.get();
     if (pc == nullptr || body == nullptr) return;
+    g_chest_fitted.store(g_cfg.tp_body_neck != 0, std::memory_order_relaxed);
     auto& st = s.st;
     ++st.frames;
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    double dt = 0.0;
+    if (s.last_frame.QuadPart != 0 && freq.QuadPart > 0) dt = (double)(now.QuadPart - s.last_frame.QuadPart) / (double)freq.QuadPart;
+    s.last_frame = now;
+    if (dt > 0.25) dt = 0.0;   // a stall (a load, a pause): start the smoothing over rather than leap
     if (!copy_pose(pc, body)) { ++st.failed; return; }
     tpbody::ChestIn in;
-    if (!arm_shoulders(&in.tgt_l, &in.tgt_r)) { ++st.no_arms; return; }
+    if (!arm_shoulders(&in.tgt_l, &in.tgt_r)) { ++st.no_arms; s.chest = {}; return; }
     BoneXf sl, sr;
     if (!bone_get(pc, L"Root_M", &in.root) || !bone_get(pc, L"Spine1_M", &in.spine1) || !bone_get(pc, L"Spine2_M", &in.spine2)
         || !bone_get(pc, L"Chest_M", &in.chest)
@@ -515,14 +542,22 @@ void pose_frame() {
     in.sh_l = sl.loc; in.sh_r = sr.loc;
     in.lean_max_deg = (double)g_cfg.tp_body_ik_lean;
     in.waist_max = (double)g_cfg.tp_body_ik_waist;
-    const tpbody::ChestOut o = tpbody::solve_chest(in);
+    in.weight_rot = (double)g_cfg.tp_body_ik_rot;
+    in.weight_pos = (double)g_cfg.tp_body_ik_pos;
+    in.turn_max_deg = (double)g_cfg.tp_body_ik_turn;
+    in.fade_from = (double)g_cfg.tp_body_ik_max;
+    in.fade_to = (double)(g_cfg.tp_body_ik_max + g_cfg.tp_body_ik_fade);
+    const double tau = (double)g_cfg.tp_body_ik_smooth;
+    // The fade weight settles over three turn time constants, at least 0.1 s, so a fit leaving reach never pops.
+    const double tau_fade = tau * 3.0 > 0.1 ? tau * 3.0 : 0.1;
+    const tpbody::ChestOut o = tpbody::solve_chest(in, &s.chest, dt, tau, tau_fade);
     if (!o.ok) { ++st.degenerate; return; }
-    const double shift = tpbody::len3(o.shift);
-    if (shift > (double)g_cfg.tp_body_ik_max) { ++st.too_far; return; }
     // Parent first: each write is stored against the parent as it now stands.
     if (!bone_set(pc, L"Root_M", o.root) || !bone_set(pc, L"Spine1_M", o.spine1)
         || !bone_set(pc, L"Spine2_M", o.spine2) || !bone_set(pc, L"Chest_M", o.chest)) { ++st.failed; return; }
     ++st.posed;
+    if (s.chest.fade < 0.999) ++st.faded;
+    if (s.chest.fade < 0.001) ++st.off;
     st.waist += tpbody::len3(o.waist);
     const double pel = tpbody::len3(o.pelvis);
     if (pel > 0.5) ++st.pelvis_moved;
@@ -530,9 +565,12 @@ void pose_frame() {
     st.pelvis_v += o.pelvis.z;
     st.lean += o.lean_deg;
     st.turn += o.turn_deg;
+    st.turn_want += o.turn_want_deg;
     st.width_tp += o.width_tp;
     st.width_arms += o.width_tgt;
+    const double shift = tpbody::len3(o.shift);
     if (shift > st.shift_max) st.shift_max = shift;
+    if (o.reach > st.reach_max) st.reach_max = o.reach;
 }
 
 // Twice a second: the pose still leads, the pieces still hang on it, and a WITNESS that the engine draws what was
@@ -571,13 +609,13 @@ void pose_keep() {
         s.next_summary = t + 10000;
         auto& st = s.st;
         const double n = st.posed > 0 ? (double)st.posed : 1.0;
-        API::get()->log_info("%s chest pose, last 10 s: %u frame(s), %u fitted, %u without arms, %u too far (> %.0f cm), "
-                             "%u degenerate, %u failed; mean lean %.1f deg, turn %.1f deg, waist %.1f cm; pelvis moved in %u "
-                             "(mean %.1f cm across, %.1f cm up); largest leftover %.1f cm; shoulder width body %.1f vs arms "
-                             "%.1f cm; witness misses %u", kTag, st.frames, st.posed, st.no_arms, st.too_far,
-                             (double)g_cfg.tp_body_ik_max, st.degenerate, st.failed, st.lean / n, st.turn / n, st.waist / n,
-                             st.pelvis_moved, st.pelvis_h / n, st.pelvis_v / n, st.shift_max, st.width_tp / n,
-                             st.width_arms / n, st.witness_bad);
+        API::get()->log_info("%s chest pose, last 10 s: %u frame(s), %u fitted, %u without arms, %u degenerate, %u failed; "
+                             "faded in %u (fully off in %u; largest reach past the bend %.1f cm); mean lean %.1f deg, turn "
+                             "%.1f deg (wanted %.1f), waist %.1f cm; pelvis moved in %u (mean %.1f cm across, %.1f cm up); "
+                             "largest waist+pelvis move %.1f cm; shoulder width body %.1f vs arms %.1f cm; witness misses %u",
+                             kTag, st.frames, st.posed, st.no_arms, st.degenerate, st.failed, st.faded, st.off, st.reach_max,
+                             st.lean / n, st.turn / n, st.turn_want / n, st.waist / n, st.pelvis_moved, st.pelvis_h / n,
+                             st.pelvis_v / n, st.shift_max, st.width_tp / n, st.width_arms / n, st.witness_bad);
         st = {};
     }
 }
@@ -832,5 +870,7 @@ constinit const FeatureHooks kTpBodyHooks{
     .enabled        = &tp_body_enabled,
     .services       = 0,
 };
+
+bool tpbody_neck_pivot_active() { return g_chest_fitted.load(std::memory_order_relaxed); }
 
 }  // namespace halo
