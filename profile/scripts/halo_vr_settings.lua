@@ -3337,15 +3337,48 @@ local function num_of(key) return tonumber(user_value(key)) end
 -- change one, the name box moves to "User Preset N". Saved presets are one file each in data\Controls Presets, so they
 -- can be shared; a key a saved file does not name keeps your current value, so an older preset still means what it
 -- meant. The menu remembers which preset you chose and says when your settings have moved away from it.
+-- The scheme follows MCC VR's (input_preset.cpp): every button and action binding, turning, the head d-pad, physical
+-- crouch, roomscale and how the view is brought back over the Spartan, each gesture with its tuning (melee, two-handed
+-- grab and steadiness, holsters and where they sit, reload), controller vibration and the vehicle seat controls.
+-- Calibration (height, weapon fit, zoom placement, reload poses) and display settings stay out. A saved file names
+-- every key below, so its values stay what you saved when a release changes a default.
 local PRESET_DIR = "Controls Presets"
-local SCHEME = { "turnmode", "snapdeg", "smoothdps", "turndz",
-    "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "maprstickdown", "mapfrom", "mapto", "rgripswallow",
-    "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "binddpadshift", "mapmenuback",
-    "grenadefrom", "gripexclusive",
-    "twohand", "meleeswing", "meleegrip", "meleeleft", "holster", "holstergren", "holstergrenhand",
-    "scopehold", "reloadvr", "slidevr", "reloadhold",
-    "roomscale", "hmdleash", "heightmode", "heightcrouch", "heightstickcrouch",
-    "vehaim", "vehstick", "vehctrlclick", "vehseatgrip", "vehpassswap" }
+local SCHEME = {
+    -- Turning.
+    "turnmode", "snapdeg", "smoothdps", "turndz",
+    -- Buttons: remaps, the mod's action buttons, and which button each action sends.
+    "vrmapping", "maprstickup", "mapdpadshift", "maprstickdown", "mapfrom", "mapto", "rgripswallow", "rgripmask",
+    "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "binddpadshift",
+    "mapmenuback", "grenadefrom", "grenadeaction", "gripexclusive", "meleemask", "holsterswapmask", "holsterthrowmask",
+    "holstergswitchmask", "reloadmask", "reloadgrip",
+    -- Reaching for your head: the d-pad and the pause.
+    "dpadhead", "dpadheadcm", "dpadheadhyst", "dpadheaddwell", "pausehead", "pausechord",
+    -- Zoom.
+    "scopehold", "zoomtaphold", "zoomtapms",
+    -- Two-handed aiming and its steadiness.
+    "twohand", "twohandgrabms", "twohanddeny", "handsmoothline", "handsmoothlinestrength", "handsmoothlinebeta",
+    "handsmoothlinezoom1strength", "handsmoothlinezoom1beta", "handsmoothlinezoom2strength", "handsmoothlinezoom2beta",
+    -- Melee by swinging, and its direction.
+    "meleeswing", "meleegrip", "meleeleft", "meleedisp", "meleespeed", "meleefwd", "meleeext", "meleereach",
+    "meleemaxspeed", "meleemaxreach", "meleetau", "meleecooldown", "meleehold", "meleeaimmode", "meleeaimhold",
+    "meleeaimramp",
+    -- Holsters and grenade pouches: whether they are on, how close you reach, and where they sit on you.
+    "holster", "holstergren", "holstergrenhand", "holsterradius", "holstergradius", "holsterrs", "holsterls",
+    "holsterrh", "holsterlc", "holsterrc", "stabilitygrenminthrow", "holsteraimhold", "holsteryawdead",
+    "holsteryawrate", "holsteryawlookdown", "holsteryawcatch", "holsterneckdown", "holsterneckback",
+    -- Manual reload and racking the slide.
+    "reloadvr", "slidevr", "reloadhold", "reloadwithhold", "reloadtimeout", "reloadcancel", "reloadnofire",
+    "reloadjoin", "reloadbeltdrop", "reloadbeltrad",
+    -- Vibration.
+    "reloadhaptic", "reloadhapticamp", "holsterhaptic",
+    -- Standing or seated: roomscale, bringing the view back over the Spartan, the game camera, height and crouch.
+    "roomscale", "roomscalethrottle", "roomscalethrottleysign", "roomscalegain", "roomscalemin", "roomscaledz",
+    "roomscalerecenterjump", "roomscalerecenterjumptime", "roomscalerecenterstart", "roomscalerecenterstarttime",
+    "roomscalerecenterwalk", "roomscalerecenterwalkspeed", "hmdleash", "hmdleashlat", "hmdleashvert",
+    "heightmode", "heightcrouch", "heightcrouchfrac", "heightstickcrouch",
+    -- Vehicle seats.
+    "vehaim", "vehstick", "vehorbitrate", "vehorbitreturn", "vehcamresethold", "vehctrlclick", "vehseatgrip",
+    "vehpassswap" }
 local SCHEME_SET = {}
 for _, k in ipairs(SCHEME) do SCHEME_SET[k] = true end
 
@@ -3542,9 +3575,11 @@ local function draw_presets(full)
         if name == nil and trim(preset_ui.name or "") ~= "" then
             imgui.text_colored("A name uses letters, digits, spaces, - and _, and is not a built-in's.", C.warn)
         end
-        dim_block("A preset holds your buttons, turning, gestures, reload, holsters, seated or standing play and " ..
-                  "vehicle controls, never your calibration. Saved presets are files in the profile's " ..
-                  "data\\Controls Presets folder: copy one to share it, and copy them out before a fresh install.")
+        dim_block("A preset holds your whole control scheme: everything on this page, the two-handed, zoom, melee " ..
+                  "and holster settings on Weapons, the Manual reload switches and vibration, and the seat controls " ..
+                  "on Vehicles. Never your calibration, crosshair or graphics. A saved preset keeps its values when " ..
+                  "an update changes a default. Saved presets are files in the profile's data\\Controls Presets " ..
+                  "folder: copy one to share it, and copy them out before a fresh install.")
     end
     imgui.pop_id()
 end
@@ -3945,11 +3980,31 @@ local PAGES = {
                                "aimwidgetscale", { key = "scopehold", show = when_off("scopeframe") },
                                { key = "zoomtaphold", show = when_on("scopeframe") }, "reloadvr", "vehaim", ACT.height } } } },
     { id = "comfort", title = "Comfort",
-      blurb = "Turning, moving around your room, steady hands and cutscenes.",
+      blurb = "Walls, steady hands and cutscenes.",
       sections = {
+          { name = "Walls", items = { "headblock" } },
+          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
+          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
+      advanced = {
+          { "Walls", { "headblockradius" } },
+          { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
+                                "handsmoothdcut", "handsmoothmelee" } },
+          { "Cutscenes", { "cutscenepitch" } },
+} },
+    { id = "height", title = "Height",
+      blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
+      sections = {
+          { name = "Height", items = { "heightcal", ACT.height, "heightmode", "heighttrim" } } },
+      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
+    -- As MCC VR's Controls page: the preset first, then the scheme's movement settings (turning, roomscale, crouch),
+    -- then the buttons. The gestures' own settings stay on Weapons, Manual reload and Vehicles, and the preset says so.
+    { id = "controls", title = "Controls",
+      blurb = "Your control scheme: presets, turning, moving in your room, crouching and buttons.",
+      sections = {
+          { items = { ACT.presets_full } },
           { name = "Turning", items = { "turnmode", { key = "snapdeg", show = when_turn(1) },
                                         { key = "smoothdps", show = when_turn(2) } } },
-          { name = "Moving in your room", items = { "roomscale", "headblock",
+          { name = "Moving in your room", items = { "roomscale",
                                                     { key = "hmdleash", show = function() return num_of("roomscale") == 0 end },
                                                     { key = "roomscalerecenterjump", show = when_on("roomscale") },
                                                     { key = "roomscalerecenterjumptime", show = function() return when_on("roomscale")() and when_on("roomscalerecenterjump")() end },
@@ -3957,31 +4012,15 @@ local PAGES = {
                                                     { key = "roomscalerecenterstarttime", show = function() return when_on("roomscale")() and when_on("roomscalerecenterstart")() end },
                                                     { key = "roomscalerecenterwalk", show = when_on("roomscale") },
                                                     { key = "roomscalerecenterwalkspeed", show = function() return when_on("roomscale")() and when_on("roomscalerecenterwalk")() end } } },
-          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
-          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
-      advanced = {
-          { "Turning", { "turndz" } },
-          { "Roomscale", { "roomscalethrottle", "roomscalegain", "roomscalemin", "roomscaledz", "roomscalethrottleysign" } },
-          { "Walls and the game camera", { "headblockradius", "hmdleashlat", "hmdleashvert" } },
-          { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
-                                "handsmoothdcut", "handsmoothmelee" } },
-          { "Cutscenes", { "cutscenepitch" } },
-} },
-    { id = "height", title = "Height and crouch",
-      blurb = "Your view height, playing seated, and crouching by ducking for real.",
-      sections = {
-          { name = "Height", items = { "heightcal", ACT.height, "heightmode", "heighttrim" } },
           { name = "Crouching", items = { "heightcrouch", { key = "heightcrouchfrac", show = when_on("heightcrouch") },
-                                          "heightstickcrouch" } } },
-      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
-    { id = "controls", title = "Controls",
-      blurb = "Control presets, the mod's action buttons and button gestures.",
-      sections = {
-          { items = { ACT.presets_full } },
+                                          "heightstickcrouch" } },
           { name = "Action buttons", items = { ACT.binds } },
           { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "pausechord",
                                                      "rgripswallow", "gripexclusive", "vrmapping" } } },
       advanced = {
+          { "Turning", { "turndz" } },
+          { "Roomscale", { "roomscalethrottle", "roomscalegain", "roomscalemin", "roomscaledz", "roomscalethrottleysign" } },
+          { "The game camera when roomscale is off", { "hmdleashlat", "hmdleashvert" } },
           { "The d-pad by your head", { "dpadheadcm", "dpadheadhyst", "dpadheaddwell" } },
           { "Sticks", { "mapdpaddz", "maprstickdz", "maprstickdown" } },
           { "Which button each action sends", { "rgripmask", "grenadeaction", "bindcapturems", "meleemask", "holsterswapmask",
