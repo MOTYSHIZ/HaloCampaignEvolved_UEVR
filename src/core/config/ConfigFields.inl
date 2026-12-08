@@ -1354,6 +1354,68 @@
     // the LEFT hand's A-face action is down, grenade_code is stripped from the pad (measured: left
     // X arrives as 0x2000 and the game throws on it). The raw code is logged the first time.
     int   grenade_swallow = 0;
+    // tpbody: the third-person body as the VR body below the neck (features/tpbody/TpBody.hpp). The game's
+    // own first-person body is a legs stub with no chest; this shows the third-person mesh instead, with
+    // its head and arms hidden, and hides the stub. tpbodyfwd moves it forward along the body's facing,
+    // UE cm; tpbodyshadow 0 = the shown body casts no shadow (the game's own shadow mesh already does).
+    int   tp_body = 0;
+    float tp_body_fwd = 0.0f;
+    int   tp_body_shadow = 0;
+    // tpbodyik 1 = the shown body's chest is turned and moved each frame so its shoulders meet the IK arms'
+    // (no arms: the game's pose). tpbodyikmax: past this many UE cm of move beyond the spine's bend (into the
+    // waist and pelvis) the fit fades out, over tpbodyikfade more cm, instead of switching off.
+    int   tp_body_ik = 1;
+    float tp_body_ik_max = 40.0f;
+    float tp_body_ik_fade = 20.0f;
+    // How much of the fit to take against the game's animation, 0..1: tpbodyikrot the chest's turn, tpbodyikpos
+    // its move (bend, waist, pelvis). tpbodyikturn: the most the chest turns away from the animation's, degrees.
+    // tpbodyiksmooth: the time constant smoothing the turn, seconds (0 = none).
+    float tp_body_ik_rot = 1.0f;
+    float tp_body_ik_pos = 1.0f;
+    float tp_body_ik_turn = 75.0f;
+    float tp_body_ik_smooth = 0.05f;
+    // tpbodyneck 1 = while the chest is fitted, the first-person shoulders hang off a NECK point (holsterneckdown /
+    // holsterneckback, as the holsters do) rather than the eyes, and their facing is taken from the head without
+    // the straight-down flip: nodding no longer swings the shoulders, and with them the chest, forward and down.
+    int   tp_body_neck = 1;
+    // tpbodyyaw 1 = while the chest is fitted, the whole shown body (legs too) faces where your HEAD faces, not
+    // where the gun aims: render only, the game's biped and its aim are untouched (co-op safe). A torso leash:
+    // inside tpbodyyawdead degrees a glance turns only the chest; past it the body is dragged along; while you
+    // move it eases onto the head with time constant tpbodyyawcatch seconds.
+    int   tp_body_yaw = 1;
+    float tp_body_yaw_dead = 35.0f;
+    float tp_body_yaw_catch = 0.5f;
+    // tpbodyiksmoothpos: the time constant smoothing the waist and pelvis move, seconds (the legs ride it).
+    float tp_body_ik_smooth_pos = 0.08f;
+    // tpbodyfeet 1 = while the body stands, each foot stays planted and steps on its own (lifted, tpbodyfeettime
+    // seconds) once the body's facing (the head's) turns past tpbodyfeetturn degrees or its place drifts past
+    // tpbodyfeetstep cm; hip and knee bend to reach. Above tpbodyfeetwalk cm/s the game's walking legs take over.
+    // Render only: the game's turn-in-place (triggered by the aim) and roomscale's small walks no longer move the feet.
+    int   tp_body_feet = 1;
+    float tp_body_feet_step = 12.0f;
+    float tp_body_feet_turn = 30.0f;
+    float tp_body_feet_time = 0.25f;
+    float tp_body_feet_lift = 6.0f;
+    float tp_body_feet_walk = 50.0f;
+    // While tpbody is on, roomscale starts walking only once the head is tpbodyroomstart ROOM metres off the body
+    // (instead of roomscaledead), and ramps its speed in over tpbodyroomease seconds. Both 0 = roomscale as shipped.
+    float tp_body_room_start = 0.15f;
+    float tp_body_room_ease = 0.3f;
+    // tpbodytgt: the chest meets shoulders built from the rendered head (1) -- Player IK's own shoulder offsets and neck
+    // pivot, but not its clavicle slide, which pulls one shoulder up to paclavicle toward an out-of-reach hand -- or the
+    // first-person arms' shoulders as their last palette build left them (0, as before).
+    int   tp_body_tgt = 1;
+    // tpbodyrender: once per rendered frame, carry the shown body by how far the eye moved since the tick fitted the
+    // pose (the two clocks). 0 = the tick's placement only.
+    int   tp_body_render = 1;
+    // tpbodytgtfwd: the head-built shoulders moved forward along the head's level forward, room metres. The arms hang
+    // their shoulders from the first-person model's root, not from the eye: measured 12-14 UE cm in front of the eye at
+    // world scale 1.312 (2026-12-08, standing, no shoulder slide), so 0.10 puts the chest where the arms start.
+    float tp_body_tgt_fwd = 0.10f;
+    // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
+    // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
+    float tp_body_ik_lean = 45.0f;
+    float tp_body_ik_waist = 8.0f;
     // worldscalefollow: rig_scale follows UEVR's VR_WorldScale (100 x it), so the arms and the weapon
     // carry match the world UEVR draws. See features/worldscalefollow/WorldScaleFollow.hpp.
     int   world_scale_follow = 0;
