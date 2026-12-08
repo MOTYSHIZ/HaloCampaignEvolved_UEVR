@@ -88,52 +88,111 @@ inline double qangle_deg(DQ q) {
 struct BoneXf { DQ rot; D3 loc; D3 scale{1, 1, 1}; };
 
 // Inputs, all world space, as the game's own animation left them this frame:
-//   root (pelvis, Root_M) -> spine1 -> spine2 -> chest, the chest's two shoulder joints and its neck;
+//   root (pelvis, Root_M; the legs hang off it) -> spine1 -> spine2 -> chest, and the chest's two shoulder joints;
 //   and the two shoulder points the body should meet (where the player's arms start).
 struct ChestIn {
     BoneXf root, spine1, spine2, chest;
-    D3 sh_l, sh_r, neck;
+    D3 sh_l, sh_r;
     D3 tgt_l, tgt_r;
     D3 world_up{0, 0, 1};
+    double lean_max_deg = 45.0;   // how far the upper body may tilt from upright toward the target (0 = never)
+    double waist_max = 8.0;       // how far the spine's base may move off the pelvis, cm (stretches the waist)
 };
 // Outputs: world transforms to write, in this order (each one is a child of the one before), plus what it took.
 struct ChestOut {
     bool ok = false;
     const char* why = "";
     BoneXf root, spine1, spine2, chest;
-    D3 shift;              // how far the whole body moved so the shoulders meet the targets
+    D3 shift;              // everything the fit needed beyond the lean (= waist + pelvis)
+    D3 waist, pelvis;      // that shift, split: taken at the spine's base, and by the pelvis with the legs
     double turn_deg = 0;   // how far the chest turned
+    double lean_deg = 0;   // how far the upper body tilted from upright
     double width_tp = 0, width_tgt = 0;   // shoulder widths: the body's and the arms'
 };
 
-// Turn the chest so its shoulder line runs along the targets' (levelled) and its neck points up, spreading that
-// turn over the spine (a third, two thirds, all of it); then move the whole body so the shoulder midpoint lands on
-// the targets' midpoint. Bone lengths are kept: only the root moves, the rest rotate.
+// The rotation taking direction a to direction b, the short way.
+inline DQ q_between(D3 a, D3 b) {
+    const double la = len3(a), lb = len3(b);
+    if (!(la > 1e-9) || !(lb > 1e-9)) return {};
+    a = a * (1.0 / la); b = b * (1.0 / lb);
+    const double d = dot3(a, b);
+    if (d > 1.0 - 1e-12) return {};
+    if (d < -1.0 + 1e-9) {   // opposite: any perpendicular axis
+        D3 ax = cross3(a, D3{1, 0, 0});
+        if (len3(ax) < 1e-6) ax = cross3(a, D3{0, 1, 0});
+        ax = ax * (1.0 / len3(ax));
+        return {ax.x, ax.y, ax.z, 0.0};
+    }
+    const D3 c = cross3(a, b);
+    return qnorm(DQ{c.x, c.y, c.z, 1.0 + d});
+}
+inline DQ q_clamp(DQ q, double max_deg) {
+    const double a = qangle_deg(q);
+    return (a > max_deg && a > 1e-9) ? qpart(q, max_deg / a) : q;
+}
+
+// The upper body (the spine above the pelvis, the chest and its shoulders) is turned about the spine's base so its
+// shoulder line runs along the targets' (levelled: the chest does not roll) and the line from its base to the
+// shoulder midpoint points at the targets' midpoint -- a lean, capped at lean_max_deg from upright. Then:
+//   1. the spine bends to get it there, bone lengths kept: the turn is spread a third / two thirds / all of it over
+//      Spine1, Spine2 and the chest, with Spine1 re-aimed until the chest lands where the turned body puts it;
+//   2. what that cannot reach (the targets nearer or farther than the torso is long, or past the lean cap) moves the
+//      spine's base off the pelvis, up to waist_max (the waist stretches);
+//   3. the rest moves the pelvis, and the legs with it.
+// So the pelvis and legs stay where the game put them unless the shoulders are out of the torso's reach.
 inline ChestOut solve_chest(const ChestIn& in) {
     ChestOut o;
-    DQ cur, tgt;
-    D3 tgt_right = in.tgt_r - in.tgt_l;
-    tgt_right = tgt_right - in.world_up * dot3(tgt_right, in.world_up);   // level: the chest does not roll
-    if (!frame_from(in.sh_r - in.sh_l, in.neck - in.chest.loc, &cur)) { o.why = "the body's shoulders or neck are degenerate"; return o; }
-    if (!frame_from(tgt_right, in.world_up, &tgt))                     { o.why = "the arms' shoulders are degenerate"; return o; }
-    const DQ R  = qnorm(qmul(tgt, qconj(cur)));
-    const DQ q1 = qpart(R, 1.0 / 3.0), q2 = qpart(R, 2.0 / 3.0);
-
-    // The spine, rotated in place about the root (positions follow their parents, lengths kept).
     const D3 s1 = in.spine1.loc;
-    const D3 s2 = s1 + qrot(q1, in.spine2.loc - in.spine1.loc);
-    const D3 ch = s2 + qrot(q2, in.chest.loc - in.spine2.loc);
     const D3 mid_now = (in.sh_l + in.sh_r) * 0.5;
-    const D3 mid_new = ch + qrot(R, mid_now - in.chest.loc);
     const D3 mid_tgt = (in.tgt_l + in.tgt_r) * 0.5;
-    const D3 e = mid_tgt - mid_new;
+    D3 tgt_right = in.tgt_r - in.tgt_l;
+    tgt_right = tgt_right - in.world_up * dot3(tgt_right, in.world_up);
+    DQ cur, upright, leaning;
+    if (!frame_from(in.sh_r - in.sh_l, mid_now - s1, &cur)) { o.why = "the body's shoulders or spine are degenerate"; return o; }
+    if (!frame_from(tgt_right, in.world_up, &upright))      { o.why = "the arms' shoulders are degenerate"; return o; }
+    DQ lean = {};
+    if (frame_from(tgt_right, mid_tgt - s1, &leaning)) {
+        // Both frames share the shoulder line, so this is a pitch about it: forward or back.
+        lean = qnorm(qmul(leaning, qconj(upright)));
+        const double lmax = in.lean_max_deg > 0.0 ? in.lean_max_deg : 0.0;
+        lean = lmax > 0.0 ? q_clamp(lean, lmax) : DQ{};
+    }
+    const DQ T = qnorm(qmul(qmul(lean, upright), qconj(cur)));   // the whole upper body's turn
+    const D3 chest_goal = mid_tgt - qrot(T, mid_now - in.chest.loc);
 
-    o.root   = in.root;   o.root.loc   = in.root.loc + e;
-    o.spine1 = in.spine1; o.spine1.rot = qnorm(qmul(q1, in.spine1.rot)); o.spine1.loc = s1 + e;
-    o.spine2 = in.spine2; o.spine2.rot = qnorm(qmul(q2, in.spine2.rot)); o.spine2.loc = s2 + e;
-    o.chest  = in.chest;  o.chest.rot  = qnorm(qmul(R,  in.chest.rot));  o.chest.loc  = ch + e;
-    o.shift = e;
-    o.turn_deg = qangle_deg(R);
+    // The spine above its base for a base aim A: the rest of the turn (D) is spread a third / two thirds / all.
+    D3 s2, ch;
+    DQ q1, q2;
+    auto place = [&](DQ A) {
+        const DQ D = qnorm(qmul(T, qconj(A)));
+        q1 = qnorm(qmul(qpart(D, 1.0 / 3.0), A));
+        q2 = qnorm(qmul(qpart(D, 2.0 / 3.0), A));
+        s2 = s1 + qrot(q1, in.spine2.loc - in.spine1.loc);
+        ch = s2 + qrot(q2, in.chest.loc - in.spine2.loc);
+    };
+    DQ A = T;   // start from the rigid turn: exact when the turn is the same for every bone
+    place(A);
+    for (int it = 0; it < 6; ++it) {
+        const DQ step = q_between(ch - s1, chest_goal - s1);
+        if (qangle_deg(step) < 1e-4) break;
+        A = qnorm(qmul(step, A));
+        place(A);
+    }
+    const D3 r = chest_goal - ch;
+    const double rl = len3(r);
+    const double wmax = in.waist_max > 0.0 ? in.waist_max : 0.0;
+    const D3 waist = rl > wmax ? r * (wmax / rl) : r;
+    const D3 pelvis = r - waist;
+
+    o.root   = in.root;   o.root.loc   = in.root.loc + pelvis;
+    o.spine1 = in.spine1; o.spine1.rot = qnorm(qmul(q1, in.spine1.rot)); o.spine1.loc = s1 + r;
+    o.spine2 = in.spine2; o.spine2.rot = qnorm(qmul(q2, in.spine2.rot)); o.spine2.loc = s2 + r;
+    o.chest  = in.chest;  o.chest.rot  = qnorm(qmul(T,  in.chest.rot));  o.chest.loc  = ch + r;
+    o.shift = r;
+    o.waist = waist;
+    o.pelvis = pelvis;
+    o.turn_deg = qangle_deg(T);
+    o.lean_deg = qangle_deg(lean);
     o.width_tp = len3(in.sh_r - in.sh_l);
     o.width_tgt = len3(in.tgt_r - in.tgt_l);
     o.ok = true;

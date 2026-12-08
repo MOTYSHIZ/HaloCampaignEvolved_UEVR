@@ -1365,6 +1365,10 @@
     // (no arms: the game's pose); tpbodyikmax = the largest shift, UE cm, it will apply in one frame.
     int   tp_body_ik = 1;
     float tp_body_ik_max = 40.0f;
+    // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
+    // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
+    float tp_body_ik_lean = 45.0f;
+    float tp_body_ik_waist = 8.0f;
     // worldscalefollow: rig_scale follows UEVR's VR_WorldScale (100 x it), so the arms and the weapon
     // carry match the world UEVR draws. See features/worldscalefollow/WorldScaleFollow.hpp.
     int   world_scale_follow = 0;

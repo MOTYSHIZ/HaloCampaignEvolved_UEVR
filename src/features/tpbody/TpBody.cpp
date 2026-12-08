@@ -30,6 +30,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyshadow") == 0) { g_cfg.tp_body_shadow = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyik")     == 0) { g_cfg.tp_body_ik     = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyikmax")  == 0) { g_cfg.tp_body_ik_max = clampf((float)v, 0.0f, 150.0f); return true; }
+    if (_stricmp(key, "tpbodyiklean") == 0) { g_cfg.tp_body_ik_lean = clampf((float)v, 0.0f, 90.0f); return true; }
+    if (_stricmp(key, "tpbodyikwaist") == 0) { g_cfg.tp_body_ik_waist = clampf((float)v, 0.0f, 40.0f); return true; }
     return false;
 }
 
@@ -237,8 +239,8 @@ struct State {
     ULONGLONG next_summary = 0;
     int witness_logged = 0;
     struct {
-        uint32_t frames = 0, posed = 0, no_arms = 0, too_far = 0, degenerate = 0, failed = 0, witness_bad = 0;
-        double shift_h = 0, shift_v = 0, turn = 0, width_tp = 0, width_arms = 0, shift_max = 0;
+        uint32_t frames = 0, posed = 0, no_arms = 0, too_far = 0, degenerate = 0, failed = 0, witness_bad = 0, pelvis_moved = 0;
+        double waist = 0, pelvis_h = 0, pelvis_v = 0, lean = 0, turn = 0, width_tp = 0, width_arms = 0, shift_max = 0;
     } st;
 };
 State s;
@@ -264,8 +266,9 @@ void write_offset(float fwd) {
 // ---------------------------------------------------------------- the chest pose (tpbodyik)
 // The game animates the third-person body from its own aim, not from the headset, so its chest drifts away from the
 // IK arms. The fix poses the body outside the game's animation: a PoseableMeshComponent on the biped, attached to
-// the Body and carrying the Body's mesh, copies the Body's pose every engine frame, then turns and moves the chest
-// so its two shoulder joints land on the IK arms' shoulders; the shown body follows it (SetLeaderPoseComponent)
+// the Body and carrying the Body's mesh, copies the Body's pose every engine frame, then leans and turns the upper
+// body at the waist so its two shoulder joints land on the IK arms' shoulders (TpBodySolve.hpp: lean, then a
+// capped waist stretch, then -- only past both -- the pelvis and legs); the shown body follows it (SetLeaderPoseComponent)
 // instead of the Body. Render-only: the Body, the game's animation and everything the game reads from them are
 // untouched.
 //
@@ -285,7 +288,7 @@ constexpr uint8_t kWorldSpace   = 0;   // EBoneSpaces::WorldSpace
 constexpr uint8_t kKeepRelative = 0;   // EAttachmentRule
 constexpr uint8_t kSnapToTarget = 2;
 
-const wchar_t* const kPoseBones[] = { L"Root_M", L"Spine1_M", L"Spine2_M", L"Chest_M", L"Neck_M", L"Shoulder_L", L"Shoulder_R" };
+const wchar_t* const kPoseBones[] = { L"Root_M", L"Spine1_M", L"Spine2_M", L"Chest_M", L"Shoulder_L", L"Shoulder_R" };
 
 // FTransform's members, read from its own reflection once: a build that lays it out differently is refused.
 struct XfLayout { int rot = -1, loc = -1, scale = -1, size = 0; bool tried = false, ok = false; };
@@ -505,11 +508,13 @@ void pose_frame() {
     if (!copy_pose(pc, body)) { ++st.failed; return; }
     tpbody::ChestIn in;
     if (!arm_shoulders(&in.tgt_l, &in.tgt_r)) { ++st.no_arms; return; }
-    BoneXf neck, sl, sr;
+    BoneXf sl, sr;
     if (!bone_get(pc, L"Root_M", &in.root) || !bone_get(pc, L"Spine1_M", &in.spine1) || !bone_get(pc, L"Spine2_M", &in.spine2)
-        || !bone_get(pc, L"Chest_M", &in.chest) || !bone_get(pc, L"Neck_M", &neck)
+        || !bone_get(pc, L"Chest_M", &in.chest)
         || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; return; }
-    in.neck = neck.loc; in.sh_l = sl.loc; in.sh_r = sr.loc;
+    in.sh_l = sl.loc; in.sh_r = sr.loc;
+    in.lean_max_deg = (double)g_cfg.tp_body_ik_lean;
+    in.waist_max = (double)g_cfg.tp_body_ik_waist;
     const tpbody::ChestOut o = tpbody::solve_chest(in);
     if (!o.ok) { ++st.degenerate; return; }
     const double shift = tpbody::len3(o.shift);
@@ -518,8 +523,12 @@ void pose_frame() {
     if (!bone_set(pc, L"Root_M", o.root) || !bone_set(pc, L"Spine1_M", o.spine1)
         || !bone_set(pc, L"Spine2_M", o.spine2) || !bone_set(pc, L"Chest_M", o.chest)) { ++st.failed; return; }
     ++st.posed;
-    st.shift_h += std::sqrt(o.shift.x * o.shift.x + o.shift.y * o.shift.y);
-    st.shift_v += o.shift.z;
+    st.waist += tpbody::len3(o.waist);
+    const double pel = tpbody::len3(o.pelvis);
+    if (pel > 0.5) ++st.pelvis_moved;
+    st.pelvis_h += std::sqrt(o.pelvis.x * o.pelvis.x + o.pelvis.y * o.pelvis.y);
+    st.pelvis_v += o.pelvis.z;
+    st.lean += o.lean_deg;
     st.turn += o.turn_deg;
     st.width_tp += o.width_tp;
     st.width_arms += o.width_tgt;
@@ -563,10 +572,12 @@ void pose_keep() {
         auto& st = s.st;
         const double n = st.posed > 0 ? (double)st.posed : 1.0;
         API::get()->log_info("%s chest pose, last 10 s: %u frame(s), %u fitted, %u without arms, %u too far (> %.0f cm), "
-                             "%u degenerate, %u failed; mean shift %.1f cm across, %.1f cm up, max %.1f; mean turn %.1f deg; "
-                             "shoulder width body %.1f vs arms %.1f cm; witness misses %u", kTag, st.frames, st.posed, st.no_arms,
-                             st.too_far, (double)g_cfg.tp_body_ik_max, st.degenerate, st.failed, st.shift_h / n, st.shift_v / n,
-                             st.shift_max, st.turn / n, st.width_tp / n, st.width_arms / n, st.witness_bad);
+                             "%u degenerate, %u failed; mean lean %.1f deg, turn %.1f deg, waist %.1f cm; pelvis moved in %u "
+                             "(mean %.1f cm across, %.1f cm up); largest leftover %.1f cm; shoulder width body %.1f vs arms "
+                             "%.1f cm; witness misses %u", kTag, st.frames, st.posed, st.no_arms, st.too_far,
+                             (double)g_cfg.tp_body_ik_max, st.degenerate, st.failed, st.lean / n, st.turn / n, st.waist / n,
+                             st.pelvis_moved, st.pelvis_h / n, st.pelvis_v / n, st.shift_max, st.width_tp / n,
+                             st.width_arms / n, st.witness_bad);
         st = {};
     }
 }

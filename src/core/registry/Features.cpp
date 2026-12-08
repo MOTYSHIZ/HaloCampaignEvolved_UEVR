@@ -266,7 +266,7 @@ const FeatureRow kFeatures[] = {
     { "tpbody", 1, Tier::DevExperimental, "Arms", "Third-person body",
       "Shows the game's full third-person body below your neck instead of the first-person legs, so you see a chest when you look down. Its head and arms stay hidden.",
       "",
-      "tpbodyfwd,tpbodyshadow,tpbodyik,tpbodyikmax",
+      "tpbodyfwd,tpbodyshadow,tpbodyik,tpbodyikmax,tpbodyiklean,tpbodyikwaist",
       "", FEATURE_INT(tp_body) },
     { "holsterpollthrow", 1, Tier::Experimental, "Melee and grenades", "Grenade throw on release",
       "A grenade leaves your hand the instant you open your grip, and the pouches show your real grenade counts.",
