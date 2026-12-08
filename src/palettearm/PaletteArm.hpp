@@ -31,6 +31,10 @@ void palettearm_release();
 // `else if` toward its 128-deep block limit and the chain is already near it (fatal C1061).
 bool palettearm_parse_key(const char* key, double value);
 
+// The shoulder anchor's offsets from the head, in metres before world scale (pashoulderback / pashoulderdown /
+// pashoulderlat). Game thread. tpbody builds the same shoulders from the rendered head.
+void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m);
+
 // THE HAND POSE FILE (halo_vr_handposes.json; format in HandPoseJson.hpp). init stores the path,
 // writes the built-in poses there if the player has no file (never overwrites one), and loads it;
 // poll re-reads it when its write time changes -- call it on the config poll, not every tick.

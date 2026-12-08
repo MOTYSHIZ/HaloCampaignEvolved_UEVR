@@ -44,5 +44,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v);
 bool tpbody_neck_pivot_active();
 // True while our pose leads the shown third-person body (tpbody on and applied, on foot).
 bool tpbody_pose_live();
+// UEVR's stereo post callback, per eye (game thread, render rate): the rendered eyes for the chest's targets, and the
+// render-time carry of the shown body (tpbodytgt / tpbodyrender).
+void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double);
 
 }  // namespace halo

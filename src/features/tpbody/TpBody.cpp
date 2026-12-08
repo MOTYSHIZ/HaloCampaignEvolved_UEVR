@@ -10,6 +10,8 @@
 #include "Rig.hpp"                     // rig_tracked_component, fp_weapon_route_alive: the IK arms' mesh
 #include "TpBodySolve.hpp"
 #include "TpBodyLegs.hpp"
+#include "core/WorldScale.hpp"          // uevr_cm_per_metre: the shoulder offsets in UE cm
+#include "palettearm/PaletteArm.hpp"   // palettearm_shoulder_offsets: the same shoulders Player IK hangs the arms from
 #include "uevr/API.hpp"
 
 #include <Windows.h>
@@ -51,6 +53,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyfeetwalk") == 0) { g_cfg.tp_body_feet_walk = clampf((float)v, 10.0f, 300.0f); return true; }
     if (_stricmp(key, "tpbodyroomstart") == 0) { g_cfg.tp_body_room_start = clampf((float)v, 0.0f, 0.6f); return true; }
     if (_stricmp(key, "tpbodyroomease") == 0)  { g_cfg.tp_body_room_ease = clampf((float)v, 0.0f, 2.0f); return true; }
+    if (_stricmp(key, "tpbodytgt") == 0)       { g_cfg.tp_body_tgt = (v != 0.0) ? 1 : 0; return true; }
+    if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (v != 0.0) ? 1 : 0; return true; }
     return false;
 }
 
@@ -266,6 +270,18 @@ struct State {
     bool have_prev_root = false; tpbody::D3 prev_root; double speed = 0.0;   // cm/s, smoothed, level
     bool have_hip_off = false; double hip_off = 0.0;   // the hips' facing off the actor's, low-passed (radians)
     tpbody::Feet feet;   // tpbodyfeet: the planted feet
+    // The rendered head (tpbodytgt, tpbodyrender): the eye the tick's fit used, the biped root's facing (the frame the
+    // Body's RelativeLocation is in), whether the Body carries a render-time move now, and the first-person shoulders'
+    // constant offset from the head-built ones (head's level frame: x forward, y right, z up; cm), learned.
+    bool fit_ok = false;                                     // this tick fitted the pose: one render carry may follow
+    tpbody::D3 fit_e[2]; bool fit_have[2] = {false, false};  // each eye as that fit saw it
+    tpbody::D3 fit_root;                                     // the biped actor's place at that fit
+    bool have_root_yaw = false; double root_fwd_yaw = 0.0;
+    // The carry as written, to undo exactly: each moved component (-1 = the Body, else a shown part), its place before
+    // and the place we put it.
+    bool rshift_on = false; int rshift_n = 0;
+    int rshift_idx[kMaxParts + 1] = {};
+    double rshift_base[kMaxParts + 1][3] = {}, rshift_put[kMaxParts + 1][3] = {};
     struct {
         uint32_t frames = 0, posed = 0, no_arms = 0, faded = 0, off = 0, degenerate = 0, failed = 0, witness_bad = 0, pelvis_moved = 0;
         uint32_t yawed = 0, moving = 0;
@@ -273,6 +289,9 @@ struct State {
                shift_max = 0, reach_max = 0;
         uint32_t legs = 0, legs_clamped = 0, steps = 0;   // tpbodyfeet: frames the feet were ours, reach clamps, steps
         double yaw_fix = 0, yaw_fix_max = 0, head_lead = 0;   // degrees: the body turned off the game's facing; head vs body
+        uint32_t tgt_seen = 0, tgt_head = 0, rshift = 0, rshift_skip = 0;   // head-built targets: seen, used; render carries
+        double tgt_dev = 0, tgt_dev_max = 0, rshift_sum = 0, rshift_max = 0;  // cm: arms' shoulders off the head-built ones; carry
+        uint32_t off_n = 0; double off_x = 0, off_y = 0, off_z = 0;   // their common part (head's level frame), symmetric frames
     } st;
 };
 State s;
@@ -556,6 +575,123 @@ bool pose_create() {
     return true;
 }
 
+// ---------------------------------------------------------------- the rendered head (tpbodytgt, tpbodyrender)
+// UEVR's stereo post callback hands over each eye as it is drawn (game thread, render rate). Native stereo draws both
+// eyes each frame, AFR one per frame, mono one view: each index is kept with its time, and the head is both eyes
+// when both are recent, else the one there is.
+struct HeadView {
+    D3 e[2]; bool have[2] = {false, false}; LARGE_INTEGER at[2]{};
+    double pitch = 0.0, yaw = 0.0, roll = 0.0; bool have_rot = false;   // the view's rotation, degrees (UE rotator)
+};
+HeadView g_head;
+
+double secs_since(const LARGE_INTEGER& then, const LARGE_INTEGER& now, const LARGE_INTEGER& freq) {
+    return freq.QuadPart > 0 ? (double)(now.QuadPart - then.QuadPart) / (double)freq.QuadPart : 1e9;
+}
+
+// The shoulders the first-person arms hang from, built from the rendered head the way Player IK builds them
+// (PaletteArm.cpp: the neck pivot, then anchor_shoulder_to_torso's back / down / lateral in the head's LEVEL frame) --
+// without its clavicle slide, which moves one shoulder up to paclavicle toward an out-of-reach hand: shouldering a
+// rifle reaches the support hand out, its shoulder slid forward, and the chest fitted to the pair turned with it.
+// TWO CLOCKS: the eyes are whole rendered frames, so the fit no longer depends on which palette build the tick read
+// (the builder runs 1.1-1.4x per tick, so the arms' shoulders arrive in uneven steps while the head moves).
+// Also hands back each eye as used (for the render carry) and the head's level forward / right.
+bool head_shoulders(D3* l, D3* r, D3 fit_e[2], bool fit_have[2], D3* lf_out, D3* rt_out) {
+    if (!g_head.have_rot) return false;
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    for (int i = 0; i < 2; ++i) {
+        fit_have[i] = g_head.have[i] && secs_since(g_head.at[i], now, freq) < 0.25;
+        fit_e[i] = g_head.e[i];
+    }
+    D3 mid;
+    if (fit_have[0] && fit_have[1] && std::fabs(secs_since(g_head.at[0], g_head.at[1], freq)) < 0.05)
+        mid = (g_head.e[0] + g_head.e[1]) * 0.5;
+    else if (fit_have[0] && (!fit_have[1] || g_head.at[0].QuadPart >= g_head.at[1].QuadPart)) mid = g_head.e[0];
+    else if (fit_have[1]) mid = g_head.e[1];
+    else return false;
+    const Quat q = rotator_to_quat((float)g_head.pitch, (float)g_head.yaw, (float)g_head.roll);
+    const Vec3 f3 = quat_rotate(q, Vec3{1.0f, 0.0f, 0.0f}), u3 = quat_rotate(q, Vec3{0.0f, 0.0f, 1.0f});
+    const D3 f{f3.x, f3.y, f3.z}, u{u3.x, u3.y, u3.z}, up{0.0, 0.0, 1.0};
+    // The level forward at every pitch (looking straight down has no horizontal forward left): Player IK's construction.
+    D3 lf{f.x * u.z - u.x * f.z, f.y * u.z - u.y * f.z, 0.0};
+    const double ll = tpbody::len3(lf);
+    if (!(ll > 1e-3)) return false;
+    lf = lf * (1.0 / ll);
+    const D3 rt{-lf.y, lf.x, 0.0};   // UE: X forward, Y right
+    const double cm = (double)uevr_cm_per_metre();
+    float back = 0.0f, down = 0.0f, lat = 0.0f;
+    palettearm_shoulder_offsets(&back, &down, &lat);
+    D3 head = mid;
+    if (g_cfg.tp_body_neck != 0) {
+        // The neck pivot: the eye moved back and down in the head's frame, lifted back by the same in the body's.
+        const double nb = (double)g_cfg.holster_neck_back * cm, nd = (double)g_cfg.holster_neck_down * cm;
+        head = head + f * (-nb) + u * (-nd) + lf * nb + up * nd;
+    }
+    const D3 c = head + lf * (-(double)back * cm) + up * (-(double)down * cm);
+    *l = c + rt * (-(double)lat * cm);
+    *r = c + rt * ((double)lat * cm);
+    *lf_out = lf;
+    *rt_out = rt;
+    return std::isfinite(l->x + l->y + l->z + r->x + r->y + r->z);
+}
+
+// Take the render carry off: each component goes back to where it was, unless something else moved it since.
+void rshift_undo() {
+    if (!s.rshift_on) return;
+    for (int k = 0; k < s.rshift_n; ++k) {
+        const int i = s.rshift_idx[k];
+        API::UObject* c = i < 0 ? s.body.get() : s.shown[i].o.get();
+        double cur[3];
+        if (c != nullptr && read_vec(c, L"RelativeLocation", cur) && near3(cur, s.rshift_put[k], 0.05))
+            set_rel_loc(c, s.rshift_base[k]);
+    }
+    s.rshift_on = false;
+    s.rshift_n = 0;
+}
+
+// THE TWO CLOCKS (tpbodyrender). The tick fits the pose to the head of the last rendered frame; the headset draws this
+// frame from a newer head, so while the head moves the chest trails it by one frame's movement -- in step with the
+// frame times, which is the jitter seen when translating the head. Here, in UEVR's view callback (the first eye drawn
+// after a tick, game thread, before the frame's transforms go to the renderer), the Body -- and with it the posed
+// component and every part hung on it -- is carried by what that eye moved RELATIVE TO THE BIPED since the fit: the
+// engine tick in between moved the biped and the camera by the same step, which the Body already took. Both ends are
+// the same eye as UEVR rendered it, so the eye offset cancels. The next tick takes the carry off before fitting again.
+void render_shift(int index, const D3& e_now) {
+    if (g_cfg.tp_body_render == 0 || !s.applied || !s.fit_ok || !s.fit_have[index] || !s.have_root_yaw) return;
+    s.fit_ok = false;   // once per tick: a paused tick (a fault's reflection pause, a load) gets no carry at all
+    auto* b = s.body.get();
+    auto* actor = b != nullptr ? b->get_outer() : nullptr;
+    if (actor == nullptr || s.pose.get() == nullptr) return;
+    D3 root;
+    { Call k(actor, L"K2_GetActorLocation"); if (!vec_ret(actor, k, &root)) return; }
+    const D3 d = (e_now - root) - (s.fit_e[index] - s.fit_root);
+    const double m = tpbody::len3(d);
+    if (!std::isfinite(m)) return;
+    if (m > 15.0) { ++s.st.rshift_skip; return; }   // not a head move (a teleport, a recentre): leave it to the tick
+    if (m < 0.05) return;                            // a still head: nothing to carry
+    // RelativeLocation is in the biped root's frame: undo its facing.
+    const D3 loc = tpbody::qrot(tpbody::q_yaw(-s.root_fwd_yaw), d);
+    s.rshift_n = 0;
+    auto carry = [&](API::UObject* c, int idx) {
+        double cur[3];
+        if (c == nullptr || !read_vec(c, L"RelativeLocation", cur)) return;
+        const int k = s.rshift_n++;
+        s.rshift_idx[k] = idx;
+        for (int a = 0; a < 3; ++a) s.rshift_base[k][a] = cur[a];
+        s.rshift_put[k][0] = cur[0] + loc.x; s.rshift_put[k][1] = cur[1] + loc.y; s.rshift_put[k][2] = cur[2] + loc.z;
+        set_rel_loc(c, s.rshift_put[k]);
+    };
+    carry(b, -1);
+    for (int i = 0; i < s.ns; ++i)
+        if (s.shown[i].on_root && s.shown[i].have_loc) carry(s.shown[i].o.get(), i);
+    s.rshift_on = s.rshift_n > 0;
+    ++s.st.rshift;
+    s.st.rshift_sum += m;
+    if (m > s.st.rshift_max) s.st.rshift_max = m;
+}
+
 // Every engine frame while applied: the game's pose, then the chest fitted to the arms.
 // The planted feet (tpbodyfeet), after the pelvis is final: each foot stays put while the body stands and steps
 // only when the body's facing (the head's) or place leaves it behind, so the game's aim-driven turn-in-place and
@@ -623,7 +759,31 @@ void pose_frame() {
         || !bone_get(pc, L"Chest_M", &in.chest)
         || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; s.have_prev_root = false; return; }
     in.sh_l = sl.loc; in.sh_r = sr.loc;
-    const bool have_arms = arm_shoulders(&in.tgt_l, &in.tgt_r);
+    D3 arm_l, arm_r;
+    const bool have_arms = arm_shoulders(&arm_l, &arm_r);
+    in.tgt_l = arm_l; in.tgt_r = arm_r;
+    s.fit_ok = false;
+    bool head_refs = false;
+    if (have_arms) {
+        D3 hl, hr, lf, rt;
+        if (head_shoulders(&hl, &hr, s.fit_e, s.fit_have, &lf, &rt)) {
+            head_refs = true;
+            // Witness: how far the arms' shoulders sit from the head-built ones, and -- on frames where both shoulders
+            // agree, which a one-sided clavicle slide never does -- the common part, in the head's level frame. A
+            // constant common part would be an offset of UEVR's or ours that the head build does not reproduce.
+            const D3 dl = arm_l - hl, dr = arm_r - hr;
+            if (tpbody::len3(dl - dr) < 1.5) {
+                const D3 a = (dl + dr) * 0.5;
+                ++s.st.off_n;
+                s.st.off_x += tpbody::dot3(a, lf); s.st.off_y += tpbody::dot3(a, rt); s.st.off_z += a.z;
+            }
+            const double dev = (tpbody::len3(dl) + tpbody::len3(dr)) * 0.5;
+            ++s.st.tgt_seen;
+            s.st.tgt_dev += dev;
+            if (dev > s.st.tgt_dev_max) s.st.tgt_dev_max = dev;
+            if (g_cfg.tp_body_tgt != 0) { in.tgt_l = hl; in.tgt_r = hr; ++s.st.tgt_head; }
+        }
+    }
 
     // How fast the body is moving (level), from its pelvis as the game posed it (before anything of ours): the
     // leash only eases onto the head while you move.
@@ -646,12 +806,25 @@ void pose_frame() {
     bool turned = false;
     bool have_body = false;   // a body facing from the head (or the last one)
     double body_yaw = 0.0;
-    if (g_cfg.tp_body_yaw != 0) {
-        double base_yaw = 0.0, head_yaw = 0.0;
+    // The biped root's facing (a RIGHT vector's yaw): the leash's base, and the frame the render-time carry writes in.
+    double base_yaw = 0.0;
+    bool have_base = false;
+    if (auto* actor = body->get_outer(); actor != nullptr) {
         D3 rv;
-        auto* actor = body->get_outer();
         Call k(actor, L"GetActorRightVector");
-        if (actor != nullptr && vec_ret(actor, k, &rv) && tpbody::yaw_of(rv, &base_yaw)) {
+        have_base = vec_ret(actor, k, &rv) && tpbody::yaw_of(rv, &base_yaw);
+    }
+    s.have_root_yaw = have_base;
+    if (have_base) s.root_fwd_yaw = tpbody::fwd_yaw(base_yaw);
+    // One render carry may follow this fit: it needs the eyes the fit used and the biped's place at the fit.
+    if (head_refs && have_base) {
+        auto* actor = body->get_outer();
+        Call k(actor, L"K2_GetActorLocation");
+        s.fit_ok = actor != nullptr && vec_ret(actor, k, &s.fit_root);
+    }
+    if (g_cfg.tp_body_yaw != 0) {
+        double head_yaw = 0.0;
+        if (have_base) {
             double hip_yaw = 0.0;
             BoneXf hl, hr;
             if (s.hip_l != nullptr && bone_get(pc, s.hip_l, &hl) && bone_get(pc, s.hip_r, &hr) && tpbody::yaw_of(hr.loc - hl.loc, &hip_yaw)) {
@@ -773,12 +946,19 @@ void pose_keep() {
                              "%.1f deg (wanted %.1f), waist %.1f cm; pelvis moved in %u (mean %.1f cm across, %.1f cm up); "
                              "largest waist+pelvis move %.1f cm; shoulder width body %.1f vs arms %.1f cm; witness misses %u; "
                              "body turned to the head in %u (%u moving): mean %.1f deg off the game's facing (most %.1f), "
-                             "head %.1f deg off the body; feet planted in %u (%u reach-clamped), %u step(s)",
+                             "head %.1f deg off the body; feet planted in %u (%u reach-clamped), %u step(s); "
+                             "chest targets from the head in %u of %u (the arms' shoulders off them by mean %.1f cm, most "
+                             "%.1f; common part %.1f fwd %.1f right %.1f up cm over %u matched frames); render carry in %u "
+                             "(mean %.2f cm, most %.2f, %u skipped)",
                              kTag, st.frames, st.posed, st.no_arms, st.degenerate, st.failed, st.faded, st.off, st.reach_max,
                              st.lean / n, st.turn / n, st.turn_want / n, st.waist / n, st.pelvis_moved, st.pelvis_h / n,
                              st.pelvis_v / n, st.shift_max, st.width_tp / n, st.width_arms / n, st.witness_bad,
                              st.yawed, st.moving, st.yaw_fix / (st.yawed ? st.yawed : 1), st.yaw_fix_max,
-                             st.head_lead / (st.yawed ? st.yawed : 1), st.legs, st.legs_clamped, st.steps);
+                             st.head_lead / (st.yawed ? st.yawed : 1), st.legs, st.legs_clamped, st.steps,
+                             st.tgt_head, st.tgt_seen, st.tgt_dev / (st.tgt_seen ? st.tgt_seen : 1), st.tgt_dev_max,
+                             st.off_x / (st.off_n ? st.off_n : 1), st.off_y / (st.off_n ? st.off_n : 1),
+                             st.off_z / (st.off_n ? st.off_n : 1), st.off_n, st.rshift,
+                             st.rshift_sum / (st.rshift ? st.rshift : 1), st.rshift_max, st.rshift_skip);
         st = {};
     }
 }
@@ -787,6 +967,7 @@ void pose_keep() {
 // feature was turned off on foot). In a game-owned state the game shows them itself: left alone.
 void restore(const char* why, bool give_back_vis) {
     if (!s.applied) return;
+    rshift_undo();   // the render-time carry off first
     pose_remove(why);
     int nb = 0, nl = 0, nv = 0, nsh = 0;
     auto* body = s.body.get();
@@ -999,6 +1180,9 @@ void tpbody_game_tick_late() {
     const auto& g_stick_mode    = *host::g_plugin_state.stick_mode;
 
     const bool on = g_cfg.enabled && g_cfg.tp_body != 0;
+    // Last frame's render-time carry comes off before anything reads or restores the Body's place.
+    s.fit_ok = false;
+    rshift_undo();
     // The game owns its third-person body in every state where the game camera owns the view.
     const bool game_owned = halo::g_unit_mounted.load(std::memory_order_relaxed)
                          || g_view_seat_always.load(std::memory_order_relaxed)
@@ -1036,5 +1220,32 @@ constinit const FeatureHooks kTpBodyHooks{
 
 bool tpbody_neck_pivot_active() { return g_chest_fitted.load(std::memory_order_relaxed); }
 bool tpbody_pose_live() { return g_pose_live.load(std::memory_order_relaxed); }
+
+void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double) {
+    if (position == nullptr || (index != 0 && index != 1)) return;
+    if (g_cfg.tp_body == 0 && !s.applied) return;
+    tpbody::D3 p;
+    if (is_double) {
+        const auto* v = reinterpret_cast<const UEVR_Vector3d*>(position);
+        p = {v->x, v->y, v->z};
+    } else {
+        p = {(double)position->x, (double)position->y, (double)position->z};
+    }
+    if (!std::isfinite(p.x + p.y + p.z)) return;
+    if (rotation != nullptr) {
+        double pi, ya, ro;
+        if (is_double) {
+            const auto* r = reinterpret_cast<const UEVR_Rotatord*>(rotation);
+            pi = r->pitch; ya = r->yaw; ro = r->roll;
+        } else {
+            pi = rotation->pitch; ya = rotation->yaw; ro = rotation->roll;
+        }
+        if (std::isfinite(pi + ya + ro)) { g_head.pitch = pi; g_head.yaw = ya; g_head.roll = ro; g_head.have_rot = true; }
+    }
+    g_head.e[index] = p;
+    g_head.have[index] = true;
+    QueryPerformanceCounter(&g_head.at[index]);
+    render_shift(index, p);
+}
 
 }  // namespace halo

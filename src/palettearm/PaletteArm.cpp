@@ -4500,6 +4500,12 @@ std::atomic<uint32_t> g_pa_torso_seq{0};
 // the torso frame and rotating each authored arm about it (pancreations' armRoot o unmod through
 // the hierarchy) does reach both rendered shoulders (node 4), but the translation anchor already
 // does the job. -1 = off.
+void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m) {
+    *back_m = s_arm_tuning.shoulder_back_m;
+    *down_m = s_arm_tuning.shoulder_down_m;
+    *lateral_m = s_arm_tuning.shoulder_lateral_m;
+}
+
 bool palettearm_parse_key(const char* key, double v) {
     if      (_stricmp(key, "pashoulderback")  == 0) s_arm_tuning.shoulder_back_m      = (float)v;
     else if (_stricmp(key, "pachest")         == 0) s_pa_chest_node                   = (int)v;

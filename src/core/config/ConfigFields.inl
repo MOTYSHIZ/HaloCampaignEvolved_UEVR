@@ -1401,6 +1401,13 @@
     // (instead of roomscaledead), and ramps its speed in over tpbodyroomease seconds. Both 0 = roomscale as shipped.
     float tp_body_room_start = 0.15f;
     float tp_body_room_ease = 0.3f;
+    // tpbodytgt: the chest meets shoulders built from the rendered head (1) -- Player IK's own shoulder offsets and neck
+    // pivot, but not its clavicle slide, which pulls one shoulder up to paclavicle toward an out-of-reach hand -- or the
+    // first-person arms' shoulders as their last palette build left them (0, as before).
+    int   tp_body_tgt = 1;
+    // tpbodyrender: once per rendered frame, carry the shown body by how far the eye moved since the tick fitted the
+    // pose (the two clocks). 0 = the tick's placement only.
+    int   tp_body_render = 1;
     // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
     // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
     float tp_body_ik_lean = 45.0f;
