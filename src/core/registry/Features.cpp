@@ -267,7 +267,8 @@ const FeatureRow kFeatures[] = {
       "Shows the game's full third-person body below your neck instead of the first-person legs, so you see a chest when you look down. Its head and arms stay hidden.",
       "",
       "tpbodyfwd,tpbodyshadow,tpbodyik,tpbodyikmax,tpbodyiklean,tpbodyikwaist,tpbodyikfade,tpbodyikrot,tpbodyikpos,"
-      "tpbodyikturn,tpbodyiksmooth,tpbodyneck,tpbodyyaw,tpbodyyawdead,tpbodyyawcatch,tpbodyiksmoothpos",
+      "tpbodyikturn,tpbodyiksmooth,tpbodyneck,tpbodyyaw,tpbodyyawdead,tpbodyyawcatch,tpbodyiksmoothpos,"
+      "tpbodyfeet,tpbodyfeetstep,tpbodyfeetturn,tpbodyfeettime,tpbodyfeetlift,tpbodyfeetwalk,tpbodyroomstart,tpbodyroomease",
       "", FEATURE_INT(tp_body) },
     { "holsterpollthrow", 1, Tier::Experimental, "Melee and grenades", "Grenade throw on release",
       "A grenade leaves your hand the instant you open your grip, and the pouches show your real grenade counts.",

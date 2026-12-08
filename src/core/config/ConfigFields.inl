@@ -1387,6 +1387,20 @@
     float tp_body_yaw_catch = 0.5f;
     // tpbodyiksmoothpos: the time constant smoothing the waist and pelvis move, seconds (the legs ride it).
     float tp_body_ik_smooth_pos = 0.08f;
+    // tpbodyfeet 1 = while the body stands, each foot stays planted and steps on its own (lifted, tpbodyfeettime
+    // seconds) once the body's facing (the head's) turns past tpbodyfeetturn degrees or its place drifts past
+    // tpbodyfeetstep cm; hip and knee bend to reach. Above tpbodyfeetwalk cm/s the game's walking legs take over.
+    // Render only: the game's turn-in-place (triggered by the aim) and roomscale's small walks no longer move the feet.
+    int   tp_body_feet = 1;
+    float tp_body_feet_step = 12.0f;
+    float tp_body_feet_turn = 30.0f;
+    float tp_body_feet_time = 0.25f;
+    float tp_body_feet_lift = 6.0f;
+    float tp_body_feet_walk = 50.0f;
+    // While tpbody is on, roomscale starts walking only once the head is tpbodyroomstart ROOM metres off the body
+    // (instead of roomscaledead), and ramps its speed in over tpbodyroomease seconds. Both 0 = roomscale as shipped.
+    float tp_body_room_start = 0.15f;
+    float tp_body_room_ease = 0.3f;
     // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
     // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
     float tp_body_ik_lean = 45.0f;

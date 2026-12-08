@@ -42,5 +42,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v);
 // True while the chest is being fitted and tpbodyneck=1: the first-person shoulders should hang off the neck.
 // Any thread (an atomic).
 bool tpbody_neck_pivot_active();
+// True while our pose leads the shown third-person body (tpbody on and applied, on foot).
+bool tpbody_pose_live();
 
 }  // namespace halo

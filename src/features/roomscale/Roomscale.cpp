@@ -15,6 +15,7 @@
 #include "Rig.hpp"                     // g_rig_parent, call_ret_vec3
 #include "features/roomscale/ThrottleGuard.hpp"   // mode 3 writes only offsets proven on THIS binary
 #include "features/roomscale/ViewRecenterLogic.hpp"   // the pure recenter: witness, blends, slide
+#include "features/tpbody/TpBody.hpp"    // tpbody_pose_live: the walk starts later while the body is shown
 #include "core/WorldScale.hpp"         // room metres <-> world cm, at the player's own scale
 #include "core/host/PluginState.hpp"
 #include "uevr/API.hpp"
@@ -497,14 +498,26 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
                 if (std::fabs(ivx) < 6.0f && std::fabs(ivz) < 6.0f) { s_vh_x += (ivx - s_vh_x) * av; s_vh_z += (ivz - s_vh_z) * av; }
             }
             s_hp_px = hp.x; s_hp_pz = hp.z; s_hpv_have = true;
-            // Hysteresis on the measured offset.
-            if (!s_rs_engaged && rlat > g_cfg.roomscale_dead) s_rs_engaged = true;
+            // Hysteresis on the measured offset. While the third-person body is shown (tpbody, dev only) the walk
+            // starts later, at tpbodyroomstart, so leaning to look at your own legs does not walk them, and eases in
+            // over tpbodyroomease seconds; it still runs until the offset is back inside the dead zone.
+            static float s_rs_engaged_s = 0.0f;
+            const bool rs_tp = g_cfg.tp_body != 0 && ::halo::tpbody_pose_live();
+            const float rs_start = (rs_tp && g_cfg.tp_body_room_start > g_cfg.roomscale_dead) ? g_cfg.tp_body_room_start
+                                                                                               : g_cfg.roomscale_dead;
+            if (!s_rs_engaged && rlat > rs_start) { s_rs_engaged = true; s_rs_engaged_s = 0.0f; }
             if (s_rs_engaged && rlat < 0.8f * g_cfg.roomscale_dead) { s_rs_engaged = false; s_rs_pulse_left = 0; }
+            if (s_rs_engaged && dt > 0.0f) s_rs_engaged_s += dt;
+            float rs_ease = 1.0f;
+            if (rs_tp && g_cfg.tp_body_room_ease > 1.0e-3f) {
+                const float e = clampf(s_rs_engaged_s / g_cfg.tp_body_room_ease, 0.0f, 1.0f);
+                rs_ease = e * e * (3.0f - 2.0f * e);
+            }
             bool rs_cmd = false;
             float cmd_lx = 0.0f, cmd_ly = 0.0f;
             // Desired room-space velocity = gain x predicted offset + ff x head velocity.
-            const float cvx = pdx * g_cfg.roomscale_gain + s_vh_x * g_cfg.roomscale_ff;
-            const float cvz = pdz * g_cfg.roomscale_gain + s_vh_z * g_cfg.roomscale_ff;
+            const float cvx = (pdx * g_cfg.roomscale_gain + s_vh_x * g_cfg.roomscale_ff) * rs_ease;
+            const float cvz = (pdz * g_cfg.roomscale_gain + s_vh_z * g_cfg.roomscale_ff) * rs_ease;
             const float cvm = std::sqrt(cvx * cvx + cvz * cvz);
             if (rs_thrown) { s_rs_engaged = false; s_rs_cmd_mag = 0.0f; s_rs_pulse_left = 0; }
             if (rs_ok && !rs_thrown && s_rs_engaged && cvm > 1.0e-4f) {
