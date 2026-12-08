@@ -56,7 +56,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyroomstart") == 0) { g_cfg.tp_body_room_start = clampf((float)v, 0.0f, 0.6f); return true; }
     if (_stricmp(key, "tpbodyroomease") == 0)  { g_cfg.tp_body_room_ease = clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "tpbodytgt") == 0)       { g_cfg.tp_body_tgt = (v != 0.0) ? 1 : 0; return true; }
-    if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (v != 0.0) ? 1 : 0; return true; }
+    if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     return false;
 }
 
@@ -276,6 +276,7 @@ struct State {
     // Body's RelativeLocation is in), whether the Body carries a render-time move now, and the first-person shoulders'
     // constant offset from the head-built ones (head's level frame: x forward, y right, z up; cm), learned.
     bool fit_ok = false;                                     // this tick fitted the pose: one render carry may follow
+    bool view_fit_due = false;                               // tpbodyrender=2: this frame's fit waits for the first eye
     tpbody::D3 fit_e[2]; bool fit_have[2] = {false, false};  // each eye as that fit saw it
     tpbody::D3 fit_root;                                     // the biped actor's place at that fit
     bool have_root_yaw = false; double root_fwd_yaw = 0.0;
@@ -294,6 +295,7 @@ struct State {
         uint32_t tgt_seen = 0, tgt_head = 0, rshift = 0, rshift_skip = 0;   // head-built targets: seen, used; render carries
         double tgt_dev = 0, tgt_dev_max = 0, rshift_sum = 0, rshift_max = 0;  // cm: arms' shoulders off the head-built ones; carry
         uint32_t off_n = 0; double off_x = 0, off_y = 0, off_z = 0;   // their common part (head's level frame), symmetric frames
+        uint32_t view_fits = 0, view_missed = 0;   // tpbodyrender=2: fits run from the view callback; ticks that fell back
     } st;
 };
 State s;
@@ -584,6 +586,8 @@ bool pose_create() {
 struct HeadView {
     D3 e[2]; bool have[2] = {false, false}; LARGE_INTEGER at[2]{};
     double pitch = 0.0, yaw = 0.0, roll = 0.0; bool have_rot = false;   // the view's rotation, degrees (UE rotator)
+    D3 pair; bool have_pair = false; LARGE_INTEGER pair_at{};   // eye 1 minus eye 0 of one frame (stereo only)
+    int view_index = -1;   // >= 0 while the pose is fitted from the view callback: the eye just handed over
 };
 HeadView g_head;
 
@@ -608,7 +612,11 @@ bool head_shoulders(D3* l, D3* r, D3 fit_e[2], bool fit_have[2], D3* lf_out, D3*
         fit_e[i] = g_head.e[i];
     }
     D3 mid;
-    if (fit_have[0] && fit_have[1] && std::fabs(secs_since(g_head.at[0], g_head.at[1], freq)) < 0.05)
+    if (g_head.view_index >= 0) {
+        const int i = g_head.view_index;
+        mid = g_head.e[i];
+        if (g_head.have_pair && secs_since(g_head.pair_at, now, freq) < 0.25) mid = mid + g_head.pair * (i == 0 ? 0.5 : -0.5);
+    } else if (fit_have[0] && fit_have[1] && std::fabs(secs_since(g_head.at[0], g_head.at[1], freq)) < 0.05)
         mid = (g_head.e[0] + g_head.e[1]) * 0.5;
     else if (fit_have[0] && (!fit_have[1] || g_head.at[0].QuadPart >= g_head.at[1].QuadPart)) mid = g_head.e[0];
     else if (fit_have[1]) mid = g_head.e[1];
@@ -1079,7 +1087,7 @@ void pose_keep() {
                              "head %.1f deg off the body; feet planted in %u (%u reach-clamped), %u step(s); "
                              "chest targets from the head in %u of %u (the arms' shoulders off them by mean %.1f cm, most "
                              "%.1f; common part %.1f fwd %.1f right %.1f up cm over %u matched frames); render carry in %u "
-                             "(mean %.2f cm, most %.2f, %u skipped)",
+                             "(mean %.2f cm, most %.2f, %u skipped); fitted from the view in %u (%u fell back to the tick)",
                              kTag, st.frames, st.posed, st.no_arms, st.degenerate, st.failed, st.faded, st.off, st.reach_max,
                              st.lean / n, st.turn / n, st.turn_want / n, st.waist / n, st.pelvis_moved, st.pelvis_h / n,
                              st.pelvis_v / n, st.shift_max, st.width_tp / n, st.width_arms / n, st.witness_bad,
@@ -1088,7 +1096,7 @@ void pose_keep() {
                              st.tgt_head, st.tgt_seen, st.tgt_dev / (st.tgt_seen ? st.tgt_seen : 1), st.tgt_dev_max,
                              st.off_x / (st.off_n ? st.off_n : 1), st.off_y / (st.off_n ? st.off_n : 1),
                              st.off_z / (st.off_n ? st.off_n : 1), st.off_n, st.rshift,
-                             st.rshift_sum / (st.rshift ? st.rshift : 1), st.rshift_max, st.rshift_skip);
+                             st.rshift_sum / (st.rshift ? st.rshift : 1), st.rshift_max, st.rshift_skip, st.view_fits, st.view_missed);
         st = {};
         jitter_report();
     }
@@ -1327,7 +1335,16 @@ void tpbody_game_tick_late() {
         }
         const ULONGLONG t = GetTickCount64();
         if (t >= s.next_keep) { s.next_keep = t + 500; keep(); }
-        pose_frame();
+        if (g_cfg.tp_body_render == 2) {
+            // THE FIT IN THE VIEW (tpbodyrender=2). One engine tick per rendered frame, but this tick runs before the
+            // frame's eye exists, so a fit here is always one frame behind the head. The fit is owed to the first eye
+            // of the frame instead (tpbody_post_view). A frame that drew no view (a pause, a load) is fitted here.
+            if (s.view_fit_due) { ++s.st.view_missed; pose_frame(); }
+            s.view_fit_due = true;
+        } else {
+            s.view_fit_due = false;
+            pose_frame();
+        }
         return;
     }
     if (!on || game_owned || g_in_menu.load()) return;
@@ -1376,7 +1393,21 @@ void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotatio
     g_head.e[index] = p;
     g_head.have[index] = true;
     QueryPerformanceCounter(&g_head.at[index]);
-    render_shift(index, p);
+    if (index == 1 && g_head.have[0]) {
+        LARGE_INTEGER freq; QueryPerformanceFrequency(&freq);
+        if (std::fabs(secs_since(g_head.at[0], g_head.at[1], freq)) < 0.005) {   // the same frame's two eyes
+            g_head.pair = p - g_head.e[0]; g_head.have_pair = true; g_head.pair_at = g_head.at[1];
+        }
+    }
+    if (s.view_fit_due && s.applied && g_cfg.tp_body_render == 2) {
+        s.view_fit_due = false;
+        g_head.view_index = index;
+        pose_frame();
+        g_head.view_index = -1;
+        ++s.st.view_fits;
+    } else {
+        render_shift(index, p);
+    }
     if (index == 0) jitter_sample(p);   // the first eye: the only one in Mono, and after the carry in stereo
 }
 
