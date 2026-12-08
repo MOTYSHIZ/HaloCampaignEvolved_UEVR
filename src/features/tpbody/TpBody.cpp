@@ -2,6 +2,7 @@
 #include "core/config/CfgRead.hpp"
 
 #include "Config.hpp"
+#include "DevTools.hpp"               // HALO_VR_DEV: the jitter gauge
 #include "Math.hpp"                    // clampf
 #include "UeObject.hpp"                // TrackedObject, class_name_of, make_fname, narrow, uobject_slot_index
 #include "core/UnitState.hpp"          // g_unit_mounted
@@ -692,6 +693,93 @@ void render_shift(int index, const D3& e_now) {
     if (m > s.st.rshift_max) s.st.rshift_max = m;
 }
 
+#if HALO_VR_DEV
+// DEV GAUGE (tpbody jitter): every rendered frame, after the carry, where the shown chest sits against the eye. A body
+// that follows the head keeps that offset steady; one that trails by a frame steps on the frame the head moves and
+// again on the next. Also the shown shoulder line's yaw (and the arms' shoulders') against the head's level yaw: a
+// chest turned by the support hand shows here. Three socket reads a frame: answers a question, so dev builds only.
+struct JitterGauge {
+    bool have1 = false, have2 = false;
+    D3 r1, d1, eye1;
+    uint32_t n = 0, moving = 0, still = 0, d2n = 0, yaw_n = 0, arm_n = 0;
+    double step_mv = 0, step_mv_max = 0, step_st = 0, step_st_max = 0, d2 = 0, d2_max = 0, head = 0;
+    double fwd = 0, right = 0, up = 0, yaw = 0, yaw_max = 0, arm_yaw = 0, arm_yaw_max = 0;
+} g_jit;
+
+double level_yaw_off(const D3& a, const D3& b, const D3& rt) {   // degrees from rt to the level line a->b
+    const double x = b.x - a.x, y = b.y - a.y;
+    if (!(x * x + y * y > 1e-6)) return 0.0;
+    return std::atan2(rt.x * y - rt.y * x, rt.x * x + rt.y * y) * 57.29577951308232;
+}
+
+void jitter_sample(const D3& eye) {
+    auto& j = g_jit;
+    if (!s.applied || s.pose.get() == nullptr || !g_head.have_rot) { j.have1 = j.have2 = false; return; }
+    API::UObject* w = nullptr;
+    for (int i = 0; i < s.ns; ++i)
+        if (s.shown[i].led && s.shown[i].o.get() != nullptr) { w = s.shown[i].o.get(); break; }
+    D3 ch;
+    if (w == nullptr || !socket_loc(w, L"Chest_M", &ch)) { j.have1 = j.have2 = false; return; }
+    const Quat q = rotator_to_quat((float)g_head.pitch, (float)g_head.yaw, (float)g_head.roll);
+    const Vec3 f3 = quat_rotate(q, Vec3{1.0f, 0.0f, 0.0f}), u3 = quat_rotate(q, Vec3{0.0f, 0.0f, 1.0f});
+    D3 lf{f3.x * u3.z - u3.x * f3.z, f3.y * u3.z - u3.y * f3.z, 0.0};
+    const double ll = tpbody::len3(lf);
+    if (!(ll > 1e-3)) return;
+    lf = lf * (1.0 / ll);
+    const D3 rt{-lf.y, lf.x, 0.0};
+    const D3 r = ch - eye;
+    ++j.n;
+    j.fwd += tpbody::dot3(r, lf); j.right += tpbody::dot3(r, rt); j.up += r.z;
+    D3 sl, sr;
+    if (socket_loc(w, L"Shoulder_L", &sl) && socket_loc(w, L"Shoulder_R", &sr)) {
+        const double a = std::fabs(level_yaw_off(sl, sr, rt));
+        ++j.yaw_n; j.yaw += a; if (a > j.yaw_max) j.yaw_max = a;
+    }
+    D3 al, ar;
+    if (arm_shoulders(&al, &ar)) {
+        const double a = std::fabs(level_yaw_off(al, ar, rt));
+        ++j.arm_n; j.arm_yaw += a; if (a > j.arm_yaw_max) j.arm_yaw_max = a;
+    }
+    if (j.have1) {
+        const D3 d1 = r - j.r1;
+        const double hm = tpbody::len3(eye - j.eye1), st = tpbody::len3(d1);
+        if (hm > 0.01) {
+            ++j.moving; j.head += hm; j.step_mv += st; if (st > j.step_mv_max) j.step_mv_max = st;
+        } else {
+            ++j.still; j.step_st += st; if (st > j.step_st_max) j.step_st_max = st;
+        }
+        if (j.have2) {
+            const double d2 = tpbody::len3(d1 - j.d1);
+            ++j.d2n; j.d2 += d2; if (d2 > j.d2_max) j.d2_max = d2;
+        }
+        j.d1 = d1; j.have2 = true;
+    }
+    j.r1 = r; j.eye1 = eye; j.have1 = true;
+}
+
+void jitter_report() {
+    auto& j = g_jit;
+    if (j.n == 0) return;
+    const double n = (double)j.n;
+    API::get()->log_info("%s jitter gauge, last 10 s: %u frame(s); chest from the eye %.1f fwd %.1f right %.1f up cm; "
+                         "frames the head moved %u (mean head step %.2f cm): chest-to-eye step mean %.2f most %.2f cm; "
+                         "head still %u: step mean %.2f most %.2f cm; second difference mean %.2f most %.2f cm over %u; "
+                         "shown shoulder line off the head's yaw mean %.1f most %.1f deg (%u); arms' shoulders mean %.1f "
+                         "most %.1f deg (%u); tgt=%d render=%d",
+                         kTag, j.n, j.fwd / n, j.right / n, j.up / n, j.moving, j.head / (j.moving ? j.moving : 1),
+                         j.step_mv / (j.moving ? j.moving : 1), j.step_mv_max, j.still, j.step_st / (j.still ? j.still : 1),
+                         j.step_st_max, j.d2 / (j.d2n ? j.d2n : 1), j.d2_max, j.d2n, j.yaw / (j.yaw_n ? j.yaw_n : 1),
+                         j.yaw_max, j.yaw_n, j.arm_yaw / (j.arm_n ? j.arm_n : 1), j.arm_yaw_max, j.arm_n,
+                         g_cfg.tp_body_tgt, g_cfg.tp_body_render);
+    const bool h1 = j.have1, h2 = j.have2; const D3 r1 = j.r1, d1 = j.d1, e1 = j.eye1;
+    j = {};
+    j.have1 = h1; j.have2 = h2; j.r1 = r1; j.d1 = d1; j.eye1 = e1;
+}
+#else
+inline void jitter_sample(const D3&) {}
+inline void jitter_report() {}
+#endif
+
 // Every engine frame while applied: the game's pose, then the chest fitted to the arms.
 // The planted feet (tpbodyfeet), after the pelvis is final: each foot stays put while the body stands and steps
 // only when the body's facing (the head's) or place leaves it behind, so the game's aim-driven turn-in-place and
@@ -960,6 +1048,7 @@ void pose_keep() {
                              st.off_z / (st.off_n ? st.off_n : 1), st.off_n, st.rshift,
                              st.rshift_sum / (st.rshift ? st.rshift : 1), st.rshift_max, st.rshift_skip);
         st = {};
+        jitter_report();
     }
 }
 
@@ -1246,6 +1335,7 @@ void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotatio
     g_head.have[index] = true;
     QueryPerformanceCounter(&g_head.at[index]);
     render_shift(index, p);
+    if (index == 1) jitter_sample(p);
 }
 
 }  // namespace halo
