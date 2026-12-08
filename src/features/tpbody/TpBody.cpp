@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <cwctype>
 #include <string>
@@ -705,6 +706,11 @@ struct JitterGauge {
     double step_mv = 0, step_mv_max = 0, step_st = 0, step_st_max = 0, d2 = 0, d2_max = 0, head = 0;
     double fwd = 0, right = 0, up = 0, yaw = 0, yaw_max = 0, arm_yaw = 0, arm_yaw_max = 0;
 } g_jit;
+// Per-frame rows for offline analysis (lag against partial follow), appended to <profile>\data\tpbody_jitter.csv at
+// each report: time, eye, shown chest, biped root (world cm), the arms' shoulders off the head-built ones (head's level
+// frame: fwd right up, left then right; 0 when either is missing), tgt, render.
+struct JitRow { double t, e[3], c[3], r[3], dl[3], dr[3]; int tgt, render; };
+JitRow g_jrows[2048]; int g_jn = 0;
 
 double level_yaw_off(const D3& a, const D3& b, const D3& rt) {   // degrees from rt to the level line a->b
     const double x = b.x - a.x, y = b.y - a.y;
@@ -729,6 +735,24 @@ void jitter_sample(const D3& eye) {
     const D3 rt{-lf.y, lf.x, 0.0};
     const D3 r = ch - eye;
     ++j.n;
+    if (g_jn < 2048) {
+        JitRow& row = g_jrows[g_jn++];
+        LARGE_INTEGER qc, qf; QueryPerformanceCounter(&qc); QueryPerformanceFrequency(&qf);
+        row.t = (double)qc.QuadPart / (double)qf.QuadPart;
+        row.e[0] = eye.x; row.e[1] = eye.y; row.e[2] = eye.z;
+        row.c[0] = ch.x; row.c[1] = ch.y; row.c[2] = ch.z;
+        D3 root{};
+        if (auto* actor = s.body.get() != nullptr ? s.body.get()->get_outer() : nullptr) { Call k(actor, L"K2_GetActorLocation"); vec_ret(actor, k, &root); }
+        row.r[0] = root.x; row.r[1] = root.y; row.r[2] = root.z;
+        for (int a = 0; a < 3; ++a) row.dl[a] = row.dr[a] = 0.0;
+        D3 al, ar, hl, hr, hlf, hrt, te[2]; bool th[2];
+        if (arm_shoulders(&al, &ar) && head_shoulders(&hl, &hr, te, th, &hlf, &hrt)) {
+            const D3 a = al - hl, b = ar - hr;
+            row.dl[0] = tpbody::dot3(a, hlf); row.dl[1] = tpbody::dot3(a, hrt); row.dl[2] = a.z;
+            row.dr[0] = tpbody::dot3(b, hlf); row.dr[1] = tpbody::dot3(b, hrt); row.dr[2] = b.z;
+        }
+        row.tgt = g_cfg.tp_body_tgt; row.render = g_cfg.tp_body_render;
+    }
     j.fwd += tpbody::dot3(r, lf); j.right += tpbody::dot3(r, rt); j.up += r.z;
     D3 sl, sr;
     if (socket_loc(w, L"Shoulder_L", &sl) && socket_loc(w, L"Shoulder_R", &sr)) {
@@ -759,6 +783,24 @@ void jitter_sample(const D3& eye) {
 
 void jitter_report() {
     auto& j = g_jit;
+    if (g_jn > 0) {
+        char appdata[512] = {0};
+        const DWORD an = GetEnvironmentVariableA("APPDATA", appdata, (DWORD)sizeof(appdata));
+        if (an > 0 && an < sizeof(appdata)) {
+            char path[768];
+            std::snprintf(path, sizeof(path), "%s\\UnrealVRMod\\HaloCampaignEvolved\\data\\tpbody_jitter.csv", appdata);
+            if (FILE* f = std::fopen(path, "a")) {
+                for (int i = 0; i < g_jn; ++i) {
+                    const JitRow& w = g_jrows[i];
+                    std::fprintf(f, "%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d\n", w.t,
+                                 w.e[0], w.e[1], w.e[2], w.c[0], w.c[1], w.c[2], w.r[0], w.r[1], w.r[2],
+                                 w.dl[0], w.dl[1], w.dl[2], w.dr[0], w.dr[1], w.dr[2], w.tgt, w.render);
+                }
+                std::fclose(f);
+            }
+        }
+        g_jn = 0;
+    }
     if (j.n == 0) return;
     const double n = (double)j.n;
     API::get()->log_info("%s jitter gauge, last 10 s: %u frame(s); chest from the eye %.1f fwd %.1f right %.1f up cm; "
