@@ -1335,7 +1335,7 @@ void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotatio
     g_head.have[index] = true;
     QueryPerformanceCounter(&g_head.at[index]);
     render_shift(index, p);
-    if (index == 1) jitter_sample(p);
+    if (index == 0) jitter_sample(p);   // the first eye: the only one in Mono, and after the carry in stereo
 }
 
 }  // namespace halo
