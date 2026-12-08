@@ -38,6 +38,10 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyikturn") == 0) { g_cfg.tp_body_ik_turn = clampf((float)v, 0.0f, 180.0f); return true; }
     if (_stricmp(key, "tpbodyiksmooth") == 0) { g_cfg.tp_body_ik_smooth = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyneck")   == 0) { g_cfg.tp_body_neck   = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyyaw")    == 0) { g_cfg.tp_body_yaw    = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyyawdead") == 0) { g_cfg.tp_body_yaw_dead = clampf((float)v, 0.0f, 90.0f); return true; }
+    if (_stricmp(key, "tpbodyyawcatch") == 0) { g_cfg.tp_body_yaw_catch = clampf((float)v, 0.0f, 5.0f); return true; }
+    if (_stricmp(key, "tpbodyiksmoothpos") == 0) { g_cfg.tp_body_ik_smooth_pos = clampf((float)v, 0.0f, 1.0f); return true; }
     return false;
 }
 
@@ -247,10 +251,17 @@ struct State {
     int witness_logged = 0;
     tpbody::ChestState chest;     // the solve's smoothing, frame to frame
     LARGE_INTEGER last_frame{};   // for the smoothing's frame time
+    // The body's facing (tpbodyyaw): which bones tell the animation's facing, the leash, and a speed estimate.
+    const wchar_t* hip_l = nullptr; const wchar_t* hip_r = nullptr;
+    tpbody::Leash leash;
+    bool have_prev_root = false; tpbody::D3 prev_root; double speed = 0.0;   // cm/s, smoothed, level
+    bool have_hip_off = false; double hip_off = 0.0;   // the hips' facing off the actor's, low-passed (radians)
     struct {
         uint32_t frames = 0, posed = 0, no_arms = 0, faded = 0, off = 0, degenerate = 0, failed = 0, witness_bad = 0, pelvis_moved = 0;
+        uint32_t yawed = 0, moving = 0;
         double waist = 0, pelvis_h = 0, pelvis_v = 0, lean = 0, turn = 0, turn_want = 0, width_tp = 0, width_arms = 0,
                shift_max = 0, reach_max = 0;
+        double yaw_fix = 0, yaw_fix_max = 0, head_lead = 0;   // degrees: the body turned off the game's facing; head vs body
     } st;
 };
 State s;
@@ -432,6 +443,9 @@ void pose_remove(const char* why) {
     }
     g_chest_fitted.store(false, std::memory_order_relaxed);
     s.chest = {};
+    s.leash = {};
+    s.have_prev_root = false;
+    s.have_hip_off = false;
     if (pc != nullptr) destroy_component(pc);
     if (pc != nullptr || nl > 0 || nm > 0)
         API::get()->log_info("%s chest pose removed (%s): %d part(s) led by the Body again, %d piece(s) re-hung on it", kTag, why, nl, nm);
@@ -504,16 +518,27 @@ bool pose_create() {
     if (nl == 0) { pose_remove("no follower took the new leader"); return fail("SetLeaderPoseComponent did not take"); }
     s.st = {};
     s.chest = {};
+    s.leash = {};
+    s.have_prev_root = false; s.speed = 0.0; s.have_hip_off = false;
     s.last_frame.QuadPart = 0;
+    // The animation's facing comes from its hips (they carry a turn-in-place the actor's yaw does not); without
+    // them, from the biped actor's right vector.
+    s.hip_l = s.hip_r = nullptr;
+    {
+        static const wchar_t* const kHips[][2] = { {L"Hip_L", L"Hip_R"}, {L"Thigh_L", L"Thigh_R"} };
+        for (const auto& h : kHips)
+            if (bone_index(pc, h[0]) >= 0 && bone_index(pc, h[1]) >= 0) { s.hip_l = h[0]; s.hip_r = h[1]; break; }
+    }
     s.next_summary = GetTickCount64() + 10000;
     s.witness_logged = 0;
     API::get()->log_info("%s chest pose ON: PoseableMeshComponent %ls on the Body (mesh %ls, Body vis %d hidden %d), "
                          "%d part(s) follow it, %d armour piece(s) re-hung on it; the chest meets the IK arms' shoulders "
                          "(turn %.2f, move %.2f of the fit, turn cap %.0f deg, fades out from %.0f to %.0f cm past the "
-                         "bend; neck pivot %s)", kTag, fname_of(pc).c_str(), fname_of(mesh).c_str(), body_vis, body_hid,
+                         "bend; neck pivot %s; body faces the head %s, dead zone %.0f deg, from %ls)", kTag, fname_of(pc).c_str(), fname_of(mesh).c_str(), body_vis, body_hid,
                          nl, nm, (double)g_cfg.tp_body_ik_rot, (double)g_cfg.tp_body_ik_pos, (double)g_cfg.tp_body_ik_turn,
                          (double)g_cfg.tp_body_ik_max, (double)(g_cfg.tp_body_ik_max + g_cfg.tp_body_ik_fade),
-                         g_cfg.tp_body_neck ? "on" : "off");
+                         g_cfg.tp_body_neck ? "on" : "off", g_cfg.tp_body_yaw ? "on" : "off", (double)g_cfg.tp_body_yaw_dead,
+                         s.hip_l != nullptr ? s.hip_l : L"the actor's facing (no hip bones)");
     return true;
 }
 
@@ -531,15 +556,87 @@ void pose_frame() {
     double dt = 0.0;
     if (s.last_frame.QuadPart != 0 && freq.QuadPart > 0) dt = (double)(now.QuadPart - s.last_frame.QuadPart) / (double)freq.QuadPart;
     s.last_frame = now;
-    if (dt > 0.25) dt = 0.0;   // a stall (a load, a pause): start the smoothing over rather than leap
-    if (!copy_pose(pc, body)) { ++st.failed; return; }
+    if (dt > 0.25) { dt = 0.0; s.have_prev_root = false; }   // a stall (a load, a pause): start over rather than leap
+    if (!copy_pose(pc, body)) { ++st.failed; s.have_prev_root = false; return; }
     tpbody::ChestIn in;
-    if (!arm_shoulders(&in.tgt_l, &in.tgt_r)) { ++st.no_arms; s.chest = {}; return; }
     BoneXf sl, sr;
     if (!bone_get(pc, L"Root_M", &in.root) || !bone_get(pc, L"Spine1_M", &in.spine1) || !bone_get(pc, L"Spine2_M", &in.spine2)
         || !bone_get(pc, L"Chest_M", &in.chest)
-        || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; return; }
+        || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; s.have_prev_root = false; return; }
     in.sh_l = sl.loc; in.sh_r = sr.loc;
+    const bool have_arms = arm_shoulders(&in.tgt_l, &in.tgt_r);
+
+    // How fast the body is moving (level), from its pelvis as the game posed it (before anything of ours): the
+    // leash only eases onto the head while you move.
+    if (s.have_prev_root && dt > 0.0) {
+        const D3 d = in.root.loc - s.prev_root;
+        const double v = std::sqrt(d.x * d.x + d.y * d.y) / dt;
+        s.speed += (v - s.speed) * (1.0 - std::exp(-dt / 0.2));
+    }
+    s.prev_root = in.root.loc; s.have_prev_root = true;
+
+    // THE BODY FACES THE HEAD, NOT THE GUN (tpbodyyaw). The game turns its biped -- and so the legs -- toward the
+    // aim; the arms and the chest fit follow the head. Here the whole shown body is turned about the vertical
+    // through the Body's origin from the animation's facing to a leashed head facing (the first-person shoulders'
+    // line, which faces where the head does). Render only: our pose, never the biped.
+    //   The animation's facing = the biped actor's yaw (it turns with the aim at once, so cancelling it leaves no
+    //   lag) plus the hips' offset from it, low-passed: that keeps a turn-in-place but not the stride's hip sway,
+    //   which, cancelled every frame, would slide a planted foot.
+    //   Without arms (unarmed, a weapon swap) there is no head facing: the body keeps its last one rather than
+    //   snapping back to the aim.
+    bool turned = false;
+    if (g_cfg.tp_body_yaw != 0) {
+        double base_yaw = 0.0, head_yaw = 0.0;
+        D3 rv;
+        auto* actor = body->get_outer();
+        Call k(actor, L"GetActorRightVector");
+        if (actor != nullptr && vec_ret(actor, k, &rv) && tpbody::yaw_of(rv, &base_yaw)) {
+            double hip_yaw = 0.0;
+            BoneXf hl, hr;
+            if (s.hip_l != nullptr && bone_get(pc, s.hip_l, &hl) && bone_get(pc, s.hip_r, &hr) && tpbody::yaw_of(hr.loc - hl.loc, &hip_yaw)) {
+                const double off = tpbody::wrap_pi(hip_yaw - base_yaw);
+                if (!s.have_hip_off) { s.hip_off = off; s.have_hip_off = true; }
+                else if (dt > 0.0) s.hip_off = tpbody::wrap_pi(s.hip_off + tpbody::wrap_pi(off - s.hip_off) * (1.0 - std::exp(-dt / 0.5)));
+            }
+            const double anim_yaw = tpbody::wrap_pi(base_yaw + (s.have_hip_off ? s.hip_off : 0.0));
+            const bool moving = s.speed > 30.0;
+            bool have_body = false;
+            double body_yaw = 0.0;
+            if (have_arms && tpbody::yaw_of(in.tgt_r - in.tgt_l, &head_yaw)) {
+                body_yaw = tpbody::leash_step(&s.leash, head_yaw, dt, (double)g_cfg.tp_body_yaw_dead * 0.017453292519943,
+                                              (double)g_cfg.tp_body_yaw_catch, moving);
+                have_body = true;
+            } else if (s.leash.have) {
+                body_yaw = s.leash.yaw;
+                have_body = true;
+            }
+            const double fix = tpbody::wrap_pi(body_yaw - anim_yaw);
+            D3 pivot;
+            if (have_body && std::isfinite(fix) && comp_loc(body, &pivot)) {
+                const DQ q = tpbody::q_yaw(fix);
+                in.root = tpbody::turn_about(in.root, q, pivot);
+                in.spine1 = tpbody::turn_about(in.spine1, q, pivot);
+                in.spine2 = tpbody::turn_about(in.spine2, q, pivot);
+                in.chest = tpbody::turn_about(in.chest, q, pivot);
+                in.sh_l = pivot + tpbody::qrot(q, in.sh_l - pivot);
+                in.sh_r = pivot + tpbody::qrot(q, in.sh_r - pivot);
+                turned = true;
+                ++st.yawed;
+                if (moving) ++st.moving;
+                const double fd = std::fabs(fix) * 57.29577951308232;
+                st.yaw_fix += fd;
+                if (fd > st.yaw_fix_max) st.yaw_fix_max = fd;
+                if (have_arms) st.head_lead += std::fabs(tpbody::wrap_pi(head_yaw - body_yaw)) * 57.29577951308232;
+            }
+        }
+    }
+    if (!have_arms) {
+        // No arms to meet: the game's pose, but still facing where the body last faced.
+        ++st.no_arms;
+        s.chest = {};
+        if (turned) bone_set(pc, L"Root_M", in.root);
+        return;
+    }
     in.lean_max_deg = (double)g_cfg.tp_body_ik_lean;
     in.waist_max = (double)g_cfg.tp_body_ik_waist;
     in.weight_rot = (double)g_cfg.tp_body_ik_rot;
@@ -550,8 +647,8 @@ void pose_frame() {
     const double tau = (double)g_cfg.tp_body_ik_smooth;
     // The fade weight settles over three turn time constants, at least 0.1 s, so a fit leaving reach never pops.
     const double tau_fade = tau * 3.0 > 0.1 ? tau * 3.0 : 0.1;
-    const tpbody::ChestOut o = tpbody::solve_chest(in, &s.chest, dt, tau, tau_fade);
-    if (!o.ok) { ++st.degenerate; return; }
+    const tpbody::ChestOut o = tpbody::solve_chest(in, &s.chest, dt, tau, tau_fade, (double)g_cfg.tp_body_ik_smooth_pos);
+    if (!o.ok) { ++st.degenerate; if (turned) bone_set(pc, L"Root_M", in.root); return; }
     // Parent first: each write is stored against the parent as it now stands.
     if (!bone_set(pc, L"Root_M", o.root) || !bone_set(pc, L"Spine1_M", o.spine1)
         || !bone_set(pc, L"Spine2_M", o.spine2) || !bone_set(pc, L"Chest_M", o.chest)) { ++st.failed; return; }
@@ -612,10 +709,14 @@ void pose_keep() {
         API::get()->log_info("%s chest pose, last 10 s: %u frame(s), %u fitted, %u without arms, %u degenerate, %u failed; "
                              "faded in %u (fully off in %u; largest reach past the bend %.1f cm); mean lean %.1f deg, turn "
                              "%.1f deg (wanted %.1f), waist %.1f cm; pelvis moved in %u (mean %.1f cm across, %.1f cm up); "
-                             "largest waist+pelvis move %.1f cm; shoulder width body %.1f vs arms %.1f cm; witness misses %u",
+                             "largest waist+pelvis move %.1f cm; shoulder width body %.1f vs arms %.1f cm; witness misses %u; "
+                             "body turned to the head in %u (%u moving): mean %.1f deg off the game's facing (most %.1f), "
+                             "head %.1f deg off the body",
                              kTag, st.frames, st.posed, st.no_arms, st.degenerate, st.failed, st.faded, st.off, st.reach_max,
                              st.lean / n, st.turn / n, st.turn_want / n, st.waist / n, st.pelvis_moved, st.pelvis_h / n,
-                             st.pelvis_v / n, st.shift_max, st.width_tp / n, st.width_arms / n, st.witness_bad);
+                             st.pelvis_v / n, st.shift_max, st.width_tp / n, st.width_arms / n, st.witness_bad,
+                             st.yawed, st.moving, st.yaw_fix / (st.yawed ? st.yawed : 1), st.yaw_fix_max,
+                             st.head_lead / (st.yawed ? st.yawed : 1));
         st = {};
     }
 }

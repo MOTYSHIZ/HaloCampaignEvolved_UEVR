@@ -129,6 +129,8 @@ struct ChestState {
     bool have = false;
     DQ turn;           // the smoothed turn
     double fade = 0;   // the smoothed fade weight
+    bool have_r = false;
+    D3 r;              // the smoothed move past the bend (what the waist and pelvis take), a world-space delta
 };
 
 // The rotation taking direction a to direction b, the short way.
@@ -189,7 +191,7 @@ inline ChestFit fit_chest(const ChestIn& in) {
 // two thirds / all of it over Spine1, Spine2 and the chest, with Spine1 re-aimed until the chest lands on the goal.
 // What the bend cannot reach moves the spine's base off the pelvis, up to waist_max, and the rest moves the pelvis
 // (and the legs with it).
-inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o) {
+inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, const D3* r_use = nullptr) {
     const D3 s1 = in.spine1.loc;
     D3 s2, ch;
     DQ q1, q2;
@@ -208,7 +210,7 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o) {
         A = qnorm(qmul(step, A));
         place(A);
     }
-    const D3 r = chest_goal - ch;
+    const D3 r = r_use != nullptr ? *r_use : chest_goal - ch;   // r_use: the caller's (smoothed) move past the bend
     const double rl = len3(r);
     const double wmax = in.waist_max > 0.0 ? in.waist_max : 0.0;
     const D3 waist = rl > wmax ? r * (wmax / rl) : r;
@@ -231,7 +233,7 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o) {
 //      turn is smoothed;
 //   4. bend the spine (and, past the bend, the waist and the pelvis) to put the chest there.
 inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double dt = 0.0, double tau_turn = 0.0,
-                            double tau_fade = 0.0) {
+                            double tau_fade = 0.0, double tau_move = 0.0) {
     ChestOut o;
     const ChestFit f = fit_chest(in);
     if (!f.ok) { o.why = f.why; if (st) st->have = false; return o; }
@@ -275,11 +277,59 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
     const double gl = len3(goal - in.chest.loc);
     if (gl > lim && gl > 1e-9) goal = in.chest.loc + (goal - in.chest.loc) * (lim / gl);
     bend_spine(in, Tf, goal, &o);
+    if (st != nullptr && tau_move > 0.0) {
+        // The waist and pelvis move is smoothed (the legs ride it: unsmoothed, head jitter and the fit crossing the
+        // waist cap make them snap); a fade to zero drops it at once like the fade itself.
+        const D3 r_raw = o.shift;
+        const bool r_ok = std::isfinite(st->r.x) && std::isfinite(st->r.y) && std::isfinite(st->r.z);
+        if (!st->have_r || fade_s <= 0.0 || !r_ok) { st->have_r = true; st->r = r_raw; }
+        else st->r = st->r + (r_raw - st->r) * alpha(tau_move);
+        bend_spine(in, Tf, goal, &o, &st->r);
+    }
     o.turn_deg = qangle_deg(Tf);
     o.lean_deg = f.lean_deg;
     o.width_tp = len3(in.sh_r - in.sh_l);
     o.width_tgt = len3(in.tgt_r - in.tgt_l);
     o.ok = true;
+    return o;
+}
+
+// ---- The body's facing (the whole shown body, legs included, turned about the vertical: render only).
+inline double wrap_pi(double a) {
+    while (a >  3.14159265358979) a -= 6.28318530717959;
+    while (a < -3.14159265358979) a += 6.28318530717959;
+    return a;
+}
+// The yaw (about Z, radians) of a direction's level part; false when it has none.
+inline bool yaw_of(D3 v, double* out) {
+    if (!(v.x * v.x + v.y * v.y > 1e-8)) return false;
+    *out = std::atan2(v.y, v.x);
+    return true;
+}
+inline DQ q_yaw(double rad) { return {0.0, 0.0, std::sin(rad * 0.5), std::cos(rad * 0.5)}; }
+
+// A torso leash: the body's yaw follows the head's. Inside +-dead it stays put while you stand still (a glance
+// turns the chest, not the legs); past it, it is dragged along at the edge; while you move (speed above move_min,
+// cm/s) it eases onto the head with time constant catch_s (0 = at once). All yaws in radians.
+struct Leash { bool have = false; double yaw = 0.0; };
+inline double leash_step(Leash* l, double head_yaw, double dt, double dead, double catch_s, bool moving) {
+    if (!l->have) { l->have = true; l->yaw = head_yaw; return l->yaw; }
+    double d = wrap_pi(head_yaw - l->yaw);
+    if (moving) {
+        // No time passed = no easing (a zero-length frame must not snap the body onto the head).
+        const double k = catch_s > 1e-4 ? (dt > 0.0 ? 1.0 - std::exp(-dt / catch_s) : 0.0) : 1.0;
+        l->yaw = wrap_pi(l->yaw + d * k);
+        d = wrap_pi(head_yaw - l->yaw);
+    }
+    if (d >  dead) l->yaw = wrap_pi(head_yaw - dead);
+    if (d < -dead) l->yaw = wrap_pi(head_yaw + dead);
+    return l->yaw;
+}
+// Turn a bone's world transform by q about the vertical line through pivot.
+inline BoneXf turn_about(const BoneXf& b, DQ q, D3 pivot) {
+    BoneXf o = b;
+    o.rot = qnorm(qmul(q, b.rot));
+    o.loc = pivot + qrot(q, b.loc - pivot);
     return o;
 }
 

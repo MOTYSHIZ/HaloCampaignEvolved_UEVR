@@ -1378,6 +1378,15 @@
     // holsterneckback, as the holsters do) rather than the eyes, and their facing is taken from the head without
     // the straight-down flip: nodding no longer swings the shoulders, and with them the chest, forward and down.
     int   tp_body_neck = 1;
+    // tpbodyyaw 1 = while the chest is fitted, the whole shown body (legs too) faces where your HEAD faces, not
+    // where the gun aims: render only, the game's biped and its aim are untouched (co-op safe). A torso leash:
+    // inside tpbodyyawdead degrees a glance turns only the chest; past it the body is dragged along; while you
+    // move it eases onto the head with time constant tpbodyyawcatch seconds.
+    int   tp_body_yaw = 1;
+    float tp_body_yaw_dead = 35.0f;
+    float tp_body_yaw_catch = 0.5f;
+    // tpbodyiksmoothpos: the time constant smoothing the waist and pelvis move, seconds (the legs ride it).
+    float tp_body_ik_smooth_pos = 0.08f;
     // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
     // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
     float tp_body_ik_lean = 45.0f;
