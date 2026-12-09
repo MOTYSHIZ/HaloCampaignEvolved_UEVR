@@ -31,7 +31,8 @@ namespace halo {
 bool tpbody_parse_key(const char* key, const char* val, double v) {
     (void)val;
     if (_stricmp(key, "tpbody")       == 0) { g_cfg.tp_body        = (int)clampf((float)v, 0.0f, 1.0f); return true; }
-    if (_stricmp(key, "tpbodyfwd")    == 0) { g_cfg.tp_body_fwd    = clampf((float)v, -60.0f, 60.0f); return true; }
+    if (_stricmp(key, "tpbodyaimfwdoffset") == 0) { g_cfg.tp_body_aim_fwd_offset = clampf((float)v, -60.0f, 60.0f); return true; }
+    if (_stricmp(key, "tpbodybehindhead") == 0)   { g_cfg.tp_body_behind_head = clampf((float)v, -30.0f, 30.0f); return true; }
     if (_stricmp(key, "tpbodyshadow") == 0) { g_cfg.tp_body_shadow = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyik")     == 0) { g_cfg.tp_body_ik     = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyikmax")  == 0) { g_cfg.tp_body_ik_max = clampf((float)v, 0.0f, 150.0f); return true; }
@@ -1102,6 +1103,20 @@ void pose_frame() {
             }
         }
     }
+    // tpbodybehindhead: the pelvis, and the legs with it, sits this far further behind the head along the body's own
+    // facing (the head-leashed one, else the biped's), so a glance does not swing it. Real cm, scaled by the world
+    // scale. The chest fit still meets the arms: the spine leans to reach them.
+    if (g_cfg.tp_body_behind_head != 0.0f && (have_body || have_base)) {
+        const double fy = tpbody::fwd_yaw(have_body ? body_yaw : base_yaw);
+        const double m = -(double)g_cfg.tp_body_behind_head * 0.01 * (double)uevr_cm_per_metre();
+        const D3 d{std::cos(fy) * m, std::sin(fy) * m, 0.0};
+        if (std::isfinite(d.x + d.y)) {
+            in.root.loc = in.root.loc + d; in.spine1.loc = in.spine1.loc + d;
+            in.spine2.loc = in.spine2.loc + d; in.chest.loc = in.chest.loc + d;
+            in.sh_l = in.sh_l + d; in.sh_r = in.sh_r + d;
+            turned = true;   // Root_M is written on every path below
+        }
+    }
     if (!have_arms) {
         // No arms to meet: the game's pose, but still facing where the body last faced.
         ++st.no_arms;
@@ -1392,7 +1407,7 @@ bool apply() {
     n.applied_at = GetTickCount64();
     n.next_keep = n.applied_at + 500;
     s = n;
-    if (g_cfg.tp_body_fwd != 0.0f) write_offset(g_cfg.tp_body_fwd);
+    if (g_cfg.tp_body_aim_fwd_offset != 0.0f) write_offset(g_cfg.tp_body_aim_fwd_offset);
     if (g_cfg.tp_body_ik != 0) pose_create();
     API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, forward %.1f cm, biped %ls",
                          kTag, s.ns, s.nh, (double)s.fwd_applied, actor->get_full_name().c_str());
@@ -1430,8 +1445,8 @@ void keep() {
                              bl[0], bl[1], bl[2], have_bl ? "" : " (unread)", s.reasserts);
         ++s.checks_logged;
     }
-    if (g_cfg.tp_body_fwd != s.fwd_applied) {
-        write_offset(g_cfg.tp_body_fwd);
+    if (g_cfg.tp_body_aim_fwd_offset != s.fwd_applied) {
+        write_offset(g_cfg.tp_body_aim_fwd_offset);
         API::get()->log_info("%s forward offset now %.1f cm", kTag, (double)s.fwd_applied);
     }
     if (g_cfg.tp_body_shadow != s.shadow_applied) {

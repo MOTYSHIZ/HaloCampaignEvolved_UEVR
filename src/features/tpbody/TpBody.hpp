@@ -12,7 +12,7 @@
 //   * hides its head and arms by bone, on the Body (the pose leader: a follower ignores HideBoneByName,
 //     it takes its bone visibility from the leader);
 //   * hides the game's first-person legs layer (the pawn's BPC_PAWN_* meshes), by scale;
-//   * optionally moves the shown body forward along its facing (tpbodyfwd, UE cm), by moving the Body
+//   * optionally moves the shown body forward along its facing (tpbodyaimfwdoffset, UE cm), by moving the Body
 //     and the meshes on the biped's root by the same vector in the root's frame. A constant offset in
 //     the parent's frame, so the engine renders it with the body: nothing is published from the tick.
 //   * fits the chest to the IK arms (tpbodyik, on with the feature): a PoseableMeshComponent of ours,

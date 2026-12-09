@@ -1356,10 +1356,11 @@
     int   grenade_swallow = 0;
     // tpbody: the third-person body as the VR body below the neck (features/tpbody/TpBody.hpp). The game's
     // own first-person body is a legs stub with no chest; this shows the third-person mesh instead, with
-    // its head and arms hidden, and hides the stub. tpbodyfwd moves it forward along the body's facing,
-    // UE cm; tpbodyshadow 0 = the shown body casts no shadow (the game's own shadow mesh already does).
+    // its head and arms hidden, and hides the stub. tpbodyaimfwdoffset moves it forward along the biped's facing
+    // (which turns with the aim, not the head), UE cm; tpbodyshadow 0 = the shown body casts no shadow (the game's
+    // own shadow mesh already does).
     int   tp_body = 0;
-    float tp_body_fwd = 0.0f;
+    float tp_body_aim_fwd_offset = 0.0f;
     int   tp_body_shadow = 0;
     // tpbodyik 1 = the shown body's chest is turned and moved each frame so its shoulders meet the IK arms'
     // (no arms: the game's pose). tpbodyikmax: past this many UE cm of move beyond the spine's bend (into the
@@ -1424,6 +1425,9 @@
     // crouch-walking, 2026-12-08), and a crouched player looks at the legs, not the chest. Measured on Steam at world
     // scale 1.312: crouched 115-120, standing 150-210.
     float tp_body_crouch = 135.0f;
+    // tpbodybehindhead: how much further behind your head the pelvis and legs sit, real cm (scaled by world scale),
+    // along the body's head-leashed facing; negative brings them forward. The chest still meets the arms.
+    float tp_body_behind_head = 0.0f;
     // tpbodylegs: 1 = the body down to the feet; 0 = from the pelvis up. The legs play the game's walk, which follows
     // the aim, not the head (a sidestep when the gun points sideways, a turn in place when it sweeps).
     int   tp_body_legs = 1;
