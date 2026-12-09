@@ -60,6 +60,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyikkeep") == 0)    { g_cfg.tp_body_ik_keep = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodylegs") == 0)      { g_cfg.tp_body_legs = (v != 0.0) ? 1 : 0; return true; }
+    if (_stricmp(key, "tpbodycrouch") == 0)    { g_cfg.tp_body_crouch = clampf((float)v, 0.0f, 250.0f); return true; }
     return false;
 }
 
@@ -263,6 +264,7 @@ struct State {
     Hidden hidden[kMaxParts]; int nh = 0;
     bool bone_ours[kNumBones] = {};
     bool legs_hidden = false;                 // tpbodylegs=0 applied
+    bool crouch_swapped = false;              // tpbodycrouch: the first-person legs are back, our parts hidden
     bool leg_bone_ours[kNumLegBones] = {};    // ...the Body's hip bones hidden by us (not by the game)
     double body_loc_base[3] = {}; bool have_body_loc = false;
     float fwd_applied = 0.0f;           // the offset currently written
@@ -742,7 +744,7 @@ double level_yaw_off(const D3& a, const D3& b, const D3& rt) {   // degrees from
 
 void jitter_sample(const D3& eye) {
     auto& j = g_jit;
-    if (!s.applied || s.pose.get() == nullptr || !g_head.have_rot) { j.have1 = j.have2 = false; return; }
+    if (!s.applied || s.crouch_swapped || s.pose.get() == nullptr || !g_head.have_rot) { j.have1 = j.have2 = false; return; }
     API::UObject* w = nullptr;
     for (int i = 0; i < s.ns; ++i)
         if (s.shown[i].led && s.shown[i].o.get() != nullptr) { w = s.shown[i].o.get(); break; }
@@ -1266,7 +1268,8 @@ void restore(const char* why, bool give_back_vis) {
         auto* c = sh.o.get(); if (c == nullptr) continue;
         if (sh.shadow_ours && sh.shadow_was >= 0) { set_cast_shadow(c, sh.shadow_was != 0); ++nsh; }
         if (give_back_vis && sh.vis_was == 0 && obj_bool(c, L"bVisible") == 1) { set_visible(c, false); ++nv; }
-        if (s.legs_hidden && sh.leg && sh.vis_was == 1 && obj_bool(c, L"bVisible") == 0) set_visible(c, true);   // ours to give back
+        if ((s.legs_hidden && sh.leg) || s.crouch_swapped)                                                        // ours to give back
+            if (sh.vis_was == 1 && obj_bool(c, L"bVisible") == 0) set_visible(c, true);
     }
     API::get()->log_info("%s stood down (%s): %d bone(s) unhidden, %d first-person part(s) restored, %d shadow(s), "
                          "%d part(s) hidden again%s", kTag, why, nb, nl, nsh, nv,
@@ -1402,7 +1405,7 @@ void keep() {
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
-        if (!(s.legs_hidden && sh.leg) && obj_bool(c, L"bVisible") == 0) {
+        if (!s.crouch_swapped && !(s.legs_hidden && sh.leg) && obj_bool(c, L"bVisible") == 0) {
             set_visible(c, true);
             if (s.reasserts++ < 8)
                 API::get()->log_info("%s %ls was hidden again by the game %.1f s after apply -- shown again (%d)",
@@ -1442,9 +1445,64 @@ void keep() {
     }
     if (g_cfg.tp_body_ik != 0 && s.pose.get() == nullptr && !s.pose_failed) pose_create();
     else if (g_cfg.tp_body_ik == 0 && s.pose.get() != nullptr) pose_remove("tpbodyik=0");
-    if ((g_cfg.tp_body_legs == 0) != s.legs_hidden) legs_apply(g_cfg.tp_body_legs == 0);
+    if (!s.crouch_swapped && (g_cfg.tp_body_legs == 0) != s.legs_hidden) legs_apply(g_cfg.tp_body_legs == 0);
     pose_keep();
     abp_probe();
+}
+
+// tpbodycrouch: is the view low enough over the biped for the first-person legs? Hysteresis of 10 cm. Unknown = as it is.
+bool crouch_low() {
+    const float lim = g_cfg.tp_body_crouch;
+    if (!(lim > 0.0f)) return false;
+    if (!g_head.have[0]) return s.crouch_swapped;
+    auto* b = s.body.get();
+    auto* actor = b != nullptr ? b->get_outer() : nullptr;
+    if (actor == nullptr) return s.crouch_swapped;
+    D3 root;
+    { Call k(actor, L"K2_GetActorLocation"); if (!vec_ret(actor, k, &root)) return s.crouch_swapped; }
+    const double h = g_head.e[0].z - root.z;
+    if (!std::isfinite(h)) return s.crouch_swapped;
+    return h < (double)lim + (s.crouch_swapped ? 10.0 : 0.0);
+}
+
+// The crouch swap: the game's first-person legs layer back at its own scale and our parts hidden (swap), or the
+// reverse. The Body's hidden bones come back too while swapped: the legs layer follows the Body and would take them.
+void crouch_swap(bool swap) {
+    auto* body = s.body.get();
+    int nv = 0, nl = 0;
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
+        if (swap) { set_visible(c, false); ++nv; }
+        else if (!(s.legs_hidden && sh.leg)) { set_visible(c, true); ++nv; }
+    }
+    const double tiny[3] = {kHiddenScale, kHiddenScale, kHiddenScale};
+    for (int i = 0; i < s.nh; ++i) {
+        auto* c = s.hidden[i].o.get(); if (c == nullptr) continue;
+        if (swap) {
+            double cur[3];
+            if (read_vec(c, L"RelativeScale3D", cur) && !near3(cur, tiny, 1e-4)) continue;   // changed since: not ours
+            set_scale(c, s.hidden[i].scale_was);
+        } else {
+            set_scale(c, tiny);
+        }
+        ++nl;
+    }
+    if (body != nullptr)
+        for (int b = 0; b < kNumBones; ++b) if (s.bone_ours[b]) hide_bone(body, kHideBones[b], !swap);
+    if (swap) {
+        g_chest_fitted.store(false, std::memory_order_relaxed);
+        g_pose_live.store(false, std::memory_order_relaxed);
+        // The fit starts afresh when the body comes back: smoothing from a pose seconds old would swing it in.
+        s.chest = {};
+        s.leash = {};
+        s.have_prev_root = false;
+        s.have_hip_off = false;
+        s.feet = {};
+    }
+    s.crouch_swapped = swap;
+    API::get()->log_info("%s crouch: %s (%d part(s), %d first-person part(s))", kTag,
+                         swap ? "first-person legs back, the body hidden" : "the body back", nv, nl);
 }
 
 void tpbody_game_tick_late() {
@@ -1469,6 +1527,14 @@ void tpbody_game_tick_late() {
         }
         const ULONGLONG t = GetTickCount64();
         if (t >= s.next_keep) { s.next_keep = t + 500; keep(); }
+        const bool low = crouch_low();
+        if (low && !s.crouch_swapped) crouch_swap(true);
+        if (s.crouch_swapped) {
+            if (low) return;
+            pose_frame();            // this tick's pose fitted before the parts show again
+            crouch_swap(false);
+            return;
+        }
         pose_frame();
         return;
     }
