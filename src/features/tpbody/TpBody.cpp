@@ -58,6 +58,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodytgt") == 0)       { g_cfg.tp_body_tgt = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodytgtfwd") == 0)    { g_cfg.tp_body_tgt_fwd = clampf((float)v, -0.3f, 0.3f); return true; }
     if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (v != 0.0) ? 1 : 0; return true; }
+    if (_stricmp(key, "tpbodyikkeep") == 0)    { g_cfg.tp_body_ik_keep = (v != 0.0) ? 1 : 0; return true; }
+    if (_stricmp(key, "tpbodylegs") == 0)      { g_cfg.tp_body_legs = (v != 0.0) ? 1 : 0; return true; }
     return false;
 }
 
@@ -71,6 +73,10 @@ constexpr const char* kTag = "[Halo-CampE-UEVR] TPBODY:";
 // SK_Spartans_AnimDynamics carries them too. A bone the skeleton lacks is reported by the readback.
 const wchar_t* const kHideBones[] = { L"Neck_M", L"Shoulder_L", L"Shoulder_R" };
 constexpr int kNumBones = (int)(sizeof(kHideBones) / sizeof(kHideBones[0]));
+// tpbodylegs=0: the legs from the hips down, and the armour pieces on them (matched on their socket).
+const wchar_t* const kLegBones[] = { L"Hip_L", L"Hip_R" };
+constexpr int kNumLegBones = 2;
+const wchar_t* const kLegSockets[] = { L"hip_", L"thigh", L"knee", L"calf", L"shin", L"ankle", L"foot", L"toe" };
 
 // Armour pieces never shown: they belong to the head or the arms, which are hidden by bone, and a piece
 // hung on a hidden bone's socket would float where the third-person arm still is.
@@ -243,6 +249,7 @@ struct Shown {           // a third-person part made visible
     bool piece = false;         // an armour piece on one of the Body's sockets
     std::wstring socket;
     bool led = false, moved = false;   // pointed at our pose / re-hung on it (each undone on stand-down)
+    bool leg = false;                  // a piece on a leg socket (tpbodylegs=0 hides it)
 };
 struct Hidden {          // a first-person legs-layer part, scaled away
     TrackedObject o;
@@ -255,6 +262,8 @@ struct State {
     Shown shown[kMaxParts]; int ns = 0;
     Hidden hidden[kMaxParts]; int nh = 0;
     bool bone_ours[kNumBones] = {};
+    bool legs_hidden = false;                 // tpbodylegs=0 applied
+    bool leg_bone_ours[kNumLegBones] = {};    // ...the Body's hip bones hidden by us (not by the game)
     double body_loc_base[3] = {}; bool have_body_loc = false;
     float fwd_applied = 0.0f;           // the offset currently written
     int   shadow_applied = -1;
@@ -273,6 +282,12 @@ struct State {
     bool have_prev_root = false; tpbody::D3 prev_root; double speed = 0.0;   // cm/s, smoothed, level
     bool have_hip_off = false; double hip_off = 0.0;   // the hips' facing off the actor's, low-passed (radians)
     tpbody::Feet feet;   // tpbodyfeet: the planted feet
+    // The last fit, for the dev per-frame rows: what the solve wanted and took, and the body's turn off the game's facing.
+    struct {
+        double turn_want = 0, turn = 0, lean_want = 0, lean = 0, reach = 0, fade_s = 0, yaw_fix = 0;
+        int turn_long = 0, lean_long = 0;
+        tpbody::D3 chest_pel;   // the animation's chest from its pelvis (world, before our turn)
+    } dbg;
     // The rendered head (tpbodytgt, tpbodyrender): the eye the tick's fit used, the biped root's facing (the frame the
     // Body's RelativeLocation is in), whether the Body carries a render-time move now, and the first-person shoulders'
     // constant offset from the head-built ones (head's level frame: x forward, y right, z up; cm), learned.
@@ -541,6 +556,7 @@ bool pose_create() {
         return undo("it did not land on the Body (placement readback)");
     // The followers take their hidden bones from their leader: hide the head and arms on it too.
     for (int b = 0; b < kNumBones; ++b) hide_bone(pc, kHideBones[b], true);
+    if (s.legs_hidden) for (int k = 0; k < kNumLegBones; ++k) hide_bone(pc, kLegBones[k], true);
     if (!copy_pose(pc, body)) return undo("CopyPoseFromSkeletalComponent's parameters are not as expected");
 
     s.pose = t;
@@ -706,11 +722,16 @@ struct JitterGauge {
     uint32_t n = 0, moving = 0, still = 0, d2n = 0, yaw_n = 0, arm_n = 0;
     double step_mv = 0, step_mv_max = 0, step_st = 0, step_st_max = 0, d2 = 0, d2_max = 0, head = 0;
     double fwd = 0, right = 0, up = 0, yaw = 0, yaw_max = 0, arm_yaw = 0, arm_yaw_max = 0;
+    uint32_t turn_long = 0, lean_long = 0; double turn_want_max = 0;
 } g_jit;
 // Per-frame rows for offline analysis (lag against partial follow), appended to <profile>\data\tpbody_jitter.csv at
 // each report: time, eye, shown chest, biped root (world cm), the arms' shoulders off the head-built ones (head's level
 // frame: fwd right up, left then right; 0 when either is missing), tgt, render.
-struct JitRow { double t, e[3], c[3], r[3], dl[3], dr[3]; int tgt, render; };
+// Then the last fit (degrees, cm): wanted turn, turn taken, wanted lean, lean taken, reach past the bend, fade applied,
+// the cap kept on its long side (turn, lean), the body's turn off the game's facing, and the animation's chest from its
+// pelvis (world).
+struct JitRow { double t, e[3], c[3], r[3], dl[3], dr[3]; int tgt, render;
+                double tw, tu, lw, le, reach, fade, yaw, cp[3]; int tl, ll; };
 JitRow g_jrows[2048]; int g_jn = 0;
 
 double level_yaw_off(const D3& a, const D3& b, const D3& rt) {   // degrees from rt to the level line a->b
@@ -753,7 +774,13 @@ void jitter_sample(const D3& eye) {
             row.dr[0] = tpbody::dot3(b, hlf); row.dr[1] = tpbody::dot3(b, hrt); row.dr[2] = b.z;
         }
         row.tgt = g_cfg.tp_body_tgt; row.render = g_cfg.tp_body_render;
+        row.tw = s.dbg.turn_want; row.tu = s.dbg.turn; row.lw = s.dbg.lean_want; row.le = s.dbg.lean;
+        row.reach = s.dbg.reach; row.fade = s.dbg.fade_s; row.yaw = s.dbg.yaw_fix;
+        row.cp[0] = s.dbg.chest_pel.x; row.cp[1] = s.dbg.chest_pel.y; row.cp[2] = s.dbg.chest_pel.z;
+        row.tl = s.dbg.turn_long; row.ll = s.dbg.lean_long;
     }
+    j.turn_long += (uint32_t)s.dbg.turn_long; j.lean_long += (uint32_t)s.dbg.lean_long;
+    if (s.dbg.turn_want > j.turn_want_max) j.turn_want_max = s.dbg.turn_want;
     j.fwd += tpbody::dot3(r, lf); j.right += tpbody::dot3(r, rt); j.up += r.z;
     D3 sl, sr;
     if (socket_loc(w, L"Shoulder_L", &sl) && socket_loc(w, L"Shoulder_R", &sr)) {
@@ -793,9 +820,11 @@ void jitter_report() {
             if (FILE* f = std::fopen(path, "a")) {
                 for (int i = 0; i < g_jn; ++i) {
                     const JitRow& w = g_jrows[i];
-                    std::fprintf(f, "%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d\n", w.t,
+                    std::fprintf(f, "%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,"
+                                    "%.1f,%.1f,%.1f,%.1f,%.2f,%.3f,%.1f,%.2f,%.2f,%.2f,%d,%d\n", w.t,
                                  w.e[0], w.e[1], w.e[2], w.c[0], w.c[1], w.c[2], w.r[0], w.r[1], w.r[2],
-                                 w.dl[0], w.dl[1], w.dl[2], w.dr[0], w.dr[1], w.dr[2], w.tgt, w.render);
+                                 w.dl[0], w.dl[1], w.dl[2], w.dr[0], w.dr[1], w.dr[2], w.tgt, w.render,
+                                 w.tw, w.tu, w.lw, w.le, w.reach, w.fade, w.yaw, w.cp[0], w.cp[1], w.cp[2], w.tl, w.ll);
                 }
                 std::fclose(f);
             }
@@ -808,19 +837,93 @@ void jitter_report() {
                          "frames the head moved %u (mean head step %.2f cm): chest-to-eye step mean %.2f most %.2f cm; "
                          "head still %u: step mean %.2f most %.2f cm; second difference mean %.2f most %.2f cm over %u; "
                          "shown shoulder line off the head's yaw mean %.1f most %.1f deg (%u); arms' shoulders mean %.1f "
-                         "most %.1f deg (%u); tgt=%d render=%d",
+                         "most %.1f deg (%u); chest cap kept on its long side: turn %u lean %u frame(s), wanted turn most "
+                         "%.0f deg; tgt=%d render=%d keep=%d",
                          kTag, j.n, j.fwd / n, j.right / n, j.up / n, j.moving, j.head / (j.moving ? j.moving : 1),
                          j.step_mv / (j.moving ? j.moving : 1), j.step_mv_max, j.still, j.step_st / (j.still ? j.still : 1),
                          j.step_st_max, j.d2 / (j.d2n ? j.d2n : 1), j.d2_max, j.d2n, j.yaw / (j.yaw_n ? j.yaw_n : 1),
                          j.yaw_max, j.yaw_n, j.arm_yaw / (j.arm_n ? j.arm_n : 1), j.arm_yaw_max, j.arm_n,
-                         g_cfg.tp_body_tgt, g_cfg.tp_body_render);
+                         j.turn_long, j.lean_long, j.turn_want_max, g_cfg.tp_body_tgt, g_cfg.tp_body_render,
+                         g_cfg.tp_body_ik_keep);
     const bool h1 = j.have1, h2 = j.have2; const D3 r1 = j.r1, d1 = j.d1, e1 = j.eye1;
     j = {};
     j.have1 = h1; j.have2 = h2; j.r1 = r1; j.d1 = d1; j.eye1 = e1;
 }
+
+// DEV PROBE (tpbody ABP): the Body's anim instance and every variable it declares, once per apply with types, then
+// the numbers once a second with the game's facing (the aim) and the head's yaw beside them. Answers which variable
+// the legs walk against (the walk follows the aim), so it can be fed the head's facing instead. Walks one class
+// chain: dev builds only.
+std::string abp_vars(API::UObject* o, bool full) {
+    std::string out;
+    int n = 0, nodes = 0;
+    for (API::UStruct* st = o->get_class(); st != nullptr && n < 600; st = st->get_super_struct()) {
+        const std::string cname = st->get_fname() != nullptr ? narrow(st->get_fname()->to_string()) : std::string();
+        if (cname == "AnimInstance" || cname == "Object") break;
+        if (full) { out += " ["; out += cname; out += "]"; }
+        for (API::FField* f = st->get_child_properties(); f != nullptr && n < 600; f = f->get_next()) {
+            if (IsBadReadPtr(f, sizeof(void*))) break;
+            auto* fc = f->get_class();
+            const std::string type = fc != nullptr ? narrow(fc->get_name()) : "?";
+            const std::string nm = f->get_fname() != nullptr ? narrow(f->get_fname()->to_string()) : "?";
+            const uint8_t* at = reinterpret_cast<const uint8_t*>(o) + static_cast<API::FProperty*>(f)->get_offset();
+            char b[200]; b[0] = 0;
+            if (type == "StructProperty") {
+                auto* ss = static_cast<API::FStructProperty*>(f)->get_struct();
+                const std::string sn = (ss != nullptr && ss->get_fname() != nullptr) ? narrow(ss->get_fname()->to_string()) : "?";
+                if (sn.rfind("AnimNode_", 0) == 0) { ++nodes; if (full) { out += " "; out += nm; out += ":"; out += sn; } continue; }
+                if ((sn == "Vector" || sn == "Rotator") && !IsBadReadPtr(at, 24)) {
+                    const double* v = reinterpret_cast<const double*>(at);
+                    std::snprintf(b, sizeof(b), " %s=(%.1f %.1f %.1f)", nm.c_str(), v[0], v[1], v[2]);
+                } else if (full) std::snprintf(b, sizeof(b), " %s:%s", nm.c_str(), sn.c_str());
+            } else if (IsBadReadPtr(at, 8)) {
+                continue;
+            } else if (type == "FloatProperty") std::snprintf(b, sizeof(b), " %s=%.2f", nm.c_str(), *reinterpret_cast<const float*>(at));
+            else if (type == "DoubleProperty") std::snprintf(b, sizeof(b), " %s=%.2f", nm.c_str(), *reinterpret_cast<const double*>(at));
+            else if (type == "IntProperty") std::snprintf(b, sizeof(b), " %s=%d", nm.c_str(), *reinterpret_cast<const int32_t*>(at));
+            else if (type == "BoolProperty") {
+                auto* bp = static_cast<API::FBoolProperty*>(f);
+                std::snprintf(b, sizeof(b), " %s=%d", nm.c_str(), (at[bp->get_byte_offset()] & bp->get_byte_mask()) != 0 ? 1 : 0);
+            } else if (type == "ByteProperty" || type == "EnumProperty") std::snprintf(b, sizeof(b), " %s=%u", nm.c_str(), (unsigned)at[0]);
+            else if (full && type == "ObjectProperty") {
+                auto* p = *reinterpret_cast<API::UObject* const*>(at);
+                std::snprintf(b, sizeof(b), " %s:obj=%s", nm.c_str(), p != nullptr ? narrow(class_name_of(p)).c_str() : "null");
+            } else if (full) std::snprintf(b, sizeof(b), " %s:%s", nm.c_str(), type.c_str());
+            out += b;
+            ++n;
+        }
+    }
+    char t[48]; std::snprintf(t, sizeof(t), " (%d anim node(s))", nodes);
+    out += t;
+    return out;
+}
+void abp_probe() {
+    static ULONGLONG s_applied = 0, s_next = 0;
+    auto* body = s.body.get();
+    if (body == nullptr) return;
+    auto* const* pp = body->get_property_data<API::UObject*>(L"AnimScriptInstance");
+    API::UObject* ai = (pp != nullptr && !IsBadReadPtr(pp, sizeof(void*))) ? *pp : nullptr;
+    if (ai == nullptr) return;
+    const bool full = s_applied != s.applied_at;
+    const ULONGLONG t = GetTickCount64();
+    if (!full && t < s_next) return;
+    s_applied = s.applied_at; s_next = t + 1000;
+    const std::string v = abp_vars(ai, full);
+    if (full) {
+        API::get()->log_info("%s ABP %ls on the Body: %zu chars follow", kTag, class_name_of(ai).c_str(), v.size());
+        for (size_t i = 0; i < v.size(); i += 1500)
+            API::get()->log_info("%s ABP vars %zu: %s", kTag, i / 1500, v.substr(i, 1500).c_str());
+        return;
+    }
+    const double head_yaw = g_head.have_rot ? g_head.yaw : 0.0;
+    API::get()->log_info("%s ABP now: aim yaw %.1f head yaw %.1f body turned %.1f speed %.0f |%s", kTag,
+                         s.have_root_yaw ? s.root_fwd_yaw * 57.29577951308232 : 0.0, head_yaw, s.dbg.yaw_fix, s.speed,
+                         v.c_str());
+}
 #else
 inline void jitter_sample(const D3&) {}
 inline void jitter_report() {}
+inline void abp_probe() {}
 #endif
 
 // Every engine frame while applied: the game's pose, then the chest fitted to the arms.
@@ -828,7 +931,7 @@ inline void jitter_report() {}
 // only when the body's facing (the head's) or place leaves it behind, so the game's aim-driven turn-in-place and
 // roomscale's small walks no longer move the feet. Hip and knee bend to reach. Render only.
 void legs_frame(API::UObject* pc, double dt, bool have_body, double body_yaw) {
-    if (g_cfg.tp_body_feet == 0) { s.feet = {}; return; }
+    if (g_cfg.tp_body_feet == 0 || s.legs_hidden) { s.feet = {}; return; }
     static const wchar_t* const kHip[2] = {L"Hip_L", L"Hip_R"};
     static const wchar_t* const kKnee[2] = {L"Knee_L", L"Knee_R"};
     static const wchar_t* const kAnkle[2] = {L"Ankle_L", L"Ankle_R"};
@@ -890,6 +993,8 @@ void pose_frame() {
         || !bone_get(pc, L"Chest_M", &in.chest)
         || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; s.have_prev_root = false; return; }
     in.sh_l = sl.loc; in.sh_r = sr.loc;
+    s.dbg.chest_pel = in.chest.loc - in.root.loc;
+    s.dbg.yaw_fix = 0.0;
     D3 arm_l, arm_r;
     const bool have_arms = arm_shoulders(&arm_l, &arm_r);
     in.tgt_l = arm_l; in.tgt_r = arm_r;
@@ -987,6 +1092,7 @@ void pose_frame() {
                 turned = true;
                 ++st.yawed;
                 if (moving) ++st.moving;
+                s.dbg.yaw_fix = fix * 57.29577951308232;
                 const double fd = std::fabs(fix) * 57.29577951308232;
                 st.yaw_fix += fd;
                 if (fd > st.yaw_fix_max) st.yaw_fix_max = fd;
@@ -1009,11 +1115,14 @@ void pose_frame() {
     in.turn_max_deg = (double)g_cfg.tp_body_ik_turn;
     in.fade_from = (double)g_cfg.tp_body_ik_max;
     in.fade_to = (double)(g_cfg.tp_body_ik_max + g_cfg.tp_body_ik_fade);
+    in.keep_side = g_cfg.tp_body_ik_keep != 0;
     const double tau = (double)g_cfg.tp_body_ik_smooth;
     // The fade weight settles over three turn time constants, at least 0.1 s, so a fit leaving reach never pops.
     const double tau_fade = tau * 3.0 > 0.1 ? tau * 3.0 : 0.1;
     const tpbody::ChestOut o = tpbody::solve_chest(in, &s.chest, dt, tau, tau_fade, (double)g_cfg.tp_body_ik_smooth_pos);
     if (!o.ok) { ++st.degenerate; if (turned) bone_set(pc, L"Root_M", in.root); legs_frame(pc, dt, have_body, body_yaw); return; }
+    s.dbg.turn_want = o.turn_want_deg; s.dbg.turn = o.turn_deg; s.dbg.lean_want = o.lean_want_deg; s.dbg.lean = o.lean_deg;
+    s.dbg.reach = o.reach; s.dbg.fade_s = o.fade_s; s.dbg.turn_long = o.turn_long ? 1 : 0; s.dbg.lean_long = o.lean_long ? 1 : 0;
     // Parent first: each write is stored against the parent as it now stands.
     if (!bone_set(pc, L"Root_M", o.root) || !bone_set(pc, L"Spine1_M", o.spine1)
         || !bone_set(pc, L"Spine2_M", o.spine2) || !bone_set(pc, L"Chest_M", o.chest)) { ++st.failed; return; }
@@ -1097,6 +1206,29 @@ void pose_keep() {
 
 // Put back only what is still ours. `give_back_vis`: also hide the third-person parts again (the
 // feature was turned off on foot). In a game-owned state the game shows them itself: left alone.
+// tpbodylegs: hide (or show again) the legs from the hips down, on the Body and on our pose (the followers take their
+// hidden bones from their leader), and the armour pieces on them. On a change only.
+void legs_apply(bool hide) {
+    auto* body = s.body.get();
+    auto* pc = s.pose.get();
+    for (int k = 0; k < kNumLegBones; ++k) {
+        if (body != nullptr) {
+            if (hide) {
+                if (bone_hidden(body, kLegBones[k]) == 0) { hide_bone(body, kLegBones[k], true); s.leg_bone_ours[k] = true; }
+            } else if (s.leg_bone_ours[k]) { hide_bone(body, kLegBones[k], false); s.leg_bone_ours[k] = false; }
+        }
+        if (pc != nullptr) hide_bone(pc, kLegBones[k], hide);
+    }
+    int np = 0;
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr || !sh.leg) continue;
+        set_visible(c, !hide); ++np;
+    }
+    s.legs_hidden = hide;
+    API::get()->log_info("%s legs %s (%d piece(s))", kTag, hide ? "hidden from the hips down" : "shown again", np);
+}
+
 void restore(const char* why, bool give_back_vis) {
     if (!s.applied) return;
     rshift_undo();   // the render-time carry off first
@@ -1106,6 +1238,8 @@ void restore(const char* why, bool give_back_vis) {
     if (body != nullptr) {
         for (int b = 0; b < kNumBones; ++b)
             if (s.bone_ours[b]) { hide_bone(body, kHideBones[b], false); ++nb; }
+        for (int k = 0; k < kNumLegBones; ++k)
+            if (s.leg_bone_ours[k]) { hide_bone(body, kLegBones[k], false); ++nb; }
     }
     for (int i = 0; i < s.nh; ++i) {
         auto* c = s.hidden[i].o.get(); if (c == nullptr) continue;
@@ -1132,6 +1266,7 @@ void restore(const char* why, bool give_back_vis) {
         auto* c = sh.o.get(); if (c == nullptr) continue;
         if (sh.shadow_ours && sh.shadow_was >= 0) { set_cast_shadow(c, sh.shadow_was != 0); ++nsh; }
         if (give_back_vis && sh.vis_was == 0 && obj_bool(c, L"bVisible") == 1) { set_visible(c, false); ++nv; }
+        if (s.legs_hidden && sh.leg && sh.vis_was == 1 && obj_bool(c, L"bVisible") == 0) set_visible(c, true);   // ours to give back
     }
     API::get()->log_info("%s stood down (%s): %d bone(s) unhidden, %d first-person part(s) restored, %d shadow(s), "
                          "%d part(s) hidden again%s", kTag, why, nb, nl, nsh, nv,
@@ -1210,7 +1345,11 @@ bool apply() {
         auto& sh = n.shown[n.ns];
         sh.o.set(c); if (sh.o.empty()) continue;
         sh.led_by_body = on_root && leader_index(c) == body_idx;
-        if (!on_root) { sh.piece = true; sh.socket = socket_name(c); }
+        if (!on_root) {
+            sh.piece = true; sh.socket = socket_name(c);
+            const std::wstring ls = lower(sh.socket);
+            for (const wchar_t* k : kLegSockets) if (ls.find(k) != std::wstring::npos) { sh.leg = true; break; }
+        }
         sh.vis_was = obj_bool(c, L"bVisible");
         sh.shadow_was = obj_bool(c, L"CastShadow");
         sh.on_root = on_root;
@@ -1263,7 +1402,7 @@ void keep() {
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
-        if (obj_bool(c, L"bVisible") == 0) {
+        if (!(s.legs_hidden && sh.leg) && obj_bool(c, L"bVisible") == 0) {
             set_visible(c, true);
             if (s.reasserts++ < 8)
                 API::get()->log_info("%s %ls was hidden again by the game %.1f s after apply -- shown again (%d)",
@@ -1303,7 +1442,9 @@ void keep() {
     }
     if (g_cfg.tp_body_ik != 0 && s.pose.get() == nullptr && !s.pose_failed) pose_create();
     else if (g_cfg.tp_body_ik == 0 && s.pose.get() != nullptr) pose_remove("tpbodyik=0");
+    if ((g_cfg.tp_body_legs == 0) != s.legs_hidden) legs_apply(g_cfg.tp_body_legs == 0);
     pose_keep();
+    abp_probe();
 }
 
 void tpbody_game_tick_late() {

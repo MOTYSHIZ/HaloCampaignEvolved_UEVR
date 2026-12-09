@@ -1412,6 +1412,14 @@
     // their shoulders from the first-person model's root, not from the eye: measured 12-14 UE cm in front of the eye at
     // world scale 1.312 (2026-12-08, standing, no shoulder slide), so 0.10 puts the chest where the arms start.
     float tp_body_tgt_fwd = 0.10f;
+    // tpbodyikkeep: keep the capped chest turn and lean on the side they were on last frame. Past a cap, the fit is cut
+    // back along the shortest arc, and that arc changes sides when the wanted rotation passes half a turn, so the chest
+    // jumped across the cap in one frame (suspected in the crouch walk, where the wanted turn ran past the cap every
+    // stride, 2026-12-08). 0 = the shortest arc always, as before.
+    int   tp_body_ik_keep = 1;
+    // tpbodylegs: 1 = the body down to the feet; 0 = from the pelvis up. The legs play the game's walk, which follows
+    // the aim, not the head (a sidestep when the gun points sideways, a turn in place when it sweeps).
+    int   tp_body_legs = 1;
     // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
     // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
     float tp_body_ik_lean = 45.0f;

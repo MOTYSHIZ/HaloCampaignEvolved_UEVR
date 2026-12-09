@@ -108,6 +108,11 @@ struct ChestIn {
     // The fit fades out, rather than switching off, as it needs to move the chest farther than fade_from cm:
     // all of it up to fade_from, none of it from fade_to.
     double fade_from = 40.0, fade_to = 60.0;
+    // Keep each capped rotation (the turn, the lean) on the side it was on last frame. A rotation past the cap is
+    // cut back toward the animation along its shortest arc; when the wanted rotation swings through half a turn the
+    // shortest arc changes sides and the capped result jumps from one side of the cap to the other in one frame.
+    // With this set, the cut keeps to the side nearer last frame's (needs the caller's ChestState).
+    bool keep_side = false;
 };
 // Outputs: world transforms to write, in this order (each one is a child of the one before), plus what it took.
 struct ChestOut {
@@ -121,6 +126,9 @@ struct ChestOut {
     double lean_deg = 0;   // how far the upper body tilted from upright
     double reach = 0;      // how far the full fit had to move the spine's base and pelvis, cm (what the fade reads)
     double fade = 1;       // the fade's weight this frame (before smoothing)
+    double fade_s = 1;     // ...and after smoothing (what was applied)
+    double lean_want_deg = 0;   // how far the fit wanted the upper body to tilt, before the lean cap
+    bool turn_long = false, lean_long = false;   // keep_side kept the cap on the long side this frame
     double width_tp = 0, width_tgt = 0;   // shoulder widths: the body's and the arms'
 };
 
@@ -131,6 +139,8 @@ struct ChestState {
     double fade = 0;   // the smoothed fade weight
     bool have_r = false;
     D3 r;              // the smoothed move past the bend (what the waist and pelvis take), a world-space delta
+    bool have_cap = false;
+    DQ cap_turn, cap_lean;   // last frame's capped turn and lean (keep_side)
 };
 
 // The rotation taking direction a to direction b, the short way.
@@ -153,6 +163,25 @@ inline DQ q_clamp(DQ q, double max_deg) {
     const double a = qangle_deg(q);
     return (a > max_deg && a > 1e-9) ? qpart(q, max_deg / a) : q;
 }
+// q_clamp, but on whichever side of the cap is nearer `ref` (last frame's capped result): past the cap the short way
+// and the long way round end on opposite sides, and the short way flips sides as q passes half a turn.
+inline DQ q_clamp_near(DQ q, double max_deg, const DQ* ref, bool* long_side) {
+    const DQ a = q_clamp(q, max_deg);
+    if (long_side != nullptr) *long_side = false;
+    if (ref == nullptr || !(qangle_deg(q) > max_deg)) return a;
+    if (q.w < 0.0) q = {-q.x, -q.y, -q.z, -q.w};
+    const double w = q.w > 1.0 ? 1.0 : q.w;
+    const double s = std::sqrt(1.0 - w * w);
+    if (s < 1e-9) return a;
+    const double half = max_deg * 0.008726646259971648;   // half the cap, radians
+    const double k = -std::sin(half) / s;                   // the same axis, turned the other way
+    const DQ b{q.x * k, q.y * k, q.z * k, std::cos(half)};
+    if (qangle_deg(qmul(b, qconj(*ref))) < qangle_deg(qmul(a, qconj(*ref)))) {
+        if (long_side != nullptr) *long_side = true;
+        return b;
+    }
+    return a;
+}
 // From a toward b by t (0 = a, 1 = b), the short way.
 inline DQ qslerp(DQ a, DQ b, double t) {
     return qnorm(qmul(qpart(qnorm(qmul(b, qconj(a))), t), a));
@@ -162,8 +191,8 @@ inline double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
 // The upper body's wanted turn T (from the animation's chest to the fitted chest) and where it puts the chest.
 // The shoulder line runs along the targets' (levelled: the chest does not roll); "up" is the caller's tgt_up, or
 // the line from the spine's base toward the targets' midpoint (a lean), capped at lean_max_deg from upright.
-struct ChestFit { bool ok = false; const char* why = ""; DQ T; double lean_deg = 0; };
-inline ChestFit fit_chest(const ChestIn& in) {
+struct ChestFit { bool ok = false; const char* why = ""; DQ T; DQ lean; double lean_deg = 0, lean_want_deg = 0; bool lean_long = false; };
+inline ChestFit fit_chest(const ChestIn& in, const DQ* lean_ref = nullptr) {
     ChestFit f;
     const D3 s1 = in.spine1.loc;
     const D3 mid_now = (in.sh_l + in.sh_r) * 0.5;
@@ -179,10 +208,12 @@ inline ChestFit fit_chest(const ChestIn& in) {
         // Both frames share the shoulder line, so this is a pitch about it: forward or back.
         lean = qnorm(qmul(tilted, qconj(upright)));
         const double lmax = in.lean_max_deg > 0.0 ? in.lean_max_deg : 0.0;
-        lean = lmax > 0.0 ? q_clamp(lean, lmax) : DQ{};
+        f.lean_want_deg = qangle_deg(lean);
+        lean = lmax > 0.0 ? q_clamp_near(lean, lmax, lean_ref, &f.lean_long) : DQ{};
     }
     f.T = qnorm(qmul(qmul(lean, upright), qconj(cur)));
     f.lean_deg = qangle_deg(lean);
+    f.lean = lean;
     f.ok = true;
     return f;
 }
@@ -235,10 +266,14 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, cons
 inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double dt = 0.0, double tau_turn = 0.0,
                             double tau_fade = 0.0, double tau_move = 0.0) {
     ChestOut o;
-    const ChestFit f = fit_chest(in);
-    if (!f.ok) { o.why = f.why; if (st) st->have = false; return o; }
+    const bool keep = in.keep_side && st != nullptr && st->have_cap;
+    const ChestFit f = fit_chest(in, keep ? &st->cap_lean : nullptr);
+    if (!f.ok) { o.why = f.why; if (st) { st->have = false; st->have_cap = false; } return o; }
     o.turn_want_deg = qangle_deg(f.T);
-    const DQ Tcap = q_clamp(f.T, in.turn_max_deg > 0.0 ? in.turn_max_deg : 0.0);
+    o.lean_want_deg = f.lean_want_deg;
+    o.lean_long = f.lean_long;
+    const DQ Tcap = q_clamp_near(f.T, in.turn_max_deg > 0.0 ? in.turn_max_deg : 0.0, keep ? &st->cap_turn : nullptr, &o.turn_long);
+    if (st != nullptr) { st->have_cap = true; st->cap_turn = Tcap; st->cap_lean = f.lean; }
     const D3 mid_now = (in.sh_l + in.sh_r) * 0.5;
     const D3 mid_tgt = (in.tgt_l + in.tgt_r) * 0.5;
     const D3 goal_full = mid_tgt - qrot(Tcap, mid_now - in.chest.loc);
@@ -287,6 +322,7 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
         bend_spine(in, Tf, goal, &o, &st->r);
     }
     o.turn_deg = qangle_deg(Tf);
+    o.fade_s = fade_s;
     o.lean_deg = f.lean_deg;
     o.width_tp = len3(in.sh_r - in.sh_l);
     o.width_tgt = len3(in.tgt_r - in.tgt_l);
