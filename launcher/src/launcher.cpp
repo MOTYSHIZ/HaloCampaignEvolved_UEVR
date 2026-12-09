@@ -8,6 +8,8 @@
 //   --check     verify the package, report the game and profile state in the log, exit (0 = ready)
 //   --headless  the whole flow with no window: install if missing, launch, inject at launch, exit when injected
 //   --steam / --store   pick the edition when both are installed
+//   --install-only      (with --headless) install the profile if it is missing, then exit
+//   --profile <dir>     use <dir> as the profile folder instead of %APPDATA%\UnrealVRMod\HaloCampaignEvolved
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -869,8 +871,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    bool check = false;
+    bool check = false, installOnly = false;
     std::wstring forcedEdition;
+    fs::path profileOverride;
     for (int i = 1; i < argc; ++i)
     {
         const std::wstring arg = inject_policy::Lower(argv[i]);
@@ -882,8 +885,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
             forcedEdition = L"steam";
         else if (arg == L"--store")
             forcedEdition = L"store";
+        else if (arg == L"--install-only")
+            installOnly = true;
+        else if (arg == L"--profile" && i + 1 < argc)
+            profileOverride = argv[++i];
     }
     LocalFree(argv);
+    if (check)
+        g.headless = true; // a check reports in the log and the exit code, never in a dialog
 
     wchar_t self[MAX_PATH * 4]{};
     GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
@@ -893,13 +902,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     g.helper = g.uevrDir / L"HaloCEVRInject.exe";
     g.logFile = g.packageDir / L"HaloCEVRLauncher.log";
     g.iniFile = g.packageDir / L"HaloCEVRLauncher.ini";
-    g.profile = KnownFolder(FOLDERID_RoamingAppData) / L"UnrealVRMod" / L"HaloCampaignEvolved";
+    g.profile = profileOverride.empty() ? KnownFolder(FOLDERID_RoamingAppData) / L"UnrealVRMod" / L"HaloCampaignEvolved"
+                                        : profileOverride;
 
     // One log per run; the previous one is kept beside it.
     std::error_code ec;
     fs::rename(g.logFile, g.packageDir / L"HaloCEVRLauncher.previous.log", ec);
     Log(L"HaloCEVRLauncher " + WidenAscii(HALOCEVR_LAUNCHER_VERSION) + L" in " + g.packageDir.wstring() +
         (g.headless ? L" (headless)" : L"") + (check ? L" (check)" : L""));
+    Log(L"profile folder: " + g.profile.wstring());
     if (IsElevated())
         Log(L"note: running as administrator. Not needed, and the game then starts as administrator on the direct route.");
 
@@ -937,6 +948,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     {
         if (!EnsureProfile())
             return ExitInstall;
+        if (installOnly)
+            return ExitOk;
         return LaunchFlow();
     }
     return RunWindow(instance, show);
