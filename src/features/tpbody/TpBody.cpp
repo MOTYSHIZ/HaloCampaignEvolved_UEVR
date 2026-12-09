@@ -13,6 +13,7 @@
 #include "TpBodyLegs.hpp"
 #if HALO_VR_DEV
 #include "TpBodyClips.hpp"         // tpbodyclips: the walk clips (dev prototype)
+#include <algorithm>
 #endif
 #include "core/WorldScale.hpp"          // uevr_cm_per_metre: the shoulder offsets in UE cm
 #include "palettearm/PaletteArm.hpp"   // palettearm_shoulder_offsets: the same shoulders Player IK hangs the arms from
@@ -997,8 +998,36 @@ struct ClipRun {
     uint32_t frames = 0, on = 0, faded = 0, fail = 0, witness = 0;
     double root_dev = 0.0, root_dev_max = 0.0, speed_sum = 0.0;
     double share[6] = {};
+    // Foot slip: each ankle's world speed as last shown (read before the next copy), per log period. A planted foot
+    // stands still while the body walks over it, so its slowest frames (stance) should read near 0 whatever the pace.
+    bool have_ank = false; D3 ank[2];
+    std::vector<double> ank_v[2];
 };
 ClipRun g_clip;
+
+// Before the pose is copied again: where the shown ankles ended up last frame (after the turn and every other move).
+void clip_slip_sample(API::UObject* pc, double dt) {
+    auto& C = g_clip;
+    if (g_cfg.tp_body_clips == 0 || !C.ok || !(C.w > 0.999) || !(dt > 0.0)) { C.have_ank = false; return; }
+    BoneXf a[2];
+    if (!bone_get(pc, L"Ankle_L", &a[0]) || !bone_get(pc, L"Ankle_R", &a[1])) { C.have_ank = false; return; }
+    for (int i = 0; i < 2; ++i) {
+        if (C.have_ank) {
+            const D3 d = a[i].loc - C.ank[i];
+            if (C.ank_v[i].size() < 4096) C.ank_v[i].push_back(std::sqrt(d.x * d.x + d.y * d.y) / dt);
+        }
+        C.ank[i] = a[i].loc;
+    }
+    C.have_ank = true;
+}
+// The slowest fifth of a foot's frames: its stance speed.
+double stance_speed(std::vector<double>& v) {
+    if (v.size() < 10) return -1.0;
+    std::sort(v.begin(), v.end());
+    const size_t n = v.size() / 5;
+    double t = 0.0; for (size_t i = 0; i < n; ++i) t += v[i];
+    return t / (double)n;
+}
 
 void clips_load() {
     g_clip.tried = true; g_clip.ok = false;
@@ -1116,17 +1145,20 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     if (t >= C.next_log) {
         C.next_log = t + 5000;
         const double n = C.on > 0 ? (double)C.on : 1.0;
+        const double sl = stance_speed(C.ank_v[0]), sr = stance_speed(C.ank_v[1]);
         API::get()->log_info("%s clips: %u of %u frame(s) on (%u fading, %u failed), speed %.0f cm/s, pelvis vs game's %.1f cm avg "
-                             "%.1f max | share fs %.2f ff %.2f bs %.2f b %.2f l %.2f r %.2f", kTag, C.on, C.frames, C.faded, C.fail,
+                             "%.1f max | share fs %.2f ff %.2f bs %.2f b %.2f l %.2f r %.2f | stance foot speed L %.0f R %.0f cm/s",
+                             kTag, C.on, C.frames, C.faded, C.fail,
                              C.speed_sum / n, C.witness ? C.root_dev / C.witness : 0.0, C.root_dev_max,
-                             C.share[0] / n, C.share[1] / n, C.share[2] / n, C.share[3] / n, C.share[4] / n, C.share[5] / n);
+                             C.share[0] / n, C.share[1] / n, C.share[2] / n, C.share[3] / n, C.share[4] / n, C.share[5] / n, sl, sr);
+        C.ank_v[0].clear(); C.ank_v[1].clear();
         C.frames = C.on = C.faded = C.fail = C.witness = 0; C.root_dev = C.root_dev_max = C.speed_sum = 0.0;
         for (double& x : C.share) x = 0.0;
     }
 }
 }  // namespace
 #else
-namespace { inline void clip_legs(API::UObject*, API::UObject*, double, tpbody::ChestIn*) {} }
+namespace { inline void clip_legs(API::UObject*, API::UObject*, double, tpbody::ChestIn*) {} inline void clip_slip_sample(API::UObject*, double) {} }
 #endif
 
 void pose_frame() {
@@ -1145,6 +1177,7 @@ void pose_frame() {
     s.last_frame = now;
     // A stall: the feet are put down afresh where the animation has them (their stance and weight are kept).
     if (dt > 0.25) { dt = 0.0; s.have_prev_root = false; s.feet.f[0].have = false; s.feet.f[1].have = false; }   // a stall (a load, a pause): start over rather than leap
+    clip_slip_sample(pc, dt);   // tpbodyclips (dev): the shown feet's slip, before the copy replaces them
     if (!copy_pose(pc, body)) { ++st.failed; s.have_prev_root = false; return; }
     tpbody::ChestIn in;
     BoneXf sl, sr;
