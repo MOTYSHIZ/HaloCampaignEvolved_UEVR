@@ -14,7 +14,8 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [switch]$InjectOnly
+    [switch]$InjectOnly,
+    [switch]$TestsOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +56,12 @@ function Invoke-Cl([string]$name, [string[]]$sources, [string[]]$extra, [string[
     if ($rc -ne 0 -or -not (Test-Path $exe)) { Write-Host "BUILD FAILED: $name (cl exit $rc)" -ForegroundColor Red; exit 1 }
     Write-Host ("BUILD OK  {0}  ({1:N0} bytes)" -f $exe, (Get-Item $exe).Length) -ForegroundColor Green
     return $exe
+}
+
+if ($TestsOnly) {
+    $tests = Invoke-Cl 'launcher_tests' @('tests\launcher_tests.cpp', 'src\profile.cpp', 'src\sha256.cpp') @('/DCONSOLE') @('/SUBSYSTEM:CONSOLE', 'bcrypt.lib', 'shlwapi.lib', 'advapi32.lib')
+    & $tests
+    exit $LASTEXITCODE
 }
 
 $inject = Invoke-Cl 'HaloCEVRInject' @('inject\inject.cpp') @('/DCONSOLE') @('/SUBSYSTEM:CONSOLE', 'kernel32.lib')
