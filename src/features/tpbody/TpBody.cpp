@@ -11,6 +11,9 @@
 #include "Rig.hpp"                     // rig_tracked_component, fp_weapon_route_alive: the IK arms' mesh
 #include "TpBodySolve.hpp"
 #include "TpBodyLegs.hpp"
+#if HALO_VR_DEV
+#include "TpBodyClips.hpp"         // tpbodyclips: the walk clips (dev prototype)
+#endif
 #include "core/WorldScale.hpp"          // uevr_cm_per_metre: the shoulder offsets in UE cm
 #include "palettearm/PaletteArm.hpp"   // palettearm_shoulder_offsets: the same shoulders Player IK hangs the arms from
 #include "uevr/API.hpp"
@@ -33,6 +36,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbody")       == 0) { g_cfg.tp_body        = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyaimfwdoffset") == 0) { g_cfg.tp_body_aim_fwd_offset = clampf((float)v, -60.0f, 60.0f); return true; }
     if (_stricmp(key, "tpbodybehindhead") == 0)   { g_cfg.tp_body_behind_head = clampf((float)v, -30.0f, 30.0f); return true; }
+    if (_stricmp(key, "tpbodyclips") == 0)        { g_cfg.tp_body_clips = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyshadow") == 0) { g_cfg.tp_body_shadow = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyik")     == 0) { g_cfg.tp_body_ik     = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyikmax")  == 0) { g_cfg.tp_body_ik_max = clampf((float)v, 0.0f, 150.0f); return true; }
@@ -973,6 +977,158 @@ void legs_frame(API::UObject* pc, double dt, bool have_body, double body_yaw) {
     }
 }
 
+// tpbodyclips (DEV ONLY): the legs from the game's own third-person walk clips, chosen by the body's velocity in the
+// body's head-leashed frame instead of the aim's (TpBodyClips.hpp; docs\PLAYER_TORSO_FINDINGS.md section 9). Runs right
+// after the game's pose is copied: Root_M and the 22 leg bones are rebuilt from the Pedestal down, crossfaded with the
+// game's legs over kFade, and `in` is moved onto the new pelvis so the chest fit and the facing turn work on it.
+// Standing (below the walk threshold) and airborne the game's legs stay, with the planted feet as before.
+#if HALO_VR_DEV
+namespace {
+struct ClipRun {
+    tpbody::ClipSet set;
+    bool tried = false, ok = false;
+    double phase = 0.0, w = 0.0;         // the shared phase (0 = the left foot's plant) and the clips' weight
+    bool active = false;
+    bool have_prev = false; D3 prev; D3 vel;   // the biped actor's place and velocity (cm/s, smoothed)
+    std::vector<double> cw;
+    std::vector<tpbody::ClipLocal> loc;
+    std::vector<std::wstring> wname;
+    ULONGLONG next_log = 0;
+    uint32_t frames = 0, on = 0, faded = 0, fail = 0, witness = 0;
+    double root_dev = 0.0, root_dev_max = 0.0, speed_sum = 0.0;
+    double share[6] = {};
+};
+ClipRun g_clip;
+
+void clips_load() {
+    g_clip.tried = true; g_clip.ok = false;
+    char path[MAX_PATH];
+    strncpy_s(path, g_cfg_path, _TRUNCATE);
+    char* slash = strrchr(path, '\\');
+    if (slash != nullptr) *(slash + 1) = '\0'; else path[0] = '\0';
+    strncat_s(path, "halo_vr_tplegs_dev.bin", _TRUNCATE);
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "rb") != 0 || f == nullptr) {
+        API::get()->log_info("%s clips: no %s (make it with Tools\\handrec\\tplegs_export.py); the game's legs stay", kTag, path);
+        return;
+    }
+    std::vector<uint8_t> b;
+    uint8_t buf[65536]; size_t r;
+    while ((r = fread(buf, 1, sizeof(buf), f)) > 0 && b.size() < (8u << 20)) b.insert(b.end(), buf, buf + r);
+    fclose(f);
+    std::string why;
+    if (!tpbody::clips_parse(b.data(), b.size(), &g_clip.set, &why)) {
+        API::get()->log_info("%s clips: %s refused: %s; the game's legs stay", kTag, path, why.c_str());
+        return;
+    }
+    g_clip.wname.clear();
+    for (const auto& n : g_clip.set.bones) g_clip.wname.emplace_back(n.begin(), n.end());
+    g_clip.loc.assign(g_clip.set.bones.size(), {});
+    g_clip.ok = true;
+    API::get()->log_info("%s clips: loaded %zu clip(s) x %d bone(s) from %s (front %d/%d back %d/%d left %d right %d)", kTag,
+                         g_clip.set.clips.size(), g_clip.set.nb(), path, g_clip.set.front_slow, g_clip.set.front_fast,
+                         g_clip.set.back_slow, g_clip.set.back, g_clip.set.left, g_clip.set.right);
+}
+
+void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn* in) {
+    if (g_cfg.tp_body_clips == 0) { g_clip.tried = false; g_clip.w = 0.0; g_clip.active = false; g_clip.have_prev = false; return; }
+    if (!g_clip.tried) clips_load();
+    if (!g_clip.ok || s.legs_hidden) return;
+    auto& C = g_clip;
+    ++C.frames;
+    // The biped's velocity, level and vertical, from the actor (not the pose, which this rewrites).
+    auto* actor = body->get_outer();
+    if (actor == nullptr) { C.have_prev = false; return; }
+    D3 at;
+    {
+        Call k(actor, L"K2_GetActorLocation");
+        if (!vec_ret(actor, k, &at)) { C.have_prev = false; return; }
+    }
+    if (C.have_prev && dt > 0.0) {
+        const D3 v = (at - C.prev) * (1.0 / dt);
+        C.vel = C.vel + (v - C.vel) * (1.0 - std::exp(-dt / 0.1));
+    } else C.vel = D3{};
+    C.prev = at; C.have_prev = true;
+    // The body's frame: the head leash's facing, else the biped's (a RIGHT vector's yaw, as everywhere here).
+    double yaw = 0.0;
+    if (s.leash.have) yaw = s.leash.yaw;
+    else {
+        D3 rv; Call k(actor, L"GetActorRightVector");
+        if (!vec_ret(actor, k, &rv) || !tpbody::yaw_of(rv, &yaw)) return;
+    }
+    const double fy = tpbody::fwd_yaw(yaw);
+    const double v_fwd = C.vel.x * std::cos(fy) + C.vel.y * std::sin(fy);
+    const double v_left = -(C.vel.x * std::cos(yaw) + C.vel.y * std::sin(yaw));
+    const double sp = std::sqrt(v_fwd * v_fwd + v_left * v_left);
+    const bool airborne = std::fabs(C.vel.z) > 150.0;
+    C.active = !airborne && (C.active ? sp > 40.0 : sp > 60.0);
+    constexpr double kFade = 0.18;
+    if (dt > 0.0) C.w += (C.active ? 1.0 : -1.0) * dt / kFade;
+    C.w = tpbody::clamp01(C.w);
+    if (!(C.w > 0.0)) { C.phase = 0.0; return; }
+    const double cyc = tpbody::clips_pick(C.set, v_fwd, v_left, &C.cw);
+    if (!(cyc > 1.0)) return;
+    if (C.active && dt > 0.0) C.phase = std::fmod(C.phase + sp * dt / cyc, 1.0);
+    if (!tpbody::clips_sample(C.set, C.cw, C.phase, C.loc.data())) return;
+    // World transforms from the Pedestal down (parents come first in the file).
+    const int nb = C.set.nb();
+    BoneXf ped;
+    if (!bone_get(pc, L"Pedestal", &ped)) { ++C.fail; return; }
+    const double sc = ped.scale.x;
+    std::vector<BoneXf> wx((size_t)nb);
+    for (int b = 0; b < nb; ++b) {
+        const BoneXf& par = C.set.parent[b] < 0 ? ped : wx[(size_t)C.set.parent[b]];
+        BoneXf o = par;
+        o.rot = tpbody::qnorm(tpbody::qmul(par.rot, C.loc[b].rot));
+        o.loc = par.loc + tpbody::qrot(par.rot, C.loc[b].loc * sc);
+        wx[(size_t)b] = o;
+    }
+    // Witness: the rebuilt pelvis against the game's (both from the same Pedestal): a few cm of stride bob is right,
+    // tens of cm would be a wrong frame.
+    {
+        const double d = tpbody::len3(wx[0].loc - in->root.loc);
+        C.root_dev += d; if (d > C.root_dev_max) C.root_dev_max = d; ++C.witness;
+    }
+    // Crossfade with the game's legs, bone by bone in world space.
+    if (C.w < 0.999) {
+        ++C.faded;
+        for (int b = 0; b < nb; ++b) {
+            BoneXf g;
+            if (b == 0) g = in->root;
+            else if (!bone_get(pc, C.wname[(size_t)b].c_str(), &g)) { ++C.fail; return; }
+            wx[(size_t)b].rot = tpbody::qslerp(g.rot, wx[(size_t)b].rot, C.w);
+            wx[(size_t)b].loc = g.loc + (wx[(size_t)b].loc - g.loc) * C.w;
+        }
+    }
+    // Parent first: each write is stored against its parent as it now stands.
+    for (int b = 0; b < nb; ++b)
+        if (!bone_set(pc, C.wname[(size_t)b].c_str(), wx[(size_t)b])) { ++C.fail; return; }
+    // The spine, chest and shoulders ride the pelvis's move (not its sway: the chest fit sets their turn).
+    const D3 d = wx[0].loc - in->root.loc;
+    in->root = wx[0];
+    in->spine1.loc = in->spine1.loc + d; in->spine2.loc = in->spine2.loc + d; in->chest.loc = in->chest.loc + d;
+    in->sh_l = in->sh_l + d; in->sh_r = in->sh_r + d;
+    ++C.on;
+    C.speed_sum += sp;
+    const size_t nc = C.cw.size() < 6 ? C.cw.size() : 6;
+    for (size_t i = 0; i < nc; ++i) C.share[i] += C.cw[i];
+    const ULONGLONG t = GetTickCount64();
+    if (t >= C.next_log) {
+        C.next_log = t + 5000;
+        const double n = C.on > 0 ? (double)C.on : 1.0;
+        API::get()->log_info("%s clips: %u of %u frame(s) on (%u fading, %u failed), speed %.0f cm/s, pelvis vs game's %.1f cm avg "
+                             "%.1f max | share fs %.2f ff %.2f bs %.2f b %.2f l %.2f r %.2f", kTag, C.on, C.frames, C.faded, C.fail,
+                             C.speed_sum / n, C.witness ? C.root_dev / C.witness : 0.0, C.root_dev_max,
+                             C.share[0] / n, C.share[1] / n, C.share[2] / n, C.share[3] / n, C.share[4] / n, C.share[5] / n);
+        C.frames = C.on = C.faded = C.fail = C.witness = 0; C.root_dev = C.root_dev_max = C.speed_sum = 0.0;
+        for (double& x : C.share) x = 0.0;
+    }
+}
+}  // namespace
+#else
+namespace { inline void clip_legs(API::UObject*, API::UObject*, double, tpbody::ChestIn*) {} }
+#endif
+
 void pose_frame() {
     auto* pc = s.pose.get();
     auto* body = s.body.get();
@@ -996,6 +1152,7 @@ void pose_frame() {
         || !bone_get(pc, L"Chest_M", &in.chest)
         || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; s.have_prev_root = false; return; }
     in.sh_l = sl.loc; in.sh_r = sr.loc;
+    clip_legs(pc, body, dt, &in);   // tpbodyclips (dev): the walk from the clips, by the head's frame
     s.dbg.chest_pel = in.chest.loc - in.root.loc;
     s.dbg.yaw_fix = 0.0;
     D3 arm_l, arm_r;
