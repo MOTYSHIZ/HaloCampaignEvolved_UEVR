@@ -998,6 +998,11 @@ struct ClipRun {
     uint32_t frames = 0, on = 0, faded = 0, fail = 0, witness = 0;
     double root_dev = 0.0, root_dev_max = 0.0, speed_sum = 0.0;
     double share[6] = {};
+    // This frame's legs came from the clips in the body's own facing (yaw, a RIGHT vector's yaw): the facing turn
+    // must take that as their facing, or it would cancel each clip's own hip turn as if it were the aim's.
+    bool composed = false; double yaw = 0.0;
+    // Witness: the Pedestal's +X against the biped's forward, and the turn applied to it (deg sums).
+    double ped_off = 0.0, ped_turn = 0.0; uint32_t ped_n = 0;
     // Foot slip: each ankle's world speed as last shown (read before the next copy), per log period. A planted foot
     // stands still while the body walks over it, so its slowest frames (stance) should read near 0 whatever the pace.
     bool have_ank = false; D3 ank[2];
@@ -1064,6 +1069,7 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     if (!g_clip.tried) clips_load();
     if (!g_clip.ok || s.legs_hidden) return;
     auto& C = g_clip;
+    C.composed = false;
     ++C.frames;
     // The biped's velocity, level and vertical, from the actor (not the pose, which this rewrites).
     auto* actor = body->get_outer();
@@ -1079,12 +1085,12 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     } else C.vel = D3{};
     C.prev = at; C.have_prev = true;
     // The body's frame: the head leash's facing, else the biped's (a RIGHT vector's yaw, as everywhere here).
-    double yaw = 0.0;
-    if (s.leash.have) yaw = s.leash.yaw;
-    else {
+    double base = 0.0;
+    {
         D3 rv; Call k(actor, L"GetActorRightVector");
-        if (!vec_ret(actor, k, &rv) || !tpbody::yaw_of(rv, &yaw)) return;
+        if (!vec_ret(actor, k, &rv) || !tpbody::yaw_of(rv, &base)) return;
     }
+    const double yaw = s.leash.have ? s.leash.yaw : base;
     const double fy = tpbody::fwd_yaw(yaw);
     const double v_fwd = C.vel.x * std::cos(fy) + C.vel.y * std::sin(fy);
     const double v_left = -(C.vel.x * std::cos(yaw) + C.vel.y * std::sin(yaw));
@@ -1104,6 +1110,16 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     BoneXf ped;
     if (!bone_get(pc, L"Pedestal", &ped)) { ++C.fail; return; }
     const double sc = ped.scale.x;
+    // The clips step along the Pedestal's +X: turn the Pedestal so that axis is the body's forward, the frame the
+    // velocity was split in. The game's Pedestal faces the aim (or wherever it turns the biped while strafing).
+    {
+        const D3 px = tpbody::qrot(ped.rot, D3{1.0, 0.0, 0.0});
+        const double pf = std::atan2(px.y, px.x);
+        const double turn = tpbody::wrap_pi(fy - pf);
+        ped.rot = tpbody::qnorm(tpbody::qmul(tpbody::q_yaw(turn), ped.rot));
+        C.ped_off += tpbody::wrap_pi(pf - tpbody::fwd_yaw(base)) * 57.29577951308232;
+        C.ped_turn += std::fabs(turn) * 57.29577951308232; ++C.ped_n;
+    }
     std::vector<BoneXf> wx((size_t)nb);
     for (int b = 0; b < nb; ++b) {
         const BoneXf& par = C.set.parent[b] < 0 ? ped : wx[(size_t)C.set.parent[b]];
@@ -1137,6 +1153,7 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     in->root = wx[0];
     in->spine1.loc = in->spine1.loc + d; in->spine2.loc = in->spine2.loc + d; in->chest.loc = in->chest.loc + d;
     in->sh_l = in->sh_l + d; in->sh_r = in->sh_r + d;
+    C.composed = true; C.yaw = yaw;
     ++C.on;
     C.speed_sum += sp;
     const size_t nc = C.cw.size() < 6 ? C.cw.size() : 6;
@@ -1147,10 +1164,13 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
         const double n = C.on > 0 ? (double)C.on : 1.0;
         const double sl = stance_speed(C.ank_v[0]), sr = stance_speed(C.ank_v[1]);
         API::get()->log_info("%s clips: %u of %u frame(s) on (%u fading, %u failed), speed %.0f cm/s, pelvis vs game's %.1f cm avg "
-                             "%.1f max | share fs %.2f ff %.2f bs %.2f b %.2f l %.2f r %.2f | stance foot speed L %.0f R %.0f cm/s",
+                             "%.1f max | share fs %.2f ff %.2f bs %.2f b %.2f l %.2f r %.2f | stance foot speed L %.0f R %.0f cm/s"
+                             " | Pedestal +X vs biped forward %.1f deg, turned %.1f deg",
                              kTag, C.on, C.frames, C.faded, C.fail,
                              C.speed_sum / n, C.witness ? C.root_dev / C.witness : 0.0, C.root_dev_max,
-                             C.share[0] / n, C.share[1] / n, C.share[2] / n, C.share[3] / n, C.share[4] / n, C.share[5] / n, sl, sr);
+                             C.share[0] / n, C.share[1] / n, C.share[2] / n, C.share[3] / n, C.share[4] / n, C.share[5] / n, sl, sr,
+                             C.ped_n ? C.ped_off / C.ped_n : 0.0, C.ped_n ? C.ped_turn / C.ped_n : 0.0);
+        C.ped_off = C.ped_turn = 0.0; C.ped_n = 0;
         C.ank_v[0].clear(); C.ank_v[1].clear();
         C.frames = C.on = C.faded = C.fail = C.witness = 0; C.root_dev = C.root_dev_max = C.speed_sum = 0.0;
         for (double& x : C.share) x = 0.0;
@@ -1256,12 +1276,20 @@ void pose_frame() {
         if (have_base) {
             double hip_yaw = 0.0;
             BoneXf hl, hr;
-            if (s.hip_l != nullptr && bone_get(pc, s.hip_l, &hl) && bone_get(pc, s.hip_r, &hr) && tpbody::yaw_of(hr.loc - hl.loc, &hip_yaw)) {
+            bool clip_hips = false;   // tpbodyclips' hips face the body, not the game's turn: keep the game's offset
+#if HALO_VR_DEV
+            clip_hips = g_clip.composed;
+#endif
+            if (!clip_hips && s.hip_l != nullptr && bone_get(pc, s.hip_l, &hl) && bone_get(pc, s.hip_r, &hr) && tpbody::yaw_of(hr.loc - hl.loc, &hip_yaw)) {
                 const double off = tpbody::wrap_pi(hip_yaw - base_yaw);
                 if (!s.have_hip_off) { s.hip_off = off; s.have_hip_off = true; }
                 else if (dt > 0.0) s.hip_off = tpbody::wrap_pi(s.hip_off + tpbody::wrap_pi(off - s.hip_off) * (1.0 - std::exp(-dt / 0.5)));
             }
-            const double anim_yaw = tpbody::wrap_pi(base_yaw + (s.have_hip_off ? s.hip_off : 0.0));
+            double anim_yaw = tpbody::wrap_pi(base_yaw + (s.have_hip_off ? s.hip_off : 0.0));
+#if HALO_VR_DEV
+            // tpbodyclips: legs from the clips already face the body; weight their facing in by the crossfade.
+            if (g_clip.composed) anim_yaw = tpbody::wrap_pi(anim_yaw + tpbody::wrap_pi(g_clip.yaw - anim_yaw) * g_clip.w);
+#endif
             const bool moving = s.speed > 30.0;
             if (have_arms && tpbody::yaw_of(in.tgt_r - in.tgt_l, &head_yaw)) {
                 body_yaw = tpbody::leash_step(&s.leash, head_yaw, dt, (double)g_cfg.tp_body_yaw_dead * 0.017453292519943,
