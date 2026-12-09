@@ -120,7 +120,11 @@ std::wstring NowStamp()
     return text;
 }
 
-bool ReadManifest(const fs::path& manifestFile, Manifest& out, std::wstring& error)
+namespace {
+// Both checksum lists share one format: "<64 hex>  <relative path>". A profile manifest may never list a player's
+// own file; UEVR's SHA256SUMS.txt is checked for shape only.
+bool ParseSums(const fs::path& manifestFile, const std::wstring& label, bool profileManifest, Manifest& out,
+               std::wstring& error)
 {
     out = {};
     std::string text;
@@ -150,17 +154,17 @@ bool ReadManifest(const fs::path& manifestFile, Manifest& out, std::wstring& err
                             (norm.size() >= 3 && norm.compare(norm.size() - 3, 3, L"\\..") == 0);
         if (!IsHex64(hash) || rel.empty() || absolute || climbs || norm.front() == L'\\')
         {
-            error = L"INSTALL-MANIFEST.sha256 line " + std::to_wstring(number) + L" is not \"<sha256>  <relative path>\"";
+            error = label + L" line " + std::to_wstring(number) + L" is not \"<sha256>  <relative path>\"";
             return false;
         }
-        if (IsUserOwned(norm))
+        if (profileManifest && IsUserOwned(norm))
         {
-            error = L"INSTALL-MANIFEST.sha256 lists a player's own file, which must never ship: " + rel;
+            error = label + L" lists a player's own file, which must never ship: " + rel;
             return false;
         }
         if (!seen.insert(norm).second)
         {
-            error = L"INSTALL-MANIFEST.sha256 lists a file twice: " + rel;
+            error = label + L" lists a file twice: " + rel;
             return false;
         }
         std::wstring native = rel;
@@ -171,10 +175,21 @@ bool ReadManifest(const fs::path& manifestFile, Manifest& out, std::wstring& err
     }
     if (out.files.empty())
     {
-        error = L"INSTALL-MANIFEST.sha256 lists no files";
+        error = label + L" lists no files";
         return false;
     }
     return true;
+}
+} // namespace
+
+bool ReadManifest(const fs::path& manifestFile, Manifest& out, std::wstring& error)
+{
+    return ParseSums(manifestFile, L"INSTALL-MANIFEST.sha256", true, out, error);
+}
+
+bool ReadUevrSums(const fs::path& sumsFile, Manifest& out, std::wstring& error)
+{
+    return ParseSums(sumsFile, L"SHA256SUMS.txt", false, out, error);
 }
 
 bool VerifyPayload(const fs::path& modFiles, const Manifest& manifest, std::wstring& error, bool& antivirus)

@@ -74,6 +74,33 @@ static void TestUserOwned()
     CHECK(IsUevrRewrite(L"config.txt") && IsUevrRewrite(L"CVARS_DATA.TXT") && !IsUevrRewrite(L"user_script.txt"));
 }
 
+// UEVR's SHA256SUMS.txt: upper-case hex, forward slashes, sub-folders; a player's file name is not refused there.
+static void TestUevrSums(const fs::path& root)
+{
+    const fs::path uevr = root / "uevr";
+    Write(uevr / "UEVRBackend.dll", "backend");
+    Write(uevr / "patches" / "a.patch", "diff");
+    Write(uevr / "halo_vr_user.cfg", "not really");
+    std::string sums;
+    for (const char* rel : {"UEVRBackend.dll", "patches/a.patch", "halo_vr_user.cfg"})
+    {
+        std::string hash = Sha256File(uevr / rel);
+        for (auto& c : hash)
+            c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+        sums += hash + "  " + rel + "\n";
+    }
+    Write(uevr / "SHA256SUMS.txt", sums);
+    Manifest parsed;
+    std::wstring error;
+    bool antivirus = false;
+    CHECK(ReadUevrSums(uevr / "SHA256SUMS.txt", parsed, error));
+    CHECK(parsed.files.size() == 3);
+    CHECK(VerifyPayload(uevr, parsed, error, antivirus));
+    Write(uevr / "patches" / "a.patch", "changed");
+    CHECK(!VerifyPayload(uevr, parsed, error, antivirus) && error.find(L"a.patch") != std::wstring::npos);
+    Write(uevr / "SHA256SUMS.txt", sums + "nothex  x.dll\n");
+    CHECK(!ReadUevrSums(uevr / "SHA256SUMS.txt", parsed, error) && error.find(L"SHA256SUMS.txt") != std::wstring::npos);
+}
 static void TestManifestRejects(const fs::path& root)
 {
     const std::string h = std::string(64, 'a');
@@ -220,6 +247,7 @@ int wmain()
     TestSha256();
     TestUserOwned();
     TestManifestRejects(root);
+    TestUevrSums(root);
     TestInjectPolicy();
     TestProfiles(root);
 

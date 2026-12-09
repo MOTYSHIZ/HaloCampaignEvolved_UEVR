@@ -24,6 +24,10 @@ struct Manifest
 // user-owned files and an empty list.
 bool ReadManifest(const fs::path& manifestFile, Manifest& out, std::wstring& error);
 
+// UEVR's own SHA256SUMS.txt (same line format, upper-case hex, forward slashes). Shape checks only; verify the
+// files with VerifyPayload against the UEVR folder.
+bool ReadUevrSums(const fs::path& sumsFile, Manifest& out, std::wstring& error);
+
 // Every file in ModFiles\ against the manifest. On failure `error` names the file, and `antivirus` is set when
 // Windows said an antivirus blocked the read.
 bool VerifyPayload(const fs::path& modFiles, const Manifest& manifest, std::wstring& error, bool& antivirus);
