@@ -173,7 +173,9 @@
     float height_leash = 10.0f;       // heightleash (UE cm): -1 off, 0 never below the character's eye
     // THE CAP ABOVE THE CHARACTER'S EYE (HeightCal.cpp): the most the view may rise above the game
     // camera. Your real height times the world scale puts most players above Chief's eye (~1.44 m of
-    // eye height maps to his ~189 cm at 1.312). 0 = never above his eye.
+    // eye height maps to his ~189 cm at 1.312). A fixed offset sized from your measured standing height (physical
+    // crouch's reference), so the head still moves the view 1:1; a per-tick cap only until that height exists.
+    // 0 = standing straight puts you at his eye.
     float height_cap = 0.0f;          // heightcap (UE cm): -1 off, 0 never above the character's eye
     // HEAD BLOCK: STABLE since 2026-09-27 (with roomscale), and it matters more now that hmdleash is off
     // by default -- it is what keeps your head out of a wall your body cannot follow it through.

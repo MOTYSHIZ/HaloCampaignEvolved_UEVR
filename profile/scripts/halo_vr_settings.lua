@@ -1883,6 +1883,7 @@ local function draw_height_calibration()
                                 :gsub("needs absolute %+ a floor", "needs Standing and a floor")
                                 :gsub("held by heightleash", "kept above Chief's eyes (Lowest view, under Advanced)")
                                 :gsub("held by heightcap", "kept at Chief's eyes (Highest view, under Advanced)")
+                                :gsub("lowered (%d+) cm by heightcap", "lowered %1 cm to Chief's eyes (Highest view, under Advanced)")
         imgui.text("Height: " .. hs)
     else
         imgui.text("Height: no reading yet (this version of the mod may not support the button yet)")

@@ -653,7 +653,12 @@ float g_log_t = 0.0f;
 std::string g_status;
 std::chrono::steady_clock::time_point g_last_call{};
 bool  g_leash_seen = false;   // heightleash held the view at least once since the last status line
-bool  g_cap_seen   = false;   // heightcap held it
+bool  g_cap_seen   = false;   // heightcap held it (the per-tick fallback only)
+// heightcap as a FIXED offset: real metres taken off your head height so your measured standing head
+// lands at the character's standing eye plus heightcap. Moves only when the standing height or his eye
+// is re-measured, and then slowly; never with the head, so nothing is re-pinned per tick.
+float g_cap_off_m  = 0.0f;
+bool  g_cap_fixed  = false;   // this tick's target used it
 
 // ---- PHYSICAL CROUCH (heightcrouch) -- see the block in height_tick. Game thread, except the two
 // atomics, which the XInput hook reads.
@@ -1161,8 +1166,29 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
     bool have_target = false;
     float tgt = 0.0f, V_target = -1.0f;
     if (active) {
+        // ---- heightcap, the fixed half -----------------------------------------------------
+        //
+        // The first version enforced the cap each tick: origin.y pinned to hmd.y - heightcap / S
+        // whenever the head was above it -- for most players, always while standing. The pin is
+        // set on the tick (~32-60 Hz) and the eye drawn at render rate, so between ticks the view
+        // and every tracked hand moved with the head and snapped back at the next tick: a sawtooth
+        // reported as "jitter in both arms and the weapon when I translate my head". A constant
+        // offset has no clock: your head moves the view 1:1, ducking lowers it at once, and your
+        // measured standing head lands at his eye. Absolute mode only; seated and eyes modes, and
+        // absolute before a standing height exists, keep the per-tick cap below.
+        g_cap_fixed = false;
+        if (eff == MODE_ABSOLUTE && g_cfg.height_cap >= 0.0f && g_pc_have_ref && g_e_stand_have && K > 0.0f) {
+            const float want = (std::max)(0.0f, g_pc_ref - (g_e_stand + g_cfg.height_cap) / K);
+            constexpr float kCapRateMps = 0.10f;
+            const float step = kCapRateMps * dt;
+            const float d = want - g_cap_off_m;
+            g_cap_off_m = (std::fabs(d) <= step || !(step > 0.0f)) ? want : g_cap_off_m + (d > 0.0f ? step : -step);
+            g_cap_fixed = true;
+        } else if (g_cfg.height_cap < 0.0f) {
+            g_cap_off_m = 0.0f;
+        }
         if ((eff == MODE_ABSOLUTE || (eff == MODE_SEATED && g_have_O)) && have_E) {
-            V_target = K * head_abs + ((eff == MODE_SEATED) ? g_O : 0.0f);
+            V_target = K * (head_abs - (g_cap_fixed ? g_cap_off_m : 0.0f)) + ((eff == MODE_SEATED) ? g_O : 0.0f);
             // E_solve, not E: during a stick crouch the character's STANDING eye (see above).
             tgt = hmd.y + (E_solve - V_target) / S;
             have_target = true;
@@ -1211,7 +1237,7 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         // stands taller than Chief (his camera is ~189 cm), with his body visibly below them. Same
         // model as the leash: the eye at camera + S x (hmd.y - origin.y), so "at most heightcap above"
         // is origin.y >= hmd.y - heightcap / S. It rides the camera too.
-        if (g_cfg.height_cap >= 0.0f && S > 0.0f) {
+        if (g_cfg.height_cap >= 0.0f && S > 0.0f && !g_cap_fixed) {
             const float lo = hmd.y - g_cfg.height_cap / S;
             if (g_out < lo) { g_out = lo; g_cap_seen = true; }
         }
@@ -1269,6 +1295,9 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         if (g_cap_seen) {
             const std::size_t u = std::strlen(st);
             if (u + 1 < sizeof(st)) std::snprintf(st + u, sizeof(st) - u, " | held by heightcap");
+        } else if (g_cap_fixed && g_cap_off_m > 0.005f) {
+            const std::size_t u = std::strlen(st);
+            if (u + 1 < sizeof(st)) std::snprintf(st + u, sizeof(st) - u, " | lowered %.0f cm by heightcap", g_cap_off_m * 100.0f);
         }
         g_cap_seen = false;
         // While the stick's crouch owns the view -- after a toggle crouch that is until he stands again.
@@ -1284,7 +1313,7 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
                  "E trace=%.1f(raw %.1f ok %d floor_z %.1f) blam=%.1f(raw %.1f ok %d unit_zcm %.1f off %.1f%s) "
                  "pawn=%.1f(raw %.1f ok %d root_z %.1f half %.1f%s off %.1f) use=%s E=%.1f | O=%.1f T=%.1f "
                  "V_target=%.1f so_y=%.4f V_pred=%.1f V_meas=%.1f err=%.1f cm | active=%d still=%d own=%d H=%.3f(%d) | "
-                 "stick=%d sc_own=%d E_stand=%.1f E_solve=%.1f pc=%d",
+                 "stick=%d sc_own=%d E_stand=%.1f E_solve=%.1f pc=%d cap_off=%.3f(%d)",
                  mode_name(eff), mode_name(cfg_mode), src_name(g_active_src), g_floor_off, g_resid, S, K, hmd.y, head_abs,
                  g_etr.E, g_etr.raw, (int)g_etr.raw_ok, g_floor_z,
                  g_eblam.E, g_eblam.raw, (int)g_eblam.raw_ok, g_unit_zcm, g_blam_off,
@@ -1293,7 +1322,7 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
                  e_name(g_e_used), E, g_have_O ? g_O : 0.0f, g_T, want_log, so_now, V_pred, V_meas,
                  (want_log >= 0.0f && V_meas >= 0.0f) ? V_meas - want_log : 0.0f,
                  (int)active, (int)still, (int)own, g_H, (int)g_have_H,
-                 (int)stick_crouch, (int)g_sc_own, g_e_stand_have ? g_e_stand : -1.0f, E_solve, (int)g_pc_on);
+                 (int)stick_crouch, (int)g_sc_own, g_e_stand_have ? g_e_stand : -1.0f, E_solve, (int)g_pc_on, g_cap_off_m, (int)g_cap_fixed);
         }
     }
     return own;
