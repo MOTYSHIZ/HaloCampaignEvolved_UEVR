@@ -330,7 +330,7 @@ void update_source(float hmd_y, float dt) {
             if (g_floor_known && g_head_still && std::fabs(resid) > kCheckM) {
                 if (g_check_n == 0) { g_check_sum = 0.0f; g_check_lo = g_check_hi = resid; }
                 g_check_sum += resid;
-                g_check_lo = std::min(g_check_lo, resid); g_check_hi = std::max(g_check_hi, resid);
+                g_check_lo = (std::min)(g_check_lo, resid); g_check_hi = (std::max)(g_check_hi, resid);
                 // One disagreement, held: the same sign and within 3 cm of itself.
                 if (g_check_lo * g_check_hi <= 0.0f || g_check_hi - g_check_lo > 0.03f) {
                     g_check_n = 1; g_check_sum = resid; g_check_lo = g_check_hi = resid;
