@@ -1364,10 +1364,13 @@
     // own first-person body is a legs stub with no chest; this shows the third-person mesh instead, with
     // its head and arms hidden, and hides the stub. tpbodyaimfwdoffset moves it forward along the biped's facing
     // (which turns with the aim, not the head), UE cm; tpbodyshadow 0 = the shown body casts no shadow (the game's
-    // own shadow mesh already does).
+    // own shadow mesh already does), 1 = it casts too, 2 = your shadow comes from what you see: the shown body, the
+    // first-person arms and the invisible helmet cast, and the game's shadow body (headless and armless under our
+    // bone hiding) stops. tpbodyshell 1 = the body's own shield shell is shown, so the overshield covers it.
     int   tp_body = 0;
     float tp_body_aim_fwd_offset = 0.0f;
-    int   tp_body_shadow = 0;
+    int   tp_body_shadow = 2;
+    int   tp_body_shell = 1;
     // tpbodyik 1 = the shown body's chest is turned and moved each frame so its shoulders meet the IK arms'
     // (no arms: the game's pose). tpbodyikmax: past this many UE cm of move beyond the spine's bend (into the
     // waist and pelvis) the fit fades out, over tpbodyikfade more cm, instead of switching off.

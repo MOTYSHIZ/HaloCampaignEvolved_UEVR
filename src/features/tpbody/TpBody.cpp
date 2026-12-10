@@ -39,7 +39,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodybehindhead") == 0)   { g_cfg.tp_body_behind_head = clampf((float)v, -30.0f, 30.0f); return true; }
     if (_stricmp(key, "tpbodybehindheadcrouch") == 0) { g_cfg.tp_body_behind_head_crouch = clampf((float)v, -30.0f, 60.0f); return true; }
     if (_stricmp(key, "tpbodyclips") == 0)        { g_cfg.tp_body_clips = (v != 0.0) ? 1 : 0; return true; }
-    if (_stricmp(key, "tpbodyshadow") == 0) { g_cfg.tp_body_shadow = (int)clampf((float)v, 0.0f, 1.0f); return true; }
+    if (_stricmp(key, "tpbodyshadow") == 0) { g_cfg.tp_body_shadow = (int)clampf((float)v, 0.0f, 2.0f); return true; }
+    if (_stricmp(key, "tpbodyshell") == 0)  { g_cfg.tp_body_shell = v != 0.0 ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyik")     == 0) { g_cfg.tp_body_ik     = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyikmax")  == 0) { g_cfg.tp_body_ik_max = clampf((float)v, 0.0f, 150.0f); return true; }
     if (_stricmp(key, "tpbodyiklean") == 0) { g_cfg.tp_body_ik_lean = clampf((float)v, 0.0f, 90.0f); return true; }
@@ -129,6 +130,10 @@ struct Call {
         auto* pr = prop(name); if (pr == nullptr) return false;
         auto* b = static_cast<API::FBoolProperty*>(pr);
         return (p[pr->get_offset() + b->get_byte_offset()] & b->get_byte_mask()) != 0;
+    }
+    API::UObject* get_obj(const wchar_t* name) {
+        auto* pr = prop(name, sizeof(void*)); if (pr == nullptr) return nullptr;
+        API::UObject* o = nullptr; std::memcpy(&o, p + pr->get_offset(), sizeof(o)); return o;
     }
     bool run(API::UObject* on) { if (ok && on != nullptr) on->process_event(fn, p); return ok; }
 };
@@ -221,6 +226,10 @@ void set_visible(API::UObject* c, bool v) {
 void set_cast_shadow(API::UObject* c, bool v) {
     Call k(c, L"SetCastShadow"); k.set_bool(L"NewCastShadow", v); k.run(c);
 }
+// A hidden part that still casts a shadow: a primitive with bCastHiddenShadow stays in the scene while invisible.
+void set_cast_hidden_shadow(API::UObject* c, bool v) {
+    Call k(c, L"SetCastHiddenShadow"); k.set_bool(L"NewCastHiddenShadow", v); k.run(c);
+}
 void set_scale(API::UObject* c, const double s[3]) {
     Call k(c, L"SetRelativeScale3D"); k.put(L"NewScale3D", s, sizeof(double) * 3); k.run(c);
 }
@@ -261,6 +270,17 @@ struct Shown {           // a third-person part made visible
     bool led = false, moved = false;   // pointed at our pose / re-hung on it (each undone on stand-down)
     bool leg = false;                  // a piece on a leg socket (tpbodylegs=0 hides it)
 };
+// tpbodyshadow=2: whose shadow you see. The game's own shadow body (BPC_FP_ShadowSkeletalMesh_C) follows the biped
+// Body, so the bones we hide on the Body (neck, shoulders) take its head and arms with them: a headless, armless
+// shadow posed by the game's animation, not by you. Instead the first-person arms cast (they are your hands), the
+// helmet casts while staying invisible, the shown body casts, and the game's shadow body stops.
+enum ShadowKind { SP_ARM, SP_HEAD, SP_GAME };
+struct ShadowPart {
+    TrackedObject o;
+    ShadowKind kind = SP_ARM;
+    int  cast_was = -1, hidden_was = -1;
+    bool ours = false, ours_hidden = false;
+};
 struct Hidden {          // a first-person legs-layer part, scaled away
     TrackedObject o;
     double scale_was[3] = {1, 1, 1};
@@ -276,6 +296,12 @@ struct State {
     bool legs_hidden = false;                 // tpbodylegs=0 applied
     bool crouch_swapped = false;              // tpbodycrouch: the first-person legs are back, our parts hidden
     double crouch_back = 0.0;                 // UE cm the first-person legs are moved back (tpbodybehindheadcrouch)
+    ShadowPart sp[kMaxParts]; int nsp = 0;    // tpbodyshadow=2's other casters
+    int  sp_mode = -1; bool sp_crouch = false;
+    int  shell_applied = -1;                  // tpbodyshell when applied (a change re-applies)
+#if HALO_VR_DEV
+    ULONGLONG next_look = 0; std::wstring look_sig;   // the effect watch: visibility and material per part
+#endif
     bool leg_bone_ours[kNumLegBones] = {};    // ...the Body's hip bones hidden by us (not by the game)
     double body_loc_base[3] = {}; bool have_body_loc = false;
     float fwd_applied = 0.0f;           // the offset currently written
@@ -1667,8 +1693,36 @@ double crouch_back_wanted() {
     return (double)g_cfg.tp_body_behind_head_crouch * 0.01 * (double)uevr_cm_per_metre();
 }
 
+void shadows_apply(int mode, bool crouched) {
+    if (mode == s.sp_mode && crouched == s.sp_crouch) return;
+    int n_on = 0, n_off = 0;
+    for (int i = 0; i < s.nsp; ++i) {
+        auto& p = s.sp[i];
+        auto* c = p.o.get(); if (c == nullptr) continue;
+        // Crouched, the body is hidden and the game's first-person legs are back: its shadow body returns too.
+        const bool want = mode >= 2 && !(p.kind == SP_GAME && crouched);
+        if (want) {
+            if (p.kind == SP_GAME) {
+                if (p.cast_was == 1 && !p.ours) { set_cast_shadow(c, false); p.ours = true; ++n_off; }
+            } else {
+                if (p.cast_was != 1 && !p.ours) { set_cast_shadow(c, true); p.ours = true; ++n_on; }
+                if (p.kind == SP_HEAD && p.hidden_was != 1 && !p.ours_hidden) { set_cast_hidden_shadow(c, true); p.ours_hidden = true; }
+            }
+        } else {
+            if (p.ours && p.cast_was >= 0) set_cast_shadow(c, p.cast_was != 0);
+            if (p.ours_hidden) set_cast_hidden_shadow(c, p.hidden_was == 1);
+            p.ours = p.ours_hidden = false;
+        }
+    }
+    if (mode != s.sp_mode)
+        API::get()->log_info("%s shadows: mode %d -- %d part(s) now cast (arms, helmet), %d stopped (the game's shadow body)%s",
+                             kTag, mode, n_on, n_off, crouched ? ", crouched" : "");
+    s.sp_mode = mode; s.sp_crouch = crouched;
+}
+
 void restore(const char* why, bool give_back_vis) {
     if (!s.applied) return;
+    shadows_apply(0, false);
     rshift_undo();   // the render-time carry off first
     pose_remove(why);
     int nb = 0, nl = 0, nv = 0, nsh = 0;
@@ -1747,6 +1801,22 @@ bool apply() {
             }
             if (body_idx < 0 && cn == L"BPC_PAWN_SkeletalMesh_C") body_idx = leader_index(pt[i]);
         }
+        // The shadow casters of tpbodyshadow=2: the pawn's own first-person arms and arm armour, and its shadow body.
+        // owned_by keeps a weapon actor hung on the arms out.
+        const bool arm = cn == L"BPC_FP_SkeletalMesh_C" || cn == L"BPC_FP_StaticMesh_C";
+        if ((arm || cn == L"BPC_FP_ShadowSkeletalMesh_C") && owned_by(pt[i], pawn) && n.nsp < kMaxParts) {
+            auto& p = n.sp[n.nsp]; p.o.set(pt[i]);
+            if (!p.o.empty()) {
+                p.kind = arm ? SP_ARM : SP_GAME;
+                p.cast_was = obj_bool(pt[i], L"CastShadow");
+                p.hidden_was = obj_bool(pt[i], L"bCastHiddenShadow");
+                if (cn != L"BPC_FP_StaticMesh_C")
+                    API::get()->log_info("%s shadow part %-30ls cast %d dynamic %d hidden-cast %d only-owner %d owner-no-see %d", kTag,
+                                         cn.c_str(), p.cast_was, obj_bool(pt[i], L"bCastDynamicShadow"), p.hidden_was,
+                                         obj_bool(pt[i], L"bOnlyOwnerSee"), obj_bool(pt[i], L"bOwnerNoSee"));
+                ++n.nsp;
+            }
+        }
     }
     auto* arr = API::get()->get_uobject_array();
     API::UObject* body = (arr != nullptr && body_idx >= 0 && body_idx < arr->get_object_count()) ? arr->get_object(body_idx) : nullptr;
@@ -1781,10 +1851,26 @@ bool apply() {
         if (par == broot && (cn == L"BPC_SkeletalMesh_C"
                              || (cn == L"SkeletalMeshComponent" && leader_index(c) == body_idx))) {
             show = true; on_root = true;
+        } else if (par == broot && cn.find(L"Translucent") != std::wstring::npos) {
+            // tpbodyshell: the body's own shield shell, which the game drives for the overshield (and, we expect,
+            // active camo) just as it drives the first-person legs' shell we scale away. Hidden by the same bones.
+            show = g_cfg.tp_body_shell != 0; on_root = true;
+            API::get()->log_info("%s shell %-30ls %ls leader %s, %s", kTag, cn.c_str(), fname_of(c).c_str(),
+                                 leader_index(c) == body_idx ? "the Body" : "other", show ? "shown" : "left hidden (tpbodyshell=0)");
+        } else if (par == broot) {
+            API::get()->log_info("%s root part %-30ls %ls left as it is", kTag, cn.c_str(), fname_of(c).c_str());
         } else if (par == body && cn == L"BPC_StaticMesh_C") {
             const std::wstring m = static_mesh_name(c), sk = socket_name(c);
             const bool mine = owned_by(c, actor);
             show = mine && piece_wanted(m, sk);
+            // The helmet stays invisible, but casts your head's shadow under tpbodyshadow=2.
+            if (mine && lower(m).find(L"helmet") != std::wstring::npos && n.nsp < kMaxParts) {
+                auto& p = n.sp[n.nsp]; p.o.set(c);
+                if (!p.o.empty()) {
+                    p.kind = SP_HEAD; p.cast_was = obj_bool(c, L"CastShadow"); p.hidden_was = obj_bool(c, L"bCastHiddenShadow");
+                    ++n.nsp;
+                }
+            }
             API::get()->log_info("%s   piece %-40ls socket %-20ls %s", kTag, m.c_str(), sk.c_str(),
                                  show ? "shown" : (mine ? "skipped (head, arm or weapon)" : "skipped (not the biped's)"));
         }
@@ -1832,14 +1918,16 @@ bool apply() {
     }
     n.have_body_loc = read_vec(body, L"RelativeLocation", n.body_loc_base);
     n.shadow_applied = g_cfg.tp_body_shadow;
+    n.shell_applied = g_cfg.tp_body_shell;
     n.applied = true;
     n.applied_at = GetTickCount64();
     n.next_keep = n.applied_at + 500;
     s = n;
     if (g_cfg.tp_body_aim_fwd_offset != 0.0f) write_offset(g_cfg.tp_body_aim_fwd_offset);
     if (g_cfg.tp_body_ik != 0) pose_create();
-    API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, forward %.1f cm, biped %ls",
-                         kTag, s.ns, s.nh, (double)s.fwd_applied, actor->get_full_name().c_str());
+    shadows_apply(g_cfg.tp_body_shadow, false);
+    API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, %d shadow part(s), forward %.1f cm, biped %ls",
+                         kTag, s.ns, s.nh, s.nsp, (double)s.fwd_applied, actor->get_full_name().c_str());
     return true;
 }
 
@@ -1887,6 +1975,28 @@ void keep() {
         }
         s.shadow_applied = g_cfg.tp_body_shadow;
     }
+    shadows_apply(g_cfg.tp_body_shadow, s.crouch_swapped);
+#if HALO_VR_DEV
+    // THE EFFECT WATCH: what overshield and camo change on the parts, logged when it changes. Answers whether camo
+    // hides the body (bVisible) or swaps its materials, and whether the shell carries either effect.
+    if (GetTickCount64() >= s.next_look) {
+        s.next_look = GetTickCount64() + 1000;
+        std::wstring sig;
+        auto look = [&](API::UObject* c) {
+            if (c == nullptr) return;
+            Call k(c, L"GetMaterial"); const int32_t zero = 0; k.put(L"ElementIndex", &zero, sizeof(zero)); k.run(c);
+            auto* m = k.ok ? k.get_obj(L"ReturnValue") : nullptr;
+            sig += fname_of(c) + L" v" + std::to_wstring(obj_bool(c, L"bVisible")) + L" h" + std::to_wstring(obj_bool(c, L"bHiddenInGame"))
+                 + L" m=" + (m != nullptr ? fname_of(m) : std::wstring(L"none")) + L"; ";
+        };
+        for (int i = 0; i < s.ns; ++i) if (s.shown[i].on_root) look(s.shown[i].o.get());
+        for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind != SP_HEAD) if (auto* c = s.sp[i].o.get(); c != nullptr && class_name_of(c) != L"BPC_FP_StaticMesh_C") look(c);
+        if (sig != s.look_sig) {
+            s.look_sig = sig;
+            API::get()->log_info("%s effect watch: %ls", kTag, sig.c_str());
+        }
+    }
+#endif
     if (g_cfg.tp_body_ik != 0 && s.pose.get() == nullptr && !s.pose_failed) pose_create();
     else if (g_cfg.tp_body_ik == 0 && s.pose.get() != nullptr) pose_remove("tpbodyik=0");
     if (!s.crouch_swapped && (g_cfg.tp_body_legs == 0) != s.legs_hidden) legs_apply(g_cfg.tp_body_legs == 0);
@@ -1970,6 +2080,7 @@ void tpbody_game_tick_late() {
         if (pawn == nullptr || s.pawn.get() != pawn || s.body.get() == nullptr) {
             restore("the pawn or the biped changed", false); return;
         }
+        if (g_cfg.tp_body_shell != s.shell_applied) { restore("tpbodyshell changed", true); return; }   // re-applies next tick
         const ULONGLONG t = GetTickCount64();
         if (t >= s.next_keep) { s.next_keep = t + 500; keep(); }
         const bool low = crouch_low();
