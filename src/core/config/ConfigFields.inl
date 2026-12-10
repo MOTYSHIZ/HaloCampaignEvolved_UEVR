@@ -171,6 +171,10 @@
     // cm. It rides the camera: when the character crouches, the limit drops with him. 10 by default
     // since 2026-09-27, canonized from the author's headset settings.
     float height_leash = 10.0f;       // heightleash (UE cm): -1 off, 0 never below the character's eye
+    // THE CAP ABOVE THE CHARACTER'S EYE (HeightCal.cpp): the most the view may rise above the game
+    // camera. Your real height times the world scale puts most players above Chief's eye (~1.44 m of
+    // eye height maps to his ~189 cm at 1.312). 0 = never above his eye.
+    float height_cap = 0.0f;          // heightcap (UE cm): -1 off, 0 never above the character's eye
     // HEAD BLOCK: STABLE since 2026-09-27 (with roomscale), and it matters more now that hmdleash is off
     // by default -- it is what keeps your head out of a wall your body cannot follow it through.
     int   head_block         = 1;      // headblock: 0 off, 1 line trace, 2 sphere sweep, 3 lean limit (no trace)

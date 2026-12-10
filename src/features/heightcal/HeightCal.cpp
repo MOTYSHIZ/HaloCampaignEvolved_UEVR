@@ -260,6 +260,24 @@ constexpr float kRebaseStepM = 0.05f;
 int   g_off_step_n    = 0;       // consecutive probes off the median by more than the step
 float g_frame_shift   = 0.0f;    // m: the floor's step in UEVR's frame, pending for height_tick
 bool  g_frame_shifted = false;
+bool  g_shift_is_check = false;  // the pending step came from the head cross-check below, not a re-base
+
+// ---- THE HEAD CROSS-CHECK (OpenXR): re-measure when our head height disagrees with OpenXR's.
+//
+// The "origin" floor offset is a space relation, so it is only right while UEVR's head pose really is
+// in that space. Every probe also locates the head itself in STAGE, and the difference (the residual)
+// should sit at zero. After a recenter on 2026-12-09 the re-base above logged a +0.297 m step and the
+// view stayed about that much too high for the rest of the session (~39 game cm at 1.312): our head
+// height above the floor read 0.3 m more than it was. Why is not settled (the log had no height lines).
+// Whatever the cause, the head located in STAGE is the direct measurement, so when the residual holds
+// past kCheckM for kCheckProbes probes in a row with the head still (the two reads are a frame apart,
+// so a moving head differs by a few cm), the offset takes the correction and the view re-solves.
+constexpr float kCheckM      = 0.05f;
+constexpr int   kCheckProbes = 3;      // ~1.5 s at the 2 Hz probe
+float g_off_fix     = 0.0f;            // m, added to the exact offset
+int   g_check_n     = 0;
+float g_check_sum   = 0.0f, g_check_lo = 0.0f, g_check_hi = 0.0f;
+bool  g_head_still  = false;           // the last tick's head was still (height_tick sets it)
 
 float median9() {
     float tmp[9];
@@ -306,6 +324,36 @@ void update_source(float hmd_y, float dt) {
         if (got == SRC_UEVR && (want == SRC_OPENVR || (want == SRC_AUTO && !(g_xr.state >= 0 && API::VR::is_openxr())))) {
             if (vr_probe(hmd_y, &off, &resid)) got = SRC_OPENVR;
         }
+        if (got != SRC_UEVR && exact) {
+            off += g_off_fix;
+            resid -= g_off_fix;
+            if (g_floor_known && g_head_still && std::fabs(resid) > kCheckM) {
+                if (g_check_n == 0) { g_check_sum = 0.0f; g_check_lo = g_check_hi = resid; }
+                g_check_sum += resid;
+                g_check_lo = std::min(g_check_lo, resid); g_check_hi = std::max(g_check_hi, resid);
+                // One disagreement, held: the same sign and within 3 cm of itself.
+                if (g_check_lo * g_check_hi <= 0.0f || g_check_hi - g_check_lo > 0.03f) {
+                    g_check_n = 1; g_check_sum = resid; g_check_lo = g_check_hi = resid;
+                } else if (++g_check_n >= kCheckProbes) {
+                    const float d = g_check_sum / (float)g_check_n;
+                    g_off_fix += d;
+                    off += d;
+                    resid -= d;
+                    // Through the re-base path, so a held view height moves with it and the median
+                    // restarts from the corrected offset.
+                    g_frame_shift  += off - g_floor_off;
+                    g_frame_shifted = true;
+                    g_shift_is_check = true;
+                    g_off_n = 0; g_off_i = 0; g_off_step_n = 0;
+                    g_check_n = 0;
+                    API::get()->log_info("[Halo-CampE-UEVR] HEIGHT: your head height disagreed with OpenXR's by %+.3f m "
+                                         "(held for %d still probes) -- re-measured from the head; correction now %+.3f m",
+                                         d, kCheckProbes, g_off_fix);
+                }
+            } else if (std::fabs(resid) <= kCheckM) {
+                g_check_n = 0;
+            }
+        }
         if (got != SRC_UEVR) {
             // EXACT READINGS ONLY: the fallback (head in STAGE minus UEVR's head, two reads at
             // different times) can differ by a few cm in a fast squat, and a false re-base would hop
@@ -315,6 +363,7 @@ void update_source(float hmd_y, float dt) {
                 if (++g_off_step_n >= 2) {
                     g_frame_shift  += off - g_floor_off;
                     g_frame_shifted = true;
+                    g_check_n = 0;   // the cross-check judges the new frame afresh
                     g_off_n = 0; g_off_i = 0;    // the median restarts in the new frame
                     g_off_step_n = 0;
                 }
@@ -604,6 +653,7 @@ float g_log_t = 0.0f;
 std::string g_status;
 std::chrono::steady_clock::time_point g_last_call{};
 bool  g_leash_seen = false;   // heightleash held the view at least once since the last status line
+bool  g_cap_seen   = false;   // heightcap held it
 
 // ---- PHYSICAL CROUCH (heightcrouch) -- see the block in height_tick. Game thread, except the two
 // atomics, which the XInput hook reads.
@@ -718,10 +768,12 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         g_win.clear(); g_win_t = 0.0f; g_ring.clear(); g_low_persist = 0.0f;
         if (g_cap_t >= 0.0f && g_cap_mode == MODE_EYES) { g_cap_t = -1.0f; g_cap_s.clear(); }
         g_have_prev = false;   // the head's y jumped with the frame, not with the head
-        API::get()->log_info("[Halo-CampE-UEVR] HEIGHT: the tracking space was re-based (a recenter) -- "
-                             "UEVR's pose origin is now %+.3f m from where it was above the floor, and the "
-                             "%s view height moved with it",
-                             d, g_have_out ? "held" : "calibrated");
+        if (!g_shift_is_check)
+            API::get()->log_info("[Halo-CampE-UEVR] HEIGHT: the tracking space was re-based (a recenter) -- "
+                                 "UEVR's pose origin is now %+.3f m from where it was above the floor, and the "
+                                 "%s view height moved with it (head cross-check residual %+.3f m before it)",
+                                 d, g_have_out ? "held" : "calibrated", g_resid);
+        g_shift_is_check = false;
     }
 
     // Every tick: the shared reader caches for 2 s on its own, so the 2 s timer that used to sit here
@@ -748,6 +800,7 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
     g_prev = hmd;
     g_have_prev = true;
     const bool still = (g_vy < 0.12f) && (g_vl < 0.6f);
+    g_head_still = still && g_have_prev;
     const bool pending = source_pending();
     const float head_abs = hmd.y + g_floor_off;
 
@@ -1151,6 +1204,17 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
             const float lim = hmd.y + g_cfg.height_leash / S;
             if (g_out > lim) { g_out = lim; g_leash_seen = true; }
         }
+        // ---- THE CAP ABOVE THE CHARACTER'S EYE (heightcap) ----------------------------------------
+        //
+        // The other way: at most heightcap above the game camera. Absolute mode maps your real height
+        // times the world scale, and at the shipped 1.312 any player whose eyes are above ~1.44 m
+        // stands taller than Chief (his camera is ~189 cm), with his body visibly below them. Same
+        // model as the leash: the eye at camera + S x (hmd.y - origin.y), so "at most heightcap above"
+        // is origin.y >= hmd.y - heightcap / S. It rides the camera too.
+        if (g_cfg.height_cap >= 0.0f && S > 0.0f) {
+            const float lo = hmd.y - g_cfg.height_cap / S;
+            if (g_out < lo) { g_out = lo; g_cap_seen = true; }
+        }
         own = true;
     } else if (g_have_out && eff != -1) {
         own = true;   // hold the last origin Y (menu, a seat or ride in stick mode, cutscene, E_game not yet measured)
@@ -1202,6 +1266,11 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
             if (u + 1 < sizeof(st)) std::snprintf(st + u, sizeof(st) - u, " | held by heightleash");
         }
         g_leash_seen = false;
+        if (g_cap_seen) {
+            const std::size_t u = std::strlen(st);
+            if (u + 1 < sizeof(st)) std::snprintf(st + u, sizeof(st) - u, " | held by heightcap");
+        }
+        g_cap_seen = false;
         // While the stick's crouch owns the view -- after a toggle crouch that is until he stands again.
         if (g_sc_own) {
             const std::size_t u = std::strlen(st);
@@ -1267,6 +1336,7 @@ bool heightcal_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "heightcrouchband") == 0) { g_cfg.height_crouch_band = clampf((float)v, 1.0f, 30.0f) * 0.01f; return true; }
     // UE cm below the character's eye; any negative value switches it off.
     if (_stricmp(key, "heightleash")      == 0) { g_cfg.height_leash = (v < 0.0) ? -1.0f : clampf((float)v, 0.0f, 200.0f); return true; }
+    if (_stricmp(key, "heightcap")        == 0) { g_cfg.height_cap   = (v < 0.0) ? -1.0f : clampf((float)v, 0.0f, 200.0f); return true; }
     if (_stricmp(key, "heightkey")        == 0) {
         const int k = (int)strtol(val, nullptr, 0);
         g_cfg.height_key = (k == 0x2D) ? 0 : k;   // Insert opens UEVR's menu: never a height key

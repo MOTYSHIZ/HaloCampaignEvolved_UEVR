@@ -234,6 +234,7 @@ local HINTS = {
     heightcrouch     = { t = "bool", needs = { "heightcal" } },
     heightcrouchfrac = { t = "slider", min = 0, max = 0.9, needs = { "heightcal", "heightcrouch" } },
     heightleash      = { t = "drag", min = -1, max = 60, needs = { "heightcal" } },
+    heightcap        = { t = "drag", min = -1, max = 60, needs = { "heightcal" } },
     heightstickcrouch = { t = "bool", needs = { "heightcal" } },
     -- A MODE, not a switch: a checkbox wrote 1 on re-tick and silently replaced a chosen 2 or 3.
     headblock      = { t = "enum", items = { "off", "on", "on, feeling for walls with a sphere", "only limit how far you lean" }, values = { 0, 1, 2, 3 } },
@@ -456,6 +457,7 @@ local LABELS = {
     heightkey = "Height keyboard key", headblockradius = "Head clearance",
     heightcrouch = "Crouch when you duck", heightcrouchfrac = "Crouch line (share of your height, 0 = auto)",
     heightleash = "Lowest view (cm below Chief's eyes, -1 off)",
+    heightcap = "Highest view (cm above Chief's eyes, -1 off)",
     heightstickcrouch = "Stick crouch lowers your view",
     handsmooth = "Steady my hands", handsmoothhands = "Hands to steady", handsmoothposmin = "Still-hand position steadiness",
     handsmoothposbeta = "Position follow speed", handsmoothrotmin = "Still-hand angle steadiness",
@@ -1880,6 +1882,7 @@ local function draw_height_calibration()
                                 :gsub("^eyes head", "eye height mode, head")
                                 :gsub("needs absolute %+ a floor", "needs Standing and a floor")
                                 :gsub("held by heightleash", "kept above Chief's eyes (Lowest view, under Advanced)")
+                                :gsub("held by heightcap", "kept at Chief's eyes (Highest view, under Advanced)")
         imgui.text("Height: " .. hs)
     else
         imgui.text("Height: no reading yet (this version of the mod may not support the button yet)")
@@ -3947,7 +3950,7 @@ local PAGES = {
           { name = "Height", items = { "heightcal", ACT.height, "heightmode", "heighttrim" } },
           { name = "Crouching", items = { "heightcrouch", { key = "heightcrouchfrac", show = when_on("heightcrouch") },
                                           "heightstickcrouch" } } },
-      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
+      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
     { id = "controls", title = "Controls",
       blurb = "Control presets, the mod's action buttons and button gestures.",
       sections = {

@@ -156,7 +156,7 @@ const FeatureRow kFeatures[] = {
       "blamangles", FEATURE_BOOL(roomscale) },
     { "heightcal",    1, Tier::Stable, "", "Auto height",
       "Your view height above the game floor follows your head above the real floor, so a real crouch lowers it -- and, with Physical crouch on (the default), crouches your character too.",
-      "heightcrouch,heightcrouchfrac,heightkey,heightleash,heightmode,heightsample,heightsrc,heightstickcrouch,heighttrim",
+      "heightcap,heightcrouch,heightcrouchfrac,heightkey,heightleash,heightmode,heightsample,heightsrc,heightstickcrouch,heighttrim",
       "heightautoseat,heightband,heightbipedfeet,heightbipedscale,heightcrouchband,heightestep,heighteye,heightholdms,"
       "heightlog,heightpawnfeet,heightscale,heightseatbelow,heightseatdwell,heightseattarget,heightslew,"
       "heighttracechannel,heighttracemax,heightwindow",
