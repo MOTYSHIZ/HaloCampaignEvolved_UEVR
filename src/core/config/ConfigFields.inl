@@ -1432,6 +1432,10 @@
     // tpbodybehindhead: how much further behind your head the pelvis and legs sit, real cm (scaled by world scale),
     // along the body's head-leashed facing; negative brings them forward. The chest still meets the arms.
     float tp_body_behind_head = 0.0f;
+    // tpbodybehindheadcrouch: while crouched low enough for the game's first-person legs (tpbodycrouch), how far back
+    // those legs sit, real cm (scaled by world scale), along the camera pawn's forward. They hang on the pawn, not on
+    // our body, so tpbodybehindhead never moves them; their cut top showed as a hip stump. 0 = where the game puts them.
+    float tp_body_behind_head_crouch = 0.0f;
     // tpbodyclips (DEV BUILDS ONLY): 1 = while walking, the legs play the game's own third-person walk clips chosen by
     // the body's velocity in its head-leashed frame, not the aim's. Needs halo_vr_tplegs_dev.bin in the profile, made
     // from the player's own install (Tools\handrec\tplegs_export.py); the clips are the game's data and never ship.
