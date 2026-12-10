@@ -48,9 +48,19 @@ bool hit_trace_ready();
 // camera, and the reticule lands on the gun instead of on the world.
 //
 // A hit on an actor that blocks the channel but not a round or the eye (hit_trace_passable) is
-// looked past: the trace runs again with that actor ignored, up to 4 times.
+// looked past: the trace runs again with that actor ignored, up to 4 times. So is a hit on anything
+// that is not drawn: a bare collision shape or volume brush (triggers, effect volumes, gravity
+// lifts), or a component hidden in game -- except a shape on a biped or vehicle, which is kept
+// because ignoring that actor would ignore its body too. This wider rule is hit_trace's only:
+// hit_trace_passable, which the head block shares, still answers for the class list alone.
 bool hit_trace(const Vec3& start, const Vec3& end,
                uevr::API::UObject* const* ignore, int ignore_count, Vec3* out_hit);
+
+// hit_trace() for a CAMERA, not an aim: the class list is still looked past, but collision shapes,
+// volume brushes and hidden components still stop it. An invisible wall at a map edge is exactly
+// what a chase camera's spring arm must not swing through.
+bool hit_trace_solid(const Vec3& start, const Vec3& end,
+                     uevr::API::UObject* const* ignore, int ignore_count, Vec3* out_hit);
 
 // True when `hit_component` belongs to an actor a trace should look past -- one that blocks the
 // trace channel without being anything a player can see or shoot (BP_AtmoArray_C, the Library's

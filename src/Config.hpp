@@ -803,9 +803,11 @@ struct Config {
     int   aim_reticule_trace_channel = 1;   // Camera -- the shipping choice (see above)
 
     // LOOK PAST actors that block the trace channel but not a round or the eye (tracepassthrough;
-    // the list is in HitTrace.cpp: BP_AtmoArray_C, the Library's atmosphere cylinders). Every
-    // hit_trace() caller -- the aim ray and reticule, the scope's focus, the navpoint and vehicle
-    // traces -- re-traces with such an actor ignored. false = stop at them, as before (A/B).
+    // the list is in HitTrace.cpp: BP_AtmoArray_C, the Library's atmosphere cylinders), and past
+    // anything not drawn: collision shapes and volume brushes (triggers, gravity lifts) and hidden
+    // components, but never a biped's or vehicle's own shape. Every hit_trace() caller -- the aim
+    // ray and reticule, the scope's focus, the navpoint and vehicle traces -- re-traces with such an
+    // actor ignored. false = stop at them, as before (A/B).
     bool  trace_pass_through = true;
 
     // CAP on how far the reticule is ever DRAWN, in cm. A marker on a hillside 80 m away is

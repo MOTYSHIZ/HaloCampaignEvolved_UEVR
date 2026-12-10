@@ -333,6 +333,138 @@ PassClass g_pass[] = {
     { L"BP_AtmoArray_C" },
 };
 
+// ---- LOOKING PAST WHAT IS NOT DRAWN (tracepassthrough) ------------------------------------------
+//
+// A player aims at what they can see, and a round damages the visible body, so the reticule belongs
+// on a drawn surface. Two kinds of component block the trace channel without being one:
+//   * a bare collision SHAPE (box, sphere, capsule) or a volume's BRUSH: triggers, effect volumes,
+//     gravity lifts. Over a Covenant gravity lift the aim ray stopped on the lift's volume about a
+//     metre out, and the reticule, scaled for a 1 m hit, shrank to a speck as the player walked up.
+//   * a component that is not drawn at all: bHiddenInGame set, or bVisible clear.
+// Unlike the class list above this needs no per-level name, so the next volume is covered too.
+// Both are looked past by ignoring the owning actor, EXCEPT a shape on a biped or a vehicle:
+// ignoring that actor would ignore its body as well and put the reticule on the wall behind the
+// enemy. A capsule hugs the body, so it is kept: the nearest answer a per-actor ignore list allows.
+//
+// Classes are judged once each (a few FName compares on a miss), held in a small cache keyed by
+// the class pointer AND its FName, so a freed class whose address is reused is judged afresh.
+struct ClassVerdict {
+    const void* cls = nullptr;
+    int32_t     name_idx = -1;
+    bool        shape = false;   // ShapeComponent or BrushComponent in the chain
+    bool        scene = false;   // SceneComponent in the chain: the visibility bits exist
+    bool        unit  = false;   // (as an owner) a biped, vehicle or pawn
+    bool        actor = false;   // (as an owner) an Actor: something LineTraceSingle can ignore
+};
+constexpr int kVerdicts = 16;
+ClassVerdict g_verdicts[kVerdicts];
+int          g_verdict_next = 0;
+
+ClassVerdict class_verdict(API::UObject* obj) {
+    const ClassVerdict kNone{};
+    API::UClass* cls = (obj != nullptr) ? obj->get_class() : nullptr;
+    const API::FName* cfn = (cls != nullptr) ? cls->get_fname() : nullptr;
+    if (cfn == nullptr) return kNone;
+    for (const ClassVerdict& v : g_verdicts) {
+        if (v.cls == cls && v.name_idx == (int32_t)cfn->comparison_index) return v;
+    }
+    ClassVerdict v;
+    v.cls = cls;
+    v.name_idx = (int32_t)cfn->comparison_index;
+    for (API::UStruct* st = cls; st != nullptr; st = st->get_super_struct()) {
+        const API::FName* fn = st->get_fname();
+        if (fn == nullptr) continue;
+        const std::wstring n = fn->to_string();
+        if (n == L"ShapeComponent" || n == L"BrushComponent") v.shape = true;
+        if (n == L"SceneComponent") v.scene = true;
+        if (n == L"Actor") v.actor = true;
+        if (n == L"Pawn" || n.find(L"Biped") != std::wstring::npos ||
+            n.find(L"Vehicle") != std::wstring::npos) v.unit = true;
+    }
+    ClassVerdict& slot = g_verdicts[g_verdict_next];
+    g_verdict_next = (g_verdict_next + 1) % kVerdicts;
+    slot = v;
+    return slot;
+}
+
+// USceneComponent's two visibility bits, resolved from reflection once. -1 = unresolved, which
+// turns the "not drawn" test off rather than reading a guessed offset.
+struct BoolBit { int32_t off = -1; uint8_t mask = 0; };
+BoolBit g_bit_hidden, g_bit_visible;
+int     g_bits_state = -1;   // -1 not tried, 0 failed, 1 ok
+
+BoolBit bool_bit(API::UStruct* s, const wchar_t* name) {
+    BoolBit b;
+    auto* p = (s != nullptr) ? s->find_property(name) : nullptr;
+    if (p == nullptr || p->get_class() == nullptr || p->get_class()->get_name() != L"BoolProperty") return b;
+    auto* bp = static_cast<API::FBoolProperty*>(p);
+    b.off  = p->get_offset() + (int32_t)bp->get_byte_offset();
+    b.mask = (uint8_t)bp->get_byte_mask();
+    return b;
+}
+
+bool scene_bits_ready() {
+    if (g_bits_state < 0) {
+        auto* sc = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.SceneComponent");
+        g_bit_hidden  = bool_bit(sc, L"bHiddenInGame");
+        g_bit_visible = bool_bit(sc, L"bVisible");
+        g_bits_state = (g_bit_hidden.off >= 0 && g_bit_hidden.mask != 0 &&
+                        g_bit_visible.off >= 0 && g_bit_visible.mask != 0) ? 1 : 0;
+        if (g_bits_state == 0) {
+            API::get()->log_info("[Halo-CampE-UEVR] TRACE: SceneComponent visibility bits not found "
+                                 "(hidden off=%d, visible off=%d) -- hidden components are not looked "
+                                 "past; collision shapes still are.", g_bit_hidden.off, g_bit_visible.off);
+        }
+    }
+    return g_bits_state == 1;
+}
+
+// Once per component class + owner class + reason, at most 24 lines a session, in every build: this
+// is how a player's log names the volume the reticule used to stop on.
+void note_undrawn(API::UObject* comp, API::UObject* owner, const char* what) {
+    struct Seen { const void* comp_cls; const void* owner_cls; const char* what; };
+    static Seen seen[24];
+    static int  n_seen = 0;
+    const void* cc = comp->get_class();
+    const void* oc = (owner != nullptr) ? owner->get_class() : nullptr;
+    for (int i = 0; i < n_seen; ++i) {
+        if (seen[i].comp_cls == cc && seen[i].owner_cls == oc && seen[i].what == what) return;
+    }
+    if (n_seen >= 24) return;
+    seen[n_seen++] = Seen{cc, oc, what};
+    const API::FName* cn = comp->get_fname();
+    API::get()->log_info("[Halo-CampE-UEVR] TRACE: %s %s '%s' on %s -- tracepassthrough=0 stops at it again.",
+                         what, narrow(class_name_of(comp)).c_str(),
+                         cn != nullptr ? narrow(cn->to_string()).c_str() : "?",
+                         owner != nullptr ? narrow(class_name_of(owner)).c_str() : "(no actor)");
+}
+
+// True when the hit component is not a drawn surface and its owner can be ignored; fills out_owner.
+bool hit_trace_undrawn(API::UObject* comp, API::UObject** out_owner) {
+    if (comp == nullptr || !g_cfg.trace_pass_through) return false;
+    API::UObject* owner = comp->get_outer();
+    if (owner == nullptr) return false;
+    const ClassVerdict cv = class_verdict(comp);
+    bool undrawn = cv.shape;
+    const char* why = "looking past collision shape";
+    if (!undrawn && cv.scene && scene_bits_ready()) {
+        const auto* b = reinterpret_cast<const uint8_t*>(comp);
+        const bool hidden  = (b[g_bit_hidden.off] & g_bit_hidden.mask) != 0;
+        const bool visible = (b[g_bit_visible.off] & g_bit_visible.mask) != 0;
+        if (hidden || !visible) { undrawn = true; why = "looking past undrawn"; }
+    }
+    if (!undrawn) return false;
+    const ClassVerdict ov = class_verdict(owner);
+    if (!ov.actor) return false;   // level-owned: the ignore list takes actors only, so stop here
+    if (cv.shape && ov.unit) {
+        note_undrawn(comp, owner, "keeping (a biped's or vehicle's own shape)");
+        return false;
+    }
+    note_undrawn(comp, owner, why);
+    *out_owner = owner;
+    return true;
+}
+
 } // namespace
 
 bool hit_trace_passable(API::UObject* comp, API::UObject** out_owner) {
@@ -360,8 +492,8 @@ bool hit_trace_passable(API::UObject* comp, API::UObject** out_owner) {
     return false;
 }
 
-bool hit_trace(const Vec3& start, const Vec3& end,
-               API::UObject* const* ignore, int ignore_count, Vec3* out_hit) {
+static bool hit_trace_impl(const Vec3& start, const Vec3& end,
+                           API::UObject* const* ignore, int ignore_count, Vec3* out_hit, bool undrawn) {
     constexpr int kCallerMax = 12;   // today's callers pass at most 3
     constexpr int kPassMax   = 4;    // actors looked past per trace
     if (ignore == nullptr || ignore_count < 0) ignore_count = 0;
@@ -373,13 +505,24 @@ bool hit_trace(const Vec3& start, const Vec3& end,
         // A miss after a look-past must not leave the skipped actor named as "what was hit".
         if (!trace_once(start, end, ig, n, out_hit)) { g_last_hit_component = nullptr; return false; }
         API::UObject* owner = nullptr;
-        if (!hit_trace_passable(g_last_hit_component, &owner)) return true;
+        if (!hit_trace_passable(g_last_hit_component, &owner) &&
+            !(undrawn && hit_trace_undrawn(g_last_hit_component, &owner))) return true;
         // Out of look-past budget and STILL on something passable: no hit, exactly as EyeTrace's
         // run_trace answers the same case. Reporting it as a surface put the reticule and the scope
         // focus on an invisible cylinder further out while the head block saw clear space.
         if (pass >= kPassMax) { g_last_hit_component = nullptr; return false; }
         ig[n++] = owner;
     }
+}
+
+bool hit_trace(const Vec3& start, const Vec3& end,
+               API::UObject* const* ignore, int ignore_count, Vec3* out_hit) {
+    return hit_trace_impl(start, end, ignore, ignore_count, out_hit, true);
+}
+
+bool hit_trace_solid(const Vec3& start, const Vec3& end,
+                     API::UObject* const* ignore, int ignore_count, Vec3* out_hit) {
+    return hit_trace_impl(start, end, ignore, ignore_count, out_hit, false);
 }
 
 int hit_trace_passable_owners(const Vec3& start, const Vec3& end, API::UObject** out, int max_out) {
