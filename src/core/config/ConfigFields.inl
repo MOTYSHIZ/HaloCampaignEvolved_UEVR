@@ -1439,6 +1439,12 @@
     // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
     float tp_body_ik_lean = 45.0f;
     float tp_body_ik_waist = 8.0f;
+    // tpbodyikstretch: how far the waist may also stretch straight UP, cm, so a head carried higher than the body's
+    // (a tall player) keeps the chest on the arms instead of fading the fit out. 0 = fade as before.
+    float tp_body_ik_stretch = 60.0f;
+    // tpbodyturnat (DEV, with tpbodyclips): standing, the legs turn in place with the game's own turn clip once the
+    // head is this many degrees from where the feet face.
+    float tp_body_turn_at = 50.0f;
     // worldscalefollow: rig_scale follows UEVR's VR_WorldScale (100 x it), so the arms and the weapon
     // carry match the world UEVR draws. See features/worldscalefollow/WorldScaleFollow.hpp.
     int   world_scale_follow = 0;

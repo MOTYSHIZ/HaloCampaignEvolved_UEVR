@@ -43,6 +43,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyikmax")  == 0) { g_cfg.tp_body_ik_max = clampf((float)v, 0.0f, 150.0f); return true; }
     if (_stricmp(key, "tpbodyiklean") == 0) { g_cfg.tp_body_ik_lean = clampf((float)v, 0.0f, 90.0f); return true; }
     if (_stricmp(key, "tpbodyikwaist") == 0) { g_cfg.tp_body_ik_waist = clampf((float)v, 0.0f, 40.0f); return true; }
+    if (_stricmp(key, "tpbodyikstretch") == 0) { g_cfg.tp_body_ik_stretch = clampf((float)v, 0.0f, 150.0f); return true; }
+    if (_stricmp(key, "tpbodyturnat") == 0) { g_cfg.tp_body_turn_at = clampf((float)v, 10.0f, 170.0f); return true; }
     if (_stricmp(key, "tpbodyikfade") == 0) { g_cfg.tp_body_ik_fade = clampf((float)v, 0.0f, 100.0f); return true; }
     if (_stricmp(key, "tpbodyikrot")  == 0) { g_cfg.tp_body_ik_rot  = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyikpos")  == 0) { g_cfg.tp_body_ik_pos  = clampf((float)v, 0.0f, 1.0f); return true; }
@@ -312,7 +314,7 @@ struct State {
         uint32_t frames = 0, posed = 0, no_arms = 0, faded = 0, off = 0, degenerate = 0, failed = 0, witness_bad = 0, pelvis_moved = 0;
         uint32_t yawed = 0, moving = 0;
         double waist = 0, pelvis_h = 0, pelvis_v = 0, lean = 0, turn = 0, turn_want = 0, width_tp = 0, width_arms = 0,
-               shift_max = 0, reach_max = 0;
+               shift_max = 0, reach_max = 0, stretch = 0, stretch_max = 0;   // stretch: the waist taken straight up, cm
         uint32_t legs = 0, legs_clamped = 0, steps = 0;   // tpbodyfeet: frames the feet were ours, reach clamps, steps
         double yaw_fix = 0, yaw_fix_max = 0, head_lead = 0;   // degrees: the body turned off the game's facing; head vs body
         uint32_t tgt_seen = 0, tgt_head = 0, rshift = 0, rshift_skip = 0;   // head-built targets: seen, used; render carries
@@ -938,8 +940,15 @@ inline void abp_probe() {}
 // The planted feet (tpbodyfeet), after the pelvis is final: each foot stays put while the body stands and steps
 // only when the body's facing (the head's) or place leaves it behind, so the game's aim-driven turn-in-place and
 // roomscale's small walks no longer move the feet. Hip and knee bend to reach. Render only.
+#if HALO_VR_DEV
+// tpbodyclips (dev): this frame's legs, standing included, are the clips': the planted feet stand down.
+bool g_clips_own_feet = false;
+#endif
 void legs_frame(API::UObject* pc, double dt, bool have_body, double body_yaw) {
     if (g_cfg.tp_body_feet == 0 || s.legs_hidden) { s.feet = {}; return; }
+#if HALO_VR_DEV
+    if (g_clips_own_feet) { s.feet = {}; return; }
+#endif
     static const wchar_t* const kHip[2] = {L"Hip_L", L"Hip_R"};
     static const wchar_t* const kKnee[2] = {L"Knee_L", L"Knee_R"};
     static const wchar_t* const kAnkle[2] = {L"Ankle_L", L"Ankle_R"};
@@ -995,7 +1004,7 @@ struct ClipRun {
     std::vector<tpbody::ClipLocal> loc;
     std::vector<std::wstring> wname;
     ULONGLONG next_log = 0;
-    uint32_t frames = 0, on = 0, faded = 0, fail = 0, witness = 0;
+    uint32_t frames = 0, on = 0, faded = 0, fail = 0, witness = 0, walk_n = 0;
     double root_dev = 0.0, root_dev_max = 0.0, speed_sum = 0.0;
     double share[6] = {};
     // This frame's legs came from the clips in the body's own facing (yaw, a RIGHT vector's yaw): the facing turn
@@ -1007,19 +1016,34 @@ struct ClipRun {
     // stands still while the body walks over it, so its slowest frames (stance) should read near 0 whatever the pace.
     bool have_ank = false; D3 ank[2];
     std::vector<double> ank_v[2];
+    // Standing (a file with the idle): the game's idle plays by time in the facing the feet were put down in; when the
+    // head gets tpbodyturnat from it, the game's turn-in-place clip plays until the feet face the head.
+    bool stand_ok = false;               // the file has the idle and both turns
+    double wa = 0.0;                     // the clips' weight against the game's legs (fades out airborne or crouched)
+    double face_w = 0.0;                 // how much of the body's facing is the clips' (pose_frame's facing turn)
+    bool have_stand = false; double stand_yaw = 0.0;   // where the feet face standing (a RIGHT vector's yaw)
+    double idle_f = 0.0;                 // the idle's frame position
+    int turn = -1; double turn_f = 0.0, turn_from = 0.0, turn_goal = 0.0, tb = 0.0; bool turn_done = false;
+    bool have_head = false; double head_yaw = 0.0;      // last frame's head facing (pose_frame sets it)
+    std::vector<tpbody::ClipLocal> loc_idle, loc_turn;
+    uint32_t stand_on = 0, turns = 0, crouched = 0; double turn_sum = 0.0;
+    std::vector<double> ank_s[2];        // the shown feet's speed while standing on the clips
 };
 ClipRun g_clip;
 
 // Before the pose is copied again: where the shown ankles ended up last frame (after the turn and every other move).
 void clip_slip_sample(API::UObject* pc, double dt) {
     auto& C = g_clip;
-    if (g_cfg.tp_body_clips == 0 || !C.ok || !(C.w > 0.999) || !(dt > 0.0)) { C.have_ank = false; return; }
+    const bool walking = C.composed && C.w > 0.999;
+    const bool standing = C.composed && C.stand_ok && C.wa > 0.999 && !(C.w > 0.0);
+    if (g_cfg.tp_body_clips == 0 || !C.ok || !(walking || standing) || !(dt > 0.0)) { C.have_ank = false; return; }
     BoneXf a[2];
     if (!bone_get(pc, L"Ankle_L", &a[0]) || !bone_get(pc, L"Ankle_R", &a[1])) { C.have_ank = false; return; }
     for (int i = 0; i < 2; ++i) {
         if (C.have_ank) {
             const D3 d = a[i].loc - C.ank[i];
-            if (C.ank_v[i].size() < 4096) C.ank_v[i].push_back(std::sqrt(d.x * d.x + d.y * d.y) / dt);
+            auto& v = walking ? C.ank_v[i] : C.ank_s[i];
+            if (v.size() < 4096) v.push_back(std::sqrt(d.x * d.x + d.y * d.y) / dt);
         }
         C.ank[i] = a[i].loc;
     }
@@ -1058,18 +1082,33 @@ void clips_load() {
     g_clip.wname.clear();
     for (const auto& n : g_clip.set.bones) g_clip.wname.emplace_back(n.begin(), n.end());
     g_clip.loc.assign(g_clip.set.bones.size(), {});
+    g_clip.loc_idle.assign(g_clip.set.bones.size(), {});
+    g_clip.loc_turn.assign(g_clip.set.bones.size(), {});
+    g_clip.stand_ok = g_clip.set.idle >= 0 && g_clip.set.turn_l >= 0 && g_clip.set.turn_r >= 0;
     g_clip.ok = true;
-    API::get()->log_info("%s clips: loaded %zu clip(s) x %d bone(s) from %s (front %d/%d back %d/%d left %d right %d)", kTag,
+    auto turn_deg = [](const tpbody::ClipSet& cs, int c) {
+        return (c >= 0 && !cs.clips[(size_t)c].yaw_at.empty()) ? cs.clips[(size_t)c].yaw_at.back() * 57.29577951308232 : 0.0;
+    };
+    API::get()->log_info("%s clips: loaded %zu clip(s) x %d bone(s) from %s (front %d/%d back %d/%d left %d right %d; idle %d, "
+                         "turns %d (%.0f deg) / %d (%.0f deg): standing %s)", kTag,
                          g_clip.set.clips.size(), g_clip.set.nb(), path, g_clip.set.front_slow, g_clip.set.front_fast,
-                         g_clip.set.back_slow, g_clip.set.back, g_clip.set.left, g_clip.set.right);
+                         g_clip.set.back_slow, g_clip.set.back, g_clip.set.left, g_clip.set.right, g_clip.set.idle,
+                         g_clip.set.turn_l, turn_deg(g_clip.set, g_clip.set.turn_l), g_clip.set.turn_r,
+                         turn_deg(g_clip.set, g_clip.set.turn_r),
+                         g_clip.stand_ok ? "on the idle and the turns" : "the game's legs (an older file: no idle)");
 }
 
 void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn* in) {
-    if (g_cfg.tp_body_clips == 0) { g_clip.tried = false; g_clip.w = 0.0; g_clip.active = false; g_clip.have_prev = false; return; }
+    g_clips_own_feet = false;
+    g_clip.composed = false;
+    if (g_cfg.tp_body_clips == 0) {
+        g_clip.tried = false; g_clip.w = 0.0; g_clip.wa = 0.0; g_clip.active = false; g_clip.have_prev = false;
+        g_clip.have_stand = false; g_clip.turn = -1;
+        return;
+    }
     if (!g_clip.tried) clips_load();
     if (!g_clip.ok || s.legs_hidden) return;
     auto& C = g_clip;
-    C.composed = false;
     ++C.frames;
     // The biped's velocity, level and vertical, from the actor (not the pose, which this rewrites).
     auto* actor = body->get_outer();
@@ -1096,83 +1135,207 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     const double v_left = -(C.vel.x * std::cos(yaw) + C.vel.y * std::sin(yaw));
     const double sp = std::sqrt(v_fwd * v_fwd + v_left * v_left);
     const bool airborne = std::fabs(C.vel.z) > 150.0;
-    C.active = !airborne && (C.active ? sp > 40.0 : sp > 60.0);
+    BoneXf ped0;
+    if (!bone_get(pc, L"Pedestal", &ped0)) { ++C.fail; return; }
+    const double sc = ped0.scale.x;
+    const int nb = C.set.nb();
+    // Crouched: the game's pelvis sits well below the idle's (both above the Pedestal). The clips are all standing
+    // ones, so the game's legs stay.
+    bool crouch = false;
+    if (C.stand_ok) {
+        const double gz = (in->root.loc.z - ped0.loc.z) / (sc > 1e-6 ? sc : 1.0);
+        const double iz = C.set.clips[(size_t)C.set.idle].xf[6];   // frame 0, Root_M, loc z
+        crouch = iz - gz > 20.0;
+        if (crouch) ++C.crouched;
+    }
+    C.active = !airborne && !crouch && (C.active ? sp > 40.0 : sp > 60.0);
     constexpr double kFade = 0.18;
     if (dt > 0.0) C.w += (C.active ? 1.0 : -1.0) * dt / kFade;
     C.w = tpbody::clamp01(C.w);
-    if (!(C.w > 0.0)) { C.phase = 0.0; return; }
-    const double cyc = tpbody::clips_pick(C.set, v_fwd, v_left, &C.cw);
-    if (!(cyc > 1.0)) return;
-    if (C.active && dt > 0.0) C.phase = std::fmod(C.phase + sp * dt / cyc, 1.0);
-    if (!tpbody::clips_sample(C.set, C.cw, C.phase, C.loc.data())) return;
-    // World transforms from the Pedestal down (parents come first in the file).
-    const int nb = C.set.nb();
-    BoneXf ped;
-    if (!bone_get(pc, L"Pedestal", &ped)) { ++C.fail; return; }
-    const double sc = ped.scale.x;
-    // The clips step along the Pedestal's +X: turn the Pedestal so that axis is the body's forward, the frame the
-    // velocity was split in. The game's Pedestal faces the aim (or wherever it turns the biped while strafing).
-    {
-        const D3 px = tpbody::qrot(ped.rot, D3{1.0, 0.0, 0.0});
-        const double pf = std::atan2(px.y, px.x);
-        const double turn = tpbody::wrap_pi(fy - pf);
-        ped.rot = tpbody::qnorm(tpbody::qmul(tpbody::q_yaw(turn), ped.rot));
-        C.ped_off += tpbody::wrap_pi(pf - tpbody::fwd_yaw(base)) * 57.29577951308232;
-        C.ped_turn += std::fabs(turn) * 57.29577951308232; ++C.ped_n;
+    if (C.stand_ok) {
+        if (dt > 0.0) C.wa += (!airborne && !crouch ? 1.0 : -1.0) * dt / kFade;
+        C.wa = tpbody::clamp01(C.wa);
+    } else C.wa = 1.0;   // an older file: the walk alone, the game's legs standing
+    if (!(C.w > 0.0)) C.phase = 0.0;
+    if (!(C.wa > 0.0) || (!C.stand_ok && !(C.w > 0.0))) {
+        // The game's legs: the feet face the body when the clips come back.
+        C.have_stand = false; C.turn = -1; C.tb = 0.0;
+        return;
     }
+
+    // Standing: where the feet face, and the turn in place toward the head.
+    if (!C.have_stand) { C.have_stand = true; C.stand_yaw = yaw; C.turn = -1; C.tb = 0.0; }
+    double stand_face = C.stand_yaw;
+    if (C.stand_ok) {
+        if (C.w > 0.5) {
+            // Walking: the feet face the walk; a turn under way is dropped (the walk takes over from it).
+            C.turn = -1; C.tb = 0.0; C.stand_yaw = yaw;
+        } else {
+            const auto& idle = C.set.clips[(size_t)C.set.idle];
+            C.idle_f = std::fmod(C.idle_f + dt * idle.rate, (double)idle.frames);
+            if (C.turn >= 0) {
+                const auto& tc = C.set.clips[(size_t)C.turn];
+                if (!C.turn_done) {
+                    C.turn_f += dt * tc.rate;
+                    const double y = tpbody::clip_yaw_at(C.set, C.turn, C.turn_f);
+                    if (std::fabs(y) >= C.turn_goal || C.turn_f >= tc.frames - 1) {
+                        C.turn_done = true;
+                        C.stand_yaw = tpbody::wrap_pi(C.turn_from + y);
+                    }
+                }
+                // The turn eases in from the idle and back out to it.
+                constexpr double kTurnBlend = 0.12;
+                if (dt > 0.0) C.tb += (C.turn_done ? -1.0 : 1.0) * dt / kTurnBlend;
+                C.tb = tpbody::clamp01(C.tb);
+                if (C.turn_done && !(C.tb > 0.0)) C.turn = -1;
+            }
+            if (C.turn < 0 && C.have_head) {
+                const double need = tpbody::wrap_pi(C.head_yaw - C.stand_yaw);
+                if (std::fabs(need) > (double)g_cfg.tp_body_turn_at * 0.017453292519943) {
+                    // The clip that turns the same way (by its own Pedestal, not its name).
+                    int c = -1;
+                    for (int k : {C.set.turn_l, C.set.turn_r}) {
+                        const auto& ya = C.set.clips[(size_t)k].yaw_at;
+                        if (!ya.empty() && ya.back() * need > 0.0) c = k;
+                    }
+                    if (c >= 0) {
+                        C.turn = c; C.turn_f = 0.0; C.turn_from = C.stand_yaw; C.turn_goal = std::fabs(need);
+                        C.turn_done = false; C.tb = 0.0;
+                        ++C.turns; C.turn_sum += std::fabs(need) * 57.29577951308232;
+                    }
+                }
+            }
+            if (C.turn >= 0 && !C.turn_done)
+                stand_face = tpbody::wrap_pi(C.turn_from + tpbody::clip_yaw_at(C.set, C.turn, C.turn_f));
+            else stand_face = C.stand_yaw;
+            // The leash starts the next walk from where the feet face.
+            if (!(C.w > 0.0) && s.leash.have) s.leash.yaw = stand_face;
+        }
+    }
+
+    // The Pedestal turned so its +X is a facing's forward (the clips step along +X; the game's Pedestal faces the aim).
+    auto ped_facing = [&](double ryaw, double* turned) {
+        BoneXf p = ped0;
+        const D3 px = tpbody::qrot(p.rot, D3{1.0, 0.0, 0.0});
+        const double t = tpbody::wrap_pi(tpbody::fwd_yaw(ryaw) - std::atan2(px.y, px.x));
+        p.rot = tpbody::qnorm(tpbody::qmul(tpbody::q_yaw(t), p.rot));
+        if (turned != nullptr) *turned = t;
+        return p;
+    };
+    // World transforms from a Pedestal down (parents come first in the file).
+    auto fk = [&](const BoneXf& ped, const tpbody::ClipLocal* L, std::vector<BoneXf>& wx) {
+        for (int b = 0; b < nb; ++b) {
+            const BoneXf& par = C.set.parent[b] < 0 ? ped : wx[(size_t)C.set.parent[b]];
+            BoneXf o = par;
+            o.rot = tpbody::qnorm(tpbody::qmul(par.rot, L[b].rot));
+            o.loc = par.loc + tpbody::qrot(par.rot, L[b].loc * sc);
+            wx[(size_t)b] = o;
+        }
+    };
+    auto mix = [&](std::vector<BoneXf>& a, const std::vector<BoneXf>& b, double t) {   // a toward b by t
+        for (int k = 0; k < nb; ++k) {
+            a[(size_t)k].rot = tpbody::qslerp(a[(size_t)k].rot, b[(size_t)k].rot, t);
+            a[(size_t)k].loc = a[(size_t)k].loc + (b[(size_t)k].loc - a[(size_t)k].loc) * t;
+        }
+    };
+    auto game_legs = [&](std::vector<BoneXf>& g) {
+        for (int b = 0; b < nb; ++b) {
+            if (b == 0) g[0] = in->root;
+            else if (!bone_get(pc, C.wname[(size_t)b].c_str(), &g[(size_t)b])) return false;
+        }
+        return true;
+    };
+
+    // The walk, by the head-leashed frame.
     std::vector<BoneXf> wx((size_t)nb);
-    for (int b = 0; b < nb; ++b) {
-        const BoneXf& par = C.set.parent[b] < 0 ? ped : wx[(size_t)C.set.parent[b]];
-        BoneXf o = par;
-        o.rot = tpbody::qnorm(tpbody::qmul(par.rot, C.loc[b].rot));
-        o.loc = par.loc + tpbody::qrot(par.rot, C.loc[b].loc * sc);
-        wx[(size_t)b] = o;
+    double w = 0.0;
+    if (C.w > 0.0) {
+        const double cyc = tpbody::clips_pick(C.set, v_fwd, v_left, &C.cw);
+        if (cyc > 1.0) {
+            if (C.active && dt > 0.0) C.phase = std::fmod(C.phase + sp * dt / cyc, 1.0);
+            if (tpbody::clips_sample(C.set, C.cw, C.phase, C.loc.data())) {
+                double turned = 0.0;
+                const BoneXf pw = ped_facing(yaw, &turned);
+                const D3 px0 = tpbody::qrot(ped0.rot, D3{1.0, 0.0, 0.0});
+                C.ped_off += tpbody::wrap_pi(std::atan2(px0.y, px0.x) - tpbody::fwd_yaw(base)) * 57.29577951308232;
+                C.ped_turn += std::fabs(turned) * 57.29577951308232; ++C.ped_n;
+                fk(pw, C.loc.data(), wx);
+                w = C.w;
+                const size_t nc = C.cw.size() < 6 ? C.cw.size() : 6;
+                for (size_t i = 0; i < nc; ++i) C.share[i] += C.cw[i];
+                C.speed_sum += sp; ++C.walk_n;
+            }
+        }
     }
+    if (!C.stand_ok && !(w > 0.0)) return;
+    // Standing: the idle, the turn mixed in by its blend; an older file: the game's legs.
+    std::vector<BoneXf> fx((size_t)nb);
+    if (w < 1.0) {
+        if (C.stand_ok) {
+            if (!tpbody::clip_sample_at(C.set, C.set.idle, C.idle_f, C.loc_idle.data())) return;
+            fk(ped_facing(C.stand_yaw, nullptr), C.loc_idle.data(), fx);   // stand_yaw moves only when a turn ends
+            if (C.turn >= 0 && C.tb > 0.0) {
+                tpbody::ClipLocal pr;
+                if (tpbody::clip_sample_at(C.set, C.turn, C.turn_f, C.loc_turn.data(), &pr)) {
+                    const BoneXf pt = ped_facing(C.turn_from, nullptr);
+                    BoneXf pw = pt;
+                    pw.rot = tpbody::qnorm(tpbody::qmul(pt.rot, pr.rot));
+                    pw.loc = pt.loc + tpbody::qrot(pt.rot, pr.loc * sc);
+                    std::vector<BoneXf> tx((size_t)nb);
+                    fk(pw, C.loc_turn.data(), tx);
+                    mix(fx, tx, C.tb);
+                }
+            }
+            if (!(w > 0.0)) ++C.stand_on;
+        } else if (!game_legs(fx)) { ++C.fail; return; }
+        if (w > 0.0) mix(fx, wx, w);
+    } else fx = wx;
     // Witness: the rebuilt pelvis against the game's (both from the same Pedestal): a few cm of stride bob is right,
     // tens of cm would be a wrong frame.
     {
-        const double d = tpbody::len3(wx[0].loc - in->root.loc);
+        const double d = tpbody::len3(fx[0].loc - in->root.loc);
         C.root_dev += d; if (d > C.root_dev_max) C.root_dev_max = d; ++C.witness;
     }
-    // Crossfade with the game's legs, bone by bone in world space.
-    if (C.w < 0.999) {
+    // Crossfade with the game's legs (airborne, crouched), bone by bone in world space.
+    if (C.wa < 0.999) {
         ++C.faded;
-        for (int b = 0; b < nb; ++b) {
-            BoneXf g;
-            if (b == 0) g = in->root;
-            else if (!bone_get(pc, C.wname[(size_t)b].c_str(), &g)) { ++C.fail; return; }
-            wx[(size_t)b].rot = tpbody::qslerp(g.rot, wx[(size_t)b].rot, C.w);
-            wx[(size_t)b].loc = g.loc + (wx[(size_t)b].loc - g.loc) * C.w;
-        }
+        std::vector<BoneXf> g((size_t)nb);
+        if (!game_legs(g)) { ++C.fail; return; }
+        mix(g, fx, C.wa);
+        fx.swap(g);
     }
     // Parent first: each write is stored against its parent as it now stands.
     for (int b = 0; b < nb; ++b)
-        if (!bone_set(pc, C.wname[(size_t)b].c_str(), wx[(size_t)b])) { ++C.fail; return; }
+        if (!bone_set(pc, C.wname[(size_t)b].c_str(), fx[(size_t)b])) { ++C.fail; return; }
     // The spine, chest and shoulders ride the pelvis's move (not its sway: the chest fit sets their turn).
-    const D3 d = wx[0].loc - in->root.loc;
-    in->root = wx[0];
+    const D3 d = fx[0].loc - in->root.loc;
+    in->root = fx[0];
     in->spine1.loc = in->spine1.loc + d; in->spine2.loc = in->spine2.loc + d; in->chest.loc = in->chest.loc + d;
     in->sh_l = in->sh_l + d; in->sh_r = in->sh_r + d;
-    C.composed = true; C.yaw = yaw;
+    C.composed = true;
+    C.yaw = tpbody::wrap_pi(stand_face + tpbody::wrap_pi(yaw - stand_face) * w);
+    C.face_w = C.stand_ok ? C.wa : w;
+    g_clips_own_feet = C.stand_ok;
     ++C.on;
-    C.speed_sum += sp;
-    const size_t nc = C.cw.size() < 6 ? C.cw.size() : 6;
-    for (size_t i = 0; i < nc; ++i) C.share[i] += C.cw[i];
     const ULONGLONG t = GetTickCount64();
     if (t >= C.next_log) {
         C.next_log = t + 5000;
-        const double n = C.on > 0 ? (double)C.on : 1.0;
+        const double n = C.walk_n > 0 ? (double)C.walk_n : 1.0;
         const double sl = stance_speed(C.ank_v[0]), sr = stance_speed(C.ank_v[1]);
-        API::get()->log_info("%s clips: %u of %u frame(s) on (%u fading, %u failed), speed %.0f cm/s, pelvis vs game's %.1f cm avg "
+        const double tl = stance_speed(C.ank_s[0]), tr = stance_speed(C.ank_s[1]);
+        API::get()->log_info("%s clips: %u of %u frame(s) on (%u fading, %u failed), walking %u at %.0f cm/s, pelvis vs game's %.1f cm avg "
                              "%.1f max | share fs %.2f ff %.2f bs %.2f b %.2f l %.2f r %.2f | stance foot speed L %.0f R %.0f cm/s"
-                             " | Pedestal +X vs biped forward %.1f deg, turned %.1f deg",
-                             kTag, C.on, C.frames, C.faded, C.fail,
+                             " | Pedestal +X vs biped forward %.1f deg, turned %.1f deg | standing %u: %u turn(s) in place "
+                             "(mean %.0f deg), slowest-fifth foot speed L %.0f R %.0f cm/s; crouched %u",
+                             kTag, C.on, C.frames, C.faded, C.fail, C.walk_n,
                              C.speed_sum / n, C.witness ? C.root_dev / C.witness : 0.0, C.root_dev_max,
                              C.share[0] / n, C.share[1] / n, C.share[2] / n, C.share[3] / n, C.share[4] / n, C.share[5] / n, sl, sr,
-                             C.ped_n ? C.ped_off / C.ped_n : 0.0, C.ped_n ? C.ped_turn / C.ped_n : 0.0);
+                             C.ped_n ? C.ped_off / C.ped_n : 0.0, C.ped_n ? C.ped_turn / C.ped_n : 0.0,
+                             C.stand_on, C.turns, C.turns ? C.turn_sum / C.turns : 0.0, tl, tr, C.crouched);
         C.ped_off = C.ped_turn = 0.0; C.ped_n = 0;
-        C.ank_v[0].clear(); C.ank_v[1].clear();
-        C.frames = C.on = C.faded = C.fail = C.witness = 0; C.root_dev = C.root_dev_max = C.speed_sum = 0.0;
+        for (int i = 0; i < 2; ++i) { C.ank_v[i].clear(); C.ank_s[i].clear(); }
+        C.frames = C.on = C.faded = C.fail = C.witness = C.walk_n = C.stand_on = C.turns = C.crouched = 0;
+        C.root_dev = C.root_dev_max = C.speed_sum = C.turn_sum = 0.0;
         for (double& x : C.share) x = 0.0;
     }
 }
@@ -1288,17 +1451,27 @@ void pose_frame() {
             double anim_yaw = tpbody::wrap_pi(base_yaw + (s.have_hip_off ? s.hip_off : 0.0));
 #if HALO_VR_DEV
             // tpbodyclips: legs from the clips already face the body; weight their facing in by the crossfade.
-            if (g_clip.composed) anim_yaw = tpbody::wrap_pi(anim_yaw + tpbody::wrap_pi(g_clip.yaw - anim_yaw) * g_clip.w);
+            if (g_clip.composed) anim_yaw = tpbody::wrap_pi(anim_yaw + tpbody::wrap_pi(g_clip.yaw - anim_yaw) * g_clip.face_w);
+            g_clip.have_head = false;
 #endif
             const bool moving = s.speed > 30.0;
             if (have_arms && tpbody::yaw_of(in.tgt_r - in.tgt_l, &head_yaw)) {
                 body_yaw = tpbody::leash_step(&s.leash, head_yaw, dt, (double)g_cfg.tp_body_yaw_dead * 0.017453292519943,
                                               (double)g_cfg.tp_body_yaw_catch, moving);
                 have_body = true;
+#if HALO_VR_DEV
+                g_clip.have_head = true; g_clip.head_yaw = head_yaw;
+#endif
             } else if (s.leash.have) {
                 body_yaw = s.leash.yaw;
                 have_body = true;
             }
+#if HALO_VR_DEV
+            // Standing on the clips the body faces where the feet do (the chest fit turns the chest to the head);
+            // walking, that is the leash anyway.
+            if (g_clip.composed && g_clip.stand_ok && have_body)
+                body_yaw = tpbody::wrap_pi(body_yaw + tpbody::wrap_pi(g_clip.yaw - body_yaw) * g_clip.face_w);
+#endif
             const double fix = tpbody::wrap_pi(body_yaw - anim_yaw);
             D3 pivot;
             if (have_body && !(std::isfinite(fix) && comp_loc(body, &pivot))) have_body = false;
@@ -1345,6 +1518,7 @@ void pose_frame() {
     }
     in.lean_max_deg = (double)g_cfg.tp_body_ik_lean;
     in.waist_max = (double)g_cfg.tp_body_ik_waist;
+    in.stretch_up = (double)g_cfg.tp_body_ik_stretch;
     in.weight_rot = (double)g_cfg.tp_body_ik_rot;
     in.weight_pos = (double)g_cfg.tp_body_ik_pos;
     in.turn_max_deg = (double)g_cfg.tp_body_ik_turn;
@@ -1366,6 +1540,8 @@ void pose_frame() {
     if (s.chest.fade < 0.999) ++st.faded;
     if (s.chest.fade < 0.001) ++st.off;
     st.waist += tpbody::len3(o.waist);
+    st.stretch += o.stretch;
+    if (o.stretch > st.stretch_max) st.stretch_max = o.stretch;
     const double pel = tpbody::len3(o.pelvis);
     if (pel > 0.5) ++st.pelvis_moved;
     st.pelvis_h += std::sqrt(o.pelvis.x * o.pelvis.x + o.pelvis.y * o.pelvis.y);
@@ -1418,7 +1594,7 @@ void pose_keep() {
         const double n = st.posed > 0 ? (double)st.posed : 1.0;
         API::get()->log_info("%s chest pose, last 10 s: %u frame(s), %u fitted, %u without arms, %u degenerate, %u failed; "
                              "faded in %u (fully off in %u; largest reach past the bend %.1f cm); mean lean %.1f deg, turn "
-                             "%.1f deg (wanted %.1f), waist %.1f cm; pelvis moved in %u (mean %.1f cm across, %.1f cm up); "
+                             "%.1f deg (wanted %.1f), waist %.1f cm (stretched up %.1f avg, most %.1f); pelvis moved in %u (mean %.1f cm across, %.1f cm up); "
                              "largest waist+pelvis move %.1f cm; shoulder width body %.1f vs arms %.1f cm; witness misses %u; "
                              "body turned to the head in %u (%u moving): mean %.1f deg off the game's facing (most %.1f), "
                              "head %.1f deg off the body; feet planted in %u (%u reach-clamped), %u step(s); "
@@ -1426,7 +1602,7 @@ void pose_keep() {
                              "%.1f; common part %.1f fwd %.1f right %.1f up cm over %u matched frames); render carry in %u "
                              "(mean %.2f cm, most %.2f, %u skipped)",
                              kTag, st.frames, st.posed, st.no_arms, st.degenerate, st.failed, st.faded, st.off, st.reach_max,
-                             st.lean / n, st.turn / n, st.turn_want / n, st.waist / n, st.pelvis_moved, st.pelvis_h / n,
+                             st.lean / n, st.turn / n, st.turn_want / n, st.waist / n, st.stretch / n, st.stretch_max, st.pelvis_moved, st.pelvis_h / n,
                              st.pelvis_v / n, st.shift_max, st.width_tp / n, st.width_arms / n, st.witness_bad,
                              st.yawed, st.moving, st.yaw_fix / (st.yawed ? st.yawed : 1), st.yaw_fix_max,
                              st.head_lead / (st.yawed ? st.yawed : 1), st.legs, st.legs_clamped, st.steps,

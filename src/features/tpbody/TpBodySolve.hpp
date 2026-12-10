@@ -101,6 +101,10 @@ struct ChestIn {
     D3 world_up{0, 0, 1};
     double lean_max_deg = 45.0;   // how far the upper body may tilt from upright (0 = never)
     double waist_max = 8.0;       // how far the spine's base may move off the pelvis, cm (stretches the waist)
+    // How far the spine's base may also rise straight up off the pelvis, cm: a head carried higher than the body's
+    // (a tall player, a stand-up) stretches the waist and the chest keeps meeting the arms, instead of the fit
+    // fading out. Only what is left after this counts toward the fade. 0 = off.
+    double stretch_up = 0.0;
     // How much of the fit to take, against the game's animation: 0 = the animation alone, 1 = the fit alone.
     double weight_rot = 1.0;      // the chest's turn
     double weight_pos = 1.0;      // the chest's move (bend, waist, pelvis)
@@ -121,6 +125,7 @@ struct ChestOut {
     BoneXf root, spine1, spine2, chest;
     D3 shift;              // everything the fit needed beyond the turn and bend (= waist + pelvis), after weights
     D3 waist, pelvis;      // that shift, split: taken at the spine's base, and by the pelvis with the legs
+    double stretch = 0;    // the part of the waist taken straight up past waist_max (stretch_up), cm
     double turn_deg = 0;   // how far the chest turned (after the cap and weights)
     double turn_want_deg = 0;   // ...and how far the full fit wanted it to turn
     double lean_deg = 0;   // how far the upper body tilted from upright
@@ -242,10 +247,15 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, cons
         place(A);
     }
     const D3 r = r_use != nullptr ? *r_use : chest_goal - ch;   // r_use: the caller's (smoothed) move past the bend
-    const double rl = len3(r);
+    // Straight up, the waist stretches first (stretch_up); the rest of the move takes the ordinary waist cap.
+    const double up = dot3(r, in.world_up);
+    const double up_take = (in.stretch_up > 0.0 && up > 0.0) ? (up < in.stretch_up ? up : in.stretch_up) : 0.0;
+    const D3 r_rest = r - in.world_up * up_take;
+    const double rl = len3(r_rest);
     const double wmax = in.waist_max > 0.0 ? in.waist_max : 0.0;
-    const D3 waist = rl > wmax ? r * (wmax / rl) : r;
-    const D3 pelvis = r - waist;
+    const D3 waist_rest = rl > wmax ? r_rest * (wmax / rl) : r_rest;
+    const D3 waist = waist_rest + in.world_up * up_take;
+    const D3 pelvis = r_rest - waist_rest;
     o->root   = in.root;   o->root.loc   = in.root.loc + pelvis;
     o->spine1 = in.spine1; o->spine1.rot = qnorm(qmul(q1, in.spine1.rot)); o->spine1.loc = s1 + r;
     o->spine2 = in.spine2; o->spine2.rot = qnorm(qmul(q2, in.spine2.rot)); o->spine2.loc = s2 + r;
@@ -253,6 +263,7 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, cons
     o->shift = r;
     o->waist = waist;
     o->pelvis = pelvis;
+    o->stretch = up_take;
 }
 
 // The whole solve. `st` carries the smoothing between frames (nullptr = none); dt is the frame time in seconds and
@@ -281,7 +292,8 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
     // The full fit, to measure what it takes.
     ChestOut full;
     bend_spine(in, Tcap, goal_full, &full);
-    o.reach = len3(full.shift);   // what the bend cannot cover: the waist and pelvis would take it
+    // What the bend and the stretch cannot cover: the waist and pelvis would take it.
+    o.reach = len3(full.shift - in.world_up * full.stretch);
     if (!std::isfinite(o.reach)) { o.why = "the pose is not finite"; if (st) st->have = false; return o; }
     double fade = 1.0;
     if (in.fade_to > in.fade_from) fade = clamp01((in.fade_to - o.reach) / (in.fade_to - in.fade_from));
@@ -308,7 +320,8 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
     // With no move weight, the chest still turns about its own place (the turn alone, no bend).
     D3 goal = in.chest.loc + (goal_turned - in.chest.loc) * wp;
     // Belt and braces: the chest never moves farther than the fade's far edge plus what bending reaches.
-    const double lim = (in.fade_to > in.fade_from ? in.fade_to : in.fade_from) + len3(mid_now - in.spine1.loc);
+    const double lim = (in.fade_to > in.fade_from ? in.fade_to : in.fade_from) + len3(mid_now - in.spine1.loc)
+                       + (in.stretch_up > 0.0 ? in.stretch_up : 0.0);
     const double gl = len3(goal - in.chest.loc);
     if (gl > lim && gl > 1e-9) goal = in.chest.loc + (goal - in.chest.loc) * (lim / gl);
     bend_spine(in, Tf, goal, &o);
