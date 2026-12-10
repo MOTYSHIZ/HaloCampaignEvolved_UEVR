@@ -937,6 +937,12 @@
 # holds near his eyes until you cross the crouch line, then goes down with him.
 # -1 = off; 0 = never below his eyes; 10 (the default) leaves a little give.
 #heightleash=10
+# Auto height: how far your view may rise above Chief's own eyes, in game centimetres. Your real
+# height is scaled up by the world scale, so most players would otherwise stand taller than Chief.
+# With this, a tall player standing straight sees from his eyes, and ducking lowers the view once
+# your head is below his. -1 = off (your full height, as before); 0 (the default) = never above
+# his eyes.
+#heightcap=0
 # Auto height: a crouch you ask for with the stick shows in your view -- it goes down with Chief,
 # stays down for as long as he is crouched, and comes back up with him. That holds whether the
 # game's crouch is a toggle or a hold (its Hold to crouch setting). 0 = the old behaviour, where
