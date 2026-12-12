@@ -1488,13 +1488,17 @@ void pose_frame() {
     s.dbg.yaw_fix = 0.0;
     D3 arm_l, arm_r;
     const bool have_arms = arm_shoulders(&arm_l, &arm_r);
+    if (!have_arms) ++st.no_arms;
     in.tgt_l = arm_l; in.tgt_r = arm_r;
     s.fit_ok = false;
     bool head_refs = false;
-    if (have_arms) {
-        D3 hl, hr, lf, rt;
-        if (head_shoulders(&hl, &hr, s.fit_e, s.fit_have, &lf, &rt)) {
-            head_refs = true;
+    // The chest's targets. The head-built ones need no arms: a weapon swap takes the arms away for a frame, and the chest
+    // stays fitted through it instead of dropping to the game's pose and back.
+    bool have_tgt = have_arms;
+    D3 hl, hr, lf, rt;
+    if ((have_arms || g_cfg.tp_body_tgt != 0) && head_shoulders(&hl, &hr, s.fit_e, s.fit_have, &lf, &rt)) {
+        head_refs = true;
+        if (have_arms) {
             // Witness: how far the arms' shoulders sit from the head-built ones, and -- on frames where both shoulders
             // agree, which a one-sided clavicle slide never does -- the common part, in the head's level frame. A
             // constant common part would be an offset of UEVR's or ours that the head build does not reproduce.
@@ -1508,8 +1512,8 @@ void pose_frame() {
             ++s.st.tgt_seen;
             s.st.tgt_dev += dev;
             if (dev > s.st.tgt_dev_max) s.st.tgt_dev_max = dev;
-            if (g_cfg.tp_body_tgt != 0) { in.tgt_l = hl; in.tgt_r = hr; ++s.st.tgt_head; }
         }
+        if (g_cfg.tp_body_tgt != 0) { in.tgt_l = hl; in.tgt_r = hr; have_tgt = true; ++s.st.tgt_head; }
     }
 
     // How fast the body is moving (level), from its pelvis as the game posed it (before anything of ours): the
@@ -1528,8 +1532,8 @@ void pose_frame() {
     //   The animation's facing = the biped actor's yaw (it turns with the aim at once, so cancelling it leaves no
     //   lag) plus the hips' offset from it, low-passed: that keeps a turn-in-place but not the stride's hip sway,
     //   which, cancelled every frame, would slide a planted foot.
-    //   Without arms (unarmed, a weapon swap) there is no head facing: the body keeps its last one rather than
-    //   snapping back to the aim.
+    //   Without targets (no arms, and none built from the head) there is no head facing: the body keeps its last one
+    //   rather than snapping back to the aim.
     bool turned = false;
     bool have_body = false;   // a body facing from the head (or the last one)
     double body_yaw = 0.0;
@@ -1570,7 +1574,7 @@ void pose_frame() {
             g_clip.have_head = false;
 #endif
             const bool moving = s.speed > 30.0;
-            if (have_arms && tpbody::yaw_of(in.tgt_r - in.tgt_l, &head_yaw)) {
+            if (have_tgt && tpbody::yaw_of(in.tgt_r - in.tgt_l, &head_yaw)) {
                 body_yaw = tpbody::leash_step(&s.leash, head_yaw, dt, (double)g_cfg.tp_body_yaw_dead * 0.017453292519943,
                                               (double)g_cfg.tp_body_yaw_catch, moving);
                 have_body = true;
@@ -1605,7 +1609,7 @@ void pose_frame() {
                 const double fd = std::fabs(fix) * 57.29577951308232;
                 st.yaw_fix += fd;
                 if (fd > st.yaw_fix_max) st.yaw_fix_max = fd;
-                if (have_arms) st.head_lead += std::fabs(tpbody::wrap_pi(head_yaw - body_yaw)) * 57.29577951308232;
+                if (have_tgt) st.head_lead += std::fabs(tpbody::wrap_pi(head_yaw - body_yaw)) * 57.29577951308232;
             }
         }
     }
@@ -1625,9 +1629,8 @@ void pose_frame() {
             turned = true;   // Root_M is written on every path below
         }
     }
-    if (!have_arms) {
-        // No arms to meet: the game's pose, but still facing where the body last faced.
-        ++st.no_arms;
+    if (!have_tgt) {
+        // Nothing to meet: the game's pose, but still facing where the body last faced.
         s.chest = {};
         if (turned) bone_set(pc, L"Root_M", in.root);
         legs_frame(pc, dt, have_body, body_yaw);
@@ -1715,7 +1718,7 @@ void pose_keep() {
                              "largest waist+pelvis move %.1f cm; shoulder width body %.1f vs arms %.1f cm; witness misses %u; "
                              "body turned to the head in %u (%u moving): mean %.1f deg off the game's facing (most %.1f), "
                              "head %.1f deg off the body; feet planted in %u (%u reach-clamped), %u step(s); "
-                             "chest targets from the head in %u of %u (the arms' shoulders off them by mean %.1f cm, most "
+                             "chest targets from the head in %u (the arms' shoulders, seen in %u, off them by mean %.1f cm, most "
                              "%.1f; common part %.1f fwd %.1f right %.1f up cm over %u matched frames); render carry in %u "
                              "(mean %.2f cm, most %.2f, %u skipped)",
                              kTag, st.frames, st.posed, st.no_arms, st.degenerate, st.failed, st.faded, st.off, st.reach_max,
@@ -2166,11 +2169,7 @@ bool apply() {
     for (int i = 0; i < n.ns; ++i) {
         auto& sh = n.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
-        if (sh.vis_was != 1) set_visible(c, true);
         if (g_cfg.tp_body_shadow == 0 && sh.shadow_was == 1) { set_cast_shadow(c, false); sh.shadow_ours = true; }
-        API::get()->log_info("%s show %-34ls %ls vis %d->%d shadow %d->%d%s", kTag, class_name_of(c).c_str(),
-                             fname_of(c).c_str(), sh.vis_was, obj_bool(c, L"bVisible"), sh.shadow_was,
-                             obj_bool(c, L"CastShadow"), sh.on_root ? " (on the root)" : "");
     }
     n.have_body_loc = read_vec(body, L"RelativeLocation", n.body_loc_base);
     n.shadow_applied = g_cfg.tp_body_shadow;
@@ -2180,8 +2179,18 @@ bool apply() {
     n.next_keep = n.applied_at + 500;
     s = n;
     if (g_cfg.tp_body_aim_fwd_offset != 0.0f) write_offset(g_cfg.tp_body_aim_fwd_offset);
-    if (g_cfg.tp_body_ik != 0) pose_create();
+    // Fitted before it is shown: the game's own pose puts the chest in front of the eyes, and it would be drawn for a frame.
+    if (g_cfg.tp_body_ik != 0 && pose_create()) pose_frame();
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
+        if (sh.vis_was != 1) set_visible(c, true);
+        API::get()->log_info("%s show %-34ls %ls vis %d->%d shadow %d->%d%s", kTag, class_name_of(c).c_str(),
+                             fname_of(c).c_str(), sh.vis_was, obj_bool(c, L"bVisible"), sh.shadow_was,
+                             obj_bool(c, L"CastShadow"), sh.on_root ? " (on the root)" : "");
+    }
     shadows_apply(g_cfg.tp_body_shadow);
+    helmet_place();
     API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, %d shadow part(s), forward %.1f cm, biped %ls",
                          kTag, s.ns, s.nh, s.nsp, (double)s.fwd_applied, actor->get_full_name().c_str());
     return true;
