@@ -1428,18 +1428,18 @@
     // stride, 2026-12-08). 0 = the shortest arc always, as before. Measured afterwards: it never fired in a crouch walk,
     // so it was not the pop's cause; kept as a guard.
     int   tp_body_ik_keep = 1;
-    // tpbodycrouch: while the view is this low over the biped (eye height above its actor location, UE cm), the game's
+    // tpbodyhidebelow: while the view is this low over the biped (eye height above its actor location, UE cm), the game's
     // own first-person legs come back and the third-person body hides; it shows again 10 cm higher. 0 = never. The
     // crouched animation is too far from the head-built chest for the fit (a pop into the view every stride while
     // crouch-walking, 2026-12-08), and a crouched player looks at the legs, not the chest. Measured on Steam at world
     // scale 1.312: crouched 115-120, standing 150-210.
-    float tp_body_crouch = 135.0f;
+    float tp_body_hide_below = 135.0f;
     // tpbodybehindhead: how much further behind your head the pelvis and legs sit, real cm (scaled by world scale),
     // along the body's head-leashed facing; negative brings them forward. The chest still meets the arms.
     float tp_body_behind_head = 0.0f;
-    // tpbodybehindheadcrouch: while crouched low enough for the game's first-person legs (tpbodycrouch), how far back
+    // tpbodybehindheadcrouch: while crouched low enough for the game's first-person legs (tpbodyhidebelow), how far back
     // those legs sit, real cm (scaled by world scale), along the camera pawn's forward. They hang on the pawn, not on
-    // our body, so tpbodybehindhead never moves them. 0 = where the game puts them. With tpbodycrouch=0 (no swap) it
+    // our body, so tpbodybehindhead never moves them. 0 = where the game puts them. With tpbodyhidebelow=0 (no swap) it
     // places the third-person body instead, blended in from tpbodybehindhead as the eye goes down.
     float tp_body_behind_head_crouch = 0.0f;
     // tpbodyclips (DEV BUILDS ONLY): 1 = while walking, the legs play the game's own third-person walk clips chosen by

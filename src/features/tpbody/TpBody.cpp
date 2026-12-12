@@ -84,7 +84,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyikkeep") == 0)    { g_cfg.tp_body_ik_keep = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodylegs") == 0)      { g_cfg.tp_body_legs = (v != 0.0) ? 1 : 0; return true; }
-    if (_stricmp(key, "tpbodycrouch") == 0)    { g_cfg.tp_body_crouch = clampf((float)v, 0.0f, 250.0f); return true; }
+    if (_stricmp(key, "tpbodyhidebelow") == 0) { g_cfg.tp_body_hide_below = clampf((float)v, 0.0f, 250.0f); return true; }
     return false;
 }
 
@@ -353,7 +353,7 @@ struct State {
     Hidden hidden[kMaxParts]; int nh = 0;
     bool bone_ours[kNumBones] = {};
     bool legs_hidden = false;                 // tpbodylegs=0 applied
-    bool crouch_swapped = false;              // tpbodycrouch: the first-person legs are back, our parts hidden
+    bool crouch_swapped = false;              // tpbodyhidebelow: the first-person legs are back, our parts hidden
     double crouch_back = 0.0;                 // UE cm the first-person legs are moved back (tpbodybehindheadcrouch)
     ShadowPart sp[kMaxShadowParts]; int nsp = 0;    // tpbodyshadow=2's other casters
     int  sp_mode = -1;
@@ -1447,12 +1447,12 @@ bool eye_over_root(double* h) {
 }
 
 // How far behind the head the third-person body sits now, real cm. With the crouch swap on, the body is only ever seen
-// standing: tpbodybehindhead. With it off (tpbodycrouch=0), blended by eye height from tpbodybehindhead (standing, 150
+// standing: tpbodybehindhead. With it off (tpbodyhidebelow=0), blended by eye height from tpbodybehindhead (standing, 150
 // cm and up) to tpbodybehindheadcrouch (crouched, 120 and below), so it slides with the crouch instead of stepping.
 double behind_head_now() {
     const double stand = g_cfg.tp_body_behind_head, low = g_cfg.tp_body_behind_head_crouch;
     double h = 0.0;
-    if (g_cfg.tp_body_crouch > 0.0f || stand == low || !eye_over_root(&h)) return stand;
+    if (g_cfg.tp_body_hide_below > 0.0f || stand == low || !eye_over_root(&h)) return stand;
     constexpr double kStandEye = 150.0, kCrouchEye = 120.0;
     const double w = (std::max)(0.0, (std::min)(1.0, (kStandEye - h) / (kStandEye - kCrouchEye)));
     return stand + (low - stand) * w * w * (3.0 - 2.0 * w);
@@ -1612,7 +1612,7 @@ void pose_frame() {
     // tpbodybehindhead: the pelvis, and the legs with it, sits this far further behind the head along the body's own
     // facing (the head-leashed one, else the biped's), so a glance does not swing it. Real cm, scaled by the world
     // scale. The chest fit still meets the arms: the spine leans to reach them.
-    // With tpbodycrouch=0 the body stays shown while crouched, and tpbodybehindheadcrouch takes over as you go down.
+    // With tpbodyhidebelow=0 the body stays shown while crouched, and tpbodybehindheadcrouch takes over as you go down.
     const double behind = behind_head_now();
     if (behind != 0.0 && (have_body || have_base)) {
         const double fy = tpbody::fwd_yaw(have_body ? body_yaw : base_yaw);
@@ -2366,9 +2366,9 @@ void probe_run() {
 }
 #endif
 
-// tpbodycrouch: is the view low enough over the biped for the first-person legs? Hysteresis of 10 cm. Unknown = as it is.
+// tpbodyhidebelow: is the view low enough over the biped for the first-person legs? Hysteresis of 10 cm. Unknown = as it is.
 bool crouch_low() {
-    const float lim = g_cfg.tp_body_crouch;
+    const float lim = g_cfg.tp_body_hide_below;
     if (!(lim > 0.0f)) return false;
     double h = 0.0;
     if (!eye_over_root(&h)) return s.crouch_swapped;
