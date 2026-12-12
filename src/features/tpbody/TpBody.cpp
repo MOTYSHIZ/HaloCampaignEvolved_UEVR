@@ -708,6 +708,17 @@ double secs_since(const LARGE_INTEGER& then, const LARGE_INTEGER& now, const LAR
     return freq.QuadPart > 0 ? (double)(now.QuadPart - then.QuadPart) / (double)freq.QuadPart : 1e9;
 }
 
+// Has a view been drawn in the last quarter second? Without one there is no head to fit the chest to.
+bool head_recent() {
+    if (!g_head.have_rot) return false;
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    for (int i = 0; i < 2; ++i)
+        if (g_head.have[i] && secs_since(g_head.at[i], now, freq) < 0.25) return true;
+    return false;
+}
+
 // The shoulders the first-person arms hang from, built from the rendered head the way Player IK builds them
 // (PaletteArm.cpp: the neck pivot, then anchor_shoulder_to_torso's back / down / lateral in the head's LEVEL frame) --
 // without its clavicle slide, which moves one shoulder up to paclavicle toward an out-of-reach hand: shouldering a
@@ -2487,6 +2498,9 @@ void tpbody_game_tick_late() {
     if (!on || game_owned || g_in_menu.load()) return;
     const ULONGLONG t = GetTickCount64();
     if (t < s.next_try) return;
+    // The first fit needs the head: without it the chest would go to the arms' shoulders and then swing over. The view is
+    // recorded from the first frame drawn with the key on.
+    if (g_cfg.tp_body_ik != 0 && g_cfg.tp_body_tgt != 0 && !head_recent()) return;
     s.next_try = t + 1000;   // at most one resolve a second while it cannot apply
     apply();
 }
