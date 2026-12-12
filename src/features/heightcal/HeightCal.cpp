@@ -659,6 +659,7 @@ bool  g_cap_seen   = false;   // heightcap held it (the per-tick fallback only)
 // is re-measured, and then slowly; never with the head, so nothing is re-pinned per tick.
 float g_cap_off_m  = 0.0f;
 bool  g_cap_fixed  = false;   // this tick's target used it
+bool  g_cap_pinned = false;   // the per-tick cap ran last (no standing height yet): the fixed offset takes over from it
 
 // ---- PHYSICAL CROUCH (heightcrouch) -- see the block in height_tick. Game thread, except the two
 // atomics, which the XInput hook reads.
@@ -1168,17 +1169,19 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
     if (active) {
         // ---- heightcap, the fixed half -----------------------------------------------------
         //
-        // The first version enforced the cap each tick: origin.y pinned to hmd.y - heightcap / S
-        // whenever the head was above it -- for most players, always while standing. The pin is
-        // set on the tick (~32-60 Hz) and the eye drawn at render rate, so between ticks the view
-        // and every tracked hand moved with the head and snapped back at the next tick: a sawtooth
-        // reported as "jitter in both arms and the weapon when I translate my head". A constant
-        // offset has no clock: your head moves the view 1:1, ducking lowers it at once, and your
-        // measured standing head lands at his eye. Absolute mode only; seated and eyes modes, and
-        // absolute before a standing height exists, keep the per-tick cap below.
+        // A constant offset, not a pin of origin.y to the head: a pin is set on the tick and the eye
+        // drawn at render rate, so between ticks the view and every tracked hand move with the head
+        // and snap back at the next -- the arms and the weapon jitter. With an offset your head moves
+        // the view 1:1, ducking lowers it at once, and your measured standing head lands at his eye.
+        // Absolute mode only: seated and eyes modes are already placed at his eye by their own
+        // calibration. Until a standing height exists, the per-tick cap below stands in.
         g_cap_fixed = false;
         if (eff == MODE_ABSOLUTE && g_cfg.height_cap >= 0.0f && g_pc_have_ref && g_e_stand_have && K > 0.0f) {
             const float want = (std::max)(0.0f, g_pc_ref - (g_e_stand + g_cfg.height_cap) / K);
+            // Taking over from the per-tick cap: start from what it was taking off, so the view stays put.
+            if (g_cap_pinned)
+                g_cap_off_m = clampf(head_abs - (E_solve + g_cfg.height_cap) / K, 0.0f, want);
+            g_cap_pinned = false;
             constexpr float kCapRateMps = 0.10f;
             const float step = kCapRateMps * dt;
             const float d = want - g_cap_off_m;
@@ -1186,6 +1189,7 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
             g_cap_fixed = true;
         } else if (g_cfg.height_cap < 0.0f) {
             g_cap_off_m = 0.0f;
+            g_cap_pinned = false;
         }
         if ((eff == MODE_ABSOLUTE || (eff == MODE_SEATED && g_have_O)) && have_E) {
             V_target = K * (head_abs - (g_cap_fixed ? g_cap_off_m : 0.0f)) + ((eff == MODE_SEATED) ? g_O : 0.0f);
@@ -1236,8 +1240,10 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         // times the world scale, and at the shipped 1.312 any player whose eyes are above ~1.44 m
         // stands taller than Chief (his camera is ~189 cm), with his body visibly below them. Same
         // model as the leash: the eye at camera + S x (hmd.y - origin.y), so "at most heightcap above"
-        // is origin.y >= hmd.y - heightcap / S. It rides the camera too.
-        if (g_cfg.height_cap >= 0.0f && S > 0.0f && !g_cap_fixed) {
+        // is origin.y >= hmd.y - heightcap / S. It rides the camera too. Only until the fixed offset above
+        // has a standing height to work from: held for longer, a per-tick pin shakes the hands.
+        if (eff == MODE_ABSOLUTE && g_cfg.height_cap >= 0.0f && S > 0.0f && !g_cap_fixed) {
+            g_cap_pinned = true;
             const float lo = hmd.y - g_cfg.height_cap / S;
             if (g_out < lo) { g_out = lo; g_cap_seen = true; }
         }

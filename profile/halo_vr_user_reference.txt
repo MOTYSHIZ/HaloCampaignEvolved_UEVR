@@ -941,7 +941,8 @@
 # height is scaled up by the world scale, so most players would otherwise stand taller than Chief.
 # With this, the view is lowered by a fixed amount so your measured standing height sees from his
 # eyes, and every move of your head still moves it. -1 = off (your full height, as before); 0 (the
-# default) = standing straight puts you at his eyes.
+# default) = standing straight puts you at his eyes. Only with heightmode=absolute: the seated and
+# eyes modes already put you at his eyes when you calibrate.
 #heightcap=0
 # Auto height: a crouch you ask for with the stick shows in your view -- it goes down with Chief,
 # stays down for as long as he is crouched, and comes back up with him. That holds whether the

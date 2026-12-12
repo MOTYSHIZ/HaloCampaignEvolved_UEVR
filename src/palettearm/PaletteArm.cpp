@@ -1371,6 +1371,7 @@ std::atomic<std::uint32_t> s_solve_seq{0};
 constexpr int kSolveNote = 15;
 // origin xyz, recentre rotation xyzw, UE cm per metre (0 = not hung on the origin), aim hand xyz, support hand xyz, support ok
 std::atomic<float> s_solve_org[kSolveNote]{};
+std::atomic<long long> s_solve_ticks{0};   // when: a solve that stopped must not be carried on from
 
 void note_solve_origin(const TrackingSnapshot& t, bool anchored, float wscale) {
     const float v[kSolveNote] = {t.standing_origin.x, t.standing_origin.y, t.standing_origin.z,
@@ -1381,6 +1382,7 @@ void note_solve_origin(const TrackingSnapshot& t, bool anchored, float wscale) {
                                  t.support_valid ? 1.0f : 0.0f};
     s_solve_seq.fetch_add(1, std::memory_order_acq_rel);
     for (int i = 0; i < kSolveNote; ++i) s_solve_org[i].store(v[i], std::memory_order_relaxed);
+    s_solve_ticks.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
     s_solve_seq.fetch_add(1, std::memory_order_release);
 }
 
@@ -4528,6 +4530,9 @@ void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m)
 }
 
 bool palettearm_solve_note(SolveNote* out) {
+    const long long t = s_solve_ticks.load(std::memory_order_acquire);
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    if (t == 0 || std::chrono::duration<float>(std::chrono::steady_clock::duration(now - t)).count() > 0.25f) return false;
     float v[kSolveNote];
     for (int tries = 0; tries < 4; ++tries) {
         const std::uint32_t a = s_solve_seq.load(std::memory_order_acquire);

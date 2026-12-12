@@ -1424,14 +1424,12 @@
     float tp_body_tgt_fwd = 0.10f;
     // tpbodyikkeep: keep the capped chest turn and lean on the side they were on last frame. Past a cap, the fit is cut
     // back along the shortest arc, and that arc changes sides when the wanted rotation passes half a turn, so the chest
-    // jumped across the cap in one frame (suspected in the crouch walk, where the wanted turn ran past the cap every
-    // stride, 2026-12-08). 0 = the shortest arc always, as before. Measured afterwards: it never fired in a crouch walk,
-    // so it was not the pop's cause; kept as a guard.
+    // would jump across the cap in one frame. A guard: not seen to fire in normal walking. 0 = the shortest arc always.
     int   tp_body_ik_keep = 1;
     // tpbodyhidebelow: while the view is this low over the biped (eye height above its actor location, UE cm), the game's
     // own first-person legs come back and the third-person body hides; it shows again 10 cm higher. 0 = never. The
     // crouched animation is too far from the head-built chest for the fit (a pop into the view every stride while
-    // crouch-walking, 2026-12-08), and a crouched player looks at the legs, not the chest. Measured on Steam at world
+    // crouch-walking), and a crouched player looks at the legs, not the chest. Measured on Steam at world
     // scale 1.312: crouched 115-120, standing 150-210.
     float tp_body_hide_below = 135.0f;
     // tpbodybehindhead: how much further behind your head the pelvis and legs sit, real cm (scaled by world scale),
@@ -1444,7 +1442,7 @@
     float tp_body_behind_head_crouch = 0.0f;
     // tpbodyclips (DEV BUILDS ONLY): 1 = while walking, the legs play the game's own third-person walk clips chosen by
     // the body's velocity in its head-leashed frame, not the aim's. Needs halo_vr_tplegs_dev.bin in the profile, made
-    // from the player's own install (Tools\handrec\tplegs_export.py); the clips are the game's data and never ship.
+    // from the player's own install; the clips are the game's data and never ship.
     int   tp_body_clips = 0;
     // tpbodylegs: 1 = the body down to the feet; 0 = from the pelvis up. The legs play the game's walk, which follows
     // the aim, not the head (a sidestep when the gun points sideways, a turn in place when it sweeps).

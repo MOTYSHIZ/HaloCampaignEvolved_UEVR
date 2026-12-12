@@ -778,6 +778,7 @@ void rshift_undo() {
 // engine tick in between moved the biped and the camera by the same step, which the Body already took. Both ends are
 // the same eye as UEVR rendered it, so the eye offset cancels. The next tick takes the carry off before fitting again.
 void render_shift(int index, const D3& e_now) {
+    if (s.crouch_swapped) return;   // only its shadow shows, and the first-person legs' plates hang on the Body
     if (g_cfg.tp_body_render == 0 || !s.applied || !s.fit_ok || !s.fit_have[index] || !s.have_root_yaw) return;
     s.fit_ok = false;   // once per tick: a paused tick (a fault's reflection pause, a load) gets no carry at all
     auto* b = s.body.get();
@@ -1078,7 +1079,7 @@ void legs_frame(API::UObject* pc, double dt, bool have_body, double body_yaw) {
 }
 
 // tpbodyclips (DEV ONLY): the legs from the game's own third-person walk clips, chosen by the body's velocity in the
-// body's head-leashed frame instead of the aim's (TpBodyClips.hpp; docs\PLAYER_TORSO_FINDINGS.md section 9). Runs right
+// body's head-leashed frame instead of the aim's (TpBodyClips.hpp). Runs right
 // after the game's pose is copied: Root_M and the 22 leg bones are rebuilt from the Pedestal down, crossfaded with the
 // game's legs over kFade, and `in` is moved onto the new pelvis so the chest fit and the facing turn work on it.
 // Standing (below the walk threshold) and airborne the game's legs stay, with the planted feet as before.
@@ -1157,7 +1158,7 @@ void clips_load() {
     strncat_s(path, "halo_vr_tplegs_dev.bin", _TRUNCATE);
     FILE* f = nullptr;
     if (fopen_s(&f, path, "rb") != 0 || f == nullptr) {
-        API::get()->log_info("%s clips: no %s (make it with Tools\\handrec\\tplegs_export.py); the game's legs stay", kTag, path);
+        API::get()->log_info("%s clips: no %s (a dev-only file made from your own install); the game's legs stay", kTag, path);
         return;
     }
     std::vector<uint8_t> b;
@@ -1762,7 +1763,7 @@ void legs_apply(bool hide) {
 
 // tpbodybehindheadcrouch: while crouched the legs you see are the game's first-person ones, which hang on the camera
 // pawn's root, not our posed body -- so tpbodybehindhead never reached them, and their cut top (a hip stump) showed
-// under the eye. Moved back along the root's own forward (X), as tpbodyaimfwd moves the body; real cm scaled by the
+// under the eye. Moved back along the root's own forward (X), as tpbodyaimfwdoffset moves the body; real cm scaled by the
 // world scale. On the swap and on a change only, and back to their own place when the body returns.
 void crouch_legs_back(double back) {
     if (std::fabs(back - s.crouch_back) < 0.05) return;
@@ -1977,6 +1978,9 @@ void restore(const char* why, bool give_back_vis) {
     s = State{};
 }
 
+bool crouch_low();
+void crouch_swap(bool swap);
+
 bool piece_wanted(const std::wstring& mesh, const std::wstring& socket) {
     const std::wstring lm = lower(mesh), ls = lower(socket);
     for (const wchar_t* k : kSkipPieces)
@@ -2179,17 +2183,19 @@ bool apply() {
     n.next_keep = n.applied_at + 500;
     s = n;
     if (g_cfg.tp_body_aim_fwd_offset != 0.0f) write_offset(g_cfg.tp_body_aim_fwd_offset);
+    if (g_cfg.tp_body_legs == 0) legs_apply(true);   // before anything shows
     // Fitted before it is shown: the game's own pose puts the chest in front of the eyes, and it would be drawn for a frame.
     if (g_cfg.tp_body_ik != 0 && pose_create()) pose_frame();
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
-        if (sh.vis_was != 1) set_visible(c, true);
+        if (sh.vis_was != 1 && !(s.legs_hidden && sh.leg)) set_visible(c, true);
         API::get()->log_info("%s show %-34ls %ls vis %d->%d shadow %d->%d%s", kTag, class_name_of(c).c_str(),
                              fname_of(c).c_str(), sh.vis_was, obj_bool(c, L"bVisible"), sh.shadow_was,
                              obj_bool(c, L"CastShadow"), sh.on_root ? " (on the root)" : "");
     }
     shadows_apply(g_cfg.tp_body_shadow);
+    if (crouch_low()) crouch_swap(true);   // appearing while crouched: the body is never drawn
     helmet_place();
     API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, %d shadow part(s), forward %.1f cm, biped %ls",
                          kTag, s.ns, s.nh, s.nsp, (double)s.fwd_applied, actor->get_full_name().c_str());

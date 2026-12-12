@@ -3,7 +3,7 @@
 // The game walks its biped's legs the way the AIM faces. Here the walk is chosen instead by the body's velocity in the
 // body's own head-leashed frame: the four cardinal clips blended by direction, slow and fast blended by speed, one
 // shared phase advanced by distance so the feet stay planted at any pace. The clips are the game's data: they come from
-// a file made from the player's own install (Tools\handrec\tplegs_export.py, private), never from this repository.
+// a file made from the player's own install, never from this repository.
 // Standing, the game's idle plays by time and the game's turn-in-place clip turns the legs toward the head.
 // File: "TPLG", u32 version (1 or 2), u32 bone count; per bone u8 name length, i32 parent (-1 = Pedestal, else an
 // earlier bone), name; u32 clip count; per clip u8 name length, name, u32 frames, f32 cycle cm, f32 rate, i32

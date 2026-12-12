@@ -38,7 +38,7 @@ void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m)
 
 // Where the last solve of the live arms had the standing origin (room metres), the recentre rotation it used, and its
 // UE cm per room metre: what the render path needs to carry the arms when the origin moved since. And where it had the
-// two hands (room metres, the grip poses), for their own motion since. False = no solve yet, or one that does not hang
+// two hands (room metres, the grip poses), for their own motion since. False = no solve in the last 0.25 s, or one that does not hang
 // the hands on the origin. Any thread.
 struct SolveNote {
     Vec3  origin{}; Quat stage{}; float cm = 0.0f;
