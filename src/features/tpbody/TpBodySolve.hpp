@@ -80,6 +80,16 @@ inline DQ qpart(DQ q, double t) {
     const double k = std::sin(half) / s;
     return {q.x * k, q.y * k, q.z * k, std::cos(half)};
 }
+// qpart without taking the short way round: for a rotation built up step by step from none, which may pass half a turn.
+// There the short way flips sides, and a third of it lands somewhere else entirely.
+inline DQ qpart_on(DQ q, double t) {
+    const double w = q.w > 1.0 ? 1.0 : (q.w < -1.0 ? -1.0 : q.w);
+    const double s = std::sqrt(1.0 - w * w);
+    if (s < 1e-9) return {};
+    const double half = std::acos(w) * t;
+    const double k = std::sin(half) / s;
+    return {q.x * k, q.y * k, q.z * k, std::cos(half)};
+}
 inline double qangle_deg(DQ q) {
     const double w = std::fabs(q.w) > 1.0 ? 1.0 : std::fabs(q.w);
     return 2.0 * std::acos(w) * 57.29577951308232;
@@ -232,9 +242,11 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, cons
     D3 s2, ch;
     DQ q1, q2;
     auto place = [&](DQ A) {
+        // From no rotation at the start (A = T), on by each step: a chest folded close over the hips takes it past half a
+        // turn, and it must keep going the way it went or the spine jumps to the other side for a frame.
         const DQ D = qnorm(qmul(T, qconj(A)));
-        q1 = qnorm(qmul(qpart(D, 1.0 / 3.0), A));
-        q2 = qnorm(qmul(qpart(D, 2.0 / 3.0), A));
+        q1 = qnorm(qmul(qpart_on(D, 1.0 / 3.0), A));
+        q2 = qnorm(qmul(qpart_on(D, 2.0 / 3.0), A));
         s2 = s1 + qrot(q1, in.spine2.loc - in.spine1.loc);
         ch = s2 + qrot(q2, in.chest.loc - in.spine2.loc);
     };
