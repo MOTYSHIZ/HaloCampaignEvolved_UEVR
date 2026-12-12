@@ -111,8 +111,12 @@ const wchar_t* const kSkipPieces[] = { L"helmet", L"visor", L"head", L"neck", L"
 
 constexpr double kHiddenScale = 0.001;
 constexpr int kMaxParts = 24;
-constexpr double kHelmetNeck = 5.0;   // UE cm the head's caster reaches further down than the helmet, to meet the collar
+constexpr int kMaxShadowParts = 64;   // one gun alone has 13
 constexpr double kHelmetBack = 5.0;   // UE cm from the eyes back to the middle of the helmet (its shadow only)
+constexpr int    kHeadDrawnBeats = 2;      // looks (2 a second) they are drawn for: one that was never drawn never casts while hidden
+constexpr double kHeadOutOfView  = 100.0;  // UE cm further back until then: the helmet's rim would be in front of your eyes
+constexpr double kNeckHalf[3] = {8.0, 19.0, 10.0};   // the neck's caster, half sizes left/down/forward, UE cm: the eyes are inside it
+constexpr double kNeckDown = 8.0;     // ...and its middle below the eyes: it runs out under the helmet to the collar
 #if HALO_VR_DEV
 int g_helm_fwd = 0, g_helm_up = 0;       // the probe's helm:<forward>:<up>, UE cm: the helmet off the head, to see its shadow alone
 #endif
@@ -318,18 +322,23 @@ struct Shown {           // a third-person part made visible
 //   - SP_ARM / SP_GUN: the first-person arms, their armour and the gun in them cast. The engine switches dynamic shadows
 //     off in every part whose FirstPersonPrimitiveType is "first person", whatever its cast flags say, so that
 //     type is cleared as well. It only adds the first-person scale and field of view, which this mod switches off.
-//   - SP_HEAD: an invisible engine sphere, stretched to the helmet's size and down over the neck, casts on the rendered
-//     head. The undersuit's own head goes with the neck bone we hide, and so does the helmet, which hangs under it: it is
-//     left alone.
-enum ShadowKind { SP_ARM, SP_GUN, SP_HEAD, SP_GAME };
+//   - SP_GAMEGUN: the first-person gun brings a shadow stand-in of its own (BPC_FP_ShadowStaticMesh_C, a low-detail gun
+//     posed by the game): made invisible like the shadow body, or the gun has two shadows. Goes with its gun.
+//   - SP_HEAD: an invisible copy of the biped's helmet, and an engine sphere stretched into a neck under it, cast on the
+//     rendered head. The undersuit's own head goes with the neck bone we hide, and so does the biped's own helmet, which
+//     hangs under it: that one is left alone.
+enum ShadowKind { SP_ARM, SP_GUN, SP_HEAD, SP_GAME, SP_GAMEGUN };
+const char* shadow_kind_name(ShadowKind k) {
+    return k == SP_ARM ? "arm" : k == SP_GUN ? "gun" : k == SP_HEAD ? "helmet" : k == SP_GAME ? "game's shadow body" : "game's shadow gun";
+}
 struct ShadowPart {
     TrackedObject o;
     ShadowKind kind = SP_ARM;
     int  cast_was = -1, hidden_was = -1, dyn_was = -1, fp_was = -1, vis_was = -1;
     bool ours = false;
-    double size[3] = {}; bool have_size = false;      // SP_HEAD: the helmet mesh's half size, its own axes
-    TrackedObject ball; tpbody::D3 ball_at{};         // SP_HEAD: our caster, and where it was last put
-    int  ball_beats = 0;                              // SP_HEAD: looks since it was made (shadows_keep hides it on the 2nd)
+    double mid[3] = {}; bool have_mid = false;        // SP_HEAD: the middle of the helmet mesh, its own axes
+    TrackedObject head[2]; tpbody::D3 head_at[2]{};   // SP_HEAD: our casters (helmet, neck), and where each was last put
+    int  head_beats = 0;                              // SP_HEAD: looks since they were made (shadows_keep hides them at kHeadDrawnBeats)
 };
 struct Hidden {          // a first-person legs-layer part, scaled away
     TrackedObject o;
@@ -346,9 +355,10 @@ struct State {
     bool legs_hidden = false;                 // tpbodylegs=0 applied
     bool crouch_swapped = false;              // tpbodycrouch: the first-person legs are back, our parts hidden
     double crouch_back = 0.0;                 // UE cm the first-person legs are moved back (tpbodybehindheadcrouch)
-    ShadowPart sp[kMaxParts]; int nsp = 0;    // tpbodyshadow=2's other casters
+    ShadowPart sp[kMaxShadowParts]; int nsp = 0;    // tpbodyshadow=2's other casters
     int  sp_mode = -1;
     API::UObject* sp_gun = nullptr;           // the gun whose parts are in sp (compared, never read through)
+    int  sp_gun_beats = 0;                    // looks since it came into the arms
     int  shell_applied = -1;                  // tpbodyshell when applied (a change re-applies)
 #if HALO_VR_DEV
     ULONGLONG next_look = 0; std::wstring look_sig;   // the effect watch: visibility and material per part
@@ -1783,25 +1793,28 @@ void shadow_part_add(State& n, API::UObject* c, ShadowKind kind);
 // One part made a caster (or the game's shadow body hidden), or put back as it was.
 void shadow_part_set(ShadowPart& p, bool want) {
     auto* c = p.o.get(); if (c == nullptr || want == p.ours) return;
-    if (p.kind == SP_GAME) {
+    if (p.kind == SP_GAME || p.kind == SP_GAMEGUN) {
         if (want && p.vis_was != 1) return;
         set_visible(c, !want);
     } else if (p.kind == SP_HEAD) {
         if (want) {
-            if (!p.have_size) return;
-            auto* b = holster_marker_spawn_mesh(c->get_outer(), load_asset_by_path("/Engine/BasicShapes/Sphere.Sphere"), 0.01);
-            if (b == nullptr) return;
-            p.ball.set(b);
-            if (p.ball.empty()) return;
-            // Made visible, hidden once it has been drawn in its place (shadows_keep): one that starts out hidden never
-            // casts. Unseen meanwhile: the eyes are inside it, and its inside is not drawn.
-            set_cast_shadow(b, true);
-            set_cast_hidden_shadow(b, true);
-            p.ball_beats = 0;
-            p.ball_at = tpbody::D3{};   // not placed yet: the last one's place is not this one's
+            auto* pm = c->get_property_data<API::UObject*>(L"StaticMesh");
+            if (!p.have_mid || pm == nullptr || IsBadReadPtr(pm, sizeof(void*)) || *pm == nullptr) return;
+            API::UObject* mesh[2] = { *pm, load_asset_by_path("/Engine/BasicShapes/Sphere.Sphere") };
+            for (int i = 0; i < 2; ++i) {
+                auto* b = holster_marker_spawn_mesh(c->get_outer(), mesh[i], 0.01);
+                if (b == nullptr) continue;
+                p.head[i].set(b);
+                if (p.head[i].empty()) continue;
+                // Made visible, hidden once it has been drawn in its place (shadows_keep): one that starts out hidden never
+                // casts. Unseen meanwhile: the eyes are inside it, and its inside is not drawn.
+                set_cast_shadow(b, true);
+                set_cast_hidden_shadow(b, true);
+                p.head_at[i] = tpbody::D3{};   // not placed yet: the last one's place is not this one's
+            }
+            p.head_beats = 0;
         } else {
-            if (auto* b = p.ball.get()) destroy_component(b);
-            p.ball = TrackedObject{};
+            for (auto& h : p.head) { if (auto* b = h.get()) destroy_component(b); h = TrackedObject{}; }
         }
     } else {
         // The dynamic flag has no setter: the type's and the cast flag's setters below make the renderer read it.
@@ -1821,6 +1834,7 @@ void shadows_apply(int mode) {
     s.sp_mode = mode;
 }
 
+void gun_shadows_find(API::UObject* gun);
 // The gun in the arms changes: the old one's parts go back as they were, the new one's are taken. Compared twice a
 // second. The game may also set a part back (an equip): looked at on the same beat, written on a difference only.
 void shadows_keep() {
@@ -1829,11 +1843,11 @@ void shadows_keep() {
     if (gun != s.sp_gun) {
         int n = 0;
         for (int i = 0; i < s.nsp; ++i) {
-            if (s.sp[i].kind == SP_GUN) { shadow_part_set(s.sp[i], false); continue; }
+            if (s.sp[i].kind == SP_GUN || s.sp[i].kind == SP_GAMEGUN) { shadow_part_set(s.sp[i], false); continue; }
             if (n != i) s.sp[n] = s.sp[i];
             ++n;
         }
-        s.nsp = n; s.sp_gun = gun;
+        s.nsp = n; s.sp_gun = gun; s.sp_gun_beats = 0;
         auto* pr = gun != nullptr ? gun->get_property_data<API::UObject*>(L"RootComponent") : nullptr;
         if (pr != nullptr && !IsBadReadPtr(pr, sizeof(void*)) && *pr != nullptr) {
             API::UObject* gt[64]; const int ng = tree(*pr, gt, 64);
@@ -1845,18 +1859,27 @@ void shadows_keep() {
                 }
         }
     }
+    // The gun's shadow stand-in is made by the game at the equip, not with the gun: looked for until it has settled.
+    if (gun != nullptr && (s.sp_gun_beats < 10 || s.sp_gun_beats % 10 == 0)) gun_shadows_find(gun);
+    ++s.sp_gun_beats;
     for (int i = 0; i < s.nsp; ++i) {
         auto& p = s.sp[i];
-        auto* c = p.o.get(); if (c == nullptr || !p.ours) continue;
-        if (p.kind == SP_GAME) { if (obj_bool(c, L"bVisible") == 1) set_visible(c, false); }
+        auto* c = p.o.get(); if (c == nullptr) continue;
+        if (p.kind == SP_GAMEGUN && !p.ours && obj_bool(c, L"bVisible") == 1) { p.vis_was = 1; shadow_part_set(p, true); }
+        if (!p.ours) continue;
+        if (p.kind == SP_GAME || p.kind == SP_GAMEGUN) { if (obj_bool(c, L"bVisible") == 1) set_visible(c, false); }
         // A part added at runtime can stay at the map's origin: looked at on a later tick than it was placed.
         else if (p.kind == SP_HEAD) {
-            D3 at{};
-            auto* b = p.ball.get();
-            if (b != nullptr && ++p.ball_beats == 2) set_visible(b, false);
-            if (b != nullptr && comp_loc(b, &at) && tpbody::len3(at - p.ball_at) > 300.0) {
-                API::get()->log_info("%s shadow head is at (%.0f %.0f %.0f), not where it was put: removed", kTag, at.x, at.y, at.z);
-                destroy_component(b); p.ball = TrackedObject{}; p.have_size = false;
+            ++p.head_beats;
+            for (int h = 0; h < 2; ++h) {
+                D3 at{};
+                auto* b = p.head[h].get(); if (b == nullptr) continue;
+                if (p.head_beats == kHeadDrawnBeats) set_visible(b, false);
+                if (comp_loc(b, &at) && tpbody::len3(at - p.head_at[h]) > 300.0) {
+                    API::get()->log_info("%s shadow %s is at (%.0f %.0f %.0f), not where it was put: removed", kTag,
+                                         h == 0 ? "helmet" : "neck", at.x, at.y, at.z);
+                    destroy_component(b); p.head[h] = TrackedObject{};
+                }
             }
         }
         else if (p.kind != SP_HEAD && p.fp_was == 1 && fp_type(c) == 1) {
@@ -1866,31 +1889,39 @@ void shadows_keep() {
     }
 }
 
-// The head's caster on the rendered head, every tick, standing as the helmet would: that mesh stands with X to the
-// head's left, Y down and Z forward. Where its middle goes is from the eye: the eyes look out of its front.
+// The head's casters on the rendered head, every tick: the helmet standing as it is worn (that mesh stands with X to the
+// head's left, Y down and Z forward), the neck under it. Where they go is from the eye: the eyes look out of the front.
 void helmet_place() {
     if (s.sp_mode < 2 || !g_head.have_rot || !g_head.have[0] || !xf_layout_ok()) return;
     for (int i = 0; i < s.nsp; ++i) {
         auto& p = s.sp[i];
         if (p.kind != SP_HEAD || !p.ours) continue;
-        auto* c = p.ball.get(); if (c == nullptr) continue;
         const D3 eye = g_head.have[1] ? (g_head.e[0] + g_head.e[1]) * 0.5 : g_head.e[0];
         const Quat q = rotator_to_quat((float)g_head.pitch, (float)g_head.yaw, (float)g_head.roll);
         auto ax = [&](float x, float y, float z) { const Vec3 v = quat_rotate(q, Vec3{x, y, z}); return D3{v.x, v.y, v.z}; };
         const D3 fwd = ax(1, 0, 0), left = ax(0, -1, 0), down = ax(0, 0, -1);
-        BoneXf b;
-        b.rot = tpbody::q_from_axes(left, down, fwd);   // the helmet mesh's axes: X left, Y down, Z forward
-        b.loc = eye + fwd * -kHelmetBack + down * kHelmetNeck;
-        b.scale = D3{p.size[0] / 50.0, (p.size[1] + kHelmetNeck) / 50.0, p.size[2] / 50.0};   // the sphere's radius is 50
+        for (int h = 0; h < 2; ++h) {
+            auto* c = p.head[h].get(); if (c == nullptr) continue;
+            BoneXf b;
+            b.rot = tpbody::q_from_axes(left, down, fwd);
+            b.loc = eye + fwd * -(p.head_beats < kHeadDrawnBeats ? kHelmetBack + kHeadOutOfView : kHelmetBack);
+            if (h == 0) {
+                b.loc = b.loc + left * -p.mid[0] + down * -p.mid[1] + fwd * -p.mid[2];
+                b.scale = D3{1.0, 1.0, 1.0};
+            } else {
+                b.loc = b.loc + down * kNeckDown;
+                b.scale = D3{kNeckHalf[0] / 50.0, kNeckHalf[1] / 50.0, kNeckHalf[2] / 50.0};   // the sphere's radius is 50
+            }
 #if HALO_VR_DEV
-        b.loc = b.loc + fwd * (double)g_helm_fwd + D3{0, 0, (double)g_helm_up};
+            b.loc = b.loc + fwd * (double)g_helm_fwd + D3{0, 0, (double)g_helm_up};
 #endif
-        Call k(c, L"K2_SetWorldTransform");
-        auto* tp = k.prop(L"NewTransform", (size_t)g_xf.size);
-        if (tp == nullptr) return;
-        xf_write(k.p + tp->get_offset(), b);
-        k.run(c);
-        p.ball_at = b.loc;
+            Call k(c, L"K2_SetWorldTransform");
+            auto* tp = k.prop(L"NewTransform", (size_t)g_xf.size);
+            if (tp == nullptr) return;
+            xf_write(k.p + tp->get_offset(), b);
+            k.run(c);
+            p.head_at[h] = b.loc;
+        }
     }
 }
 
@@ -1951,8 +1982,12 @@ bool piece_wanted(const std::wstring& mesh, const std::wstring& socket) {
 }
 
 void shadow_part_add(State& n, API::UObject* c, ShadowKind kind) {
-    if (n.nsp >= kMaxParts) return;
-    auto& p = n.sp[n.nsp]; p.o.set(c);
+    if (n.nsp >= kMaxShadowParts) {
+        static bool told = false;
+        if (!told) { told = true; API::get()->log_info("%s shadow parts: more than %d, the rest keep the game's shadow", kTag, kMaxShadowParts); }
+        return;
+    }
+    auto& p = n.sp[n.nsp]; p = ShadowPart{}; p.o.set(c);
     if (p.o.empty()) return;
     p.kind = kind;
     p.cast_was = obj_bool(c, L"CastShadow");
@@ -1965,17 +2000,44 @@ void shadow_part_add(State& n, API::UObject* c, ShadowKind kind) {
         auto* bounds = pm != nullptr && !IsBadReadPtr(pm, sizeof(void*)) && *pm != nullptr
                      ? (*pm)->get_property_data<double>(L"ExtendedBounds") : nullptr;                     // middle, then half size
         if (bounds != nullptr && !IsBadReadPtr(bounds, sizeof(double) * 6)) {
-            p.have_size = true;
-            for (int i = 0; i < 3; ++i) { p.size[i] = bounds[3 + i]; p.have_size = p.have_size && p.size[i] > 5.0 && p.size[i] < 50.0; }
+            p.have_mid = true;
+            for (int i = 0; i < 3; ++i) {
+                p.mid[i] = bounds[i];
+                p.have_mid = p.have_mid && std::fabs(bounds[i]) < 50.0 && bounds[3 + i] > 5.0 && bounds[3 + i] < 50.0;
+            }
         }
     }
     API::get()->log_info("%s shadow part %-30ls %s: cast %d dynamic %d hidden-cast %d visible %d first-person type %d", kTag,
-                         class_name_of(c).c_str(), kind == SP_ARM ? "arm" : kind == SP_GUN ? "gun" : kind == SP_HEAD ? "helmet" : "game's shadow body",
+                         class_name_of(c).c_str(), shadow_kind_name(kind),
                          p.cast_was, p.dyn_was, p.hidden_was, p.vis_was, p.fp_was);
     if (kind == SP_HEAD)
-        API::get()->log_info("%s shadow head: helmet half size (%.1f %.1f %.1f)%s", kTag, p.size[0], p.size[1], p.size[2],
-                             p.have_size ? "" : " -- not readable: no head shadow");
+        API::get()->log_info("%s shadow head: helmet %ls, middle (%.1f %.1f %.1f)%s", kTag, static_mesh_name(c).c_str(), p.mid[0], p.mid[1],
+                             p.mid[2], p.have_mid ? "" : " -- not readable: no head shadow");
     ++n.nsp;
+}
+
+// The stand-ins the game made for this gun's shadow: under the gun, under the game's shadow body, or only in the gun's
+// own list of them.
+void gun_shadows_find(API::UObject* gun) {
+    auto take = [&](API::UObject* c) {
+        if (c == nullptr || !uobject_slot_valid(c) || class_name_of(c).find(L"_FP_Shadow") == std::wstring::npos) return;
+        for (int i = 0; i < s.nsp; ++i) if (s.sp[i].o.get() == c) return;
+        const int at = s.nsp;
+        shadow_part_add(s, c, SP_GAMEGUN);
+        if (s.nsp > at) shadow_part_set(s.sp[at], true);
+    };
+    API::UObject* t[64];
+    auto* pr = gun->get_property_data<API::UObject*>(L"RootComponent");
+    if (pr != nullptr && !IsBadReadPtr(pr, sizeof(void*)) && *pr != nullptr)
+        for (int i = 0, n = tree(*pr, t, 64); i < n; ++i) if (owned_by(t[i], gun)) take(t[i]);
+    const int had = s.nsp;
+    for (int k = 0; k < had; ++k)
+        if (auto* b = s.sp[k].kind == SP_GAME ? s.sp[k].o.get() : nullptr)
+            for (int i = 1, n = tree(b, t, 64); i < n; ++i) take(t[i]);
+    auto* list = gun->get_property_data<RawObjArray>(L"_ShadowMeshes");
+    if (list != nullptr && !IsBadReadPtr(list, sizeof(RawObjArray)) && list->num > 0 && list->num <= 64 && list->data != nullptr
+        && !IsBadReadPtr(list->data, sizeof(void*) * (size_t)list->num))
+        for (int i = 0; i < list->num; ++i) take(list->data[i]);
 }
 
 // Find the parts and change them. False = not this tick (logged once per few tries).
@@ -2279,7 +2341,7 @@ void probe_run() {
         if (c.rfind("dump", 0) == 0) { probe_dump(); continue; }
         char op[16] = {}; int n = -1, v = 0;
         if (sscanf_s(c.c_str(), "helm:%d:%d", &g_helm_fwd, &g_helm_up) == 2) {
-            for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind == SP_HEAD) if (auto* h = s.sp[i].ball.get()) {
+            for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind == SP_HEAD) for (auto& t : s.sp[i].head) if (auto* h = t.get()) {
                 D3 at{}, sc{}; comp_loc(h, &at); Call k(h, L"K2_GetComponentScale"); vec_ret(h, k, &sc);
                 API::get()->log_info("%s probe: helm %d %d, was at (%.0f %.0f %.0f) scale (%.3f %.3f %.3f) vis %d cast %d hcast %d", kTag, g_helm_fwd, g_helm_up,
                                      at.x, at.y, at.z, sc.x, sc.y, sc.z, obj_bool(h, L"bVisible"), obj_bool(h, L"CastShadow"), obj_bool(h, L"bCastHiddenShadow"));
