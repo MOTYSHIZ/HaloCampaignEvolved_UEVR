@@ -157,7 +157,8 @@
     // your view would reach the character's standing eye less heightleash, clamped to 0.5-0.85 of your
     // height. 0.8 since 2026-09-27, canonized from the author's headset settings (AUTO was the default
     // for a few hours before that; a fixed 0.5 was too deep). With heightleash 10 below, 0.8 is the
-    // value that felt smooth in the first headset test.
+    // value that felt smooth in the first headset test. Either way the line rises by what heightcap takes
+    // off the view, up to 0.85 (pc_line), so the cap does not lengthen the duck before he crouches.
     float height_crouch_frac = 0.8f;
     float height_crouch_band = 0.05f; // heightcrouchband (cm): how far above the line you stand back up (hysteresis)
     // STICK CROUCH SHOWS IN THE VIEW (HeightCal.cpp): from a stick crouch press until the character is

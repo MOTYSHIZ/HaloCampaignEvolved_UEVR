@@ -693,7 +693,7 @@ local TIPS = {
     heightmode = "Standing uses your real height above the floor. Seated lifts your view to Chief's height while you sit. "
               .. "Eyes at Chief's eye height uses the headset alone, for setups that report no floor.",
     heightcrouch = "Your standing height is measured while you stand still. Crouching with the stick pauses it until you stand up.",
-    heightcrouchfrac = "0.8 crouches Chief once your head drops below 80% of your standing height.",
+    heightcrouchfrac = "0.8 crouches Chief at 80% of your standing height, or a little sooner (up to 85%) if heightcap lowers your view.",
     aimwidgetgain = "The game's auto-exposure dims the crosshair along with the scenery; this fights it.",
     twohand = "Squeezing in the grab spot keeps the hold until you let go of the grip. One-handed weapons never two-hand.",
     scope = "Without the two-handed grip, the left trigger throws a grenade instead.",

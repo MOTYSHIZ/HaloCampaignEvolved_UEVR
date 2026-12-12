@@ -184,8 +184,8 @@ Three known causes:
 
 **My view is at the wrong height, or Chief crouches when I sit down.**
 Auto height (on by default) puts your view at your real head height above your real floor, and
-physical crouch crouches Chief whenever your head drops below 80% of your standing height. Both
-assume you play standing, so sitting down reads as a crouch.
+physical crouch crouches Chief whenever your head drops below about 80 to 85% of your standing
+height. Both assume you play standing, so sitting down reads as a crouch.
 
 - **Playing seated:** on the **Halo VR** menu, pick the **Seated** controls preset, or set **How you
   play** to **Seated** on the **Height and crouch** page (`heightmode=seated`), or untick **Physical

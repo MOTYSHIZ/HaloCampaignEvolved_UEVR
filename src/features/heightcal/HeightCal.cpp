@@ -690,19 +690,31 @@ float g_esolve_bt    = 1.0f;    // seconds since that switch
 bool  g_pc_watch     = false;   // physical crouch just let go: is he seen standing after it? (log only)
 float g_pc_watch_t   = 0.0f;
 
-// The physical crouch line, real metres above the floor. heightcrouchfrac > 0: that fraction of your
-// standing head, as before. 0 (the default) = AUTO: the head height at which your view would sink
-// below the character's standing eye less heightleash -- exactly where the leash would start holding
-// it. The character then crouches as your view reaches him, instead of after a stretch of ducking with
-// the view held still (which is why only ~0.8 felt smooth with a fixed fraction). It also adapts to
-// your height against his. Clamped to 0.5-0.85 of your standing head: below 0.85 so looking down at
-// the floor never crouches you, above 0.5 so a very low character eye cannot demand a squat.
+// The highest the crouch line goes, as a fraction of your standing head. Much higher and
+// looking down at the floor would crouch you.
+constexpr float kPcLineMax = 0.85f;
+
+// The physical crouch line, real metres above the floor. heightcrouchfrac > 0 (the default, 0.8): that
+// fraction of your standing head. 0 = AUTO: the head height at which your view would sink below the
+// character's standing eye less heightleash -- exactly where the leash would start holding it. The
+// character then crouches as your view reaches him, instead of after a stretch of ducking with the
+// view held still. It also adapts to your height against his. Never below 0.5 of your standing head,
+// so a very low character eye cannot demand a squat.
+//
+// Both rise by what heightcap takes off your view. A lowered view reaches the leash that much sooner,
+// so a line left where it was would add the same distance to the stretch with the view held still.
+// Limited to kPcLineMax (or to your own heightcrouchfrac, if that is higher): for a tall player the
+// offset alone would put the line at their standing height.
 float pc_line(float K) {
     const float ref = g_pc_ref;
-    if (g_cfg.height_crouch_frac > 0.0f) return g_cfg.height_crouch_frac * ref;
+    const float cap = g_cap_fixed ? g_cap_off_m : 0.0f;
+    if (g_cfg.height_crouch_frac > 0.0f) {
+        const float frac = g_cfg.height_crouch_frac;
+        return (std::min)(frac * ref + cap, (std::max)(frac, kPcLineMax) * ref);
+    }
     if (!g_e_stand_have || !(K > 0.0f)) return 0.5f * ref;   // his eye not measured yet: deliberately deep
     const float give = (g_cfg.height_leash > 0.0f) ? g_cfg.height_leash : 0.0f;
-    return clampf((g_e_stand - give) / K, 0.5f * ref, 0.85f * ref);
+    return clampf((g_e_stand - give) / K + cap, 0.5f * ref, kPcLineMax * ref);
 }
 
 long long steady_ms() {
@@ -955,9 +967,10 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
     // Crouching in this game is a BUTTON, and it moves the simulated player -- the hitbox, what you
     // fit under, where you are shot from -- while ducking in the room only ever moved the camera
     // (the leash note in Config.hpp makes exactly that point). This joins them: below
-    // heightcrouchfrac of your standing head height the crouch button is held for you, and it is let
-    // go once you rise heightcrouchband above that line. The band is what stops it chattering while
-    // your head hovers at the line.
+    // the crouch line (pc_line: heightcrouchfrac of your standing head height, raised by what heightcap
+    // takes off your view) the crouch button is held for you, and it is let go once you rise
+    // heightcrouchband above that line. The band is what stops it chattering while your head hovers
+    // at the line.
     //
     // ABSOLUTE MODE WITH A KNOWN FLOOR ONLY. A fraction of your height needs the floor: in eyes mode
     // the pose origin is not the floor, and seated there is nothing to crouch from. Any closed gate
@@ -969,7 +982,8 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
     // line down after it. Calibrate height (or heightkey) forgets it and re-learns.
     //
     // Scale-free: head_abs and the reference are both real metres above the real floor, so the
-    // line is the same fraction of your height whatever VR_WorldScale is.
+    // fraction is of your height whatever VR_WorldScale is. Only heightcap's share of the line depends
+    // on the scale, because the scale decides how far above his eye your view would stand.
     // The player's OWN crouch input -- the stick-down remap or a bound crouch button -- as the XInput hook
     // saw it BEFORE physical crouch added its own press, so this is never us. Stale after 250 ms.
     const long long sc_age = steady_ms() - g_stick_crouch_ms.load(std::memory_order_relaxed);
@@ -1009,8 +1023,9 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
                 g_pc_ref = p90;
                 g_pc_have_ref = true;
                 const float line = pc_line(K);
-                hlog("HEIGHT CROUCH: standing head %.3f m above the floor -> crouch below %.3f m, stand above %.3f m",
-                     g_pc_ref, line, line + g_cfg.height_crouch_band);
+                hlog("HEIGHT CROUCH: standing head %.3f m above the floor -> crouch below %.3f m, stand above %.3f m%s",
+                     g_pc_ref, line, line + g_cfg.height_crouch_band,
+                     g_cfg.height_cap >= 0.0f ? " (both rise as heightcap lowers the view; the status line shows them live)" : "");
             }
         }
         if (g_pc_win.size() > 4096) { g_pc_win.clear(); g_pc_win_t = 0.0f; }

@@ -929,7 +929,9 @@
 # Physical crouch: where the line is, as a fraction of your standing head height. 0.8 (the default)
 # crouches Chief once your head drops below 80% of it; 0.5 = half, deeper. Or 0 = automatic: Chief
 # crouches when your view would reach his standing eyes (less heightleash), fitted to your height
-# against his. Physical crouch pauses if you crouch with the stick; stand up to bring it back.
+# against his. If heightcap lowers your view, Chief crouches sooner by the same amount, but not above
+# 85% unless you set a higher number here. Physical crouch pauses if you crouch with the stick; stand
+# up to bring it back.
 #heightcrouchfrac=0.8
 # Auto height: how far your view may drop below Chief's own eyes, in game centimetres, before it
 # stops following your head down -- so ducking cannot put your view inside his body. It follows
