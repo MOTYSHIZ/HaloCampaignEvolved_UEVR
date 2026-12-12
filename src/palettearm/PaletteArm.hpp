@@ -37,9 +37,14 @@ bool palettearm_parse_key(const char* key, double value);
 void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m);
 
 // Where the last solve of the live arms had the standing origin (room metres), the recentre rotation it used, and its
-// UE cm per room metre: what the render path needs to carry the arms when the origin moved since. False = no solve yet,
-// or one that does not hang the hands on the origin. Any thread.
-bool palettearm_solve_origin(Vec3* origin_room, Quat* stage, float* cm_per_metre);
+// UE cm per room metre: what the render path needs to carry the arms when the origin moved since. And where it had the
+// two hands (room metres, the grip poses), for their own motion since. False = no solve yet, or one that does not hang
+// the hands on the origin. Any thread.
+struct SolveNote {
+    Vec3  origin{}; Quat stage{}; float cm = 0.0f;
+    Vec3  aim{}, support{}; bool support_ok = false;
+};
+bool palettearm_solve_note(SolveNote* out);
 
 // THE HAND POSE FILE (halo_vr_handposes.json; format in HandPoseJson.hpp). init stores the path,
 // writes the built-in poses there if the player has no file (never overwrites one), and loads it;

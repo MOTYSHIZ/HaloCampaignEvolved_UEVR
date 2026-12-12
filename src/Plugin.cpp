@@ -7177,7 +7177,7 @@ OriginCarry g_carry_arms, g_carry_shell;
 // The solve the arms on screen were posed by. The mesh reads the palette early in the engine tick, before that tick's
 // own solve, so it is the last one made when the tick starts: measured, the drawn gun always carries the origin of the
 // frame before.
-struct DrawnSolve { bool ok = false; Vec3 origin{}; Quat stage{}; float cm = 0.0f; };
+struct DrawnSolve { bool ok = false; SolveNote n{}; };
 DrawnSolve g_drawn_solve;
 
 void origin_carry_set(OriginCarry& c, API::UObject* comp, const Vec3& want) {
@@ -7199,7 +7199,7 @@ void origin_carry_set(OriginCarry& c, API::UObject* comp, const Vec3& want) {
 // Before anything on the tick reads the arms: they are back where the game has them, and the solve they will be drawn
 // with this frame is noted.
 void origin_carry_tick_start() {
-    g_drawn_solve.ok = g_cfg.pa_origin_carry && palettearm_solve_origin(&g_drawn_solve.origin, &g_drawn_solve.stage, &g_drawn_solve.cm);
+    g_drawn_solve.ok = g_cfg.pa_origin_carry && palettearm_solve_note(&g_drawn_solve.n);
     if (g_carry_arms.comp != nullptr) {
         if (rig_component_alive() && rig_tracked_component() == g_carry_arms.comp)
             rig_set_location(g_carry_arms.comp, g_carry_arms.rel[0], g_carry_arms.rel[1], g_carry_arms.rel[2]);
@@ -7212,14 +7212,35 @@ void origin_carry_tick_start() {
     }
 }
 
+// How far BOTH hands moved through the room since the solve on screen was made (pahandcarry), metres: the part of the
+// move they share, axis by axis. Walking, leaning or crouching moves the head and both hands together, and the view is
+// drawn from the head's newest pose; the arms trail it by a frame whose length varies, which is seen as shaking. Only
+// the shared part, because the mesh moves as one piece: a hand moving alone must not drag the other with it.
+Vec3 hands_shared_motion() {
+    const SolveNote& n = g_drawn_solve.n;
+    const bool lefty = g_cfg.aim_left_hand != 0;
+    const int32_t ai = lefty ? API::VR::get_left_controller_index() : API::VR::get_right_controller_index();
+    const int32_t si = lefty ? API::VR::get_right_controller_index() : API::VR::get_left_controller_index();
+    Vec3 p{}; Quat q{};
+    if (ai < 0 || !get_pose(ai, &p, &q, /*use_aim=*/false)) return Vec3{};
+    const Vec3 a{p.x - n.aim.x, p.y - n.aim.y, p.z - n.aim.z};
+    if (!n.support_ok || si < 0 || !get_pose(si, &p, &q, /*use_aim=*/false)) return Vec3{};
+    const Vec3 b{p.x - n.support.x, p.y - n.support.y, p.z - n.support.z};
+    auto shared = [](float x, float y) { return x * y <= 0.0f ? 0.0f : (std::fabs(x) < std::fabs(y) ? x : y); };
+    const Vec3 m{shared(a.x, b.x), shared(a.y, b.y), shared(a.z, b.z)};
+    const float m2 = m.x * m.x + m.y * m.y + m.z * m.z;
+    return std::isfinite(m2) && m2 < 0.15f * 0.15f ? m : Vec3{};   // more in one frame is a tracking jump: the next solve has it
+}
+
 // The move the arms need now: both are measured from the origin, so a hand solved from the old origin sits
 // (old - new) short of where the view, drawn from the new one, shows it. UE cm, world.
 bool origin_carry_wanted(float body_yaw_deg, Vec3* out) {
     if (!g_drawn_solve.ok) return false;
-    const Vec3 solved = g_drawn_solve.origin;
-    const float cm = g_drawn_solve.cm;
+    const Vec3 solved = g_drawn_solve.n.origin;
+    const float cm = g_drawn_solve.n.cm;
     const Vec3 now = halo::rendered_standing_origin();
-    const Vec3 d = quat_rotate(g_drawn_solve.stage, Vec3{solved.x - now.x, solved.y - now.y, solved.z - now.z});
+    const Vec3 hm = g_cfg.pa_hand_carry ? hands_shared_motion() : Vec3{};
+    const Vec3 d = quat_rotate(g_drawn_solve.n.stage, Vec3{solved.x - now.x + hm.x, solved.y - now.y + hm.y, solved.z - now.z + hm.z});
     const float f = -d.z * cm, r = d.x * cm, u = d.y * cm;
     const float m2 = f * f + r * r + u * u;
     if (!std::isfinite(m2) || m2 > 100.0f * 100.0f) return false;   // a recentre across the room: the next solve has it

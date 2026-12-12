@@ -4294,6 +4294,11 @@ struct Config {
     // origin still. The render callback moves the mesh by the origin's change since the solve, and the next tick takes
     // it off again. Needs pameshbody. DEV KEY paorigincarry. 0 = off.
     bool  pa_origin_carry = true;
+    // ...AND WITH THE MOVE BOTH HANDS SHARE. The arms on screen were solved a frame ago, from the hands as they were then;
+    // the view is drawn from the head's newest pose. So when you move your whole upper body the arms and gun trail it by a
+    // frame, and frames are not all the same length: they shake. The render callback adds the part of the hands' own move
+    // since the solve that both have in common. Needs paorigincarry. DEV KEY pahandcarry. 0 = off.
+    bool  pa_hand_carry   = true;
     // THE WEAPON IS CARRIED BY THE UeRig SOLUTION (2026-09-16, second headset run: "make the weapon
     // track the same way relative to my controller as it does in rig mode ... that would respect my
     // calibrations"). The rig block still solves where rig mode would put the gun every tick -- the

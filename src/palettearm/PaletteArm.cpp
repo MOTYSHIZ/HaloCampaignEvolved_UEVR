@@ -1366,16 +1366,21 @@ void hand_rec_frame(const pa::PaletteAccess& access) {
 #endif
 }
 
-// The last live solve's standing origin, for palettearm_solve_origin. Odd = being written.
+// What the last live solve was made from, for palettearm_solve_note. Odd = being written.
 std::atomic<std::uint32_t> s_solve_seq{0};
-std::atomic<float> s_solve_org[8]{};   // origin xyz, recentre rotation xyzw, UE cm per metre (0 = not hung on the origin)
+constexpr int kSolveNote = 15;
+// origin xyz, recentre rotation xyzw, UE cm per metre (0 = not hung on the origin), aim hand xyz, support hand xyz, support ok
+std::atomic<float> s_solve_org[kSolveNote]{};
 
 void note_solve_origin(const TrackingSnapshot& t, bool anchored, float wscale) {
-    const float v[8] = {t.standing_origin.x, t.standing_origin.y, t.standing_origin.z,
-                        t.stage_rotation.x, t.stage_rotation.y, t.stage_rotation.z, t.stage_rotation.w,
-                        anchored ? wscale * 100.0f : 0.0f};
+    const float v[kSolveNote] = {t.standing_origin.x, t.standing_origin.y, t.standing_origin.z,
+                                 t.stage_rotation.x, t.stage_rotation.y, t.stage_rotation.z, t.stage_rotation.w,
+                                 anchored ? wscale * 100.0f : 0.0f,
+                                 t.aim_grip_position.x, t.aim_grip_position.y, t.aim_grip_position.z,
+                                 t.support_grip_position.x, t.support_grip_position.y, t.support_grip_position.z,
+                                 t.support_valid ? 1.0f : 0.0f};
     s_solve_seq.fetch_add(1, std::memory_order_acq_rel);
-    for (int i = 0; i < 8; ++i) s_solve_org[i].store(v[i], std::memory_order_relaxed);
+    for (int i = 0; i < kSolveNote; ++i) s_solve_org[i].store(v[i], std::memory_order_relaxed);
     s_solve_seq.fetch_add(1, std::memory_order_release);
 }
 
@@ -4522,19 +4527,22 @@ void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m)
     *lateral_m = s_arm_tuning.shoulder_lateral_m;
 }
 
-bool palettearm_solve_origin(Vec3* origin_room, Quat* stage, float* cm_per_metre) {
-    float v[8];
+bool palettearm_solve_note(SolveNote* out) {
+    float v[kSolveNote];
     for (int tries = 0; tries < 4; ++tries) {
         const std::uint32_t a = s_solve_seq.load(std::memory_order_acquire);
         if (a == 0) return false;
         if (a & 1u) continue;
-        for (int i = 0; i < 8; ++i) v[i] = s_solve_org[i].load(std::memory_order_relaxed);
+        for (int i = 0; i < kSolveNote; ++i) v[i] = s_solve_org[i].load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (s_solve_seq.load(std::memory_order_relaxed) != a) continue;
         if (!(v[7] > 0.0f)) return false;
-        *origin_room = Vec3{v[0], v[1], v[2]};
-        *stage = Quat{v[3], v[4], v[5], v[6]};
-        *cm_per_metre = v[7];
+        out->origin = Vec3{v[0], v[1], v[2]};
+        out->stage = Quat{v[3], v[4], v[5], v[6]};
+        out->cm = v[7];
+        out->aim = Vec3{v[8], v[9], v[10]};
+        out->support = Vec3{v[11], v[12], v[13]};
+        out->support_ok = v[14] > 0.5f;
         return true;
     }
     return false;
