@@ -1601,6 +1601,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "paworld")        == 0) { g_cfg.pa_world_probe = (v != 0.0); return true; }
     if (_stricmp(key, "pameshdown")     == 0) { g_cfg.pa_mesh_standdown = (v != 0.0); return true; }
     if (_stricmp(key, "pameshbody")     == 0) { g_cfg.pa_mesh_body = (v != 0.0); return true; }
+    if (_stricmp(key, "paorigincarry")  == 0) { g_cfg.pa_origin_carry = (v != 0.0); return true; }
     if (_stricmp(key, "pawpnrig")       == 0) { g_cfg.pa_wpn_rig = (v != 0.0); return true; }
     if (_stricmp(key, "pahandgun")      == 0) { g_cfg.pa_hand_on_gun = (v != 0.0); return true; }
     if (_stricmp(key, "paworldraw")     == 0) { g_cfg.pa_world_raw = (int)v; return true; }

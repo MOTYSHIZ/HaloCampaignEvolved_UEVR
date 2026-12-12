@@ -1366,6 +1366,19 @@ void hand_rec_frame(const pa::PaletteAccess& access) {
 #endif
 }
 
+// The last live solve's standing origin, for palettearm_solve_origin. Odd = being written.
+std::atomic<std::uint32_t> s_solve_seq{0};
+std::atomic<float> s_solve_org[8]{};   // origin xyz, recentre rotation xyzw, UE cm per metre (0 = not hung on the origin)
+
+void note_solve_origin(const TrackingSnapshot& t, bool anchored, float wscale) {
+    const float v[8] = {t.standing_origin.x, t.standing_origin.y, t.standing_origin.z,
+                        t.stage_rotation.x, t.stage_rotation.y, t.stage_rotation.z, t.stage_rotation.w,
+                        anchored ? wscale * 100.0f : 0.0f};
+    s_solve_seq.fetch_add(1, std::memory_order_acq_rel);
+    for (int i = 0; i < 8; ++i) s_solve_org[i].store(v[i], std::memory_order_relaxed);
+    s_solve_seq.fetch_add(1, std::memory_order_release);
+}
+
 bool drive_palette(const pa::PaletteAccess& access) {
     if (!s_tracking_ready.load(std::memory_order_acquire)) {
         s_drive_stage = "no tracking snapshot"; return false;
@@ -1587,6 +1600,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
     //
     // Capped: a runtime with no real standing origin would otherwise fling the body across the map.
     pa::Vec3 body_shift{};
+    bool body_anchored = false;
     if (g_cfg.pa_body_anchor != 0 && tracking.origin_valid) {
         const pa::Vec3 d{tracking.hmd_position.x - tracking.standing_origin.x,
                          tracking.hmd_position.y - tracking.standing_origin.y,
@@ -1594,6 +1608,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
         const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
         if (std::isfinite(len) && len < 3.0f) {
             body_shift = xr_to_blam(pa::rotate(composition, d)) * wscale / pa::kMetresPerBlamUnit;
+            body_anchored = true;
         }
     }
 
@@ -3933,6 +3948,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                         s_tracking.hmd_position, s_tracking.aim_grip_position, s_tracking.aim_grip_rotation,
                                         tracking.hmd_position, tracking.support_grip_position, tracking.support_grip_rotation,
                                         tracking.support_valid});
+    if (!access.is_capture_bank) note_solve_origin(tracking, body_anchored, wscale);
     s_drive_stage = "DRIVING";
     s_drive_ok.fetch_add(1, std::memory_order_relaxed);
     return true;
@@ -4504,6 +4520,24 @@ void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m)
     *back_m = s_arm_tuning.shoulder_back_m;
     *down_m = s_arm_tuning.shoulder_down_m;
     *lateral_m = s_arm_tuning.shoulder_lateral_m;
+}
+
+bool palettearm_solve_origin(Vec3* origin_room, Quat* stage, float* cm_per_metre) {
+    float v[8];
+    for (int tries = 0; tries < 4; ++tries) {
+        const std::uint32_t a = s_solve_seq.load(std::memory_order_acquire);
+        if (a == 0) return false;
+        if (a & 1u) continue;
+        for (int i = 0; i < 8; ++i) v[i] = s_solve_org[i].load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (s_solve_seq.load(std::memory_order_relaxed) != a) continue;
+        if (!(v[7] > 0.0f)) return false;
+        *origin_room = Vec3{v[0], v[1], v[2]};
+        *stage = Quat{v[3], v[4], v[5], v[6]};
+        *cm_per_metre = v[7];
+        return true;
+    }
+    return false;
 }
 
 bool palettearm_parse_key(const char* key, double v) {

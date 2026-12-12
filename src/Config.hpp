@@ -4287,6 +4287,13 @@ struct Config {
     // palette solves with NO gap and NO pitch term -- the aim never enters the arm chain at all.
     // Needs pameshdown. DEV KEY pameshbody. 0 = mesh rides the camera, palette subtracts the aim.
     bool  pa_mesh_body    = true;
+    // CARRY THE ARMS WITH THE STANDING ORIGIN AT RENDER RATE. The palette places the hands from the standing origin,
+    // and is solved before the tick's roomscale step and head leash move that origin; the view is drawn from the moved
+    // one. So every such move left the arms and gun behind for one frame: measured with the hand held still and the
+    // head swaying, up to 3 cm off the hand and 1.7 cm of jump from one frame to the next, against 0.04 cm with the
+    // origin still. The render callback moves the mesh by the origin's change since the solve, and the next tick takes
+    // it off again. Needs pameshbody. DEV KEY paorigincarry. 0 = off.
+    bool  pa_origin_carry = true;
     // THE WEAPON IS CARRIED BY THE UeRig SOLUTION (2026-09-16, second headset run: "make the weapon
     // track the same way relative to my controller as it does in rig mode ... that would respect my
     // calibrations"). The rig block still solves where rig mode would put the gun every tick -- the

@@ -7166,6 +7166,68 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
     }
 }
 
+// ---- THE ORIGIN CARRY (paorigincarry; see Config.hpp): the arm mesh and its shield shell moved at render rate by
+// the standing origin's change since the arms were posed. Game thread, both ends.
+struct OriginCarry {
+    API::UObject* comp = nullptr;   // compared against the live handle before every use, never trusted on its own
+    Vec3   put{};                   // the world move on it now
+    double rel[3] = {};             // its own relative place, for the next tick
+};
+OriginCarry g_carry_arms, g_carry_shell;
+// The solve the arms on screen were posed by. The mesh reads the palette early in the engine tick, before that tick's
+// own solve, so it is the last one made when the tick starts: measured, the drawn gun always carries the origin of the
+// frame before.
+struct DrawnSolve { bool ok = false; Vec3 origin{}; Quat stage{}; float cm = 0.0f; };
+DrawnSolve g_drawn_solve;
+
+void origin_carry_set(OriginCarry& c, API::UObject* comp, const Vec3& want) {
+    if (c.comp != comp) {
+        if (std::fabs(want.x) + std::fabs(want.y) + std::fabs(want.z) < 0.01f) return;   // nothing to carry
+        auto* rl = comp->get_property_data<double>(L"RelativeLocation");
+        if (rl == nullptr || IsBadReadPtr(rl, sizeof(double) * 3)) return;
+        c = OriginCarry{};
+        c.comp = comp;
+        for (int i = 0; i < 3; ++i) c.rel[i] = rl[i];
+    }
+    if (std::fabs(want.x - c.put.x) + std::fabs(want.y - c.put.y) + std::fabs(want.z - c.put.z) < 0.01f) return;   // the second eye
+    Vec3 at{};
+    if (!call_ret_vec3(comp, L"K2_GetComponentLocation", &at)) return;
+    rig_set_world_location(comp, (double)at.x - c.put.x + want.x, (double)at.y - c.put.y + want.y, (double)at.z - c.put.z + want.z);
+    c.put = want;
+}
+
+// Before anything on the tick reads the arms: they are back where the game has them, and the solve they will be drawn
+// with this frame is noted.
+void origin_carry_tick_start() {
+    g_drawn_solve.ok = g_cfg.pa_origin_carry && palettearm_solve_origin(&g_drawn_solve.origin, &g_drawn_solve.stage, &g_drawn_solve.cm);
+    if (g_carry_arms.comp != nullptr) {
+        if (rig_component_alive() && rig_tracked_component() == g_carry_arms.comp)
+            rig_set_location(g_carry_arms.comp, g_carry_arms.rel[0], g_carry_arms.rel[1], g_carry_arms.rel[2]);
+        g_carry_arms = OriginCarry{};
+    }
+    if (g_carry_shell.comp != nullptr) {
+        if (shield_shell() == g_carry_shell.comp)
+            rig_set_location(g_carry_shell.comp, g_carry_shell.rel[0], g_carry_shell.rel[1], g_carry_shell.rel[2]);
+        g_carry_shell = OriginCarry{};
+    }
+}
+
+// The move the arms need now: both are measured from the origin, so a hand solved from the old origin sits
+// (old - new) short of where the view, drawn from the new one, shows it. UE cm, world.
+bool origin_carry_wanted(float body_yaw_deg, Vec3* out) {
+    if (!g_drawn_solve.ok) return false;
+    const Vec3 solved = g_drawn_solve.origin;
+    const float cm = g_drawn_solve.cm;
+    const Vec3 now = halo::rendered_standing_origin();
+    const Vec3 d = quat_rotate(g_drawn_solve.stage, Vec3{solved.x - now.x, solved.y - now.y, solved.z - now.z});
+    const float f = -d.z * cm, r = d.x * cm, u = d.y * cm;
+    const float m2 = f * f + r * r + u * u;
+    if (!std::isfinite(m2) || m2 > 100.0f * 100.0f) return false;   // a recentre across the room: the next solve has it
+    const float y = body_yaw_deg * DEG2RAD, cy = std::cos(y), sy = std::sin(y);
+    *out = Vec3{cy * f - sy * r, sy * f + cy * r, u};
+    return true;
+}
+
 void update() {
     features_tick_begin();
     g_aim_law_armed = false;
@@ -13253,6 +13315,7 @@ public:
             if (delta > g_dt_worst.load()) g_dt_worst = delta;
         }
         features_tick_stage("start");
+        origin_carry_tick_start();
         features_engine_tick_start();
         // The braces are load-bearing: PERF_TICK must CLOSE before perf_hitch_report() reads the
         // total it wrote. Left at function scope, the destructor would run after the report and the
@@ -13917,6 +13980,14 @@ public:
                         rig_set_world_rotation(sh, 0.0, (double)body_yaw, 0.0);
                 }
                 ::halo::g_mesh_body_active.store(true, std::memory_order_relaxed);
+                {
+                    Vec3 carry{};
+                    if (g_cfg.pa_origin_carry) (void)origin_carry_wanted(body_yaw, &carry);
+                    origin_carry_set(g_carry_arms, brig, carry);
+                    if (g_cfg.shell_drive)
+                        if (auto* sh = reinterpret_cast<API::UObject*>(g_shell_component.load()))
+                            origin_carry_set(g_carry_shell, sh, carry);
+                }
                 // ...AND THE RIG FRAME, AT RENDER RATE, for anything anchored to the rig. The scope's
                 // compositor pane decomposes its target against the rig component's transform as
                 // read on the tick (Scope.cpp), and rebuilds it here against a fresh one -- the

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "Math.hpp"   // Vec3, Quat
 #include <atomic>    // g_pa_torso_yaw / g_pa_torso_seq
 #include <cstdint>
 
@@ -34,6 +35,11 @@ bool palettearm_parse_key(const char* key, double value);
 // The shoulder anchor's offsets from the head, in metres before world scale (pashoulderback / pashoulderdown /
 // pashoulderlat). Game thread. tpbody builds the same shoulders from the rendered head.
 void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m);
+
+// Where the last solve of the live arms had the standing origin (room metres), the recentre rotation it used, and its
+// UE cm per room metre: what the render path needs to carry the arms when the origin moved since. False = no solve yet,
+// or one that does not hang the hands on the origin. Any thread.
+bool palettearm_solve_origin(Vec3* origin_room, Quat* stage, float* cm_per_metre);
 
 // THE HAND POSE FILE (halo_vr_handposes.json; format in HandPoseJson.hpp). init stores the path,
 // writes the built-in poses there if the player has no file (never overwrites one), and loads it;
