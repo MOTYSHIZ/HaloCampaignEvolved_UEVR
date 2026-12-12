@@ -111,7 +111,7 @@ const wchar_t* const kSkipPieces[] = { L"helmet", L"visor", L"head", L"neck", L"
 
 constexpr double kHiddenScale = 0.001;
 constexpr int kMaxParts = 24;
-constexpr int kMaxShadowParts = 64;   // one gun alone has 13
+constexpr int kMaxShadowParts = 64;   // some guns have over 30
 constexpr double kHelmetBack = 5.0;   // UE cm from the eyes back to the middle of the helmet (its shadow only)
 constexpr int    kHeadDrawnBeats = 2;      // looks (2 a second) they are drawn for: one that was never drawn never casts while hidden
 constexpr double kHeadOutOfView  = 100.0;  // UE cm further back until then: the helmet's rim would be in front of your eyes
@@ -1806,8 +1806,8 @@ void shadow_part_set(ShadowPart& p, bool want) {
                 if (b == nullptr) continue;
                 p.head[i].set(b);
                 if (p.head[i].empty()) continue;
-                // Made visible, hidden once it has been drawn in its place (shadows_keep): one that starts out hidden never
-                // casts. Unseen meanwhile: the eyes are inside it, and its inside is not drawn.
+                // Made visible, hidden a moment later (shadows_keep): one that starts out hidden never casts. Unseen
+                // meanwhile: helmet_place keeps it behind the eyes until then.
                 set_cast_shadow(b, true);
                 set_cast_hidden_shadow(b, true);
                 p.head_at[i] = tpbody::D3{};   // not placed yet: the last one's place is not this one's
