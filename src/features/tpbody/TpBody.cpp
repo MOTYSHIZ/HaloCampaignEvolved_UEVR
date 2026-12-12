@@ -364,7 +364,7 @@ void offset_loc(const double base[3], float fwd, double out[3]) {
 
 void write_offset(float fwd) {
     double l[3];
-    if (auto* b = s.body.get(); b != nullptr && s.have_body_loc) { offset_loc(s.body_loc_base, fwd, l); set_rel_loc(b, l); }
+    if (auto* b = s.body.get(); b != nullptr && s.have_body_loc) { offset_loc(s.body_loc_base, fwd - (float)s.crouch_back, l); set_rel_loc(b, l); }
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         if (!sh.on_root || !sh.have_loc) continue;
@@ -1373,6 +1373,30 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
 namespace { inline void clip_legs(API::UObject*, API::UObject*, double, tpbody::ChestIn*) {} inline void clip_slip_sample(API::UObject*, double) {} }
 #endif
 
+// The eye's height over the biped's location, UE cm. False = not known this tick.
+bool eye_over_root(double* h) {
+    if (!g_head.have[0]) return false;
+    auto* b = s.body.get();
+    auto* actor = b != nullptr ? b->get_outer() : nullptr;
+    if (actor == nullptr) return false;
+    D3 root;
+    { Call k(actor, L"K2_GetActorLocation"); if (!vec_ret(actor, k, &root)) return false; }
+    *h = g_head.e[0].z - root.z;
+    return std::isfinite(*h);
+}
+
+// How far behind the head the third-person body sits now, real cm. With the crouch swap on, the body is only ever seen
+// standing: tpbodybehindhead. With it off (tpbodycrouch=0), blended by eye height from tpbodybehindhead (standing, 150
+// cm and up) to tpbodybehindheadcrouch (crouched, 120 and below), so it slides with the crouch instead of stepping.
+double behind_head_now() {
+    const double stand = g_cfg.tp_body_behind_head, low = g_cfg.tp_body_behind_head_crouch;
+    double h = 0.0;
+    if (g_cfg.tp_body_crouch > 0.0f || stand == low || !eye_over_root(&h)) return stand;
+    constexpr double kStandEye = 150.0, kCrouchEye = 120.0;
+    const double w = (std::max)(0.0, (std::min)(1.0, (kStandEye - h) / (kStandEye - kCrouchEye)));
+    return stand + (low - stand) * w * w * (3.0 - 2.0 * w);
+}
+
 void pose_frame() {
     auto* pc = s.pose.get();
     auto* body = s.body.get();
@@ -1526,9 +1550,11 @@ void pose_frame() {
     // tpbodybehindhead: the pelvis, and the legs with it, sits this far further behind the head along the body's own
     // facing (the head-leashed one, else the biped's), so a glance does not swing it. Real cm, scaled by the world
     // scale. The chest fit still meets the arms: the spine leans to reach them.
-    if (g_cfg.tp_body_behind_head != 0.0f && (have_body || have_base)) {
+    // With tpbodycrouch=0 the body stays shown while crouched, and tpbodybehindheadcrouch takes over as you go down.
+    const double behind = behind_head_now();
+    if (behind != 0.0 && (have_body || have_base)) {
         const double fy = tpbody::fwd_yaw(have_body ? body_yaw : base_yaw);
-        const double m = -(double)g_cfg.tp_body_behind_head * 0.01 * (double)uevr_cm_per_metre();
+        const double m = -behind * 0.01 * (double)uevr_cm_per_metre();
         const D3 d{std::cos(fy) * m, std::sin(fy) * m, 0.0};
         if (std::isfinite(d.x + d.y)) {
             in.root.loc = in.root.loc + d; in.spine1.loc = in.spine1.loc + d;
@@ -1688,6 +1714,13 @@ void crouch_legs_back(double back) {
         }
     }
     s.crouch_back = back;
+    // The belt and knee plates of the first-person legs hang on the biped Body's sockets, not on the pawn's root, so
+    // the Body (invisible, only a driver while swapped) moves back by the same amount and carries them.
+    if (auto* b = s.body.get(); b != nullptr && s.have_body_loc) {
+        double l[3];
+        offset_loc(s.body_loc_base, s.fwd_applied - (float)back, l);
+        set_rel_loc(b, l);
+    }
 }
 double crouch_back_wanted() {
     return (double)g_cfg.tp_body_behind_head_crouch * 0.01 * (double)uevr_cm_per_metre();
@@ -1775,6 +1808,20 @@ bool piece_wanted(const std::wstring& mesh, const std::wstring& socket) {
     return true;
 }
 
+void shadow_part_add(State& n, API::UObject* c, ShadowKind kind) {
+    if (n.nsp >= kMaxParts) return;
+    auto& p = n.sp[n.nsp]; p.o.set(c);
+    if (p.o.empty()) return;
+    p.kind = kind;
+    p.cast_was = obj_bool(c, L"CastShadow");
+    p.hidden_was = obj_bool(c, L"bCastHiddenShadow");
+    API::get()->log_info("%s shadow part %-30ls %s: cast %d dynamic %d hidden-cast %d only-owner %d owner-no-see %d", kTag,
+                         class_name_of(c).c_str(), kind == SP_ARM ? "arm" : kind == SP_HEAD ? "helmet" : "game's shadow body",
+                         p.cast_was, obj_bool(c, L"bCastDynamicShadow"), p.hidden_was,
+                         obj_bool(c, L"bOnlyOwnerSee"), obj_bool(c, L"bOwnerNoSee"));
+    ++n.nsp;
+}
+
 // Find the parts and change them. False = not this tick (logged once per few tries).
 bool apply() {
     State n{};
@@ -1801,21 +1848,17 @@ bool apply() {
             }
             if (body_idx < 0 && cn == L"BPC_PAWN_SkeletalMesh_C") body_idx = leader_index(pt[i]);
         }
-        // The shadow casters of tpbodyshadow=2: the pawn's own first-person arms and arm armour, and its shadow body.
-        // owned_by keeps a weapon actor hung on the arms out.
-        const bool arm = cn == L"BPC_FP_SkeletalMesh_C" || cn == L"BPC_FP_StaticMesh_C";
-        if ((arm || cn == L"BPC_FP_ShadowSkeletalMesh_C") && owned_by(pt[i], pawn) && n.nsp < kMaxParts) {
-            auto& p = n.sp[n.nsp]; p.o.set(pt[i]);
-            if (!p.o.empty()) {
-                p.kind = arm ? SP_ARM : SP_GAME;
-                p.cast_was = obj_bool(pt[i], L"CastShadow");
-                p.hidden_was = obj_bool(pt[i], L"bCastHiddenShadow");
-                if (cn != L"BPC_FP_StaticMesh_C")
-                    API::get()->log_info("%s shadow part %-30ls cast %d dynamic %d hidden-cast %d only-owner %d owner-no-see %d", kTag,
-                                         cn.c_str(), p.cast_was, obj_bool(pt[i], L"bCastDynamicShadow"), p.hidden_was,
-                                         obj_bool(pt[i], L"bOnlyOwnerSee"), obj_bool(pt[i], L"bOwnerNoSee"));
-                ++n.nsp;
-            }
+        // tpbodyshadow=2 stops the game's own shadow body.
+        if (cn == L"BPC_FP_ShadowSkeletalMesh_C" && owned_by(pt[i], pawn)) shadow_part_add(n, pt[i], SP_GAME);
+    }
+    // ...and has the first-person arms and their armour cast. They are not under the pawn's root, so they come from the
+    // rig component. owned_by keeps the parts of a weapon actor hung on the arms out.
+    if (auto* arms = rig_tracked_component(); arms != nullptr) {
+        API::UObject* at[128]; const int nat = tree(arms, at, 128);
+        for (int i = 0; i < nat; ++i) {
+            const std::wstring cn = class_name_of(at[i]);
+            if ((cn == L"BPC_FP_SkeletalMesh_C" || cn == L"BPC_FP_StaticMesh_C") && owned_by(at[i], pawn))
+                shadow_part_add(n, at[i], SP_ARM);
         }
     }
     auto* arr = API::get()->get_uobject_array();
@@ -1864,13 +1907,7 @@ bool apply() {
             const bool mine = owned_by(c, actor);
             show = mine && piece_wanted(m, sk);
             // The helmet stays invisible, but casts your head's shadow under tpbodyshadow=2.
-            if (mine && lower(m).find(L"helmet") != std::wstring::npos && n.nsp < kMaxParts) {
-                auto& p = n.sp[n.nsp]; p.o.set(c);
-                if (!p.o.empty()) {
-                    p.kind = SP_HEAD; p.cast_was = obj_bool(c, L"CastShadow"); p.hidden_was = obj_bool(c, L"bCastHiddenShadow");
-                    ++n.nsp;
-                }
-            }
+            if (mine && lower(m).find(L"helmet") != std::wstring::npos) shadow_part_add(n, c, SP_HEAD);
             API::get()->log_info("%s   piece %-40ls socket %-20ls %s", kTag, m.c_str(), sk.c_str(),
                                  show ? "shown" : (mine ? "skipped (head, arm or weapon)" : "skipped (not the biped's)"));
         }
@@ -2008,14 +2045,8 @@ void keep() {
 bool crouch_low() {
     const float lim = g_cfg.tp_body_crouch;
     if (!(lim > 0.0f)) return false;
-    if (!g_head.have[0]) return s.crouch_swapped;
-    auto* b = s.body.get();
-    auto* actor = b != nullptr ? b->get_outer() : nullptr;
-    if (actor == nullptr) return s.crouch_swapped;
-    D3 root;
-    { Call k(actor, L"K2_GetActorLocation"); if (!vec_ret(actor, k, &root)) return s.crouch_swapped; }
-    const double h = g_head.e[0].z - root.z;
-    if (!std::isfinite(h)) return s.crouch_swapped;
+    double h = 0.0;
+    if (!eye_over_root(&h)) return s.crouch_swapped;
     return h < (double)lim + (s.crouch_swapped ? 10.0 : 0.0);
 }
 
@@ -2087,6 +2118,7 @@ void tpbody_game_tick_late() {
         if (low && !s.crouch_swapped) crouch_swap(true);
         if (s.crouch_swapped) {
             if (low) { crouch_legs_back(crouch_back_wanted()); return; }   // a live change of the key
+            crouch_legs_back(0.0);   // the Body back in its place first: the fit reads it
             pose_frame();            // this tick's pose fitted before the parts show again
             crouch_swap(false);
             return;

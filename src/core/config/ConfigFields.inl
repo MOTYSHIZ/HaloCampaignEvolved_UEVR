@@ -1439,7 +1439,8 @@
     float tp_body_behind_head = 0.0f;
     // tpbodybehindheadcrouch: while crouched low enough for the game's first-person legs (tpbodycrouch), how far back
     // those legs sit, real cm (scaled by world scale), along the camera pawn's forward. They hang on the pawn, not on
-    // our body, so tpbodybehindhead never moves them; their cut top showed as a hip stump. 0 = where the game puts them.
+    // our body, so tpbodybehindhead never moves them. 0 = where the game puts them. With tpbodycrouch=0 (no swap) it
+    // places the third-person body instead, blended in from tpbodybehindhead as the eye goes down.
     float tp_body_behind_head_crouch = 0.0f;
     // tpbodyclips (DEV BUILDS ONLY): 1 = while walking, the legs play the game's own third-person walk clips chosen by
     // the body's velocity in its head-leashed frame, not the aim's. Needs halo_vr_tplegs_dev.bin in the profile, made
