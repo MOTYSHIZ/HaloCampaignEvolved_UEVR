@@ -3837,6 +3837,9 @@ struct Config {
     // Default 0.75, canonized 2026-09-08 after the headset call ("works great" at 0.75) -- edge to
     // edge at 1.0 is a lot of screen this close; 0.75 is the comfortable frame.
     float cutscene_size   = 0.75f;
+    // menuscreen: 1 = the main menu's screen stands still in the room, placed in front of the player once;
+    // 0 = it follows the head, as UEVR's UI_FollowView has it. See features/menuscreen/MenuScreen.hpp.
+    int   menu_screen     = 1;
     // PLACEMENT of the head-locked movie panel (mode 6 = the shipped cutscenemono). Both are
     // comfort tuning like cutscenesize, live (~2 s).
     //   cutsceneup    -- vertical shift in CENTIMETRES (every distance key here is cm, per Unreal).

@@ -140,6 +140,7 @@
 #include "MotionAimControl.hpp"
 #include "features/vehcam/VehCam.hpp"   // veh_cam_next_prev() / veh_cam_mode_next(): left Y / left X in a vehicle
 #include "features/vehcam/VehCamSelect.hpp"   // vehcam_presets_init/poll: halo_vr_vehcams.json
+#include "features/menuscreen/MenuScreen.hpp"   // menuscreen_init, menuscreen_holding
 #include "core/reload/ReloadEngine.hpp"         // reload_weapons_init/poll: halo_vr_reloads.json
 #include "core/reload/ReloadPrompt.hpp"         // reload_prompt_frame: a hint riding the drawn gun, re-placed per frame
 #include "AimTrace.hpp"
@@ -7943,7 +7944,8 @@ void update() {
     // hmdleash=0 does the block stand down there, so no feature-owned leash slides the standing origin
     // under a player who chose to lean freely off the anchor (VehCam's captured head offset assumes it
     // holds still). On exit the leash resumes and re-absorbs any offset, inside the cut to the game's view.
-    if ((g_cfg.hmd_leash || features_leash_block_wanted()) && !(veh_tp_anchor_active() && !g_cfg.hmd_leash)) {
+    // Nor while the main menu's screen stands in the room: it stands on this origin.
+    if ((g_cfg.hmd_leash || features_leash_block_wanted()) && !menuscreen_holding() && !(veh_tp_anchor_active() && !g_cfg.hmd_leash)) {
         Vec3 hp{}; Quat hq{};
         const auto hi = API::VR::get_hmd_index();
         if (hi >= 0 && get_pose(hi, &hp, &hq, /*use_aim=*/false) && features_hmd_pose_plausible(hp)) {
@@ -12906,6 +12908,7 @@ public:
                 strcpy_s(vc, MAX_PATH, "halo_vr_vehcams.json");
             vehcam_presets_init(vc);
         }
+        menuscreen_init(g_user_cfg_path);
         {   // How each weapon reloads by hand: its own JSON file, same rule -- written from the built-in
             // table if absent, user-owned after that (an untouched file follows the build's table).
             char rl[MAX_PATH] = {0};

@@ -181,6 +181,12 @@
 #cutsceneup=-15
 #cutscenepitch=0
 
+# ---- Main menu.
+# 1 = the main menu's screen stands still in front of where you were looking when it appeared, so you
+# can look around it. If you move well away from that spot, it comes back in front of you.
+# 0 = it follows your head (as in 0.9).
+#menuscreen=1
+
 
 # ==================================== RETICULE (world-space) ====================================
 # The mod draws the game's own crosshair out in the world, exactly where your shots will land
