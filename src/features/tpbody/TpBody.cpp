@@ -115,8 +115,9 @@ constexpr int kMaxShadowParts = 64;   // some guns have over 30
 constexpr double kHelmetBack = 5.0;   // UE cm from the eyes back to the middle of the helmet (its shadow only)
 constexpr int    kHeadDrawnBeats = 2;      // looks (2 a second) they are drawn for: one that was never drawn never casts while hidden
 constexpr double kHeadOutOfView  = 100.0;  // UE cm further back until then: the helmet's rim would be in front of your eyes
-constexpr double kNeckHalf[3] = {8.0, 19.0, 10.0};   // the neck's caster, half sizes left/down/forward, UE cm: the eyes are inside it
-constexpr double kNeckDown = 8.0;     // ...and its middle below the eyes: it runs out under the helmet to the collar
+constexpr double kNeckWide = 8.0, kNeckDeep = 10.0;   // the neck's caster, half sizes left and forward, UE cm
+constexpr double kNeckOverTop = 4.0, kNeckOverCollar = 10.0;   // ...how far it runs on past the helmet's middle and the neck joint
+constexpr double kNeckMax = 60.0;     // ...and the longest it gets between them (the chest left behind: a fade, a crouch)
 #if HALO_VR_DEV
 int g_helm_fwd = 0, g_helm_up = 0;       // the probe's helm:<forward>:<up>, UE cm: the helmet off the head, to see its shadow alone
 #endif
@@ -398,6 +399,7 @@ struct State {
     // The carry as written, to undo exactly: each moved component (-1 = the Body, else a shown part), its place before
     // and the place we put it.
     bool rshift_on = false; int rshift_n = 0;
+    bool head_due = false;   // a tick has posed the body: the next drawn view places the head's casters (helmet_place)
     int rshift_idx[kMaxParts + 1] = {};
     double rshift_base[kMaxParts + 1][3] = {}, rshift_put[kMaxParts + 1][3] = {};
     struct {
@@ -701,6 +703,9 @@ bool pose_create() {
 struct HeadView {
     D3 e[2]; bool have[2] = {false, false}; LARGE_INTEGER at[2]{};
     double pitch = 0.0, yaw = 0.0, roll = 0.0; bool have_rot = false;   // the view's rotation, degrees (UE rotator)
+    int last = 0;            // the eye recorded last
+    double half_ipd = 0.0;   // half the way right from eye 0 to eye 1, UE cm (eye_pair); 0 = one centred view
+    bool paired = false;     // ...measured from two eyes of one frame
 };
 HeadView g_head;
 
@@ -1904,28 +1909,40 @@ void shadows_keep() {
     }
 }
 
-// The head's casters on the rendered head, every tick: the helmet standing as it is worn (that mesh stands with X to the
-// head's left, Y down and Z forward), the neck under it. Where they go is from the eye: the eyes look out of the front.
+// The head's casters on the rendered head: the helmet standing as it is worn (that mesh stands with X to the head's
+// left, Y down and Z forward), and the neck from it to the shown chest's own neck joint, so a lean or a turn of the head
+// leaves no gap over the collar. Where they go is from the eye: the eyes look out of the front.
+// THE TWO CLOCKS: both stand in the world, while the Body rides the biped. Placed on the tick they were where the last
+// frame's head was, one frame's walk off the body (about 7 cm at walking speed). So the first view drawn after each tick
+// places them, from that view's eye and after the body's own carry (render_shift).
 void helmet_place() {
     if (s.sp_mode < 2 || !g_head.have_rot || !g_head.have[0] || !xf_layout_ok()) return;
     for (int i = 0; i < s.nsp; ++i) {
         auto& p = s.sp[i];
         if (p.kind != SP_HEAD || !p.ours) continue;
-        const D3 eye = g_head.have[1] ? (g_head.e[0] + g_head.e[1]) * 0.5 : g_head.e[0];
         const Quat q = rotator_to_quat((float)g_head.pitch, (float)g_head.yaw, (float)g_head.roll);
         auto ax = [&](float x, float y, float z) { const Vec3 v = quat_rotate(q, Vec3{x, y, z}); return D3{v.x, v.y, v.z}; };
         const D3 fwd = ax(1, 0, 0), left = ax(0, -1, 0), down = ax(0, 0, -1);
+        // Between the eyes, from this view's eye alone: the other one may still be the last frame's.
+        const D3 eye = g_head.e[g_head.last] + left * (g_head.last == 0 ? -g_head.half_ipd : g_head.half_ipd);   // right of eye 0
+        const bool unseen = p.head_beats >= kHeadDrawnBeats;
+        const D3 mid = eye + fwd * -(unseen ? kHelmetBack : kHelmetBack + kHeadOutOfView);
         for (int h = 0; h < 2; ++h) {
             auto* c = p.head[h].get(); if (c == nullptr) continue;
             BoneXf b;
-            b.rot = tpbody::q_from_axes(left, down, fwd);
-            b.loc = eye + fwd * -(p.head_beats < kHeadDrawnBeats ? kHelmetBack + kHeadOutOfView : kHelmetBack);
             if (h == 0) {
-                b.loc = b.loc + left * -p.mid[0] + down * -p.mid[1] + fwd * -p.mid[2];
+                b.rot = tpbody::q_from_axes(left, down, fwd);
+                b.loc = mid + left * -p.mid[0] + down * -p.mid[1] + fwd * -p.mid[2];
                 b.scale = D3{1.0, 1.0, 1.0};
             } else {
-                b.loc = b.loc + down * kNeckDown;
-                b.scale = D3{kNeckHalf[0] / 50.0, kNeckHalf[1] / 50.0, kNeckHalf[2] / 50.0};   // the sphere's radius is 50
+                // Not to the collar while they are still drawn: it would reach from behind you into view.
+                BoneXf nk;
+                auto* pc = unseen ? s.pose.get() : nullptr;
+                const D3 collar = pc != nullptr && bone_get(pc, L"Neck_M", &nk) ? nk.loc : mid + down * 25.0;
+                const tpbody::NeckSpan n = tpbody::neck_span(mid, collar, left, down, kNeckOverTop, kNeckOverCollar, kNeckMax);
+                b.rot = tpbody::q_from_axes(n.x, n.y, n.z);
+                b.loc = n.mid;
+                b.scale = D3{kNeckWide / 50.0, n.half / 50.0, kNeckDeep / 50.0};   // the sphere's radius is 50
             }
 #if HALO_VR_DEV
             b.loc = b.loc + fwd * (double)g_helm_fwd + D3{0, 0, (double)g_helm_up};
@@ -2481,18 +2498,18 @@ void tpbody_game_tick_late() {
             if (low) {
                 crouch_legs_back(crouch_back_wanted());   // a live change of the key
                 // Out of sight the body still casts your shadow, so its pose is kept up.
-                if (shadow_while_hidden()) { pose_frame(); helmet_place(); }
+                if (shadow_while_hidden()) { pose_frame(); s.head_due = true; }
                 return;
             }
             crouch_legs_back(0.0);   // the Body back in its place first: the fit reads it
             crouch_restart();        // a fit seconds old (or fitted to the crouch) would swing in
             pose_frame();            // this tick's pose fitted before the parts show again
             crouch_swap(false);
-            helmet_place();
+            s.head_due = true;
             return;
         }
         pose_frame();
-        helmet_place();
+        s.head_due = true;
         return;
     }
     if (!on || game_owned || g_in_menu.load()) return;
@@ -2520,6 +2537,21 @@ constinit const FeatureHooks kTpBodyHooks{
 bool tpbody_neck_pivot_active() { return g_chest_fitted.load(std::memory_order_relaxed); }
 bool tpbody_pose_live() { return g_pose_live.load(std::memory_order_relaxed); }
 
+// Half the eyes' distance. From two eyes of one frame it is exact. Eyes drawn by turns are a frame apart, and the head's
+// move between them is in the difference -- but with the other sign every other frame, so a slow average drops it.
+static void eye_pair(int index) {
+    auto& h = g_head;
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    const double apart = h.have[index ^ 1] ? secs_since(h.at[index ^ 1], h.at[index], freq) : 1e9;
+    if (!h.have_rot || apart > 0.25) { h.half_ipd = 0.0; h.paired = false; return; }   // one view only (mono)
+    const Vec3 r = quat_rotate(rotator_to_quat((float)h.pitch, (float)h.yaw, (float)h.roll), Vec3{0.0f, 1.0f, 0.0f});
+    const double half = tpbody::dot3(h.e[1] - h.e[0], tpbody::D3{r.x, r.y, r.z}) * 0.5;
+    if (!(std::fabs(half) < 20.0)) return;
+    if (apart < 0.004) { h.half_ipd = half; h.paired = true; }
+    else if (!h.paired) h.half_ipd += (half - h.half_ipd) * 0.05;
+}
+
 void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double) {
     if (position == nullptr || (index != 0 && index != 1)) return;
     if (g_cfg.tp_body == 0 && !s.applied) return;
@@ -2544,7 +2576,10 @@ void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotatio
     g_head.e[index] = p;
     g_head.have[index] = true;
     QueryPerformanceCounter(&g_head.at[index]);
+    g_head.last = index;
+    eye_pair(index);
     render_shift(index, p);
+    if (s.head_due && s.applied) { s.head_due = false; helmet_place(); }
     if (index == 0) jitter_sample(p);   // the first eye: the only one in Mono, and after the carry in stereo
 }
 

@@ -355,6 +355,26 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
     return o;
 }
 
+// The neck of the head's shadow: a shape stretched from `top` (inside the helmet) to `collar` (the chest's neck joint),
+// running past each by over_top / over_collar, at most max_len between them. `left` and `down` are the head's: its left
+// keeps the shape's X, its down stands in when the two points meet. X, Y, Z = left, along the neck, forward.
+struct NeckSpan { D3 mid, x, y, z; double half = 0; };
+inline NeckSpan neck_span(D3 top, D3 collar, D3 left, D3 down, double over_top, double over_collar, double max_len) {
+    NeckSpan n;
+    D3 d = collar - top;
+    double l = len3(d);
+    if (!std::isfinite(l) || l < 1.0) { d = down; l = 0.0; }
+    else { d = d * (1.0 / l); if (l > max_len) l = max_len; }
+    D3 x = left - d * dot3(left, d);
+    if (len3(x) < 1e-3) { const D3 f = cross3(left, down); x = f - d * dot3(f, d); }
+    n.y = d;
+    n.x = x * (1.0 / len3(x));
+    n.z = cross3(n.x, n.y);
+    n.half = (l + over_top + over_collar) * 0.5;
+    n.mid = top + d * (n.half - over_top);
+    return n;
+}
+
 // ---- The body's facing (the whole shown body, legs included, turned about the vertical: render only).
 inline double wrap_pi(double a) {
     while (a >  3.14159265358979) a -= 6.28318530717959;
