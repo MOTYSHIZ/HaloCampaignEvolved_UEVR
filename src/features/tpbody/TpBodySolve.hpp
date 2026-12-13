@@ -125,6 +125,7 @@ struct ChestOut {
     BoneXf root, spine1, spine2, chest;
     D3 shift;              // everything the fit needed beyond the turn and bend (= waist + pelvis), after weights
     D3 waist, pelvis;      // that shift, split: taken at the spine's base, and by the pelvis with the legs
+    D3 fold;               // the push the fold limit asked for, the other way (up along the spine), cm
     double stretch = 0;    // the part of the waist taken straight up past waist_max (stretch_up), cm
     double turn_deg = 0;   // how far the chest turned (after the cap and weights)
     double turn_want_deg = 0;   // ...and how far the full fit wanted it to turn
@@ -249,11 +250,12 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, cons
     DQ A = T;   // start from the rigid turn: exact when the turn is the same for every bone
     place(A);
     D3 aim = chest_goal - s1;
+    o->fold = {};
     const double len = len3(ch - s1);
     if (len > 1e-6) {
         const D3 along = (ch - s1) * (1.0 / len);
         const double a = dot3(aim, along);
-        if (a < len * kFoldMin) aim = aim + along * (len * kFoldMin - a);
+        if (a < len * kFoldMin) { o->fold = along * (len * kFoldMin - a); aim = aim + o->fold; }
     }
     for (int it = 0; it < 6; ++it) {
         const DQ step = q_between(ch - s1, aim);
@@ -309,7 +311,10 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
     ChestOut full;
     bend_spine(in, Tcap, goal_full, &full);
     // What the bend and the stretch cannot cover: the waist and pelvis would take it.
-    o.reach = len3(full.shift - in.world_up * full.stretch);
+    // The push down for tucked-up hips is wanted, not out of reach: up to kFoldFree of it does not count.
+    constexpr double kFoldFree = 40.0;
+    const double fl = len3(full.fold);
+    o.reach = len3(full.shift - in.world_up * full.stretch + full.fold * (fl > kFoldFree ? kFoldFree / fl : 1.0));
     if (!std::isfinite(o.reach)) { o.why = "the pose is not finite"; if (st) st->have = false; return o; }
     double fade = 1.0;
     if (in.fade_to > in.fade_from) fade = clamp01((in.fade_to - o.reach) / (in.fade_to - in.fade_from));

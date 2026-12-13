@@ -1382,7 +1382,7 @@
     // (no arms: the game's pose). tpbodyikmax: past this many UE cm of move beyond the spine's bend (into the
     // waist and pelvis) the fit fades out, over tpbodyikfade more cm, instead of switching off.
     int   tp_body_ik = 1;
-    float tp_body_ik_max = 40.0f;
+    float tp_body_ik_max = 50.0f;
     float tp_body_ik_fade = 20.0f;
     // How much of the fit to take against the game's animation, 0..1: tpbodyikrot the chest's turn, tpbodyikpos
     // its move (bend, waist, pelvis). tpbodyikturn: the most the chest turns away from the animation's, degrees.
@@ -1451,6 +1451,10 @@
     // the body's velocity in its head-leashed frame, not the aim's. Needs halo_vr_tplegs_dev.bin in the profile, made
     // from the player's own install; the clips are the game's data and never ship.
     int   tp_body_clips = 0;
+    // tpbodygauge (DEV BUILDS ONLY): 1 = measure where the shown chest and feet sit against the eye on every rendered
+    // frame, log a summary every 10 s and append the frames to data\tpbody_jitter.csv. Costs about a sixth of the
+    // body's frame work, and a few ms on the game thread at each write.
+    int   tp_body_gauge = 0;
     // tpbodylegs: 1 = the body down to the feet; 0 = from the pelvis up. The legs play the game's walk, which follows
     // the aim, not the head (a sidestep when the gun points sideways, a turn in place when it sweeps).
     int   tp_body_legs = 1;

@@ -52,6 +52,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyaimfwdoffset") == 0) { g_cfg.tp_body_aim_fwd_offset = clampf((float)v, -60.0f, 60.0f); return true; }
     if (_stricmp(key, "tpbodybehindhead") == 0)   { g_cfg.tp_body_behind_head = clampf((float)v, -30.0f, 30.0f); return true; }
     if (_stricmp(key, "tpbodybehindheadcrouch") == 0) { g_cfg.tp_body_behind_head_crouch = clampf((float)v, -30.0f, 60.0f); return true; }
+    if (_stricmp(key, "tpbodygauge") == 0)        { g_cfg.tp_body_gauge = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyclips") == 0)        { g_cfg.tp_body_clips = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyhelmetback") == 0) { g_cfg.tp_body_helmet_back = clampf((float)v, -10.0f, 40.0f); return true; }
     if (_stricmp(key, "tpbodyhelmetdown") == 0) { g_cfg.tp_body_helmet_down = clampf((float)v, -20.0f, 30.0f); return true; }
@@ -173,6 +174,27 @@ int obj_bool(API::UObject* o, const wchar_t* name) {
     }
     return -1;
 }
+
+// bVisible and LeaderPoseComponent, looked at on every shown part every tick. Each sits at one place in every component
+// that has it (USceneComponent's and USkinnedMeshComponent's own), so they are looked up once.
+struct FastProps {
+    int vis = -1, leader = -1; uint8_t vis_mask = 0;
+    void find(API::UObject* skinned) {
+        if (vis >= 0 && leader >= 0) return;
+        auto* cls = skinned != nullptr ? skinned->get_class() : nullptr;
+        if (cls == nullptr) return;
+        auto* v = static_cast<API::FBoolProperty*>(cls->find_property(L"bVisible"));
+        auto* l = cls->find_property(L"LeaderPoseComponent");
+        if (v == nullptr || l == nullptr) return;
+        vis = v->get_offset() + v->get_byte_offset(); vis_mask = v->get_byte_mask(); leader = l->get_offset();
+    }
+    bool ok() const { return vis >= 0 && leader >= 0 && vis_mask != 0; }
+    bool visible(API::UObject* c) const { return (reinterpret_cast<uint8_t*>(c)[vis] & vis_mask) != 0; }
+    int32_t leader_of(API::UObject* c) const {   // as leader_index
+        const auto* w = reinterpret_cast<const int32_t*>(reinterpret_cast<uint8_t*>(c) + leader);
+        return w[1] != 0 ? w[0] : -1;
+    }
+} g_fast;
 
 bool read_vec(API::UObject* o, const wchar_t* name, double out[3]) {
     auto* d = o != nullptr ? o->get_property_data<double>(name) : nullptr;
@@ -364,6 +386,10 @@ struct State {
     API::UObject* sp_gun = nullptr;           // the gun whose parts are in sp (compared, never read through)
     int  sp_gun_beats = 0;                    // looks since it came into the arms
     int  shell_applied = -1;                  // tpbodyshell when applied (a change re-applies)
+    int  st_relead = 0;                       // parts led by our pose again since the last summary look
+    TrackedObject legs;                       // the pawn's first-person legs: they follow whichever Body is the player's now
+    bool have_at = false, have_base = false;  // this tick's biped: its place and its facing (a RIGHT vector's yaw)
+    tpbody::D3 at; double base_yaw = 0.0;
 #if HALO_VR_DEV
     ULONGLONG next_look = 0; std::wstring look_sig;   // the effect watch: visibility and material per part
 #endif
@@ -511,22 +537,48 @@ bool xf_read(const uint8_t* src, BoneXf* b) {
     return true;
 }
 
+// The pose's two bone calls run some 40 times a frame, so their function and parameter offsets are looked up once, and
+// again only when the component's class changes (an engine class: it is never unloaded, so neither is its function).
+struct BoneCall {
+    API::UObject* cls = nullptr;
+    API::UFunction* fn = nullptr;
+    int name = 0, space = 0, xf = 0;
+    bool resolve(API::UObject* pc, const wchar_t* fname, const wchar_t* xf_name) {
+        auto* c = pc != nullptr ? pc->get_class() : nullptr;
+        if (c == nullptr) return false;
+        if ((API::UObject*)c == cls) return fn != nullptr;
+        cls = (API::UObject*)c; fn = nullptr;
+        Call k(pc, fname);
+        auto* n = k.prop(L"BoneName", sizeof(int32_t) * 2);
+        auto* sp = k.prop(L"BoneSpace", 1);
+        auto* x = k.prop(xf_name, (size_t)g_xf.size);
+        if (n == nullptr || sp == nullptr || x == nullptr) return false;
+        name = n->get_offset(); space = sp->get_offset(); xf = x->get_offset();
+        fn = k.fn;
+        return true;
+    }
+    void fill(uint8_t* p, const wchar_t* bone) const {
+        const API::FName nm = make_fname(bone);
+        std::memcpy(p + name, &nm, sizeof(int32_t) * 2);
+        p[space] = kWorldSpace;
+    }
+};
+BoneCall g_bone_get, g_bone_set;
+
 bool bone_get(API::UObject* pc, const wchar_t* bone, BoneXf* out) {
-    Call k(pc, L"GetBoneTransformByName");
-    k.set_name(L"BoneName", bone);
-    k.put(L"BoneSpace", &kWorldSpace, 1);
-    auto* rv = k.prop(L"ReturnValue", (size_t)g_xf.size);
-    if (rv == nullptr || !k.run(pc)) return false;
-    return xf_read(k.p + rv->get_offset(), out);
+    if (!g_bone_get.resolve(pc, L"GetBoneTransformByName", L"ReturnValue")) return false;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    g_bone_get.fill(p, bone);
+    pc->process_event(g_bone_get.fn, p);
+    return xf_read(p + g_bone_get.xf, out);
 }
 bool bone_set(API::UObject* pc, const wchar_t* bone, const BoneXf& b) {
-    Call k(pc, L"SetBoneTransformByName");
-    k.set_name(L"BoneName", bone);
-    auto* tp = k.prop(L"InTransform", (size_t)g_xf.size);
-    if (tp == nullptr) return false;
-    xf_write(k.p + tp->get_offset(), b);
-    k.put(L"BoneSpace", &kWorldSpace, 1);
-    return k.run(pc);
+    if (!g_bone_set.resolve(pc, L"SetBoneTransformByName", L"InTransform")) return false;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    g_bone_set.fill(p, bone);
+    xf_write(p + g_bone_set.xf, b);
+    pc->process_event(g_bone_set.fn, p);
+    return true;
 }
 int32_t bone_index(API::UObject* c, const wchar_t* bone) {
     Call k(c, L"GetBoneIndex");
@@ -617,6 +669,8 @@ bool skips_bone_physics(API::UObject* c) {
     return t != nullptr && *t == 1;
 }
 
+namespace { void clips_restart(); }   // tpbodyclips (dev)
+
 // Hand the shown body back to the Body and remove the pose.
 void pose_remove(const char* why) {
     body_bones_sync(false);   // the parts follow the Body again from here
@@ -639,6 +693,7 @@ void pose_remove(const char* why) {
     s.have_prev_root = false;
     s.have_hip_off = false;
     s.feet = {};
+    clips_restart();
     if (pc != nullptr) destroy_component(pc);
     if (pc != nullptr || nl > 0 || nm > 0)
         API::get()->log_info("%s chest pose removed (%s): %d part(s) led by the Body again, %d piece(s) re-hung on it", kTag, why, nl, nm);
@@ -899,7 +954,7 @@ double level_yaw_off(const D3& a, const D3& b, const D3& rt) {   // degrees from
 
 void jitter_sample(const D3& eye) {
     auto& j = g_jit;
-    if (!s.applied || s.crouch_swapped || s.pose.get() == nullptr || !g_head.have_rot) { j.have1 = j.have2 = false; return; }
+    if (g_cfg.tp_body_gauge == 0 || !s.applied || s.crouch_swapped || s.pose.get() == nullptr || !g_head.have_rot) { j.have1 = j.have2 = false; return; }
     API::UObject* w = nullptr;
     for (int i = 0; i < s.ns; ++i)
         if (s.shown[i].led && s.shown[i].o.get() != nullptr) { w = s.shown[i].o.get(); break; }
@@ -1178,12 +1233,21 @@ struct ClipRun {
 };
 ClipRun g_clip;
 
+// The pose starts over (a seat, a cutscene, a new biped): the feet are put down afresh, not facing where they last did.
+void clips_restart() {
+    auto& C = g_clip;
+    C.w = C.wa = C.face_w = C.tb = 0.0;
+    C.active = C.have_prev = C.composed = C.have_ank = C.have_stand = C.turn_done = C.have_head = false;
+    C.turn = -1;
+    C.vel = D3{};
+}
+
 // Before the pose is copied again: where the shown ankles ended up last frame (after the turn and every other move).
 void clip_slip_sample(API::UObject* pc, double dt) {
     auto& C = g_clip;
     const bool walking = C.composed && C.w > 0.999;
     const bool standing = C.composed && C.stand_ok && C.wa > 0.999 && !(C.w > 0.0);
-    if (g_cfg.tp_body_clips == 0 || !C.ok || !(walking || standing) || !(dt > 0.0)) { C.have_ank = false; return; }
+    if (g_cfg.tp_body_gauge == 0 || g_cfg.tp_body_clips == 0 || !C.ok || !(walking || standing) || !(dt > 0.0)) { C.have_ank = false; return; }
     BoneXf a[2];
     if (!bone_get(pc, L"Ankle_L", &a[0]) || !bone_get(pc, L"Ankle_R", &a[1])) { C.have_ank = false; return; }
     for (int i = 0; i < 2; ++i) {
@@ -1258,24 +1322,16 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     auto& C = g_clip;
     ++C.frames;
     // The biped's velocity, level and vertical, from the actor (not the pose, which this rewrites).
-    auto* actor = body->get_outer();
-    if (actor == nullptr) { C.have_prev = false; return; }
-    D3 at;
-    {
-        Call k(actor, L"K2_GetActorLocation");
-        if (!vec_ret(actor, k, &at)) { C.have_prev = false; return; }
-    }
+    if (body->get_outer() == nullptr || !s.have_at) { C.have_prev = false; return; }
+    const D3 at = s.at;
     if (C.have_prev && dt > 0.0) {
         const D3 v = (at - C.prev) * (1.0 / dt);
         C.vel = C.vel + (v - C.vel) * (1.0 - std::exp(-dt / 0.1));
     } else C.vel = D3{};
     C.prev = at; C.have_prev = true;
     // The body's frame: the head leash's facing, else the biped's (a RIGHT vector's yaw, as everywhere here).
-    double base = 0.0;
-    {
-        D3 rv; Call k(actor, L"GetActorRightVector");
-        if (!vec_ret(actor, k, &rv) || !tpbody::yaw_of(rv, &base)) return;
-    }
+    if (!s.have_base) return;
+    const double base = s.base_yaw;
     const double yaw = s.leash.have ? s.leash.yaw : base;
     const double fy = tpbody::fwd_yaw(yaw);
     const double v_fwd = C.vel.x * std::cos(fy) + C.vel.y * std::sin(fy);
@@ -1488,7 +1544,7 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
 }
 }  // namespace
 #else
-namespace { inline void clip_legs(API::UObject*, API::UObject*, double, tpbody::ChestIn*) {} inline void clip_slip_sample(API::UObject*, double) {} }
+namespace { inline void clip_legs(API::UObject*, API::UObject*, double, tpbody::ChestIn*) {} inline void clip_slip_sample(API::UObject*, double) {} inline void clips_restart() {} }
 #endif
 
 // The eye's height over the biped's location, UE cm. False = not known this tick.
@@ -1540,20 +1596,34 @@ void pose_frame() {
         || !bone_get(pc, L"Chest_M", &in.chest)
         || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; s.have_prev_root = false; return; }
     in.sh_l = sl.loc; in.sh_r = sr.loc;
+    // The biped: its place, and the root's facing (a RIGHT vector's yaw) -- the leash's base, and the frame the
+    // render-time carry writes in.
+    s.have_at = s.have_base = false;
+    if (auto* actor = body->get_outer(); actor != nullptr) {
+        { Call k(actor, L"K2_GetActorLocation"); s.have_at = vec_ret(actor, k, &s.at); }
+        D3 rv;
+        Call k(actor, L"GetActorRightVector");
+        s.have_base = vec_ret(actor, k, &rv) && tpbody::yaw_of(rv, &s.base_yaw);
+    }
     clip_legs(pc, body, dt, &in);   // tpbodyclips (dev): the walk from the clips, by the head's frame
     s.dbg.chest_pel = in.chest.loc - in.root.loc;
     s.dbg.yaw_fix = 0.0;
     D3 arm_l, arm_r;
-    const bool have_arms = arm_shoulders(&arm_l, &arm_r);
-    if (!have_arms) ++st.no_arms;
+    D3 hl, hr, lf, rt;
+    const bool have_head = head_shoulders(&hl, &hr, s.fit_e, s.fit_have, &lf, &rt);
+    // With the head's targets the arms are only a witness, so they are read one tick in eight.
+    bool have_arms = false;
+    if (!have_head || g_cfg.tp_body_tgt == 0 || st.frames % 8 == 0) {
+        have_arms = arm_shoulders(&arm_l, &arm_r);
+        if (!have_arms) ++st.no_arms;
+    }
     in.tgt_l = arm_l; in.tgt_r = arm_r;
     s.fit_ok = false;
     bool head_refs = false;
     // The chest's targets. The head-built ones need no arms: a weapon swap takes the arms away for a frame, and the chest
     // stays fitted through it instead of dropping to the game's pose and back.
     bool have_tgt = have_arms;
-    D3 hl, hr, lf, rt;
-    if ((have_arms || g_cfg.tp_body_tgt != 0) && head_shoulders(&hl, &hr, s.fit_e, s.fit_have, &lf, &rt)) {
+    if ((have_arms || g_cfg.tp_body_tgt != 0) && have_head) {
         head_refs = true;
         if (have_arms) {
             // Witness: how far the arms' shoulders sit from the head-built ones, and -- on frames where both shoulders
@@ -1594,22 +1664,12 @@ void pose_frame() {
     bool turned = false;
     bool have_body = false;   // a body facing from the head (or the last one)
     double body_yaw = 0.0;
-    // The biped root's facing (a RIGHT vector's yaw): the leash's base, and the frame the render-time carry writes in.
-    double base_yaw = 0.0;
-    bool have_base = false;
-    if (auto* actor = body->get_outer(); actor != nullptr) {
-        D3 rv;
-        Call k(actor, L"GetActorRightVector");
-        have_base = vec_ret(actor, k, &rv) && tpbody::yaw_of(rv, &base_yaw);
-    }
+    const double base_yaw = s.base_yaw;
+    const bool have_base = s.have_base;
     s.have_root_yaw = have_base;
     if (have_base) s.root_fwd_yaw = tpbody::fwd_yaw(base_yaw);
     // One render carry may follow this fit: it needs the eyes the fit used and the biped's place at the fit.
-    if (head_refs && have_base) {
-        auto* actor = body->get_outer();
-        Call k(actor, L"K2_GetActorLocation");
-        s.fit_ok = actor != nullptr && vec_ret(actor, k, &s.fit_root);
-    }
+    if (head_refs && have_base && s.have_at) { s.fit_root = s.at; s.fit_ok = true; }
     if (g_cfg.tp_body_yaw != 0) {
         double head_yaw = 0.0;
         if (have_base) {
@@ -1751,6 +1811,7 @@ void pose_keep() {
         }
         if (sh.moved && attach_parent(c) != pc && attach_to(c, pc, sh.socket, kKeepRelative)) ++rehung;
     }
+    relead += s.st_relead; s.st_relead = 0;
     if ((relead > 0 || rehung > 0 || physics > 0) && s.repoints++ < 8)
         API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung, %d out of the "
                              "bone physics update again", kTag, relead, rehung, physics);
@@ -2038,8 +2099,10 @@ void restore(const char* why, bool give_back_vis) {
         auto* c = sh.o.get(); if (c == nullptr) continue;
         if (sh.shadow_ours && sh.shadow_was >= 0) { set_cast_shadow(c, sh.shadow_was != 0); ++nsh; }
         if (sh.hcast_ours) set_cast_hidden_shadow(c, false);
-        if (give_back_vis && sh.vis_was == 0 && obj_bool(c, L"bVisible") == 1) { set_visible(c, false); ++nv; }
-        if ((s.legs_hidden && sh.leg) || s.crouch_swapped)                                                        // ours to give back
+        // On foot the game hides every one of these. One that was visible when we applied had been left so by our own
+        // stand-down, so what was read then does not count.
+        if (give_back_vis && obj_bool(c, L"bVisible") == 1) { set_visible(c, false); ++nv; }
+        if (!give_back_vis && ((s.legs_hidden && sh.leg) || s.crouch_swapped))   // ours to give back
             if (sh.vis_was == 1 && obj_bool(c, L"bVisible") == 0) set_visible(c, true);
     }
     API::get()->log_info("%s stood down (%s): %d bone(s) unhidden, %d first-person part(s) restored, %d shadow(s), "
@@ -2141,7 +2204,7 @@ bool apply() {
                     ++n.nh;
                 }
             }
-            if (body_idx < 0 && cn == L"BPC_PAWN_SkeletalMesh_C") body_idx = leader_index(pt[i]);
+            if (body_idx < 0 && cn == L"BPC_PAWN_SkeletalMesh_C") { body_idx = leader_index(pt[i]); n.legs.set(pt[i]); g_fast.find(pt[i]); }
         }
         // tpbodyshadow=2 stops the game's own shadow body.
         if (cn == L"BPC_FP_ShadowSkeletalMesh_C" && owned_by(pt[i], pawn)) shadow_part_add(n, pt[i], SP_GAME);
@@ -2279,6 +2342,35 @@ bool apply() {
     API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, %d shadow part(s), forward %.1f cm, biped %ls",
                          kTag, s.ns, s.nh, s.nsp, (double)s.fwd_applied, actor->get_full_name().c_str());
     return true;
+}
+
+// Every tick while applied: is the Body still the player's? The game can give the pawn another biped with no seat or death
+// in between (a checkpoint), and the old one's object outlives it until the next garbage collection.
+bool body_current() {
+    auto* body = s.body.get();
+    if (body == nullptr || attach_parent(body) == nullptr) return false;
+    auto* legs = s.legs.get();
+    if (legs == nullptr || !g_fast.ok()) return true;   // nothing to ask
+    const int32_t now = g_fast.leader_of(legs);
+    return now < 0 || now == s.body.index;
+}
+
+// Every tick while applied, two reads a part and a call only when the game changed one. A part it hid again (a scope's
+// zoom does) is shown in the same tick, not up to half a second later; one it pointed back at the Body, whose own head
+// is shown for the shadow, would draw Chief's head in front of the eyes.
+void shown_guard() {
+    if (!g_fast.ok()) return;
+    auto* pc = s.pose.get();
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
+        if (sh.led && pc != nullptr && g_fast.leader_of(c) != s.pose.index) { set_leader(c, pc); ++s.st_relead; }
+        if (s.crouch_swapped || (s.legs_hidden && sh.leg) || g_fast.visible(c)) continue;
+        set_visible(c, true);
+        if (s.reasserts++ < 8)
+            API::get()->log_info("%s %ls was hidden again by the game %.1f s after apply -- shown again (%d)",
+                                 kTag, fname_of(c).c_str(), (GetTickCount64() - s.applied_at) / 1000.0, s.reasserts);
+    }
 }
 
 // Twice a second while applied: the objects still live, the shown parts still visible (re-shown if the
@@ -2478,6 +2570,7 @@ void crouch_restart() {
     s.have_prev_root = false;
     s.have_hip_off = false;
     s.feet = {};
+    clips_restart();
 }
 void crouch_swap(bool swap) {
     auto* body = s.body.get();
@@ -2538,11 +2631,12 @@ void tpbody_game_tick_late() {
         if (!on)        { restore(g_cfg.enabled ? "turned off" : "kill switch", true); return; }
         if (game_owned) { restore("the game owns its body (vehicle, cutscene, death or stick mode)", false); return; }
         auto* pawn = API::get()->get_local_pawn(0);
-        if (pawn == nullptr || s.pawn.get() != pawn || s.body.get() == nullptr) {
+        if (pawn == nullptr || s.pawn.get() != pawn || !body_current()) {
             restore("the pawn or the biped changed", false); return;
         }
         if (g_cfg.tp_body_shell != s.shell_applied) { restore("tpbodyshell changed", true); return; }   // re-applies next tick
         const ULONGLONG t = GetTickCount64();
+        shown_guard();
         if (t >= s.next_keep) { s.next_keep = t + 500; keep(); }
         const bool low = crouch_low();
         if (low && !s.crouch_swapped) crouch_swap(true);
