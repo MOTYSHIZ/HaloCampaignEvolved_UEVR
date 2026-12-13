@@ -15,7 +15,8 @@ namespace HaloCEVR {
     //   HaloCEVRLauncher.exe --render <out.png> --folder <package> [--profile <folder>] [--releases <GitHub answer.json>|live]
     //                        [--tab features|files|settings] [--prompt] [--size <width>x<height>]
     //                        [--pick <tag>]      a version in the list, as if chosen
-    //                        [--open version|game] a picture of that list, opened, and <out>.window.png of the window meanwhile
+    //                        [--open version|game] a picture of that list, opened, and <out>.window.png of the window meanwhile;
+    //                                            <out>.clicks.txt lists the places where a press does not open it (empty is right)
     //                        [--browse <folder>] a folder, as if picked with Browse
     //                        [--update <package.zip>|<mod.zip>,<uevr.zip>] the whole update, from disk instead of GitHub
     //   HaloCEVRLauncher.exe --window --folder <package> [--profile <folder>]
@@ -95,7 +96,19 @@ namespace HaloCEVR {
 
             if (value("--open") is string list) {
                 var box = list == "game" ? window.m_gameBox : window.m_versionBox;
-                box.IsDropDownOpen = true;
+                var ignored = new List<string>();
+
+                foreach (int percent in new[] { 98, 75, 50, 25, 2 }) {
+                    box.IsDropDownOpen = false;
+                    await Task.Delay(300);
+                    Press(window, box, percent / 100.0);
+
+                    if (!box.IsDropDownOpen) {
+                        ignored.Add($"a press at {percent}% of the width does not open the list");
+                    }
+                }
+
+                File.WriteAllLines(Path.ChangeExtension(picture, ".clicks.txt"), ignored);
                 await Task.Delay(1000);
                 Save(content, shown.Background, Path.ChangeExtension(picture, ".window.png"));
                 content = (FrameworkElement)((System.Windows.Controls.Primitives.Popup)box.Template.FindName("PART_Popup", box)).Child;
@@ -104,6 +117,13 @@ namespace HaloCEVR {
             await Task.Delay(1000);
             Save(content, shown.Background, picture);
             Environment.Exit(0);
+        }
+
+        // What a mouse press does at that point: whatever the window has there gets it. Opening the list from code would hide a dead area.
+        static void Press(Window window, FrameworkElement control, double across) {
+            var point = control.TranslatePoint(new Point(control.ActualWidth * across, control.ActualHeight / 2), window);
+            (window.InputHitTest(point) as UIElement)?.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = System.Windows.Input.Mouse.MouseDownEvent });
         }
 
         static void Save(FrameworkElement content, Brush background, string picture) {
