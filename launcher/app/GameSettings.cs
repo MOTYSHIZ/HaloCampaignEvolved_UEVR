@@ -12,8 +12,11 @@ namespace HaloCEVR {
             ["VR_RenderingMethod"] = (
                 "Native Stereo: The default, most performant, and best looking rendering method (when it works). Runs through the native UE stereo pipeline. Can cause rendering bugs or crashes on some games.\n" +
                 "Synced Sequential: A form of AFR. Can fix many rendering bugs. It is fully synchronized with none of the usual AFR artifacts. Causes TAA/temporal effect ghosting.\n" +
-                "Alternating/AFR: The most basic form of AFR with all of the usual desync/artifacts. Should generally not be used unless the other two are causing issues.",
-                new() { ["0"] = "Native Stereo", ["1"] = "Synced Sequential", ["2"] = "Alternating/AFR" }),
+                "Alternating/AFR: The most basic form of AFR with all of the usual desync/artifacts. Should generally not be used unless the other two are causing issues.\n" +
+                "Mono: One view shown to both eyes, for roughly one eye's cost. No stereo depth.\n" +
+                "Alternate Frame Warping (AFW): PureDark's method. Needs DirectX 12 and the game's upscaler set to DLSS; when it cannot run, the game renders Native Stereo.",
+                // The numbers are our UEVR backend's own; stock UEVR knows only 0 to 2.
+                new() { ["0"] = "Native Stereo", ["1"] = "Synced Sequential", ["2"] = "Alternating/AFR", ["3"] = "Mono", ["4"] = "Alternate Frame Warping" }),
             ["VR_SyncedSequentialMethod"] = (
                 "Requires \"Synced Sequential\" rendering to be enabled.\n" +
                 "Skip Tick: Skips the engine tick on the next frame. Usually works well but sometimes causes issues.\n" +
