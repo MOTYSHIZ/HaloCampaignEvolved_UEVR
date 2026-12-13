@@ -804,9 +804,9 @@ struct Config {
 
     // LOOK PAST actors that block the trace channel but not a round or the eye (tracepassthrough;
     // the list is in HitTrace.cpp: BP_AtmoArray_C, the Library's atmosphere cylinders), and past
-    // bare collision shapes and volume brushes (triggers, gravity lifts), but never a biped's or
-    // vehicle's own shape, and never a hidden mesh (it may be a wall's collision proxy). Every hit_trace() caller -- the aim
-    // ray and reticule, the scope's focus, the navpoint and vehicle traces -- re-traces with such an
+    // bare collision shapes and volume brushes (triggers) and gravity lifts' push zones, but never a
+    // biped's or vehicle's own shape, and never any other hidden mesh (it may be a wall's collision).
+    // Every hit_trace() caller -- the aim ray and reticule, the scope's focus, the navpoint and vehicle traces -- re-traces with such an
     // actor ignored. false = stop at them, as before (A/B).
     bool  trace_pass_through = true;
 

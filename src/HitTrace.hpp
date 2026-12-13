@@ -49,15 +49,15 @@ bool hit_trace_ready();
 //
 // A hit on an actor that blocks the channel but not a round or the eye (hit_trace_passable) is
 // looked past: the trace runs again with that actor ignored, up to 4 times. So is a hit on a bare
-// collision shape or volume brush (triggers, effect volumes, gravity lifts) -- never a hidden mesh,
-// which may be a wall's collision proxy -- except a shape on a biped or vehicle, which is kept
+// collision shape or volume brush (triggers, effect volumes) or a gravity lift's push zone -- never any
+// other hidden mesh, which may be a wall's collision proxy -- except a shape on a biped or vehicle, which is kept
 // because ignoring that actor would ignore its body too. This wider rule is hit_trace's only:
 // hit_trace_passable, which the head block shares, still answers for the class list alone.
 bool hit_trace(const Vec3& start, const Vec3& end,
                uevr::API::UObject* const* ignore, int ignore_count, Vec3* out_hit);
 
-// hit_trace() for a CAMERA, not an aim: the class list is still looked past, but collision shapes
-// and volume brushes still stop it. An invisible wall at a map edge is exactly
+// hit_trace() for a CAMERA, not an aim: the class list is still looked past, but collision shapes,
+// volume brushes and gravity lifts' push zones still stop it. An invisible wall at a map edge is exactly
 // what a chase camera's spring arm must not swing through.
 bool hit_trace_solid(const Vec3& start, const Vec3& end,
                      uevr::API::UObject* const* ignore, int ignore_count, Vec3* out_hit);
