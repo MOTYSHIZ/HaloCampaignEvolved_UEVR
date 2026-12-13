@@ -53,6 +53,8 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodybehindhead") == 0)   { g_cfg.tp_body_behind_head = clampf((float)v, -30.0f, 30.0f); return true; }
     if (_stricmp(key, "tpbodybehindheadcrouch") == 0) { g_cfg.tp_body_behind_head_crouch = clampf((float)v, -30.0f, 60.0f); return true; }
     if (_stricmp(key, "tpbodyclips") == 0)        { g_cfg.tp_body_clips = (v != 0.0) ? 1 : 0; return true; }
+    if (_stricmp(key, "tpbodyhelmetback") == 0) { g_cfg.tp_body_helmet_back = clampf((float)v, -10.0f, 40.0f); return true; }
+    if (_stricmp(key, "tpbodyhelmetdown") == 0) { g_cfg.tp_body_helmet_down = clampf((float)v, -20.0f, 30.0f); return true; }
     if (_stricmp(key, "tpbodyshadow") == 0) { g_cfg.tp_body_shadow = (int)clampf((float)v, 0.0f, 2.0f); return true; }
     if (_stricmp(key, "tpbodyshell") == 0)  { g_cfg.tp_body_shell = v != 0.0 ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyik")     == 0) { g_cfg.tp_body_ik     = (int)clampf((float)v, 0.0f, 1.0f); return true; }
@@ -112,7 +114,6 @@ const wchar_t* const kSkipPieces[] = { L"helmet", L"visor", L"head", L"neck", L"
 constexpr double kHiddenScale = 0.001;
 constexpr int kMaxParts = 24;
 constexpr int kMaxShadowParts = 64;   // some guns have over 30
-constexpr double kHelmetBack = 5.0;   // UE cm from the eyes back to the middle of the helmet (its shadow only)
 constexpr int    kHeadDrawnBeats = 2;      // looks (2 a second) they are drawn for: one that was never drawn never casts while hidden
 constexpr double kHeadOutOfView  = 100.0;  // UE cm further back until then: the helmet's rim would be in front of your eyes
 constexpr double kNeckWide = 8.0, kNeckDeep = 10.0;   // the neck's caster, half sizes left and forward, UE cm
@@ -1926,7 +1927,7 @@ void helmet_place() {
         // Between the eyes, from this view's eye alone: the other one may still be the last frame's.
         const D3 eye = g_head.e[g_head.last] + left * (g_head.last == 0 ? -g_head.half_ipd : g_head.half_ipd);   // right of eye 0
         const bool unseen = p.head_beats >= kHeadDrawnBeats;
-        const D3 mid = eye + fwd * -(unseen ? kHelmetBack : kHelmetBack + kHeadOutOfView);
+        const D3 mid = eye + fwd * -((double)g_cfg.tp_body_helmet_back + (unseen ? 0.0 : kHeadOutOfView)) + down * (double)g_cfg.tp_body_helmet_down;
         for (int h = 0; h < 2; ++h) {
             auto* c = p.head[h].get(); if (c == nullptr) continue;
             BoneXf b;

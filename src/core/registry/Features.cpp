@@ -266,7 +266,7 @@ const FeatureRow kFeatures[] = {
     { "tpbody", 1, Tier::DevExperimental, "Arms", "Third-person body",
       "Shows the game's full third-person body below your neck instead of the first-person legs, so you see a chest when you look down. Its head and arms stay hidden.",
       "",
-      "tpbodyaimfwdoffset,tpbodyshadow,tpbodyshell,tpbodyik,tpbodyikmax,tpbodyiklean,tpbodyikwaist,tpbodyikfade,tpbodyikrot,tpbodyikpos,"
+      "tpbodyaimfwdoffset,tpbodyshadow,tpbodyhelmetback,tpbodyhelmetdown,tpbodyshell,tpbodyik,tpbodyikmax,tpbodyiklean,tpbodyikwaist,tpbodyikfade,tpbodyikrot,tpbodyikpos,"
       "tpbodyikturn,tpbodyiksmooth,tpbodyneck,tpbodyyaw,tpbodyyawdead,tpbodyyawcatch,tpbodyiksmoothpos,"
       "tpbodyfeet,tpbodyfeetstep,tpbodyfeetturn,tpbodyfeettime,tpbodyfeetlift,tpbodyfeetwalk,tpbodyroomstart,tpbodyroomease,tpbodytgt,tpbodytgtfwd,tpbodyrender,tpbodyikkeep,tpbodylegs,tpbodyhidebelow,tpbodybehindhead,tpbodybehindheadcrouch,tpbodyclips,tpbodyikstretch,tpbodyturnat",
       "", FEATURE_INT(tp_body) },
