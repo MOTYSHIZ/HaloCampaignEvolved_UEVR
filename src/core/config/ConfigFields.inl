@@ -1364,13 +1364,13 @@
     // tpbody: the third-person body as the VR body below the neck (features/tpbody/TpBody.hpp). The game's
     // own first-person body is a legs stub with no chest; this shows the third-person mesh instead, with
     // its head and arms hidden, and hides the stub. tpbodyaimfwdoffset moves it forward along the biped's facing
-    // (which turns with the aim, not the head), UE cm; tpbodyshadow 0 = the shown body casts no shadow (the game's
-    // own shadow mesh already does), 1 = it casts too, 2 = your shadow comes from what you see: the shown body, the
-    // first-person arms and the invisible helmet cast, and the game's shadow body (headless and armless under our
-    // bone hiding) stops. tpbodyshell 1 = the body's own shield shell is shown, so the overshield covers it.
+    // (which turns with the aim, not the head), UE cm; tpbodyshadow 0 = your shadow is the game's own:
+    // Chief whole, in the game's pose, turned with the aim; the shown body casts none. 1 = it casts too. 2 = your shadow
+    // comes from what you see: the shown body, the first-person arms and the invisible helmet cast, and the game's
+    // shadow body stops. tpbodyshell 1 = the body's own shield shell is shown, so the overshield covers it.
     int   tp_body = 0;
     float tp_body_aim_fwd_offset = 0.0f;
-    int   tp_body_shadow = 2;
+    int   tp_body_shadow = 0;
     // tpbodyhelmetback / tpbodyhelmetdown: the middle of the helmet that casts your head's shadow (tpbodyshadow=2), UE cm
     // behind and below your eyes, along the head. The game seats it 15 forward of and 14 above the chest's neck joint;
     // with the chest fitted to you that joint is about 26 behind and 16 below the eyes, so the game's seat is about 11 behind
