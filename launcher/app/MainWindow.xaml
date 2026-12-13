@@ -99,8 +99,8 @@
         <!-- The one loud thing in the window. -->
         <Style x:Key="LaunchButton" TargetType="{x:Type Button}">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="88" />
-            <Setter Property="FontSize" Value="28" />
+            <Setter Property="Height" Value="44" />
+            <Setter Property="FontSize" Value="18" />
             <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
@@ -110,7 +110,7 @@
                     <ControlTemplate TargetType="{x:Type Button}">
                         <Border x:Name="plate" Background="{StaticResource BrandBlueDeepBrush}" BorderBrush="{StaticResource BrandBlueBrush}" BorderThickness="1">
                             <Grid>
-                                <Rectangle x:Name="strip" Width="6" HorizontalAlignment="Left" Fill="{StaticResource BrandBlueBrightBrush}" />
+                                <Rectangle x:Name="strip" Width="4" HorizontalAlignment="Left" Fill="{StaticResource BrandBlueBrightBrush}" />
                                 <ContentPresenter x:Name="content" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
@@ -304,7 +304,7 @@
             <Grid x:Name="m_left" SizeChanged="Left_SizeChanged">
                 <!-- The upper part takes the height it needs, up to a limit set in code that leaves room for the tabs. -->
                 <Grid.RowDefinitions>
-                    <RowDefinition x:Name="m_upperRow" Height="Auto" MinHeight="270" />
+                    <RowDefinition x:Name="m_upperRow" Height="Auto" MinHeight="226" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" MinHeight="120" />
                 </Grid.RowDefinitions>
