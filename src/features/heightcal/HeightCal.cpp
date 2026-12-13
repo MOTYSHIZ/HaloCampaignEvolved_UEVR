@@ -439,7 +439,7 @@ float g_e_follow_t = 0.0f;
 
 void efilt(EFilt& f, bool ok, float raw, float dt) {
     f.took = false;
-    f.raw_ok = ok && std::isfinite(raw) && raw >= 20.0f && raw <= 400.0f;
+    f.raw_ok = ok && std::isfinite(raw) && raw >= heightcal::kMinE && raw <= heightcal::kMaxE;
     f.raw = ok ? raw : 0.0f;
     if (!f.raw_ok) return;
     if (!f.have) { f.E = raw; f.have = true; f.cand = raw; f.cand_t = 0.0f; f.took = true; return; }
@@ -468,6 +468,7 @@ float g_half = 0.0f;      bool g_half_ok = false;
 int   g_e_used = 0, g_e_used_logged = -1;
 
 // UE pawn capsule. Everything resolved by reflection; any gap leaves the capsule unused.
+API::UObject* g_nocap_class = nullptr;     // a pawn class without one: UEVR caches no miss, and would search it every tick
 API::UObject* g_cap_class_seen = nullptr;
 int32_t       g_cap_ret = -1;
 bool          g_cap_ret_double = false;
@@ -480,10 +481,13 @@ std::wstring fname_of(API::FField* f) {
 }
 
 bool pawn_capsule_half(API::UObject* pawn, float* out) {
+    auto* pcls = (API::UObject*)pawn->get_class();
+    if (pcls != nullptr && pcls == g_nocap_class) return false;
     auto** pp = pawn->get_property_data<API::UObject*>(L"CapsuleComponent");
+    if (pp == nullptr) g_nocap_class = pcls;
     API::UObject* cap = (pp != nullptr) ? *pp : nullptr;
     if (cap == nullptr) {
-        if (!g_cap_logged) { g_cap_logged = true; hlog("HEIGHT: pawn has no CapsuleComponent property (or it is null) -- pawn feet use the learned offset"); }
+        if (!g_cap_logged) { g_cap_logged = true; hlog("HEIGHT: pawn's CapsuleComponent is %s -- pawn feet use the learned offset", pp == nullptr ? "not there" : "null"); }
         return false;
     }
     auto* cls = cap->get_class();
@@ -533,7 +537,9 @@ void measure_e(const Vec3& cam, bool active, API::UObject* const* ignore, int n_
     // 1: downward trace from the camera.
     Vec3 imp{};
     const Vec3 down{cam.x, cam.y, cam.z - g_cfg.height_trace_max};
-    const bool hit = kismet_line_trace(cam, down, ignore, n_ignore, g_cfg.height_trace_channel, &imp);
+    bool hit = kismet_line_trace(cam, down, ignore, n_ignore, g_cfg.height_trace_channel, &imp);
+    // Begun inside a blocking mesh (a lift's push zone), it answers with its own start: an eye height of 0.
+    if (hit && !(cam.z - imp.z >= heightcal::kMinE && cam.z - imp.z <= heightcal::kMaxE)) hit = false;
 
     auto* pawn = reinterpret_cast<API::UObject*>(API::get()->get_local_pawn(0));
     if (pawn != g_hold_pawn) { g_hold_pawn = pawn; g_floor_hold.reset(); g_pawn_off_have = false; }
@@ -542,7 +548,7 @@ void measure_e(const Vec3& cam, bool active, API::UObject* const* ignore, int n_
     if (!root_ok) g_floor_hold.reset();
     const float raw = cam.z - imp.z, over_root = cam.z - root.z;
     const bool on_floor = g_floor_hold.on_floor(hit, raw, g_etr.have, g_etr.E, root_ok && g_pawn_off_have,
-                                                root.z - g_pawn_off - imp.z, g_e_follow_t > 0.0f, dt);
+                                                root.z - g_pawn_off - imp.z, root.z - imp.z, g_e_follow_t > 0.0f, dt);
     if (on_floor) {
         if (hit) g_floor_z = imp.z;
         if (g_floor_hold.relearn) { g_pawn_off_have = false; g_etr.E = raw; }
@@ -711,6 +717,7 @@ float g_sc_quiet_ref = 0.0f;    // E when that run began: a crouch camera still 
 bool  g_e_stand_have = false;
 float g_e_stand      = 0.0f;    // the character's STANDING eye height: E_game while nothing crouches him, UE cm
 float g_e_stand_away_t = 0.0f;  // how long E has disagreed with it by more than the tolerance
+heightcal::SteadyEye g_cap_eye;  // ...held still, for heightcap's fixed offset
 bool  g_esolve_stand_prev = false;
 float g_esolve_last  = 0.0f;    // the E the last solve used -- for continuity when its source switches
 float g_esolve_off0  = 0.0f;    // the continuity offset at the last switch, eased out to 0, UE cm
@@ -812,6 +819,13 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         if (g_have_H) g_H -= d;
         // Eyes-mode samples and an eyes capture were taken in the old frame: drop them to re-learn.
         g_win.clear(); g_win_t = 0.0f; g_ring.clear(); g_low_persist = 0.0f;
+        g_pc_win.clear(); g_pc_win_t = 0.0f;
+        // The head height itself was wrong: what was measured with it goes too, or a standing height taken too high
+        // (it only ever rises) leaves him crouched under a head that can never reach the line.
+        if (g_shift_is_check) {
+            if (g_pc_have_ref) pc_reset("the head height was corrected");
+            g_have_O = false;
+        }
         if (g_cap_t >= 0.0f && g_cap_mode == MODE_EYES) { g_cap_t = -1.0f; g_cap_s.clear(); }
         g_have_prev = false;   // the head's y jumped with the frame, not with the head
         if (!g_shift_is_check)
@@ -917,7 +931,7 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         else if (eff == MODE_EYES) start_capture(MODE_EYES, "recalibrate");
         // The view height needs no calibration here (the floor defines it), but physical crouch's
         // line is a fraction of your STANDING height, and that is the one thing worth re-measuring.
-        else if (eff == MODE_ABSOLUTE && g_cfg.height_crouch != 0) pc_reset("recalibrate");
+        else if (eff == MODE_ABSOLUTE && (g_cfg.height_crouch != 0 || g_cfg.height_cap >= 0.0f)) pc_reset("recalibrate");
         else hlog("HEIGHT: recalibrate in %s mode -- nothing to calibrate (the floor defines the height)", mode_name(eff));
     }
     if (eff == MODE_SEATED && !g_have_O && g_cap_t < 0.0f) start_capture(MODE_SEATED, "entering seated");
@@ -1037,9 +1051,11 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
 
     // Not while a floor step is unconfirmed (g_off_step_n): until it is, head_abs is off by the step,
     // and a recenter pressed higher than the last would read as a crouch for a second.
-    g_pc_can = g_cfg.height_crouch != 0 && active && eff == MODE_ABSOLUTE && g_floor_known && !pending &&
-               g_off_step_n == 0;
-    if (g_pc_can && still && !g_pc_on) {
+    // The standing height is heightcap's too, so it is learned with physical crouch off as well.
+    const bool ref_can = (g_cfg.height_crouch != 0 || g_cfg.height_cap >= 0.0f) && active && eff == MODE_ABSOLUTE &&
+                         g_floor_known && !pending && g_off_step_n == 0;
+    g_pc_can = ref_can && g_cfg.height_crouch != 0;
+    if (ref_can && still && !g_pc_on) {
         g_pc_win.push_back(head_abs);
         g_pc_win_t += dt;
         if (g_pc_win_t >= g_cfg.height_window_s && g_pc_win.size() >= 10) {
@@ -1186,10 +1202,13 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         g_e_stand = E;
         g_e_stand_have = true;
         g_e_stand_away_t = 0.0f;
+        g_cap_eye.add(E, dt);
     } else if ((g_e_stand_away_t += dt) >= kStandAwayS) {
         hlog("HEIGHT STICK: standing eye re-learned %.1f -> %.1f cm (E stayed there %.0f s)", g_e_stand, E, kStandAwayS);
         g_e_stand = E;
         g_e_stand_away_t = 0.0f;
+        g_cap_eye.reset();
+        g_cap_eye.add(E, dt);
     }
     const bool solve_stand = g_cfg.height_stick_crouch != 0 && g_e_stand_have && have_E && g_sc_own;
     float E_solve = E;
@@ -1219,8 +1238,8 @@ bool height_tick(const Vec3& hmd, float so_y, bool active, bool key_focus, float
         // Absolute mode only: seated and eyes modes are already placed at his eye by their own
         // calibration. Until a standing height exists, the per-tick cap below stands in.
         g_cap_fixed = false;
-        if (eff == MODE_ABSOLUTE && g_cfg.height_cap >= 0.0f && g_pc_have_ref && g_e_stand_have && K > 0.0f) {
-            const float want = (std::max)(0.0f, g_pc_ref - (g_e_stand + g_cfg.height_cap) / K);
+        if (eff == MODE_ABSOLUTE && g_cfg.height_cap >= 0.0f && g_pc_have_ref && g_cap_eye.have() && K > 0.0f) {
+            const float want = (std::max)(0.0f, g_pc_ref - (g_cap_eye.eye + g_cfg.height_cap) / K);
             // Taking over from the per-tick cap: start from what it was taking off, so the view stays put.
             if (g_cap_pinned)
                 g_cap_off_m = clampf(head_abs - (E_solve + g_cfg.height_cap) / K, 0.0f, want);

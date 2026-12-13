@@ -80,16 +80,6 @@ inline DQ qpart(DQ q, double t) {
     const double k = std::sin(half) / s;
     return {q.x * k, q.y * k, q.z * k, std::cos(half)};
 }
-// qpart without taking the short way round: for a rotation built up step by step from none, which may pass half a turn.
-// There the short way flips sides, and a third of it lands somewhere else entirely.
-inline DQ qpart_on(DQ q, double t) {
-    const double w = q.w > 1.0 ? 1.0 : (q.w < -1.0 ? -1.0 : q.w);
-    const double s = std::sqrt(1.0 - w * w);
-    if (s < 1e-9) return {};
-    const double half = std::acos(w) * t;
-    const double k = std::sin(half) / s;
-    return {q.x * k, q.y * k, q.z * k, std::cos(half)};
-}
 inline double qangle_deg(DQ q) {
     const double w = std::fabs(q.w) > 1.0 ? 1.0 : std::fabs(q.w);
     return 2.0 * std::acos(w) * 57.29577951308232;
@@ -135,6 +125,7 @@ struct ChestOut {
     BoneXf root, spine1, spine2, chest;
     D3 shift;              // everything the fit needed beyond the turn and bend (= waist + pelvis), after weights
     D3 waist, pelvis;      // that shift, split: taken at the spine's base, and by the pelvis with the legs
+    D3 fold;               // the push the fold limit asked for, the other way (up along the spine), cm
     double stretch = 0;    // the part of the waist taken straight up past waist_max (stretch_up), cm
     double turn_deg = 0;   // how far the chest turned (after the cap and weights)
     double turn_want_deg = 0;   // ...and how far the full fit wanted it to turn
@@ -153,7 +144,7 @@ struct ChestState {
     DQ turn;           // the smoothed turn
     double fade = 0;   // the smoothed fade weight
     bool have_r = false;
-    D3 r;              // the smoothed move past the bend (what the waist and pelvis take), a world-space delta
+    D3 r;              // the smoothed move past the bend that the pelvis takes its share of, a world-space delta
     bool have_cap = false;
     DQ cap_turn, cap_lean;   // last frame's capped turn and lean (keep_side)
 };
@@ -237,28 +228,43 @@ inline ChestFit fit_chest(const ChestIn& in, const DQ* lean_ref = nullptr) {
 // two thirds / all of it over Spine1, Spine2 and the chest, with Spine1 re-aimed until the chest lands on the goal.
 // What the bend cannot reach moves the spine's base off the pelvis, up to waist_max, and the rest moves the pelvis
 // (and the legs with it).
-inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, const D3* r_use = nullptr) {
+// THE FOLD NEVER FLIPS: with the goal close over the spine's base (the hips tucked up in the air before a landing) its
+// direction from there swings wildly, and the bend with it, from one fold to another in a frame. So the bend aims no
+// lower than kFoldMin of the spine's length along the turned spine, and the bones turn at most kFoldMax away from T:
+// the hips are pushed down instead.
+// r_legs: the (smoothed) move the pelvis takes its share of. The chest is on the goal either way, and the waist takes
+// the difference.
+constexpr double kFoldMin = 0.5;      // of the spine's length
+constexpr double kFoldMax = 120.0;    // degrees
+inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, const D3* r_legs = nullptr) {
     const D3 s1 = in.spine1.loc;
     D3 s2, ch;
     DQ q1, q2;
     auto place = [&](DQ A) {
-        // From no rotation at the start (A = T), on by each step: a chest folded close over the hips takes it past half a
-        // turn, and it must keep going the way it went or the spine jumps to the other side for a frame.
         const DQ D = qnorm(qmul(T, qconj(A)));
-        q1 = qnorm(qmul(qpart_on(D, 1.0 / 3.0), A));
-        q2 = qnorm(qmul(qpart_on(D, 2.0 / 3.0), A));
+        q1 = qnorm(qmul(qpart(D, 1.0 / 3.0), A));
+        q2 = qnorm(qmul(qpart(D, 2.0 / 3.0), A));
         s2 = s1 + qrot(q1, in.spine2.loc - in.spine1.loc);
         ch = s2 + qrot(q2, in.chest.loc - in.spine2.loc);
     };
     DQ A = T;   // start from the rigid turn: exact when the turn is the same for every bone
     place(A);
+    D3 aim = chest_goal - s1;
+    o->fold = {};
+    const double len = len3(ch - s1);
+    if (len > 1e-6) {
+        const D3 along = (ch - s1) * (1.0 / len);
+        const double a = dot3(aim, along);
+        if (a < len * kFoldMin) { o->fold = along * (len * kFoldMin - a); aim = aim + o->fold; }
+    }
     for (int it = 0; it < 6; ++it) {
-        const DQ step = q_between(ch - s1, chest_goal - s1);
+        const DQ step = q_between(ch - s1, aim);
         if (qangle_deg(step) < 1e-4) break;
-        A = qnorm(qmul(step, A));
+        A = qnorm(qmul(q_clamp(qnorm(qmul(qmul(step, A), qconj(T))), kFoldMax), T));
         place(A);
     }
-    const D3 r = r_use != nullptr ? *r_use : chest_goal - ch;   // r_use: the caller's (smoothed) move past the bend
+    const D3 r_fit = chest_goal - ch;
+    const D3 r = r_legs != nullptr ? *r_legs : r_fit;
     // Straight up, the waist stretches first (stretch_up); the rest of the move takes the ordinary waist cap.
     const double up = dot3(r, in.world_up);
     const double up_take = (in.stretch_up > 0.0 && up > 0.0) ? (up < in.stretch_up ? up : in.stretch_up) : 0.0;
@@ -266,13 +272,13 @@ inline void bend_spine(const ChestIn& in, DQ T, D3 chest_goal, ChestOut* o, cons
     const double rl = len3(r_rest);
     const double wmax = in.waist_max > 0.0 ? in.waist_max : 0.0;
     const D3 waist_rest = rl > wmax ? r_rest * (wmax / rl) : r_rest;
-    const D3 waist = waist_rest + in.world_up * up_take;
     const D3 pelvis = r_rest - waist_rest;
+    const D3 waist = r_fit - pelvis;
     o->root   = in.root;   o->root.loc   = in.root.loc + pelvis;
-    o->spine1 = in.spine1; o->spine1.rot = qnorm(qmul(q1, in.spine1.rot)); o->spine1.loc = s1 + r;
-    o->spine2 = in.spine2; o->spine2.rot = qnorm(qmul(q2, in.spine2.rot)); o->spine2.loc = s2 + r;
-    o->chest  = in.chest;  o->chest.rot  = qnorm(qmul(T,  in.chest.rot));  o->chest.loc  = ch + r;
-    o->shift = r;
+    o->spine1 = in.spine1; o->spine1.rot = qnorm(qmul(q1, in.spine1.rot)); o->spine1.loc = s1 + r_fit;
+    o->spine2 = in.spine2; o->spine2.rot = qnorm(qmul(q2, in.spine2.rot)); o->spine2.loc = s2 + r_fit;
+    o->chest  = in.chest;  o->chest.rot  = qnorm(qmul(T,  in.chest.rot));  o->chest.loc  = ch + r_fit;
+    o->shift = r_fit;
     o->waist = waist;
     o->pelvis = pelvis;
     o->stretch = up_take;
@@ -305,7 +311,10 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
     ChestOut full;
     bend_spine(in, Tcap, goal_full, &full);
     // What the bend and the stretch cannot cover: the waist and pelvis would take it.
-    o.reach = len3(full.shift - in.world_up * full.stretch);
+    // The push down for tucked-up hips is wanted, not out of reach: up to kFoldFree of it does not count.
+    constexpr double kFoldFree = 40.0;
+    const double fl = len3(full.fold);
+    o.reach = len3(full.shift - in.world_up * full.stretch + full.fold * (fl > kFoldFree ? kFoldFree / fl : 1.0));
     if (!std::isfinite(o.reach)) { o.why = "the pose is not finite"; if (st) st->have = false; return o; }
     double fade = 1.0;
     if (in.fade_to > in.fade_from) fade = clamp01((in.fade_to - o.reach) / (in.fade_to - in.fade_from));
@@ -338,12 +347,18 @@ inline ChestOut solve_chest(const ChestIn& in, ChestState* st = nullptr, double 
     if (gl > lim && gl > 1e-9) goal = in.chest.loc + (goal - in.chest.loc) * (lim / gl);
     bend_spine(in, Tf, goal, &o);
     if (st != nullptr && tau_move > 0.0) {
-        // The waist and pelvis move is smoothed (the legs ride it: unsmoothed, head jitter and the fit crossing the
-        // waist cap make them snap); a fade to zero drops it at once like the fade itself.
+        // The pelvis's move is smoothed (the legs ride it: unsmoothed, head jitter and the fit crossing the waist cap
+        // make them snap); a fade to zero drops it at once like the fade itself. Only the pelvis's: a chest that waits for
+        // it is late whenever the animation moves the hips fast, and a landing threw it up into the eyes for a frame.
+        // The pelvis trails by at most kLegsLag, so the hips never ride up into the chest.
+        constexpr double kLegsLag = 8.0;   // cm
         const D3 r_raw = o.shift;
         const bool r_ok = std::isfinite(st->r.x) && std::isfinite(st->r.y) && std::isfinite(st->r.z);
         if (!st->have_r || fade_s <= 0.0 || !r_ok) { st->have_r = true; st->r = r_raw; }
         else st->r = st->r + (r_raw - st->r) * alpha(tau_move);
+        const D3 late = r_raw - st->r;
+        const double ll = len3(late);
+        if (ll > kLegsLag) st->r = r_raw - late * (kLegsLag / ll);
         bend_spine(in, Tf, goal, &o, &st->r);
     }
     o.turn_deg = qangle_deg(Tf);

@@ -273,7 +273,7 @@ const FeatureRow kFeatures[] = {
       "",
       "tpbodyaimfwdoffset,tpbodyshadow,tpbodyhelmetback,tpbodyhelmetdown,tpbodyshell,tpbodyik,tpbodyikmax,tpbodyiklean,tpbodyikwaist,tpbodyikfade,tpbodyikrot,tpbodyikpos,"
       "tpbodyikturn,tpbodyiksmooth,tpbodyneck,tpbodyyaw,tpbodyyawdead,tpbodyyawcatch,tpbodyiksmoothpos,"
-      "tpbodyfeet,tpbodyfeetstep,tpbodyfeetturn,tpbodyfeettime,tpbodyfeetlift,tpbodyfeetwalk,tpbodyroomstart,tpbodyroomease,tpbodytgt,tpbodytgtfwd,tpbodyrender,tpbodyikkeep,tpbodylegs,tpbodyhidebelow,tpbodybehindhead,tpbodybehindheadcrouch,tpbodyclips,tpbodyikstretch,tpbodyturnat",
+      "tpbodyfeet,tpbodyfeetstep,tpbodyfeetturn,tpbodyfeettime,tpbodyfeetlift,tpbodyfeetwalk,tpbodyroomstart,tpbodyroomease,tpbodytgt,tpbodytgtfwd,tpbodyrender,tpbodyikkeep,tpbodylegs,tpbodyhidebelow,tpbodybehindhead,tpbodybehindheadcrouch,tpbodyclips,tpbodygauge,tpbodyikstretch,tpbodyturnat",
       "", FEATURE_INT(tp_body) },
     { "holsterpollthrow", 1, Tier::Experimental, "Melee and grenades", "Grenade throw on release",
       "A grenade leaves your hand the instant you open your grip, and the pouches show your real grenade counts.",
