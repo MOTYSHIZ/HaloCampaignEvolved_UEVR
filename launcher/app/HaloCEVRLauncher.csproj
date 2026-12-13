@@ -7,6 +7,7 @@
     <AssemblyName>HaloCEVRLauncher</AssemblyName>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms> <!-- only for its folder picker: WPF has none in .NET 6 -->
     <ApplicationIcon>launcher.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

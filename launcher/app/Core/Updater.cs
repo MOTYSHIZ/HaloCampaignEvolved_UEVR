@@ -8,35 +8,62 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace HaloCEVR {
-    // Replaces the launcher's own package folder with another release's. It starts no other program: the download is
-    // unpacked here, checked against the package's own list, and moved into place file by file. Windows lets a running exe
-    // be renamed but not replaced, so the old files go to a ".previous-" folder that the next start clears.
+    // Replaces the launcher's own package folder with another release's, with or without the launcher itself. It starts no
+    // other program: the download is unpacked here, checked against the package's own list, and moved into place file by
+    // file. Windows lets a running exe be renamed but not replaced, so the old files go to a ".previous-" folder that the
+    // next start clears.
     static class Updater {
+        const string LauncherName = "HaloCEVRLauncher.exe";
         const string StagingName = ".update";
         const string PreviousPrefix = ".previous-";
         const string UnfinishedName = "SWAP-NOT-FINISHED";
         const string PreviousManifestName = "PREVIOUS-MANIFEST.sha256";
 
+        // The launcher's own programs. They are replaced together or kept together: each is only tried with the other.
+        static readonly string[] OwnPrograms = { LauncherName, "UEVR\\HaloCEVRInject.exe" };
+
         const int MaxEntries = 4096;
         const long MaxExpandedBytes = 1024L * 1024 * 1024;
 
-        public static async Task Update(ReleaseFeed feed, Release release, string folder, string stamp, IProgress<double>? progress, CancellationToken cancel) {
+        public static async Task Update(ReleaseFeed feed, Release release, string folder, string stamp, bool replaceLauncher, IProgress<double>? progress, CancellationToken cancel) {
             if (DiagnosticBuild.Find(folder) != null) {
                 throw new LauncherException("This is a diagnostic build. It only runs the files it came with, so it cannot be updated.");
             }
 
+            if (replaceLauncher && release.Launcher == null) {
+                throw new LauncherException(release.Tag + " comes without a launcher.");
+            }
+
             var staging = Path.Combine(folder, StagingName);
+            var launcherTag = replaceLauncher ? release.Tag : Package.LauncherTagIn(folder);
 
             try {
                 RemoveStaging(staging);
-                var zip = Path.Combine(staging, "download.zip");
-                await feed.Download(release, zip, progress, cancel);
+                string Zip(Asset asset) => Path.Combine(staging, "download", asset.Name);
+                long all = release.Needed.Sum(a => a.Bytes), before = 0;
+
+                foreach (var asset in release.Needed) {
+                    long start = before;
+                    await feed.Download(asset, Zip(asset), progress == null ? null : new Part(done => progress.Report((double)(start + done) / all)), cancel);
+                    before += asset.Bytes;
+                }
+
                 var unpacked = Path.Combine(staging, "package");
                 await Task.Run(() => {
-                    Unpack(zip, unpacked);
-                    CheckUnpacked(unpacked);
+                    if (release.Launcher != null) {
+                        Unpack(Zip(release.Launcher), unpacked, true);
+                        CheckUnpacked(unpacked);
+                    } else {
+                        Assemble(Zip(release.Mod!), release.Uevr == null ? null : Zip(release.Uevr), folder, unpacked, release.Tag);
+                    }
+
+                    if (!replaceLauncher) {
+                        KeepLauncher(folder, unpacked);
+                        CheckUnpacked(unpacked);
+                    }
+
                     cancel.ThrowIfCancellationRequested(); // the last moment to stop: from here it finishes or rolls back
-                    Swap(folder, unpacked, stamp);
+                    Swap(folder, unpacked, stamp, replaceLauncher);
                 }, CancellationToken.None);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) {
                 bool antivirus = LauncherException.IsAntivirus(ex);
@@ -51,9 +78,61 @@ namespace HaloCEVR {
             }
 
             try {
-                File.WriteAllText(Path.Combine(folder, Package.InstalledReleaseName), $"release={release.Tag}\npublished={release.Published:yyyy-MM-dd}\n");
+                File.WriteAllText(Path.Combine(folder, Package.InstalledReleaseName), $"release={release.Tag}\npublished={release.Published:yyyy-MM-dd}\nlauncher={launcherTag}\n");
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-                // only the publish date shown beside the version is lost
+                // only what is shown beside the version is lost
+            }
+        }
+
+        // Passes a report on at once. Progress<T> would queue it, and the parts would arrive out of order.
+        class Part : IProgress<long> {
+            readonly Action<long> m_report;
+            public Part(Action<long> report) => m_report = report;
+            public void Report(long value) => m_report(value);
+        }
+
+        // A package from a release's separate downloads. Without a UEVR build among them, the one already here stays.
+        // KeepLauncher completes it.
+        static void Assemble(string modZip, string? uevrZip, string folder, string unpacked, string tag) {
+            var mod = Path.Combine(unpacked, "ModFiles");
+            Unpack(modZip, mod, false);
+            Manifest.Write(mod, "INSTALL-MANIFEST.sha256");
+            File.WriteAllText(Path.Combine(mod, "BUILD-IDENTITY.txt"), $"release_tag={tag}\n");
+
+            if (uevrZip == null) {
+                CopyOwn(folder, unpacked, rel => rel.StartsWith("UEVR\\", StringComparison.OrdinalIgnoreCase));
+                return;
+            }
+
+            var uevr = Path.Combine(unpacked, "UEVR");
+            Unpack(uevrZip, uevr, true);
+
+            // UEVR's own window is not part of a launcher package: this launcher does its job.
+            File.Delete(Path.Combine(uevr, "UEVRInjector.exe"));
+            var sums = Path.Combine(uevr, "SHA256SUMS.txt");
+
+            if (File.Exists(sums)) {
+                File.WriteAllLines(sums, File.ReadAllLines(sums).Where(l => !l.EndsWith("  UEVRInjector.exe", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        // This folder's launcher in place of whatever the package has, and the package's list to match.
+        static void KeepLauncher(string folder, string unpacked) {
+            CopyOwn(folder, unpacked, IsOwnProgram);
+            Manifest.Write(unpacked, Package.ManifestName);
+        }
+
+        // Files of the package in `folder`, each checked against its list, since they go on as part of another one.
+        static void CopyOwn(string folder, string to, Func<string, bool> which) {
+            foreach (var entry in Manifest.Read(Path.Combine(folder, Package.ManifestName), false).Files.Where(f => which(f.Rel))) {
+                var file = Path.Combine(to, entry.Rel);
+
+                if (Manifest.HashFile(Path.Combine(folder, entry.Rel)) != entry.Sha256) {
+                    throw new LauncherException("This copy of the launcher is damaged: " + entry.Rel + ". Download the launcher again and unzip all of it into an empty folder.");
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.Copy(Path.Combine(folder, entry.Rel), file, true);
             }
         }
 
@@ -63,8 +142,8 @@ namespace HaloCEVR {
             }
         }
 
-        // Every name is checked before the first file is written. The archive's single top folder is dropped.
-        public static void Unpack(string zip, string to) {
+        // Every name is checked before the first file is written. With `hasTop`, the archive is one folder, which is dropped.
+        public static void Unpack(string zip, string to, bool hasTop) {
             using var archive = ZipFile.OpenRead(zip);
 
             if (archive.Entries.Count > MaxEntries) {
@@ -89,12 +168,15 @@ namespace HaloCEVR {
                     throw new LauncherException("The package holds an unsafe file name: " + name);
                 }
 
-                int slash = rel.IndexOf('\\');
-                var first = slash < 0 ? rel : rel[..slash];
-                top ??= first;
+                int slash = hasTop ? rel.IndexOf('\\') : -1;
 
-                if (!string.Equals(top, first, StringComparison.OrdinalIgnoreCase) || (slash < 0 && !folder)) {
-                    throw new LauncherException("The package is not laid out as expected.");
+                if (hasTop) {
+                    var first = slash < 0 ? rel : rel[..slash];
+                    top ??= first;
+
+                    if (!string.Equals(top, first, StringComparison.OrdinalIgnoreCase) || (slash < 0 && !folder)) {
+                        throw new LauncherException("The package is not laid out as expected.");
+                    }
                 }
 
                 if (!folder) {
@@ -139,7 +221,7 @@ namespace HaloCEVR {
         public static void CheckUnpacked(string unpacked) {
             var package = Package.Open(unpacked);
 
-            if (!package.Files.Files.Any(f => IsLauncher(f.Rel))) {
+            if (!OwnPrograms.All(l => package.Files.Files.Any(f => f.Rel.Equals(l, StringComparison.OrdinalIgnoreCase)))) {
                 throw new LauncherException("The package holds no launcher.");
             }
 
@@ -156,9 +238,9 @@ namespace HaloCEVR {
             }
         }
 
-        // Old package files out, new ones in. Files the player added to the folder stay where they are. Any failure puts
-        // everything back.
-        public static void Swap(string folder, string unpacked, string stamp) {
+        // Old package files out, new ones in. Files the player added to the folder stay where they are, and so does the
+        // launcher unless it is replaced too. Any failure puts everything back.
+        public static void Swap(string folder, string unpacked, string stamp, bool replaceLauncher) {
             LoadEverything();
 
             var previous = Path.Combine(folder, PreviousPrefix + stamp);
@@ -179,6 +261,12 @@ namespace HaloCEVR {
             }
 
             var fresh = Directory.EnumerateFiles(unpacked, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(unpacked, f)).ToList();
+
+            if (!replaceLauncher) {
+                old.RemoveAll(IsOwnProgram);
+                fresh.RemoveAll(IsOwnProgram);
+            }
+
             var leaving = old.Concat(fresh).Distinct(StringComparer.OrdinalIgnoreCase).Where(r => File.Exists(Path.Combine(folder, r))).ToList();
             var moved = new Stack<(string From, string To)>();
 
@@ -210,7 +298,8 @@ namespace HaloCEVR {
             File.Delete(unfinished);
         }
 
-        static bool IsLauncher(string rel) => rel.Equals("HaloCEVRLauncher.exe", StringComparison.OrdinalIgnoreCase);
+        static bool IsLauncher(string rel) => rel.Equals(LauncherName, StringComparison.OrdinalIgnoreCase);
+        static bool IsOwnProgram(string rel) => OwnPrograms.Contains(rel, StringComparer.OrdinalIgnoreCase);
 
         // .NET opens the parts of a single-file program by path, when first needed. Once the exe at that path is a different
         // one, a part not loaded yet would be read from the wrong file, so they are all loaded before the swap.

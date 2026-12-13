@@ -10,11 +10,17 @@ using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace HaloCEVR {
-    enum Edition { Steam, Store }
+    enum Route {
+        Steam,  // a copy Steam has installed: Steam starts it
+        Store,  // the copy the Xbox app has installed: Windows starts it as a packaged app
+        Direct, // any other copy, which neither knows about: its own program is started
+    }
 
-    // Exe: the Steam build's shipping exe; null for the Store, whose install is an encrypted container.
-    // Aumid: the Store build's "<package family>!<app id>".
-    record GameInstall(Edition Edition, string Label, string? Exe, string? Aumid);
+    // Folder: the one that holds Meteorite\. Exe: its program. Aumid: the Store build's "<package family>!<app id>".
+    record GameInstall(Route Route, string Folder, string Exe, string? Aumid) {
+        public string Label => Route switch { Route.Steam => "Steam", Route.Store => "Xbox app", _ => "Other" };
+        public override string ToString() => Label + "  |  " + Folder;
+    }
 
     // Finding Halo: Campaign Evolved, starting it, and finding its process. Nothing here writes into the game folder or
     // into another process.
@@ -24,27 +30,77 @@ namespace HaloCEVR {
         const string StoreFamily = "Microsoft.198377053870B_8wekyb3d8bbwe";
         const string StoreAppIdFallback = "AppHaloCampaignEvolvedShipping"; // this package's id, used when its manifest is unreadable
 
-        public static List<GameInstall> Detect() {
+        // Every copy Steam and the Xbox app have installed, then the folders the player added.
+        public static List<GameInstall> Detect(IEnumerable<string> added) {
             var found = new List<GameInstall>();
 
             foreach (var library in SteamLibraries()) {
                 var apps = Path.Combine(library, "steamapps");
                 var match = Regex.Match(ReadText(Path.Combine(apps, $"appmanifest_{SteamAppId}.acf")), "\"installdir\"\\s+\"([^\"]+)\"");
-                var folder = match.Success ? match.Groups[1].Value : "Halo Campaign Evolved";
-                var exe = Path.Combine(apps, "common", folder, "Meteorite", "Binaries", "Win64", ProcessName + ".exe");
 
-                if (File.Exists(exe) && !found.Any(g => string.Equals(g.Exe, exe, StringComparison.OrdinalIgnoreCase))) {
-                    found.Add(new GameInstall(Edition.Steam, "Steam", exe, null));
+                if (match.Success && Find(Path.Combine(apps, "common", match.Groups[1].Value)) is { } steam) {
+                    Add(found, steam with { Route = Route.Steam });
                 }
             }
 
-            var store = StorePackage();
+            if (StorePackage() is string package && PackageFolder(package) is string folder) {
+                // Windows' word is enough for the Store build, whose files it may not let anyone look at.
+                var store = Find(folder) ?? new GameInstall(Route.Store, folder, Path.Combine(folder, "Meteorite", "Binaries", "WinGDK", ProcessName + ".exe"), null);
+                Add(found, store with { Route = Route.Store, Aumid = StoreFamily + "!" + StoreAppId(folder) });
+            }
 
-            if (store != null) {
-                found.Add(new GameInstall(Edition.Store, "Microsoft Store / Game Pass", null, StoreFamily + "!" + StoreAppId(store)));
+            foreach (var each in added) {
+                if (Find(each) is { } other) {
+                    Add(found, other);
+                }
             }
 
             return found;
+        }
+
+        static void Add(List<GameInstall> found, GameInstall game) {
+            if (!found.Any(g => SameFolder(g.Folder, game.Folder))) {
+                found.Add(game);
+            }
+        }
+
+        public static bool SameFolder(string a, string b) => string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+        // The copy of the game that `path` belongs to: its folder, the Xbox app's folder around it, or anything inside it.
+        // Its route is Direct until Detect finds that Steam or the Xbox app knows the same folder.
+        public static GameInstall? Find(string path) {
+            string? folder;
+
+            try {
+                folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) {
+                return null;
+            }
+
+            for (int level = 0; level < 6 && folder != null; ++level, folder = Path.GetDirectoryName(folder)) {
+                foreach (var root in new[] { folder, Path.Combine(folder, "Content") }) {
+                    foreach (var build in new[] { "Win64", "WinGDK" }) {
+                        var rel = Path.Combine("Meteorite", "Binaries", build, ProcessName + ".exe");
+
+                        if (File.Exists(Path.Combine(root, rel))) {
+                            var real = RealFolder(root);
+                            return new GameInstall(Route.Direct, real, Path.Combine(real, rel), null);
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        // Windows registers a Store install under WindowsApps as a junction to the folder on the player's game drive.
+        // Resolved, the two are one copy and are listed once.
+        static string RealFolder(string folder) {
+            try {
+                return Directory.ResolveLinkTarget(folder, false)?.FullName ?? folder;
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return folder;
+            }
         }
 
         static IEnumerable<string> SteamLibraries() {
@@ -62,7 +118,7 @@ namespace HaloCEVR {
         }
 
         public static List<string> SteamLibraries(string steam, string libraryFolders) {
-            var libraries = new List<string> { Path.GetFullPath(steam) };
+            var libraries = new List<string>();
 
             foreach (Match match in Regex.Matches(libraryFolders, "\"path\"\\s+\"([^\"]+)\"")) {
                 var path = match.Groups[1].Value.Replace("\\\\", "\\");
@@ -70,6 +126,11 @@ namespace HaloCEVR {
                 if (Path.IsPathFullyQualified(path) && !libraries.Contains(Path.GetFullPath(path), StringComparer.OrdinalIgnoreCase)) {
                     libraries.Add(Path.GetFullPath(path));
                 }
+            }
+
+            // Last: Steam's own list names this one too, spelled as on disk, which the registry is not.
+            if (!libraries.Contains(Path.GetFullPath(steam), StringComparer.OrdinalIgnoreCase)) {
+                libraries.Add(Path.GetFullPath(steam));
             }
 
             return libraries;
@@ -101,34 +162,37 @@ namespace HaloCEVR {
             return end > 0 ? new string(buffer, 0, end) : null;
         }
 
-        static string StoreAppId(string fullName) {
+        static string? PackageFolder(string fullName) {
             uint length = 0;
 
-            if (GetPackagePathByFullName(fullName, ref length, null) == ErrorInsufficientBuffer) {
-                var path = new StringBuilder((int)length);
-
-                if (GetPackagePathByFullName(fullName, ref length, path) == 0) {
-                    var match = Regex.Match(ReadText(Path.Combine(path.ToString(), "AppxManifest.xml")), "<Application[^>]*\\sId=\"([^\"]+)\"");
-
-                    if (match.Success) {
-                        return match.Groups[1].Value;
-                    }
-                }
+            if (GetPackagePathByFullName(fullName, ref length, null) != ErrorInsufficientBuffer) {
+                return null;
             }
 
-            return StoreAppIdFallback;
+            var path = new StringBuilder((int)length);
+            return GetPackagePathByFullName(fullName, ref length, path) == 0 ? path.ToString() : null;
+        }
+
+        static string StoreAppId(string folder) {
+            var match = Regex.Match(ReadText(Path.Combine(folder, "AppxManifest.xml")), "<Application[^>]*\\sId=\"([^\"]+)\"");
+            return match.Success ? match.Groups[1].Value : StoreAppIdFallback;
         }
 
         // Steam: its own steam:// route. Store: packaged activation, the route the Start menu uses; a packaged game started
-        // from its exe would have no package identity, so no licence.
+        // from its exe would have no package identity, so no licence. Any other copy: its exe.
         public static void Start(GameInstall game) {
-            if (game.Edition == Edition.Store) {
+            if (game.Route == Route.Direct) {
+                StartExe(game);
+                return;
+            }
+
+            if (game.Route == Route.Store) {
                 var manager = (IApplicationActivationManager)new ApplicationActivationManager();
                 int result = manager.ActivateApplication(game.Aumid!, null, 0, out _);
                 Marshal.ReleaseComObject(manager);
 
                 if (result < 0) {
-                    throw new LauncherException($"Windows could not start the Microsoft Store game (0x{result:X8}).");
+                    throw new LauncherException($"Windows could not start the Xbox app's copy of the game (0x{result:X8}).");
                 }
 
                 return;
@@ -141,10 +205,11 @@ namespace HaloCEVR {
             }
         }
 
-        // For when Steam refuses to launch because it thinks the game is still running: the exe directly, with the app id in
-        // its environment so Steamworks accepts it. Nothing is written into the game folder.
-        public static void StartSteamDirect(GameInstall game) {
-            var info = new ProcessStartInfo(game.Exe!) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(game.Exe!) };
+        // The exe itself: for a copy neither store knows about, and for when Steam refuses to launch because it thinks the
+        // game is still running. The app id in its environment tells Steamworks which game this is, so it does not ask Steam
+        // to start it again; Steam still has to be running, and to own the game. Nothing is written into the game folder.
+        public static void StartExe(GameInstall game) {
+            var info = new ProcessStartInfo(game.Exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(game.Exe) };
             info.Environment.Remove("__COMPAT_LAYER");
             info.Environment["SteamAppId"] = SteamAppId;
             info.Environment["SteamGameId"] = SteamAppId;

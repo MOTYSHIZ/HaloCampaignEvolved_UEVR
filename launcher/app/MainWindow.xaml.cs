@@ -9,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -41,18 +40,13 @@ namespace HaloCEVR {
         bool m_restart;                   // updated: this program is the old one
         CancellationTokenSource? m_cancel; // of the launch being waited for, or of the download
 
-        public MainWindow() {
-            InitializeComponent();
-            // As tall as the screen allows; the two columns scroll inside it.
-            m_body.Height = Math.Clamp(SystemParameters.WorkArea.Height - 60, 420, 740);
-        }
+        public MainWindow() => InitializeComponent();
 
         // ---------------------------------------------------------------------------------------------- start-up
 
         async void Window_Loaded(object sender, RoutedEventArgs e) {
             m_log = new LauncherLog(Folder);
             m_log.Write($"HaloCEVRLauncher {typeof(MainWindow).Assembly.GetName().Version} in {Folder}");
-            m_settings = LauncherSettings.Load(Folder);
             m_waitForMenu.IsChecked = m_settings.WaitForMenu;
 
             if (Updater.CleanUp(Folder) is string said) {
@@ -65,10 +59,7 @@ namespace HaloCEVR {
                 ShowDiagnostic();
             }
 
-            m_games = Game.Detect();
-            m_games.ForEach(g => m_log.Write($"found the game: {g.Label} {g.Exe ?? g.Aumid}"));
-            m_editions.Visibility = HasBoth ? Visibility.Visible : Visibility.Collapsed;
-            (m_settings.Edition == "store" ? m_store : m_steam).IsChecked = true;
+            FindGames(m_settings.Game);
 
             Say("Checking this copy of the launcher...");
             await OpenPackage();
@@ -79,9 +70,7 @@ namespace HaloCEVR {
             SayReady();
         }
 
-        bool HasBoth => m_games.Any(g => g.Edition == Edition.Steam) && m_games.Any(g => g.Edition == Edition.Store);
-
-        GameInstall? Chosen => m_games.FirstOrDefault(g => !HasBoth || g.Edition == (m_store.IsChecked == true ? Edition.Store : Edition.Steam));
+        GameInstall? Chosen => m_gameBox.SelectedItem as GameInstall;
 
         async Task OpenPackage() {
             m_package = null;
@@ -114,24 +103,20 @@ namespace HaloCEVR {
                 return "The launcher is inside UEVR's own folder." + advice;
             }
 
-            return m_games.Any(g => g.Exe != null && SafePath.IsInside(Folder, Path.Combine(Path.GetDirectoryName(g.Exe)!, "..", "..", "..")))
+            return m_games.Any(g => SafePath.IsInside(Folder, g.Folder))
                 ? "The launcher is inside the game's folder." + advice : null;
         }
 
         async Task RefreshProfile() {
             var release = m_package?.ReleaseTag ?? "unknown";
-            var published = "";
-
-            try {
-                published = KeyValueText.Get(File.ReadAllText(Path.Combine(Folder, Package.InstalledReleaseName)), "published");
-            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            }
-
-            m_installed.Text = (m_diagnostic != null ? "Diagnostic build: " + (m_diagnostic.Name.Length > 0 ? m_diagnostic.Name : release) : "Installed: " + release) +
+            var published = m_package?.Published ?? "";
+            m_installed.Text = (m_diagnostic != null ? "Diagnostic build: " + (m_diagnostic.Name.Length > 0 ? m_diagnostic.Name : release) : "Current version: " + release) +
                                (published.Length > 0 ? "  (" + published + ")" : "");
+            m_profileMatches = false;
 
             if (m_package == null) {
                 m_profileText.Text = "";
+                ShowVersions(null);
                 return;
             }
 
@@ -139,15 +124,18 @@ namespace HaloCEVR {
 
             try {
                 var check = await Task.Run(() => Profile.Check(ProfileFolder, package.Mod));
+                m_profileMatches = check.State == ProfileState.Ours;
                 m_profileText.Text = check.State switch {
-                    ProfileState.Ours => "The mod is installed and matches this launcher.",
+                    ProfileState.Ours => "Installed in your UEVR profile.",
                     ProfileState.Different => (check.InstalledFrom.Length > 0 ? $"The mod in your UEVR profile is {check.InstalledFrom}" : "Another version of the mod is in your UEVR profile") +
-                                              $", {check.Differing.Count + check.Missing.Count} files different from this launcher's.",
+                                              $", {check.Differing.Count + check.Missing.Count} files different from this version.",
                     _ => "The mod is not in your UEVR profile yet. Launching installs it.",
                 };
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or LauncherException) {
                 m_profileText.Text = "Your UEVR profile could not be read: " + ex.Message;
             }
+
+            ShowVersions(m_package.ReleaseTag);
         }
 
         void ShowDiagnostic() {
@@ -156,8 +144,7 @@ namespace HaloCEVR {
             m_diagnosticTitle.Text = "Diagnostic build" + (m_diagnostic!.Name.Length > 0 ? ": " + m_diagnostic.Name : "");
             m_diagnosticText.Text = (m_diagnostic.Note.Length > 0 ? m_diagnostic.Note + "\n" : "") +
                                     "It runs the specific mod and UEVR files it came with, so updating from here is off. For normal play, use the launcher from the release page.";
-            m_check.IsEnabled = false;
-            m_check.ToolTip = why;
+            m_check.ToolTip = m_updateLauncher.ToolTip = why;
             m_log.Write($"diagnostic build: {m_diagnostic.Name} | {m_diagnostic.Note}");
         }
 
@@ -169,7 +156,7 @@ namespace HaloCEVR {
             if (m_blocked.Length > 0) {
                 Say(m_blocked);
             } else if (m_games.Count == 0) {
-                Say("Halo: Campaign Evolved was not found, neither in your Steam libraries nor among your Microsoft Store apps. Install it, start it once, then start the launcher again.");
+                Say("Halo: Campaign Evolved was not found. Install it and press Detect, or press Browse and pick its folder.");
             } else if (InVr) {
                 Say("The game is running in VR. Put your headset on.");
             } else if (m_running != null) {
@@ -206,14 +193,17 @@ namespace HaloCEVR {
             m_launch.Content = m_restart ? "Close launcher" : m_busy.Length > 0 ? m_busy : vr ? "Playing in VR" : running ? "Enter VR" : "Launch";
             m_launch.IsEnabled = m_restart || (idle && !vr && (running || Chosen != null));
             m_quitGame.Visibility = running && m_busy.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            m_steam.IsEnabled = m_store.IsEnabled = idle && !running;
+            m_gameBox.IsEnabled = m_browse.IsEnabled = m_detect.IsEnabled = m_busy.Length == 0 && !running && !m_restart;
             m_waitForMenu.IsEnabled = m_busy.Length == 0;
 
             // Files can only be replaced while nothing uses them. A damaged copy can still be repaired by an update.
             bool still = m_busy.Length == 0 && !running && !m_restart;
-            m_reinstall.IsEnabled = still && m_package != null;
-            m_install.IsEnabled = still && m_diagnostic == null && m_versionBox.SelectedItem != null;
+            var version = m_versionBox.SelectedItem as VersionItem;
+            m_install.IsEnabled = still && version != null && (m_package != null || m_updateLauncher.IsChecked == true);
             m_install.ToolTip = running ? "Close the game first." : null;
+            m_versionBox.IsEnabled = m_busy.Length == 0 && !m_restart;
+            m_check.IsEnabled = m_busy.Length == 0 && !m_restart && !m_checking && m_diagnostic == null;
+            m_updateLauncher.IsEnabled = still && m_diagnostic == null && version?.Release?.Launcher != null && m_package?.LauncherTag != version.Tag;
             m_import.IsEnabled = still && m_package != null;
             m_gameDir.IsEnabled = GameFolder != null;
             HotKey(running && !vr && idle);
@@ -274,7 +264,7 @@ namespace HaloCEVR {
 
             m_cancel = new CancellationTokenSource();
             m_cancelLaunch.Visibility = Visibility.Visible;
-            m_log.Write("starting the game: " + game.Label);
+            m_log.Write("starting the game: " + game);
             Say($"Starting Halo: Campaign Evolved ({game.Label})...");
             await Task.Run(() => Game.Start(game));
 
@@ -298,7 +288,7 @@ namespace HaloCEVR {
                     return running.Pid;
                 }
 
-                if (game.Exe != null && waited.Elapsed > TimeSpan.FromSeconds(45) && m_direct.Visibility != Visibility.Visible) {
+                if (game.Route == Route.Steam && waited.Elapsed > TimeSpan.FromSeconds(45) && m_direct.Visibility != Visibility.Visible) {
                     m_direct.Visibility = Visibility.Visible;
                     Say("Steam has not started the game yet. If Steam shows it as already running, or stuck on Stopping, press Start without Steam.");
                 }
@@ -310,11 +300,11 @@ namespace HaloCEVR {
         }
 
         void Direct_Click(object sender, RoutedEventArgs e) {
-            if (Chosen is { Exe: not null } game) {
+            if (Chosen is { Route: Route.Steam } game) {
                 m_log.Write("starting the exe directly");
 
                 try {
-                    Game.StartSteamDirect(game);
+                    Game.StartExe(game);
                     m_direct.IsEnabled = false;
                 } catch (LauncherException ex) {
                     PromptDialog.Show(this, "The game could not be started.", ex.Message);
@@ -385,15 +375,73 @@ namespace HaloCEVR {
             });
         }
 
-        void Edition_Click(object sender, RoutedEventArgs e) {
-            m_settings.Edition = m_store.IsChecked == true ? "store" : "steam";
-            m_settings.Save(Folder);
-            Refresh();
-        }
-
         void WaitForMenu_Click(object sender, RoutedEventArgs e) {
             m_settings.WaitForMenu = m_waitForMenu.IsChecked == true;
             m_settings.Save(Folder);
+        }
+
+        // ---------------------------------------------------------------------------------------- game installations
+
+        void FindGames(string choose) {
+            m_games = Game.Detect(m_settings.GameFolders);
+            m_games.ForEach(g => m_log.Write("found the game: " + g));
+            m_gameBox.ItemsSource = m_games;
+            m_gameBox.SelectedIndex = Math.Max(m_games.FindIndex(g => Game.SameFolder(g.Folder, choose)), m_games.Count > 0 ? 0 : -1);
+            GameNote(null);
+        }
+
+        void GameNote(string? text) {
+            text ??= Chosen == null ? "No installation found." :
+                     Chosen.Route == Route.Direct ? "Neither Steam nor the Xbox app lists this copy, so its own program is started. Only copies from Steam and the Xbox app are tested and supported." : "";
+            m_gameNote.Text = text;
+            m_gameNote.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void Game_SelectionChanged(object sender, SelectionChangedEventArgs e) {
+            GameNote(null);
+
+            if (Chosen != null && m_gameBox.IsDropDownOpen) {
+                m_settings.Game = Chosen.Folder;
+                m_settings.Save(Folder);
+                Refresh();
+            }
+        }
+
+        void Detect_Click(object sender, RoutedEventArgs e) {
+            FindGames(Chosen?.Folder ?? m_settings.Game);
+            Refresh();
+            SayReady();
+        }
+
+        async void Browse_Click(object sender, RoutedEventArgs e) {
+            using var dialog = new System.Windows.Forms.FolderBrowserDialog {
+                Description = "Choose the folder Halo: Campaign Evolved is installed in", UseDescriptionForTitle = true, ShowNewFolderButton = false,
+                SelectedPath = Chosen?.Folder ?? "",
+            };
+
+            if (dialog.ShowDialog(new DialogOwner(new WindowInteropHelper(this).Handle)) == System.Windows.Forms.DialogResult.OK) {
+                await AddGame(dialog.SelectedPath);
+            }
+        }
+
+        record DialogOwner(IntPtr Handle) : System.Windows.Forms.IWin32Window;
+
+        internal async Task AddGame(string path) {
+            if (Game.Find(path) is not { } game) {
+                GameNote("Halo: Campaign Evolved is not in that folder. Pick the folder that has \"Meteorite\" in it.");
+                return;
+            }
+
+            if (!m_games.Any(g => Game.SameFolder(g.Folder, game.Folder))) {
+                m_settings.GameFolders = m_settings.GameFolders.Append(game.Folder).ToArray();
+            }
+
+            m_settings.Game = game.Folder;
+            m_settings.Save(Folder);
+            FindGames(game.Folder);
+            await OpenPackage(); // the launcher may be inside the folder just picked
+            Refresh();
+            SayReady();
         }
 
         // ---------------------------------------------------------------------------------------- the mod's profile
@@ -450,31 +498,38 @@ namespace HaloCEVR {
             ReloadSettings();
         }
 
-        async void Reinstall_Click(object sender, RoutedEventArgs e) {
-            bool keep = m_diagnostic != null;
+        // ----------------------------------------------------------------------------------------------- versions
 
-            if (PromptDialog.Show(this, "Install the mod fresh?", $"This installs {m_package!.ReleaseTag} again from this launcher's own files. Your current profile is renamed and kept, never deleted.",
-                                  new[] { "Install", "Cancel" }, KeepOption, ref keep) == 0) {
-                await Busy("Installing...", "The mod could not be installed.", () => InstallProfile(keep));
-            }
-        }
-
-        // ------------------------------------------------------------------------------------------------ updates
-
+        // One row of the version list: a release on GitHub, the version this launcher has here, or both at once.
         class VersionItem {
-            public Release Release = null!;
-            public string Text = "";
-            public string Action = "";
+            public string Tag = "", Text = "", Action = "";
+            public Release? Release;
+            public bool Here;
+            public bool Newest; // the newest full release, or a pre-release after it
             public override string ToString() => Text;
         }
+
+        List<Release>? m_releases; // null until GitHub is asked
+        bool m_checking;
+        bool m_profileMatches;     // the mod in the UEVR profile is the version this launcher has here
 
         void SayUpdate(string text) {
             m_updateText.Text = text;
             m_updateText.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        async void Check_Click(object sender, RoutedEventArgs e) {
-            m_check.IsEnabled = false;
+        async void Check_Click(object sender, RoutedEventArgs e) => await CheckReleases();
+
+        // The list needs GitHub, which is only asked when the player wants to see it.
+        async void Version_DropDownOpened(object sender, EventArgs e) {
+            if (m_releases == null && m_check.IsEnabled) {
+                await CheckReleases();
+            }
+        }
+
+        async Task CheckReleases() {
+            m_checking = true;
+            Refresh();
             SayUpdate("Asking GitHub...");
 
             try {
@@ -484,34 +539,72 @@ namespace HaloCEVR {
                 m_log.Write("update check: " + (ex is LauncherException ? ex.Message : ex.ToString()));
                 SayUpdate(ex.Message);
             } finally {
-                m_check.IsEnabled = true;
+                m_checking = false;
+                Refresh();
             }
         }
 
-        // Newest first. The newest full release is the one offered.
+        // The newest full release is the one offered.
         internal void ShowReleases(List<Release> releases) {
-            m_log.Write($"GitHub offers {releases.Count} release(s) with a launcher: {string.Join(", ", releases.Select(r => r.Tag))}");
-            m_versions.Visibility = releases.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-            if (releases.Count == 0) {
-                SayUpdate("No release on GitHub comes with this launcher yet. Use the release page instead.");
-                return;
-            }
-
+            m_log.Write($"GitHub offers {releases.Count} release(s): {string.Join(", ", releases.Select(r => r.Tag + (r.Launcher != null ? " (with a launcher)" : "")))}");
+            m_releases = releases;
             var latest = releases.FirstOrDefault(r => !r.Prerelease);
-            int installed = releases.FindIndex(r => r.Tag == m_package?.ReleaseTag);
-            m_versionBox.ItemsSource = releases.Select((r, i) => new VersionItem {
-                Release = r,
-                Text = $"{r.Tag}  {r.Published:yyyy-MM-dd}" + (r == latest ? "  (latest)" : "") + (r.Prerelease ? "  (pre-release)" : "") + (i == installed ? "  (installed)" : ""),
-                Action = i == installed ? "Reinstall" : installed < 0 || i < installed ? "Update" : "Go back",
-            }).ToList();
-            m_versionBox.SelectedIndex = latest != null ? releases.IndexOf(latest) : 0;
-            SayUpdate(latest == null ? "Only pre-releases are available." : latest.Tag == m_package?.ReleaseTag ? "You have the latest release." : $"{latest.Tag} is available.");
+            ShowVersions((latest ?? releases.FirstOrDefault())?.Tag);
+            SayUpdate(releases.Count == 0 ? "GitHub has no release to install." : latest == null ? "Only pre-releases are available." :
+                      latest.Tag == m_package?.ReleaseTag ? "You have the latest version." : $"{latest.Tag} is available.");
         }
 
+        // Newest first, with the version this launcher has here marked, or on top when GitHub does not have it.
+        internal void ShowVersions(string? choose) {
+            var releases = m_releases ?? new List<Release>();
+            var here = m_package?.ReleaseTag;
+            int current = releases.FindIndex(r => r.Tag == here);
+            int latest = releases.FindIndex(r => !r.Prerelease);
+            var local = m_profileMatches ? "Reinstall" : "Install";
+            var items = releases.Select((r, i) => new VersionItem {
+                Tag = r.Tag, Release = r, Here = i == current, Newest = i <= Math.Max(latest, 0),
+                Text = $"{r.Tag}  |  {r.Published:yyyy-MM-dd}" + (i == latest ? "  (latest)" : "") + (r.Prerelease ? "  (pre-release)" : "") + (i == current ? "  (current)" : ""),
+                Action = i == current ? local : current < 0 || i < current ? "Install update" : "Install older version",
+            }).ToList();
+
+            if (here != null && current < 0) {
+                items.Insert(0, new VersionItem { Tag = here, Here = true, Text = here + "  (current)", Action = local });
+            }
+
+            m_versionBox.ItemsSource = items;
+            m_versionBox.SelectedIndex = Math.Max(items.FindIndex(i => i.Tag == choose), items.Count > 0 ? 0 : -1);
+        }
+
+        // Each version chosen resets the tick to the usual answer: the launcher goes forward with the mod, and stays when the
+        // mod goes back, since an older launcher may not have this list.
         void Version_SelectionChanged(object sender, SelectionChangedEventArgs e) {
-            m_install.Content = (m_versionBox.SelectedItem as VersionItem)?.Action ?? "Install";
+            var item = m_versionBox.SelectedItem as VersionItem;
+            m_install.Content = item?.Action ?? "Install";
+            m_releasePage.Content = item?.Release != null ? $"Release page ({item.Tag})" : "Release page";
+            m_releasePage.Tag = item?.Release?.Page ?? ReleaseFeed.ReleasePage;
+            m_updateLauncher.IsChecked = item is { Newest: true, Release.Launcher: not null } && m_package?.LauncherTag != item.Tag;
+            LauncherNote();
             Refresh();
+        }
+
+        void UpdateLauncher_Click(object sender, RoutedEventArgs e) {
+            LauncherNote();
+            Refresh();
+        }
+
+        void LauncherNote() {
+            var item = m_versionBox.SelectedItem as VersionItem;
+            var own = m_package?.LauncherTag;
+            bool ticked = m_updateLauncher.IsChecked == true;
+            var note = item?.Release is not { } release ? "" :
+                       release.Launcher == null ? $"{item.Tag} comes without a launcher, so only the mod changes. This launcher stays." :
+                       own == item.Tag ? "This launcher is already the one from " + own + "." :
+                       ticked && !item.Newest ? "The launcher goes back too. An older one may not have this version list." :
+                       ticked ? "" : "Only the mod and UEVR change. This launcher stays at " + (own ?? "its version") + ".";
+            bool warn = item?.Release != null && (item.Release.Launcher == null || (ticked && !item.Newest));
+            m_launcherNote.Text = note;
+            m_launcherNote.Foreground = (System.Windows.Media.Brush)FindResource(warn ? "BrandGoldBrush" : "BrandMistBrush");
+            m_launcherNote.Visibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         async void Install_Click(object sender, RoutedEventArgs e) {
@@ -519,20 +612,35 @@ namespace HaloCEVR {
                 return;
             }
 
-            bool keep = false;
-            var release = item.Release;
+            const string aside = " Your current profile is renamed and kept, never deleted.";
+            bool replaceLauncher = m_updateLauncher.IsChecked == true;
+            bool keep = m_diagnostic != null;
 
-            if (PromptDialog.Show(this, $"{item.Action}: {release.Tag}",
-                    $"Downloads {release.Bytes / 1048576.0:0} MB from GitHub, replaces this launcher and its UEVR, and installs the mod fresh. " +
-                    "Your current profile is renamed and kept, never deleted.", new[] { item.Action, "Cancel" }, KeepOption, ref keep) == 0) {
-                await InstallRelease(release, keep);
+            if (item.Here && !replaceLauncher) {
+                if (PromptDialog.Show(this, $"{item.Action}: {item.Tag}", $"Installs the mod fresh from this launcher's own files.{aside}", new[] { item.Action, "Cancel" }, KeepOption, ref keep) == 0) {
+                    await Busy("Installing...", "The mod could not be installed.", () => InstallProfile(keep));
+                }
+
+                return;
+            }
+
+            if (item.Release is not { } release) {
+                return;
+            }
+
+            var what = replaceLauncher ? "replaces this launcher and its UEVR" :
+                       release.Launcher != null || release.Uevr != null ? "replaces the UEVR this launcher uses" : "keeps the UEVR you have (this version has none of its own)";
+            var text = $"Downloads {release.Needed.Sum(a => a.Bytes) / 1048576.0:0.#} MB from GitHub, {what}, and installs the mod fresh.{aside}";
+
+            if (PromptDialog.Show(this, $"{item.Action}: {release.Tag}", text, new[] { item.Action, "Cancel" }, KeepOption, ref keep) == 0) {
+                await InstallRelease(release, keep, replaceLauncher);
             }
         }
 
         internal Func<ReleaseFeed> NewFeed = () => new ReleaseFeed();
 
-        internal Task InstallRelease(Release release, bool keep) =>
-            Busy("Updating...", "The update was not installed.", async () => {
+        internal Task InstallRelease(Release release, bool keep, bool replaceLauncher) =>
+            Busy("Installing...", $"{release.Tag} was not installed.", async () => {
                 m_cancel = new CancellationTokenSource();
                 m_progress.Value = 0;
                 m_download.Visibility = Visibility.Visible;
@@ -548,29 +656,28 @@ namespace HaloCEVR {
 
                 try {
                     using var feed = NewFeed();
-                    await Updater.Update(feed, release, Folder, Stamp, progress, m_cancel.Token);
+                    await Updater.Update(feed, release, Folder, Stamp, replaceLauncher, progress, m_cancel.Token);
                 } catch {
                     SayUpdate("Nothing was changed.");
                     throw;
                 }
 
-                m_log.Write("updated to " + release.Tag);
-                m_restart = true; // whatever happens next, this program is no longer the one in the folder
+                m_log.Write($"changed to {release.Tag}, {(replaceLauncher ? "launcher included" : "launcher kept")}");
+                m_restart = replaceLauncher; // if so, this program is no longer the one in the folder, whatever happens next
                 SayUpdate("");
                 await OpenPackage();
-
-                m_versions.Visibility = Visibility.Collapsed;
 
                 try {
                     if (m_package != null) {
                         await InstallProfile(keep);
                     }
                 } catch (LauncherException ex) {
-                    m_log.Write("the mod was not installed after the update: " + ex.Message);
-                    PromptDialog.Show(this, "The launcher is updated, the mod is not yet", ex.Message + "\n\nStart the launcher again and press Launch to install it.");
+                    m_log.Write("the mod was not installed after the download: " + ex.Message);
+                    PromptDialog.Show(this, $"{release.Tag} is here, but not in your UEVR profile yet", ex.Message + "\n\n" +
+                                      (replaceLauncher ? "Start the launcher again and press Launch to install it." : "Press Launch to install it."));
                 }
 
-                Say($"{release.Tag} is installed. Close the launcher, then start it again to play.");
+                Say(m_blocked.Length > 0 ? m_blocked : $"{release.Tag} is installed. " + (replaceLauncher ? "Close the launcher, then start it again to play." : "Press Launch to play."));
             });
 
         void CancelDownload_Click(object sender, RoutedEventArgs e) => m_cancel?.Cancel();
@@ -597,7 +704,7 @@ namespace HaloCEVR {
 
         async void Export_Click(object sender, RoutedEventArgs e) {
             if (!Directory.Exists(ProfileFolder)) {
-                PromptDialog.Show(this, "Nothing to export yet", "The mod is not in your UEVR profile. Launch the game once, or press Reinstall mod.");
+                PromptDialog.Show(this, "Nothing to export yet", "The mod is not in your UEVR profile. Launch the game once, or press Install.");
                 return;
             }
 
@@ -674,8 +781,8 @@ namespace HaloCEVR {
 
         // ------------------------------------------------------------------------------------------------- window
 
-        void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragMove();
         void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+        void Maximize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         void Close_Click(object sender, RoutedEventArgs e) => Close();
 
         void Window_Closing(object sender, CancelEventArgs e) {
@@ -684,6 +791,7 @@ namespace HaloCEVR {
                 return;
             }
 
+            KeepLayout();
             m_cancel?.Cancel();
             HotKey(false);
         }
@@ -692,26 +800,52 @@ namespace HaloCEVR {
         // scroll itself to bring a focused control into view.
         void Window_ContentRendered(object? sender, EventArgs e) {
             m_aboutScroll.ScrollToHome();
-            m_featuresScroll.ScrollToHome();
-            Dispatcher.BeginInvoke(() => { m_aboutScroll.ScrollToHome(); m_featuresScroll.ScrollToHome(); }, DispatcherPriority.ApplicationIdle);
+            m_troubleScroll.ScrollToHome();
+            Dispatcher.BeginInvoke(() => { m_aboutScroll.ScrollToHome(); m_troubleScroll.ScrollToHome(); }, DispatcherPriority.ApplicationIdle);
         }
 
         void AboutScroll_RequestBringIntoView(object sender, RequestBringIntoViewEventArgs e) => e.Handled = true;
 
-        // The right column's width, dragged at its right edge. Measured against the window, not the grip, because the grip
-        // moves.
-        double m_aboutDragStartX;
-        double m_aboutDragStartWidth;
+        // Before the window is first shown: the size and proportions it was closed with, as far as this screen allows.
+        protected override void OnSourceInitialized(EventArgs e) {
+            base.OnSourceInitialized(e);
+            m_settings = LauncherSettings.Load(Folder);
+            var screen = SystemParameters.WorkArea;
+            Width = Math.Clamp(m_settings.Width > 0 ? m_settings.Width : Width, MinWidth, Math.Max(MinWidth, screen.Width));
+            Height = Math.Clamp(m_settings.Height > 0 ? m_settings.Height : Height, MinHeight, Math.Max(MinHeight, screen.Height));
 
-        void AboutWidth_DragStarted(object sender, DragStartedEventArgs e) {
-            m_aboutDragStartX = Mouse.GetPosition(this).X;
-            m_aboutDragStartWidth = m_creditsPanel.ActualWidth;
+            if (m_settings.LeftShare is > 0 and < 1) {
+                m_leftColumn.Width = new GridLength(m_settings.LeftShare, GridUnitType.Star);
+                m_rightColumn.Width = new GridLength(1 - m_settings.LeftShare, GridUnitType.Star);
+            }
+
+            if (WindowStartupLocation == WindowStartupLocation.CenterScreen) {
+                Left = screen.Left + (screen.Width - Width) / 2;
+                Top = screen.Top + (screen.Height - Height) / 2;
+            }
+
+            if (m_settings.Maximized) {
+                WindowState = WindowState.Maximized;
+            }
         }
 
-        void AboutWidth_DragDelta(object sender, DragDeltaEventArgs e) {
-            var widest = Math.Max(520.0, SystemParameters.WorkArea.Width - Left - (ActualWidth - m_creditsPanel.ActualWidth) - 12.0);
-            m_creditsPanel.Width = Math.Clamp(m_aboutDragStartWidth + (Mouse.GetPosition(this).X - m_aboutDragStartX), 420.0, widest);
+        void KeepLayout() {
+            m_settings.Maximized = WindowState == WindowState.Maximized;
+            (m_settings.Width, m_settings.Height) = (RestoreBounds.Width, RestoreBounds.Height);
+            m_settings.LeftShare = m_leftColumn.ActualWidth / (m_leftColumn.ActualWidth + m_rightColumn.ActualWidth);
+            m_settings.Save(Folder);
         }
+
+        // Windows places a maximized window's resize edges outside the screen; the margin brings the contents back inside.
+        void Window_StateChanged(object? sender, EventArgs e) {
+            bool maximized = WindowState == WindowState.Maximized;
+            m_frame.Margin = new Thickness(maximized ? 8 : 0);
+            m_maximizeIcon.Kind = maximized ? MaterialDesignThemes.Wpf.PackIconKind.WindowRestore : MaterialDesignThemes.Wpf.PackIconKind.WindowMaximize;
+        }
+
+        // The upper part may take what it needs, but always leaves the tabs this much.
+        void Left_SizeChanged(object sender, SizeChangedEventArgs e) =>
+            m_upper.MaxHeight = m_upperRow.MaxHeight = Math.Max(m_upperRow.MinHeight, m_left.ActualHeight - 160);
 
         // Ctrl+Shift+F9, only while there is a game running outside VR.
         bool m_hotKey;

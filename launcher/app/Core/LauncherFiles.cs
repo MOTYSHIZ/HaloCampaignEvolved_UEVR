@@ -33,9 +33,15 @@ namespace HaloCEVR {
     }
 
     class LauncherSettings {
-        public string Edition { get; set; } = "";       // "steam" or "store", when both are installed
+        public string Game { get; set; } = "";           // the folder of the copy of the game to start
+        public string[] GameFolders { get; set; } = Array.Empty<string>(); // copies the player added with Browse
         public bool WaitForMenu { get; set; }           // enter VR from the main menu instead of at launch
         public string KeepProfileFor { get; set; } = ""; // the mod manifest the player chose to keep a different profile over
+
+        public double Width { get; set; }                // the window as it was closed; 0 for none yet
+        public double Height { get; set; }
+        public double LeftShare { get; set; }            // the left column's part of the window, 0 to 1
+        public bool Maximized { get; set; }
 
         static string FileIn(string folder) => Path.Combine(folder, "HaloCEVRLauncher.settings.json");
 

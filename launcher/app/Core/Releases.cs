@@ -11,7 +11,16 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace HaloCEVR {
-    record Release(string Tag, DateTime Published, bool Prerelease, string AssetName, string Url, string Sha256, long Bytes);
+    record Asset(string Name, string Url, string Sha256, long Bytes);
+
+    // Launcher: the whole package, launcher included. Mod and Uevr: the same parts on their own, which is all that releases
+    // from before this launcher have. At least one of Launcher and Mod is there.
+    record Release(string Tag, DateTime Published, bool Prerelease, Asset? Launcher, Asset? Mod, Asset? Uevr) {
+        public string Page => ReleaseFeed.ReleasePage + "/tag/" + Tag;
+
+        // What installing this release downloads. The whole package serves even when the launcher in it is not wanted.
+        public Asset[] Needed => Launcher != null ? new[] { Launcher } : Uevr != null ? new[] { Mod!, Uevr } : new[] { Mod! };
+    }
 
     // What GitHub offers. Asked only when the player presses the button; nothing here runs on its own.
     class ReleaseFeed : IDisposable {
@@ -63,7 +72,7 @@ namespace HaloCEVR {
             }
         }
 
-        // Every release the launcher can install, newest first. A release with no launcher package is passed over.
+        // Every release the launcher can install, newest first.
         public static List<Release> Parse(byte[] json) {
             try {
                 using var document = JsonDocument.Parse(json);
@@ -73,11 +82,10 @@ namespace HaloCEVR {
             }
         }
 
-        // Exactly one launcher package, from this repository's own releases, with GitHub's SHA-256 and size; otherwise null.
-        static Release? FromJson(JsonElement release) {
-            static string Text(JsonElement element, string name) =>
-                element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+        static string Text(JsonElement element, string name) =>
+            element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
 
+        static Release? FromJson(JsonElement release) {
             if (!release.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False ||
                 !release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array ||
                 !DateTime.TryParse(Text(release, "published_at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var published)) {
@@ -85,14 +93,25 @@ namespace HaloCEVR {
             }
 
             var tag = Text(release, "tag_name");
-            bool prerelease = release.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True;
-            var packages = assets.EnumerateArray().Where(a => IsLauncherPackage(Text(a, "name"))).ToList();
 
-            if (packages.Count != 1 || tag.Length is 0 or > 64 || tag.Any(c => !char.IsLetterOrDigit(c) && c is not ('.' or '-' or '_'))) {
+            if (tag.Length is 0 or > 64 || tag.Any(c => !char.IsLetterOrDigit(c) && c is not ('.' or '-' or '_'))) {
                 return null;
             }
 
-            var asset = packages[0];
+            bool prerelease = release.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True;
+            var (launcher, mod, uevr) = (Only(assets, IsLauncherPackage), Only(assets, IsModZip), Only(assets, IsUevrZip));
+            return launcher == null && mod == null ? null : new Release(tag, published, prerelease, launcher, mod, uevr);
+        }
+
+        // The one file whose name fits, if it comes from this repository's own releases, with GitHub's SHA-256 and size.
+        static Asset? Only(JsonElement assets, Func<string, bool> fits) {
+            var found = assets.EnumerateArray().Where(a => fits(Text(a, "name"))).ToList();
+
+            if (found.Count != 1) {
+                return null;
+            }
+
+            var asset = found[0];
             var url = Text(asset, "browser_download_url");
             var digest = Text(asset, "digest");
 
@@ -103,7 +122,7 @@ namespace HaloCEVR {
                 return null;
             }
 
-            return new Release(tag, published, prerelease, Text(asset, "name"), url, digest[7..].ToLowerInvariant(), bytes);
+            return new Asset(Text(asset, "name"), url, digest[7..].ToLowerInvariant(), bytes);
         }
 
         // "HaloCEVR-Launcher.zip" or "HaloCEVR-Launcher-<version>.zip". A diagnostic package is never an update.
@@ -113,12 +132,18 @@ namespace HaloCEVR {
                    !lower.Contains("diagnostic");
         }
 
+        static bool IsModZip(string name) => name.Equals("HaloCampaignEvolved.zip", StringComparison.OrdinalIgnoreCase);
+
+        // Our UEVR build. v0.4.6's "UEVR-monofix" is not one: it was an optional extra.
+        static bool IsUevrZip(string name) =>
+            name.StartsWith("UEVR-HaloVR-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
         // Downloads to `file`, which only gets its name once the size and the checksum match GitHub's.
-        public async Task Download(Release release, string file, IProgress<double>? progress, CancellationToken cancel) {
+        public async Task Download(Asset asset, string file, IProgress<long>? progress, CancellationToken cancel) {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             var partial = file + ".partial";
 
-            using (var response = await Get(release.Url, cancel))
+            using (var response = await Get(asset.Url, cancel))
             using (var stream = await response.Content.ReadAsStreamAsync(cancel))
             using (var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None))
             using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
@@ -141,16 +166,16 @@ namespace HaloCEVR {
                         break;
                     }
 
-                    if ((total += got) > release.Bytes) {
+                    if ((total += got) > asset.Bytes) {
                         throw new LauncherException("The download is larger than GitHub says it should be. Nothing was installed.");
                     }
 
                     sha.AppendData(buffer, 0, got);
                     await output.WriteAsync(buffer.AsMemory(0, got), cancel);
-                    progress?.Report((double)total / release.Bytes);
+                    progress?.Report(total);
                 }
 
-                if (total != release.Bytes || Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant() != release.Sha256) {
+                if (total != asset.Bytes || Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant() != asset.Sha256) {
                     throw new LauncherException("The download does not match the release's checksum. Nothing was installed. Try again.");
                 }
             }

@@ -73,6 +73,13 @@ namespace HaloCEVR {
             return manifest;
         }
 
+        // Lists every file under `folder` except the list itself.
+        public static void Write(string folder, string name) {
+            var rels = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(folder, f)).Where(r => r != name);
+            File.WriteAllText(Path.Combine(folder, name), string.Concat(rels.OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
+                .Select(r => HashFile(Path.Combine(folder, r)) + "  " + r.Replace('\\', '/') + "\n").ToList()));
+        }
+
         // Every listed file under `folder` against its checksum.
         public void Verify(string folder) {
             foreach (var entry in Files) {

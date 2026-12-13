@@ -91,8 +91,28 @@ namespace HaloCEVR {
             Check(Game.IsGameImage(@"D:\Steam\steamapps\common\Halo\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe"));
             Check(Game.IsGameImage(@"C:\Program Files\WindowsApps\x\meteorite\binaries\wingdk\halocampaignevolved.exe"));
             Check(!Game.IsGameImage(@"D:\Steam\steamapps\common\Halo\HaloCampaignEvolved.exe"));
+            Check(Game.SameFolder(@"C:\Games\Halo\", @"c:\games\halo") && !Game.SameFolder(@"C:\Games\Halo", @"C:\Games\Halo 2"));
             var libraries = Game.SteamLibraries(@"C:\Steam", "\"0\" { \"path\" \"C:\\\\Steam\" }\n\"1\" { \"path\"\t\t\"G:\\\\Games\" }");
             Check(libraries.SequenceEqual(new[] { @"C:\Steam", @"G:\Games" }));
+        }
+
+        static void Games(string root) {
+            var steam = Path.Combine(root, "Halo CE");
+            var exe = Path.Combine(steam, "Meteorite", "Binaries", "Win64", "HaloCampaignEvolved.exe");
+            Put(exe, "x");
+            Check(Game.Find(steam) is { Route: Route.Direct, Aumid: null } found && found.Folder == steam && found.Exe == exe);
+            Check(Game.Find(steam + "\\")?.Folder == steam && Game.Find(Path.GetDirectoryName(exe)!)?.Folder == steam && Game.Find(exe)?.Folder == steam);
+
+            var xbox = Path.Combine(root, "XboxGames", "Halo");
+            Put(Path.Combine(xbox, "Content", "Meteorite", "Binaries", "WinGDK", "HaloCampaignEvolved.exe"), "x");
+            Check(Game.Find(xbox)?.Folder == Path.Combine(xbox, "Content") && Game.Find(Path.Combine(xbox, "Content"))?.Folder == Path.Combine(xbox, "Content"));
+
+            Directory.CreateDirectory(Path.Combine(root, "empty"));
+            Check(Game.Find(Path.Combine(root, "empty")) == null && Game.Find(Path.Combine(root, "missing")) == null && Game.Find("") == null);
+
+            // Added folders are listed once, and a missing one is passed over.
+            var listed = Game.Detect(new[] { steam, steam.ToUpperInvariant(), Path.Combine(root, "missing") }).Where(g => g.Route == Route.Direct).ToList();
+            Check(listed.Count == 1 && listed[0].Label == "Other" && listed[0].Folder == steam);
         }
 
         static void Lists() {
@@ -164,8 +184,10 @@ namespace HaloCEVR {
             Check(DiagnosticBuild.Find(diagnostic) is { Name: "jitter probe 3", Note: "Logs the head pose." } && Fails(() => Package.Open(diagnostic)) == null);
         }
 
-        static string ReleaseJson(string tag, string name, string url, string digest, long size, string extra = "\"draft\":false,\"prerelease\":false", string date = "2026-12-20T01:00:00Z") =>
-            $"{{\"tag_name\":\"{tag}\",\"published_at\":\"{date}\",{extra},\"assets\":[{{\"name\":\"HaloCampaignEvolved.zip\"}},{{\"name\":\"{name}\",\"browser_download_url\":\"{url}\",\"digest\":\"{digest}\",\"size\":{size}}}]}}";
+        static string AssetJson(string name, string url, string digest, long size) => $"{{\"name\":\"{name}\",\"browser_download_url\":\"{url}\",\"digest\":\"{digest}\",\"size\":{size}}}";
+
+        static string ReleaseJson(string tag, string assets, string extra = "\"draft\":false,\"prerelease\":false", string date = "2026-12-20T01:00:00Z") =>
+            $"{{\"tag_name\":\"{tag}\",\"published_at\":\"{date}\",{extra},\"assets\":[{{\"name\":\"HaloCampaignEvolved.zip.sha256\"}},{assets}]}}";
 
         const string Downloads = "https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/releases/download/";
 
@@ -173,23 +195,32 @@ namespace HaloCEVR {
 
         static void ReleaseLists() {
             var digest = "sha256:" + new string('A', 64);
-            var good = ReleaseJson("v1.0.0", "HaloCEVR-Launcher.zip", Downloads + "v1.0.0/HaloCEVR-Launcher.zip", digest, 5);
-            var older = ReleaseJson("v0.9.5", "HaloCEVR-Launcher-0.9.5.zip", Downloads + "v0.9.5/HaloCEVR-Launcher-0.9.5.zip", digest, 5, "\"draft\":false,\"prerelease\":true", "2026-12-15T01:00:00Z");
-            var list = ParseAll(older, good);
-            Check(list.Count == 2 && list[0].Tag == "v1.0.0" && list[1].Prerelease && list[0].Sha256 == new string('a', 64) && list[0].Bytes == 5);
-            Check(list[0].Published.Kind == DateTimeKind.Utc && list[0].Published.Hour == 1);
+            string At(string name) => AssetJson(name, Downloads + "v1/" + name, digest, 5);
+            string Launcher(string url, string sha, long size) => AssetJson("HaloCEVR-Launcher.zip", url, sha, size);
+            var all = At("HaloCampaignEvolved.zip") + "," + At("UEVR-HaloVR-AFW-01139.zip") + ",";
+
+            var list = ParseAll(
+                ReleaseJson("v0.4.6", At("HaloCampaignEvolved.zip") + "," + At("UEVR-monofix-01139.zip"), date: "2026-09-16T01:00:00Z"),
+                ReleaseJson("v0.9.5", all + At("HaloCEVR-Launcher-0.9.5.zip"), "\"draft\":false,\"prerelease\":true", "2026-12-15T01:00:00Z"),
+                ReleaseJson("v1.0.0", all + At("HaloCEVR-Launcher.zip")),
+                ReleaseJson("v0.9.0", all.TrimEnd(','), date: "2026-12-06T01:00:00Z"));
+            Check(string.Join(" ", list.Select(r => r.Tag)) == "v1.0.0 v0.9.5 v0.9.0 v0.4.6" && list[1].Prerelease && list[0].Published is { Kind: DateTimeKind.Utc, Hour: 1 });
+            Check(list[0].Launcher is { Bytes: 5 } package && package.Sha256 == new string('a', 64) && list[0].Needed.Single() == package);
+            Check(list[2].Launcher == null && string.Join(" ", list[2].Needed.Select(a => a.Name)) == "HaloCampaignEvolved.zip UEVR-HaloVR-AFW-01139.zip");
+            Check(list[3].Uevr == null && list[3].Needed.Single().Name == "HaloCampaignEvolved.zip" && list[3].Page.EndsWith("/releases/tag/v0.4.6"));
 
             foreach (var bad in new[] {
-                ReleaseJson("v1", "HaloCampaignEvolved.zip", Downloads + "v1/a.zip", digest, 5),                                        // no launcher in it
-                ReleaseJson("v1", "HaloCEVR-Launcher-diagnostic.zip", Downloads + "v1/a.zip", digest, 5),
-                ReleaseJson("v1", "HaloCEVR-Launcher.zip", "https://github.com/someone/else/releases/download/v1/a.zip", digest, 5),
-                ReleaseJson("v1", "HaloCEVR-Launcher.zip", Downloads + "../../../../x/y/a.zip", digest, 5),
-                ReleaseJson("v1", "HaloCEVR-Launcher.zip", Downloads + "v1/a.zip", "", 5),
-                ReleaseJson("v1", "HaloCEVR-Launcher.zip", Downloads + "v1/a.zip", "sha256:zz", 5),
-                ReleaseJson("v1", "HaloCEVR-Launcher.zip", Downloads + "v1/a.zip", digest, 0),
-                ReleaseJson("v1", "HaloCEVR-Launcher.zip", Downloads + "v1/a.zip", digest, 1L << 40),
-                ReleaseJson("v1", "HaloCEVR-Launcher.zip", Downloads + "v1/a.zip", digest, 5, "\"draft\":true"),
-                ReleaseJson("v/1", "HaloCEVR-Launcher.zip", Downloads + "v1/a.zip", digest, 5),
+                ReleaseJson("v1", At("Something.zip")),
+                ReleaseJson("v1", At("UEVR-HaloVR-01139.zip")),
+                ReleaseJson("v1", At("HaloCEVR-Launcher-diagnostic.zip")),
+                ReleaseJson("v1", Launcher("https://github.com/someone/else/releases/download/v1/a.zip", digest, 5)),
+                ReleaseJson("v1", Launcher(Downloads + "../../../../x/y/a.zip", digest, 5)),
+                ReleaseJson("v1", Launcher(Downloads + "v1/a.zip", "", 5)),
+                ReleaseJson("v1", Launcher(Downloads + "v1/a.zip", "sha256:zz", 5)),
+                ReleaseJson("v1", Launcher(Downloads + "v1/a.zip", digest, 0)),
+                ReleaseJson("v1", Launcher(Downloads + "v1/a.zip", digest, 1L << 40)),
+                ReleaseJson("v1", At("HaloCEVR-Launcher.zip"), "\"draft\":true"),
+                ReleaseJson("v/1", At("HaloCEVR-Launcher.zip")),
                 "{}",
             }) {
                 Check(ParseAll(bad).Count == 0, "passed over: " + bad);
@@ -222,13 +253,13 @@ namespace HaloCEVR {
             var url = Downloads + "v2/HaloCEVR-Launcher.zip";
             const string storage = "https://release-assets.githubusercontent.com/x?sig=1";
             var file = Path.Combine(root, "d", "download.zip");
-            Release Offer(string sha, long size) => new("v2", DateTime.UtcNow, false, "HaloCEVR-Launcher.zip", url, sha, size);
+            Asset Offer(string sha, long size) => new("HaloCEVR-Launcher.zip", url, sha, size);
 
-            string? Try(Release release, Action<FakeGitHub> setUp) {
+            string? Try(Asset asset, Action<FakeGitHub> setUp) {
                 var web = new FakeGitHub();
                 setUp(web);
                 using var feed = new ReleaseFeed(web);
-                return Fails(() => feed.Download(release, file, null, CancellationToken.None));
+                return Fails(() => feed.Download(asset, file, null, CancellationToken.None));
             }
 
             Check(Try(Offer(Sha(bytes), bytes.Length), w => { w.Redirect(url, storage); w.Serve(storage, bytes); }) == null && File.ReadAllText(file) == "a package");
@@ -249,7 +280,7 @@ namespace HaloCEVR {
             string? Try(params (string, string)[] entries) {
                 var zip = Path.Combine(root, $"z{++n}.zip");
                 Zip(zip, entries);
-                return Fails(() => Updater.Unpack(zip, Path.Combine(root, "out" + n)));
+                return Fails(() => Updater.Unpack(zip, Path.Combine(root, "out" + n), true));
             }
 
             Check(Try(("HaloCEVR/a.txt", "1"), ("HaloCEVR\\sub\\b.txt", "2")) == null && File.ReadAllText(Path.Combine(root, "out1", "sub", "b.txt")) == "2");
@@ -258,13 +289,21 @@ namespace HaloCEVR {
             Check(Try(("x/a.txt", "1"), ("x/A.TXT", "2")) != null && Try(("x/a", "1"), ("x/a/b", "2")) != null);
             Check(!File.Exists(Path.Combine(root, "evil.txt")));
 
+            // Without a top folder: a file beside a folder is as it should be, and the names are checked the same.
+            var flat = Path.Combine(root, "flat.zip");
+            Zip(flat, ("config.txt", "1"), ("plugins/p.dll", "2"));
+            Check(Fails(() => Updater.Unpack(flat, Path.Combine(root, "outflat"), false)) == null && File.Exists(Path.Combine(root, "outflat", "plugins", "p.dll")));
+            var evil = Path.Combine(root, "evil.zip");
+            Zip(evil, ("../evil.txt", "1"));
+            Check(Fails(() => Updater.Unpack(evil, Path.Combine(root, "outevil"), false)) != null);
+
             var link = Path.Combine(root, "link.zip");
 
             using (var archive = ZipFile.Open(link, ZipArchiveMode.Create)) {
                 archive.CreateEntry("x/l").ExternalAttributes = unchecked((int)0xA1FF0000);
             }
 
-            Check(Fails(() => Updater.Unpack(link, Path.Combine(root, "outlink")))?.Contains("link") == true);
+            Check(Fails(() => Updater.Unpack(link, Path.Combine(root, "outlink"), true))?.Contains("link") == true);
         }
 
         // The whole update against a served ZIP, then the next start's clean-up.
@@ -279,13 +318,14 @@ namespace HaloCEVR {
             ZipFile.CreateFromDirectory(made, zip, CompressionLevel.Fastest, true);
             var bytes = File.ReadAllBytes(zip);
             var url = Downloads + "v2/HaloCEVR-Launcher.zip";
-            var release = new Release("v2", new DateTime(2026, 12, 20), false, "HaloCEVR-Launcher.zip", url, Sha(bytes), bytes.Length);
+            Release Offer(byte[] file) => new("v2", new DateTime(2026, 12, 20), false, new Asset("HaloCEVR-Launcher.zip", url, Sha(file), file.Length), null, null);
+            var release = Offer(bytes);
 
-            string? Update(string into, Release what, byte[] served, string stamp) {
+            string? Update(string into, Release what, byte[] served, string stamp, bool replaceLauncher = true) {
                 var web = new FakeGitHub();
                 web.Serve(url, served);
                 using var feed = new ReleaseFeed(web);
-                return Fails(() => Updater.Update(feed, what, into, stamp, null, CancellationToken.None));
+                return Fails(() => Updater.Update(feed, what, into, stamp, replaceLauncher, null, CancellationToken.None));
             }
 
             Check(Update(folder, release, bytes, "1") == null);
@@ -298,12 +338,22 @@ namespace HaloCEVR {
 
             Check(Updater.CleanUp(folder) == null && !Directory.Exists(previous) && Package.Open(folder).ReleaseTag == "v2");
 
+            // The same package with the launcher left out of it: everything changes but the launcher and its helper.
+            var kept = Path.Combine(root, "kept");
+            MakePackage(kept, "v1");
+            Check(Update(kept, release, bytes, "1", false) == null);
+            var after = Package.Open(kept);
+            Check(after.ReleaseTag == "v2" && after.LauncherTag == "v1" && after.Published == "2026-12-20" && Package.Open(folder).LauncherTag == "v2");
+            Check(File.ReadAllText(Path.Combine(kept, "HaloCEVRLauncher.exe")) == "launcher v1" && File.ReadAllText(after.Helper) == "HaloCEVRInject.exev1");
+            Check(File.ReadAllText(Path.Combine(kept, "UEVR", "UEVRBackend.dll")) == "UEVRBackend.dllv2" && !File.Exists(Path.Combine(kept, ".previous-1", "HaloCEVRLauncher.exe")));
+            Check(Updater.CleanUp(kept) == null && !Directory.Exists(Path.Combine(kept, ".previous-1")) && Fails(() => Package.Open(kept)) == null);
+
             // A damaged package, and one with a file its list does not name: nothing changes.
             File.AppendAllText(Path.Combine(made, "UEVR", "UEVRBackend.dll"), "x");
             var damaged = Path.Combine(root, "damaged.zip");
             ZipFile.CreateFromDirectory(made, damaged, CompressionLevel.Fastest, true);
             var damagedBytes = File.ReadAllBytes(damaged);
-            Check(Update(folder, release with { Sha256 = Sha(damagedBytes), Bytes = damagedBytes.Length }, damagedBytes, "2") != null && Package.Open(folder).ReleaseTag == "v2");
+            Check(Update(folder, Offer(damagedBytes), damagedBytes, "2") != null && Package.Open(folder).ReleaseTag == "v2");
 
             var withExtra = Path.Combine(root, "extra");
             MakePackage(withExtra, "v3");
@@ -318,6 +368,64 @@ namespace HaloCEVR {
             Check(Fails(() => Updater.CheckUnpacked(diagnostic))?.Contains("diagnostic") == true);
         }
 
+        // Releases from before the launcher: the mod's ZIP, with or without a UEVR build beside it.
+        static void UpdatesWithoutALauncher(string root) {
+            var folder = Path.Combine(root, "HaloCEVR");
+            MakePackage(folder, "v1");
+            var modZip = Path.Combine(root, "mod.zip");
+            Zip(modZip, ("config.txt", "1"), ("halo_vr.cfg", "old"), ("plugins/halo_vr.dll", "plugin v0.7"));
+            var uevrZip = Path.Combine(root, "uevr.zip");
+            var h = new string('a', 64);
+            Zip(uevrZip, ("U/UEVRBackend.dll", "backend v0.7"), ("U/openxr_loader.dll", "l"), ("U/UEVRPluginNullifier.dll", "n"), ("U/UEVRInjector.exe", "window"),
+                         ("U/SHA256SUMS.txt", h + "  UEVRBackend.dll\n" + h + "  UEVRInjector.exe\n"));
+            var reports = new List<double>();
+
+            string? Update(string mod, string? uevr, string stamp, bool replaceLauncher = false) {
+                var web = new FakeGitHub();
+
+                Asset Serve(string file) {
+                    var bytes = File.ReadAllBytes(file);
+                    var url = Downloads + "v0.7/" + Path.GetFileName(file);
+                    web.Serve(url, bytes);
+                    return new Asset(Path.GetFileName(file), url, Sha(bytes), bytes.Length);
+                }
+
+                var release = new Release("v0.7", new DateTime(2026, 10, 6), false, null, Serve(mod), uevr == null ? null : Serve(uevr));
+                using var feed = new ReleaseFeed(web);
+                return Fails(() => Updater.Update(feed, release, folder, stamp, replaceLauncher, new Now(reports), CancellationToken.None));
+            }
+
+            string Uevr(string name) => File.ReadAllText(Path.Combine(folder, "UEVR", name));
+
+            Check(Update(modZip, uevrZip, "0", true)?.Contains("without a launcher") == true && Package.Open(folder).ReleaseTag == "v1");
+            Check(Update(modZip, uevrZip, "1") == null);
+            var package = Package.Open(folder);
+            Check(package.ReleaseTag == "v0.7" && package.LauncherTag == "v1" && package.Published == "2026-10-06" && package.Mod.Files.Count == 3);
+            Check(Uevr("UEVRBackend.dll") == "backend v0.7" && Uevr("HaloCEVRInject.exe") == "HaloCEVRInject.exev1" && File.ReadAllText(Path.Combine(folder, "HaloCEVRLauncher.exe")) == "launcher v1");
+            Check(!File.Exists(Path.Combine(folder, "UEVR", "UEVRInjector.exe")) && Uevr("SHA256SUMS.txt").Trim() == h + "  UEVRBackend.dll" && !File.Exists(Path.Combine(folder, "UEVR", "only-in-v1.txt")));
+            Check(reports.Count > 1 && reports[^1] == 1 && reports.SequenceEqual(reports.OrderBy(r => r)));
+            Check(Updater.CleanUp(folder) == null);
+
+            var profile = Path.Combine(root, "profile");
+            Check(Profile.InstallFresh(package.ModFiles, package.Mod, profile, false, "1", package.Identity).Warning == null && Profile.Check(profile, package.Mod) is { State: ProfileState.Ours, InstalledFrom: "v0.7" });
+
+            // No UEVR of its own: the one here stays.
+            Check(Update(modZip, null, "2") == null && Uevr("UEVRBackend.dll") == "backend v0.7" && Fails(() => Package.Open(folder)) == null);
+
+            // A mod ZIP holding one of the player's own files, and a damaged launcher to keep: nothing changes.
+            var bad = Path.Combine(root, "bad.zip");
+            Zip(bad, ("halo_vr_user.cfg", "1"), ("plugins/halo_vr.dll", "bad"));
+            Check(Update(bad, uevrZip, "3")?.Contains("halo_vr_user.cfg") == true && Package.Open(folder).Mod.Files.Count == 3);
+            Put(Path.Combine(folder, "UEVR", "HaloCEVRInject.exe"), "changed");
+            Check(Update(modZip, uevrZip, "4")?.Contains("damaged") == true && !Directory.Exists(Path.Combine(folder, ".previous-4")));
+        }
+
+        class Now : IProgress<double> {
+            readonly List<double> m_reports;
+            public Now(List<double> reports) => m_reports = reports;
+            public void Report(double value) => m_reports.Add(value);
+        }
+
         static void SwapFailures(string root) {
             var folder = Path.Combine(root, "HaloCEVR");
             MakePackage(folder, "v1");
@@ -329,7 +437,7 @@ namespace HaloCEVR {
                 bool threw = false;
 
                 try {
-                    Updater.Swap(folder, next, "1");
+                    Updater.Swap(folder, next, "1", true);
                 } catch (IOException) {
                     threw = true;
                 }
@@ -352,7 +460,7 @@ namespace HaloCEVR {
             Check(Updater.CleanUp(folder)?.Contains("put back") == true && Fails(() => Package.Open(folder)) == null && !Directory.Exists(previous));
 
             // Something of the player's inside the old folder survives the clean-up.
-            Updater.Swap(folder, next, "3");
+            Updater.Swap(folder, next, "3", true);
             Put(Path.Combine(folder, ".previous-3", "UEVR", "mine.txt"), "x");
             Updater.CleanUp(folder);
             Check(File.Exists(Path.Combine(folder, ".previous-3", "UEVR", "mine.txt")) && !File.Exists(Path.Combine(folder, ".previous-3", "HaloCEVRLauncher.exe")));
@@ -389,9 +497,9 @@ namespace HaloCEVR {
             Put(Path.Combine(root, "not.zip"), "hello");
             Check(Fails(() => { ProfileArchive.Inspect(Path.Combine(root, "not.zip")); })?.Contains("not a ZIP") == true);
 
-            var settings = new LauncherSettings { Edition = "store", WaitForMenu = true, KeepProfileFor = "abc" };
+            var settings = new LauncherSettings { Game = @"C:\Halo", GameFolders = new[] { @"C:\Halo" }, WaitForMenu = true, KeepProfileFor = "abc" };
             settings.Save(root);
-            Check(LauncherSettings.Load(root) is { Edition: "store", WaitForMenu: true, KeepProfileFor: "abc" } && LauncherSettings.Load(Path.Combine(root, "none")).Edition == "");
+            Check(LauncherSettings.Load(root) is { Game: @"C:\Halo", GameFolders: { Length: 1 }, WaitForMenu: true, KeepProfileFor: "abc" } && LauncherSettings.Load(Path.Combine(root, "none")).Game == "");
         }
 
         static int Main() {
@@ -402,7 +510,7 @@ namespace HaloCEVR {
                 Lists();
                 ReleaseLists();
 
-                foreach (var test in new Action<string>[] { Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, SwapFailures, Config }) {
+                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config }) {
                     var folder = Path.Combine(root, test.Method.Name);
                     Directory.CreateDirectory(folder);
                     test(folder);

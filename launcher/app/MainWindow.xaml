@@ -12,9 +12,12 @@
         FontFamily="{DynamicResource MaterialDesignFont}"
         Title="Halo: Campaign Evolved VR"
         Loaded="Window_Loaded" Closing="Window_Closing" ContentRendered="Window_ContentRendered"
-        SizeToContent="WidthAndHeight" ResizeMode="CanMinimize" Icon="/launcher.ico"
-        WindowStartupLocation="CenterScreen"
-        WindowStyle="None">
+        Width="1080" Height="940" MinWidth="760" MinHeight="480" ResizeMode="CanResizeWithGrip" Icon="/launcher.ico"
+        WindowStartupLocation="CenterScreen" StateChanged="Window_StateChanged">
+    <!-- The window draws its own title bar; Windows still moves, resizes, snaps and maximizes it. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="32" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="Visible" />
 
@@ -81,6 +84,40 @@
             </Setter>
         </Style>
 
+        <!-- The dotted corner: all of it resizes the window, not only the last few pixels. -->
+        <Style TargetType="{x:Type ResizeGrip}" BasedOn="{StaticResource {x:Type ResizeGrip}}">
+            <Setter Property="WindowChrome.ResizeGripDirection" Value="BottomRight" />
+        </Style>
+
+        <!-- A choice from a list: the same plate as the buttons beside it. -->
+        <Style x:Key="Choice" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="BorderBrush" Value="{StaticResource BrandBlueBrightBrush}" />
+            <Setter Property="Padding" Value="10,0,0,0" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="ChoicePlate" TargetType="{x:Type Border}">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Background" Value="{StaticResource BrandRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BrandLineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource BrandBlueBrush}" />
+                </Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource BrandBlueBrightBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- A button of the Files and Help tab. -->
+        <Style x:Key="ToolButton" TargetType="{x:Type Button}" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+            <Setter Property="Background" Value="{StaticResource BrandPanelBrush}" />
+        </Style>
+
         <!-- The one loud thing in the window. -->
         <Style x:Key="LaunchButton" TargetType="{x:Type Button}">
             <Setter Property="Cursor" Value="Hand" />
@@ -121,39 +158,6 @@
             </Setter>
         </Style>
 
-        <!-- One half of the Steam / Microsoft Store switch. -->
-        <Style x:Key="Segment" TargetType="{x:Type RadioButton}">
-            <Setter Property="GroupName" Value="Edition" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="30" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type RadioButton}">
-                        <Border x:Name="plate" Background="Transparent" BorderBrush="{StaticResource BrandLineBrush}" BorderThickness="1">
-                            <TextBlock x:Name="label" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource BrandMistBrush}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="label" Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="plate" Property="BorderBrush" Value="{StaticResource BrandBlueBrightBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="plate" Property="Background" Value="#142B38" />
-                                <Setter TargetName="plate" Property="BorderBrush" Value="{StaticResource BrandBlueBrush}" />
-                                <Setter TargetName="label" Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="label" Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="TitleButton" TargetType="{x:Type Button}" BasedOn="{StaticResource PlainButton}">
             <Setter Property="Width" Value="36" />
             <Setter Property="Height" Value="30" />
@@ -161,14 +165,147 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Focusable" Value="False" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+        </Style>
+
+        <Style x:Key="AboutText" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource BrandMistBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+        <Style x:Key="AboutStrong" TargetType="{x:Type Run}">
+            <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
+        </Style>
+        <Style x:Key="AboutSection" TargetType="{x:Type TextBlock}">
+            <Setter Property="Margin" Value="0,10,0,2" />
+            <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource BrandBlueBrightBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <!-- The bar between two panes: drag it to give one more room than the other. -->
+        <Style x:Key="AboutSplitter" TargetType="{x:Type GridSplitter}">
+            <Setter Property="Height" Value="8" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="ResizeDirection" Value="Rows" />
+            <Setter Property="ResizeBehavior" Value="PreviousAndNext" />
+            <Setter Property="ShowsPreview" Value="False" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="SizeNS" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type GridSplitter}">
+                        <Border x:Name="bar" Background="Transparent">
+                            <Rectangle x:Name="grip" Width="40" Height="2" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{StaticResource BrandMistBrush}" Opacity="0.5" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="ResizeDirection" Value="Columns">
+                                <Setter TargetName="grip" Property="Width" Value="2" />
+                                <Setter TargetName="grip" Property="Height" Value="40" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bar" Property="Background" Value="{StaticResource BrandLineBrush}" />
+                                <Setter TargetName="grip" Property="Opacity" Value="1" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A platform badge: its colour, white text, a hairline edge so the black ones still read. Tag = the
+             address Link_Clicked opens. -->
+        <Style x:Key="AboutBadge" TargetType="{x:Type Button}">
+            <Setter Property="Margin" Value="0,0,6,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="badge" Background="{TemplateBinding Background}" BorderBrush="#3A4550" BorderThickness="1" Padding="9,3,9,3" Opacity="0.9">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="badge" Property="Opacity" Value="1" />
+                                <Setter TargetName="badge" Property="BorderBrush" Value="{StaticResource BrandMistBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A folder tab over the lower pane. The chosen one is a raised box with a blue strip on top, joined
+             to the raised pane under it; the other is flat and dimmed, and lifts a little under the pointer. -->
+        <Style x:Key="AboutTab" TargetType="{x:Type RadioButton}">
+            <Setter Property="GroupName" Value="AboutTabs" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type RadioButton}">
+                        <Border x:Name="tab" Background="Transparent" BorderBrush="Transparent" BorderThickness="1,0,1,0" CornerRadius="3,3,0,0">
+                            <StackPanel>
+                                <Rectangle x:Name="strip" Height="3" Fill="Transparent" />
+                                <TextBlock x:Name="label" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Margin="11,6,11,8" FontSize="14" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" Foreground="{StaticResource BrandMistBrush}" Opacity="0.65" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="tab" Property="Background" Value="#801F2630" />
+                                <Setter TargetName="label" Property="Opacity" Value="1" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="tab" Property="Background" Value="{StaticResource BrandRaisedBrush}" />
+                                <Setter TargetName="tab" Property="BorderBrush" Value="{StaticResource BrandLineBrush}" />
+                                <Setter TargetName="strip" Property="Fill" Value="{StaticResource BrandBlueBrush}" />
+                                <Setter TargetName="label" Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
+                                <Setter TargetName="label" Property="Opacity" Value="1" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- A sub-heading inside a pane, in the heading face. -->
+        <Style x:Key="AboutSubhead" TargetType="{x:Type TextBlock}">
+            <Setter Property="Margin" Value="0,4,0,6" />
+            <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <!-- A heading one level below AboutSubhead. -->
+        <Style x:Key="AboutMinorHead" TargetType="{x:Type TextBlock}">
+            <Setter Property="Margin" Value="0,2,0,4" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
+            <Setter Property="Opacity" Value="0.85" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <!-- A de-emphasised aside paragraph. -->
+        <Style x:Key="AboutDim" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource AboutText}">
+            <Setter Property="FontStyle" Value="Italic" />
+            <Setter Property="Opacity" Value="0.8" />
         </Style>
     </Window.Resources>
 
-    <Border BorderBrush="{StaticResource BrandLineBrush}" BorderThickness="1">
-    <StackPanel>
-        <DockPanel Height="36" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+    <Border x:Name="m_frame" BorderBrush="{StaticResource BrandLineBrush}" BorderThickness="1">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Height="36" Background="Transparent">
             <Button DockPanel.Dock="Right" Style="{StaticResource TitleButton}" Margin="0,0,3,0" ToolTip="Close" Click="Close_Click">
                 <materialDesign:PackIcon Kind="Close" Width="18" Height="18" />
+            </Button>
+            <Button DockPanel.Dock="Right" Style="{StaticResource TitleButton}" ToolTip="Maximize" Click="Maximize_Click">
+                <materialDesign:PackIcon x:Name="m_maximizeIcon" Kind="WindowMaximize" Width="18" Height="18" />
             </Button>
             <Button DockPanel.Dock="Right" Style="{StaticResource TitleButton}" ToolTip="Minimize" Click="Minimize_Click">
                 <materialDesign:PackIcon Kind="WindowMinimize" Width="18" Height="18" />
@@ -178,15 +315,29 @@
                        FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" Foreground="{StaticResource BrandSnowBrush}" />
         </DockPanel>
 
-        <!-- The whole body has one height, set in code to what the screen allows. -->
-        <Grid x:Name="m_body" Height="740" Margin="8,2,8,8">
+        <!-- Left: what the launcher does, and the tabs under it. Right: about this build. The bars between them can be dragged. -->
+        <Grid Margin="8,2,8,8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="430" />
+                <ColumnDefinition x:Name="m_leftColumn" Width="3*" MinWidth="440" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="m_rightColumn" Width="1*" MinWidth="220" />
             </Grid.ColumnDefinitions>
 
+            <Grid x:Name="m_left" SizeChanged="Left_SizeChanged">
+                <!-- The upper part takes the height it needs, up to a limit set in code that leaves room for the tabs. -->
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="m_upperRow" Height="Auto" MinHeight="270" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" MinHeight="120" />
+                </Grid.RowDefinitions>
+
+            <Grid x:Name="m_upper">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                <StackPanel Margin="0,0,8,0">
+                <StackPanel>
 
                     <!-- Only in a diagnostic build. -->
                     <Border x:Name="m_diagnosticPlate" Visibility="Collapsed" Margin="0,0,0,8" Padding="14,10,14,12"
@@ -198,12 +349,84 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Which copy of the game Launch starts. -->
                     <Border Style="{StaticResource Plate}">
                         <StackPanel>
-                            <UniformGrid x:Name="m_editions" Rows="1" Margin="0,0,0,10" Visibility="Collapsed">
-                                <RadioButton x:Name="m_steam" Style="{StaticResource Segment}" Content="Steam" Margin="0,0,-1,0" Click="Edition_Click" />
-                                <RadioButton x:Name="m_store" Style="{StaticResource Segment}" Content="Microsoft Store / Game Pass" Click="Edition_Click" />
-                            </UniformGrid>
+                            <DockPanel>
+                                <Rectangle Style="{StaticResource Tick}" />
+                                <TextBlock Style="{StaticResource PlateTitle}" Text="Game installation" />
+                            </DockPanel>
+                            <DockPanel Margin="0,10,0,0">
+                                <Button x:Name="m_detect" DockPanel.Dock="Right" Style="{StaticResource PlainButton}" Content="Detect" Margin="8,0,0,0" Click="Detect_Click"
+                                        ToolTip="Looks again for the copies Steam and the Xbox app have installed" />
+                                <Button x:Name="m_browse" DockPanel.Dock="Right" Style="{StaticResource PlainButton}" Content="Browse" Margin="8,0,0,0" Click="Browse_Click"
+                                        ToolTip="Adds a copy of the game from a folder you pick" />
+                                <Border Style="{StaticResource ChoicePlate}">
+                                <ComboBox x:Name="m_gameBox" Style="{StaticResource Choice}" SelectionChanged="Game_SelectionChanged" AutomationProperties.Name="Game installation">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel ToolTip="{Binding Folder}">
+                                                <TextBlock DockPanel.Dock="Left" Text="{Binding Label}" Foreground="{StaticResource BrandBlueBrightBrush}" Margin="0,0,10,0" />
+                                                <TextBlock Text="{Binding Folder}" TextTrimming="CharacterEllipsis" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                </Border>
+                            </DockPanel>
+                            <TextBlock x:Name="m_gameNote" Style="{StaticResource Quiet}" Margin="0,8,0,0" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Plate}">
+                        <StackPanel>
+                            <DockPanel>
+                                <Rectangle Style="{StaticResource Tick}" />
+                                <TextBlock Style="{StaticResource PlateTitle}" Text="Mod version" />
+                            </DockPanel>
+                            <TextBlock x:Name="m_installed" Margin="0,10,0,0" TextWrapping="Wrap" />
+                            <TextBlock x:Name="m_profileText" Style="{StaticResource Quiet}" Margin="0,4,0,0" />
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="160" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Border Style="{StaticResource ChoicePlate}">
+                                <ComboBox x:Name="m_versionBox" Style="{StaticResource Choice}" SelectionChanged="Version_SelectionChanged" DropDownOpened="Version_DropDownOpened"
+                                          AutomationProperties.Name="Version to install" />
+                                </Border>
+                                <Button x:Name="m_check" Grid.Column="1" Style="{StaticResource PlainButton}" Content="Check for updates" Margin="8,0,0,0" Padding="4,0,4,0" Click="Check_Click"
+                                        ToolTip="Asks GitHub for the list of releases" />
+                                <Button x:Name="m_install" Grid.Row="1" Style="{StaticResource PlainButton}" Background="{StaticResource BrandBlueDeepBrush}" Content="Install" Margin="0,8,0,0" Click="Install_Click" />
+                                <Button x:Name="m_releasePage" Grid.Row="1" Grid.Column="1" Style="{StaticResource PlainButton}" Content="Release page" Margin="8,8,0,0" Padding="4,0,4,0" Click="Link_Clicked"
+                                        ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}" />
+                            </Grid>
+                            <CheckBox x:Name="m_updateLauncher" Margin="0,12,0,0" Click="UpdateLauncher_Click">
+                                <TextBlock Text="Also update this launcher from the selected version" FontSize="13" />
+                            </CheckBox>
+                            <TextBlock x:Name="m_launcherNote" Style="{StaticResource Quiet}" Margin="28,2,0,0" Visibility="Collapsed" />
+                            <Grid x:Name="m_download" Margin="0,10,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ProgressBar x:Name="m_progress" Height="6" Maximum="1" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <Button x:Name="m_cancelDownload" Grid.Column="1" Style="{StaticResource PlainButton}" Content="Cancel" Click="CancelDownload_Click" />
+                            </Grid>
+                            <TextBlock x:Name="m_updateText" Style="{StaticResource Quiet}" Margin="0,10,0,0" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+
+                </StackPanel>
+            </ScrollViewer>
+
+                    <!-- Last, so the game and the version are read first, and outside the scrolling part, so it never leaves the window. -->
+                    <Border Grid.Row="1" Style="{StaticResource Plate}">
+                        <StackPanel>
                             <Button x:Name="m_launch" Style="{StaticResource LaunchButton}" Content="Launch" IsEnabled="False" Click="Launch_Click" />
                             <TextBlock x:Name="m_status" Margin="0,12,0,0" MinHeight="34" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                             <StackPanel Orientation="Horizontal">
@@ -218,287 +441,22 @@
                             </CheckBox>
                         </StackPanel>
                     </Border>
-
-                    <Border Style="{StaticResource Plate}">
-                        <StackPanel>
-                            <DockPanel>
-                                <Rectangle Style="{StaticResource Tick}" />
-                                <TextBlock Style="{StaticResource PlateTitle}" Text="Version" />
-                            </DockPanel>
-                            <TextBlock x:Name="m_installed" Margin="0,10,0,0" TextWrapping="Wrap" />
-                            <TextBlock x:Name="m_profileText" Style="{StaticResource Quiet}" Margin="0,4,0,0" />
-                            <WrapPanel Margin="0,12,0,0">
-                                <Button x:Name="m_check" Style="{StaticResource PlainButton}" Content="Check for updates" Margin="0,0,8,0" Click="Check_Click" />
-                                <Button x:Name="m_reinstall" Style="{StaticResource PlainButton}" Content="Reinstall mod" Margin="0,0,8,0" Click="Reinstall_Click"
-                                        ToolTip="Installs this launcher's copy of the mod fresh. Your current profile is renamed and kept." />
-                                <Button Style="{StaticResource PlainButton}" Content="Release page" Tag="https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/releases" Click="Link_Clicked" ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}" />
-                            </WrapPanel>
-                            <Grid x:Name="m_versions" Margin="0,10,0,0" Visibility="Collapsed">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="m_versionBox" Margin="0,0,8,0" Height="32" VerticalContentAlignment="Center" SelectionChanged="Version_SelectionChanged" AutomationProperties.Name="Version to install" />
-                                <Button x:Name="m_install" Grid.Column="1" Style="{StaticResource PlainButton}" Background="{StaticResource BrandBlueDeepBrush}" Content="Install" Click="Install_Click" />
-                            </Grid>
-                            <Grid x:Name="m_download" Margin="0,10,0,0" Visibility="Collapsed">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <ProgressBar x:Name="m_progress" Height="6" Maximum="1" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <Button x:Name="m_cancelDownload" Grid.Column="1" Style="{StaticResource PlainButton}" Content="Cancel" Click="CancelDownload_Click" />
-                            </Grid>
-                            <TextBlock x:Name="m_updateText" Style="{StaticResource Quiet}" Margin="0,10,0,0" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource Plate}" Margin="0">
-                        <StackPanel>
-                            <DockPanel>
-                                <Rectangle Style="{StaticResource Tick}" />
-                                <TextBlock Style="{StaticResource PlateTitle}" Text="Files and help" />
-                            </DockPanel>
-                            <UniformGrid x:Name="m_tools" Columns="2" Margin="0,10,-8,-8">
-                                <Button x:Name="m_globalDir" Style="{StaticResource PlainButton}" Margin="0,0,8,8" Height="36" HorizontalContentAlignment="Left" Click="GlobalDir_Click" ToolTip="UEVR's folder, with the mod's profile in it">
-                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Folder" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Open Global Directory" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
-                                </Button>
-                                <Button x:Name="m_gameDir" Style="{StaticResource PlainButton}" Margin="0,0,8,8" Height="36" Click="GameDir_Click" ToolTip="The folder of the game's program">
-                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FolderOpen" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Open Game Directory" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
-                                </Button>
-                                <Button x:Name="m_export" Style="{StaticResource PlainButton}" Margin="0,0,8,8" Height="36" Click="Export_Click" ToolTip="Saves your mod settings and calibration as a ZIP">
-                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Export" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Export Config" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
-                                </Button>
-                                <Button x:Name="m_import" Style="{StaticResource PlainButton}" Margin="0,0,8,8" Height="36" Click="Import_Click" ToolTip="Brings an exported ZIP back. What you have now is exported first.">
-                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Import" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Import Config" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource PlainButton}" Margin="0,0,8,8" Height="36" Tag="https://praydog.github.io/uevr-docs/" Click="Link_Clicked" ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}">
-                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="HelpCircle" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="UEVR Documentation" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
-                                </Button>
-                                <Button Style="{StaticResource PlainButton}" Margin="0,0,8,8" Height="36" Click="Log_Click" ToolTip="What this launcher did. Attach it when you report a launch problem.">
-                                    <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="TextBoxOutline" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Launcher Log" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
-                                </Button>
-                            </UniformGrid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
-
-            <!-- "About this Build": why this UEVR is a custom one, the people it credits and where to find them, and what
-                 it adds to stock UEVR, in a column at the right. The UEVR backend's in-game panel
-                 (Framework::draw_credits_panel) carries the same text: change both together. -->
-            <Border x:Name="m_creditsPanel" Grid.Column="1" Width="520"
-                    Background="{StaticResource BrandPanelBrush}" BorderBrush="{StaticResource BrandLineBrush}" BorderThickness="1">
-                <Border.Resources>
-                    <Style x:Key="AboutText" TargetType="{x:Type TextBlock}">
-                        <Setter Property="FontSize" Value="12" />
-                        <Setter Property="Foreground" Value="{StaticResource BrandMistBrush}" />
-                        <Setter Property="TextWrapping" Value="Wrap" />
-                        <Setter Property="Margin" Value="0,0,0,8" />
-                    </Style>
-                    <Style x:Key="AboutStrong" TargetType="{x:Type Run}">
-                        <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
-                        <Setter Property="FontWeight" Value="SemiBold" />
-                        <Setter Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
-                    </Style>
-                    <Style x:Key="AboutSection" TargetType="{x:Type TextBlock}">
-                        <Setter Property="Margin" Value="0,10,0,2" />
-                        <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
-                        <Setter Property="FontWeight" Value="SemiBold" />
-                        <Setter Property="Foreground" Value="{StaticResource BrandBlueBrightBrush}" />
-                        <Setter Property="TextWrapping" Value="Wrap" />
-                    </Style>
-                    <!-- The bar between two panes: drag it to give one more room than the other. -->
-                    <Style x:Key="AboutSplitter" TargetType="{x:Type GridSplitter}">
-                        <Setter Property="Height" Value="5" />
-                        <Setter Property="HorizontalAlignment" Value="Stretch" />
-                        <Setter Property="ResizeDirection" Value="Rows" />
-                        <Setter Property="ResizeBehavior" Value="PreviousAndNext" />
-                        <Setter Property="ShowsPreview" Value="False" />
-                        <Setter Property="Focusable" Value="False" />
-                        <Setter Property="Cursor" Value="SizeNS" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="{x:Type GridSplitter}">
-                                    <Border x:Name="bar" Background="Transparent">
-                                        <Rectangle x:Name="line" Height="1" VerticalAlignment="Center" Fill="{StaticResource BrandLineBrush}" />
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="bar" Property="Background" Value="{StaticResource BrandLineBrush}" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                    <!-- A platform badge: its colour, white text, a hairline edge so the black ones still read. Tag = the
-                         address Link_Clicked opens. -->
-                    <Style x:Key="AboutBadge" TargetType="{x:Type Button}">
-                        <Setter Property="Margin" Value="0,0,6,6" />
-                        <Setter Property="Cursor" Value="Hand" />
-                        <Setter Property="Foreground" Value="White" />
-                        <Setter Property="FontSize" Value="12" />
-                        <Setter Property="ToolTip" Value="{Binding Tag, RelativeSource={RelativeSource Self}}" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="{x:Type Button}">
-                                    <Border x:Name="badge" Background="{TemplateBinding Background}" BorderBrush="#3A4550" BorderThickness="1" Padding="9,3,9,3" Opacity="0.9">
-                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="badge" Property="Opacity" Value="1" />
-                                            <Setter TargetName="badge" Property="BorderBrush" Value="{StaticResource BrandMistBrush}" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                    <!-- A folder tab over the lower pane. The chosen one is a raised box with a blue strip on top, joined
-                         to the raised pane under it; the other is flat and dimmed, and lifts a little under the pointer. -->
-                    <Style x:Key="AboutTab" TargetType="{x:Type RadioButton}">
-                        <Setter Property="GroupName" Value="AboutTabs" />
-                        <Setter Property="Cursor" Value="Hand" />
-                        <Setter Property="Focusable" Value="False" />
-                        <Setter Property="Margin" Value="0,0,2,0" />
-                        <Setter Property="VerticalAlignment" Value="Bottom" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="{x:Type RadioButton}">
-                                    <Border x:Name="tab" Background="Transparent" BorderBrush="Transparent" BorderThickness="1,0,1,0" CornerRadius="3,3,0,0">
-                                        <StackPanel>
-                                            <Rectangle x:Name="strip" Height="3" Fill="Transparent" />
-                                            <TextBlock x:Name="label" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Margin="14,6,14,8" FontSize="15" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" Foreground="{StaticResource BrandMistBrush}" Opacity="0.65" />
-                                        </StackPanel>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="tab" Property="Background" Value="#801F2630" />
-                                            <Setter TargetName="label" Property="Opacity" Value="1" />
-                                        </Trigger>
-                                        <Trigger Property="IsChecked" Value="True">
-                                            <Setter TargetName="tab" Property="Background" Value="{StaticResource BrandRaisedBrush}" />
-                                            <Setter TargetName="tab" Property="BorderBrush" Value="{StaticResource BrandLineBrush}" />
-                                            <Setter TargetName="strip" Property="Fill" Value="{StaticResource BrandBlueBrush}" />
-                                            <Setter TargetName="label" Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
-                                            <Setter TargetName="label" Property="Opacity" Value="1" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                    <BooleanToVisibilityConverter x:Key="AboutTabVisible" />
-                    <!-- A sub-heading inside a pane, in the heading face. -->
-                    <Style x:Key="AboutSubhead" TargetType="{x:Type TextBlock}">
-                        <Setter Property="Margin" Value="0,4,0,6" />
-                        <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
-                        <Setter Property="FontWeight" Value="SemiBold" />
-                        <Setter Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
-                        <Setter Property="TextWrapping" Value="Wrap" />
-                    </Style>
-                    <!-- A heading one level below AboutSubhead. -->
-                    <Style x:Key="AboutMinorHead" TargetType="{x:Type TextBlock}">
-                        <Setter Property="Margin" Value="0,2,0,4" />
-                        <Setter Property="FontSize" Value="12" />
-                        <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
-                        <Setter Property="FontWeight" Value="SemiBold" />
-                        <Setter Property="Foreground" Value="{StaticResource BrandSnowBrush}" />
-                        <Setter Property="Opacity" Value="0.85" />
-                        <Setter Property="TextWrapping" Value="Wrap" />
-                    </Style>
-                    <!-- A de-emphasised aside paragraph. -->
-                    <Style x:Key="AboutDim" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource AboutText}">
-                        <Setter Property="FontStyle" Value="Italic" />
-                        <Setter Property="Opacity" Value="0.8" />
-                    </Style>
-                </Border.Resources>
-                <!-- Two scrolling panes, resizable by the bar between them: the note and the credits, and below them three
-                     tabs (the build's own features, Troubleshooting, and UEVR's game settings). The strip along the right
-                     edge widens the whole column (the window grows to the right, so that edge follows the pointer). -->
-                <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="5*" MinHeight="60"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="4*" MinHeight="60"/>
-                </Grid.RowDefinitions>
-                <ScrollViewer Grid.Row="0" x:Name="m_aboutScroll" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="14,10,12,10" RequestBringIntoView="AboutScroll_RequestBringIntoView">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <Rectangle Width="4" Height="16" VerticalAlignment="Center" Fill="{StaticResource BrandBlueBrush}" />
-                            <TextBlock Text="About this Build" Margin="8,0,0,0" FontSize="16" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" Foreground="{StaticResource BrandSnowBrush}" />
-                        </StackPanel>
-                        <!-- Each person's GitHub profile picture sits left of their part; the rest of NitsuJack's paragraph runs full width below. -->
-                        <DockPanel><Button Style="{x:Null}" DockPanel.Dock="Left" Margin="0,0,12,8" VerticalAlignment="Center" Cursor="Hand" Focusable="False" Tag="https://github.com/MOTYSHIZ" ToolTip="https://github.com/MOTYSHIZ" Click="Link_Clicked"><Button.Template><ControlTemplate TargetType="{x:Type Button}"><ContentPresenter/></ControlTemplate></Button.Template><Ellipse Width="56" Height="56" Stroke="{StaticResource BrandLineBrush}" StrokeThickness="1" RenderOptions.BitmapScalingMode="HighQuality"><Ellipse.Fill><ImageBrush ImageSource="pack://application:,,,/Images/nitsujack.png"/></Ellipse.Fill></Ellipse></Button>
-                            <TextBlock Style="{StaticResource AboutText}" Text="NitsuJack here! Thanks for checking out this mod! Halo in VR is something I've pursued for years, and it's been neat to finally get a substantial form of it in players' hands. This mod may be AI-coded, but there has been hundreds of hours of design, management, and testing put into it."/></DockPanel>
-                        <TextBlock Style="{StaticResource AboutText}" Text="I've applied my experiences from working on VR games for years, and it's been fulfilling to take a personal project to this level of completion. I hope that level of effort is obvious as you play with it and that it gives you a fantastic experience!"/>
-                        <TextBlock Style="{StaticResource AboutText}" Text="If you have issues, please see the Troubleshooting section! Also, Halo Campaign Evolved is a very difficult game to run in VR on today's hardware, so if you'd like tips on how to get a smoother play experience, please see the Performance subsection of Troubleshooting. If your issue isn't covered, please feel free to ask questions or provide feedback at the Discord channel provided below."/>
-                        <WrapPanel>
-                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="https://discord.com/channels/747967102895390741/1513840962546434158" Click="Link_Clicked"/>
-                        </WrapPanel>
-                        <Border Margin="0,4,0,10" Padding="10,8,10,4" BorderBrush="#F4C552" BorderThickness="3,1,1,1" Background="#14F4C552">
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource AboutText}" Text="I was recently caught up in mass layoffs and I have to figure out how I'm going to sustain myself and those dependent on me. If you'd like to support my efforts on flat-to-VR modding (usually involving Halo), please consider supporting me at any of the links below. Every bit helps! In an ideal world, I'd love to continue making high-quality VR ports and games full-time, and I'm currently looking into ways in which I could do that."/>
-                                <WrapPanel>
-                                    <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="Patreon" Tag="https://patreon.com/cw/NitsuJack" Click="Link_Clicked"/>
-                                    <Button Style="{StaticResource AboutBadge}" Background="#FF6433" Content="Ko-fi" Tag="https://ko-fi.com/nitsujack" Click="Link_Clicked"/>
-                                    <Button Style="{StaticResource AboutBadge}" Background="#FF0000" Content="YouTube" Tag="https://youtube.com/@nitsujack7720" Click="Link_Clicked"/>
-                                    <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="X" Tag="https://x.com/NitsuJack" Click="Link_Clicked"/>
-                                </WrapPanel>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Style="{StaticResource AboutSection}" Text="UEVR Credits"/>
-                        <Rectangle Height="1" Margin="0,0,0,6" Fill="{StaticResource BrandLineBrush}"/>
-                        <DockPanel Margin="0,0,0,4"><Button Style="{x:Null}" DockPanel.Dock="Left" Margin="0,2,12,8" VerticalAlignment="Top" Cursor="Hand" Focusable="False" Tag="https://github.com/praydog" ToolTip="https://github.com/praydog" Click="Link_Clicked"><Button.Template><ControlTemplate TargetType="{x:Type Button}"><ContentPresenter/></ControlTemplate></Button.Template><Ellipse Width="56" Height="56" Stroke="{StaticResource BrandLineBrush}" StrokeThickness="1" RenderOptions.BitmapScalingMode="HighQuality"><Ellipse.Fill><ImageBrush ImageSource="pack://application:,,,/Images/praydog.jpg"/></Ellipse.Fill></Ellipse></Button>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="praydog"/><Run Text=" wrote UEVR: the injector, the framework, and the VR rendering that lets almost any Unreal Engine game run in a headset. This launcher is built on his injector, and everything underneath it is his work. This build only adds to it."/></TextBlock>
-                            <WrapPanel>
-                                <Button Style="{StaticResource AboutBadge}" Background="#24292F" Content="GitHub" Tag="https://github.com/praydog/UEVR" Click="Link_Clicked"/>
-                                <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="Patreon" Tag="https://patreon.com/praydog" Click="Link_Clicked"/>
-                            </WrapPanel></StackPanel></DockPanel>
-                        <DockPanel Margin="0,0,0,4"><Button Style="{x:Null}" DockPanel.Dock="Left" Margin="0,2,12,8" VerticalAlignment="Top" Cursor="Hand" Focusable="False" Tag="https://github.com/PureDark" ToolTip="https://github.com/PureDark" Click="Link_Clicked"><Button.Template><ControlTemplate TargetType="{x:Type Button}"><ContentPresenter/></ControlTemplate></Button.Template><Ellipse Width="56" Height="56" Stroke="{StaticResource BrandLineBrush}" StrokeThickness="1" RenderOptions.BitmapScalingMode="HighQuality"><Ellipse.Fill><ImageBrush ImageSource="pack://application:,,,/Images/puredark.png"/></Ellipse.Fill></Ellipse></Button>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="PureDark"/><Run Text=" wrote AFW (Alternate Frame Warping), a rendering method that keeps the picture smooth when the game cannot reach the headset's frame rate. His warper is used here as a VR Rendering mode with his permission."/></TextBlock>
-                            <WrapPanel>
-                                <Button Style="{StaticResource AboutBadge}" Background="#24292F" Content="GitHub" Tag="https://github.com/PureDark/UEVR" Click="Link_Clicked"/>
-                                <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="Patreon" Tag="https://www.patreon.com/PureDark" Click="Link_Clicked"/>
-                            </WrapPanel></StackPanel></DockPanel>
-                        <!-- The mod's credits: the same list as the Halo VR menu's (UI.credits in halo_vr_settings.lua) and
-                             the README's Credits section. Add a person to all three. -->
-                        <TextBlock Style="{StaticResource AboutSection}" Text="Mod Credits"/>
-                        <Rectangle Height="1" Margin="0,0,0,6" Fill="{StaticResource BrandLineBrush}"/>
-                        <TextBlock Style="{StaticResource AboutText}" Text="This mod is built on the work, reports and help of these people. Thank you!"/>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="blindcowboy24"/><LineBreak/><Run Text="The main contributor: per-weapon calibration, directional melee (left hand too) and the over-the-shoulder holster. The vehicle cameras build on his seat detection, body hider and seat camera."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="elliotttate"/><LineBreak/><Run Text="Hosts the Flat2VR community. His CutsceneDetectionPlugin shaped the mod's cutscene handling, and he started its Player IK."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Pande4360 and deterministicj"/><LineBreak/><Run Text="Welcomed me into the Flat2VR community as a modder and shared learning resources."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="pancreations"/><LineBreak/><Run Text="Halo-MCC-VR: a reference for Player IK, and the design of the older scope pane."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="LunchAndVR"/><LineBreak/><Run Text="The community UEVR profile this one descends from, and the microstutter report fixed in 0.1.2."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="ShadowNK"/><LineBreak/><Run Text="The movement report and logs that led to game addresses that survive updates."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Players in the Flat2VR Discord"/><LineBreak/><Run Text="For the bug reports, logs and feedback."/></TextBlock>
-                        <TextBlock Margin="0,4,0,6" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" Foreground="{StaticResource BrandSnowBrush}" Text="Mods this one learned from"/>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="HaloCampaignEvolved-UEVR (elliotttate)"/><LineBreak/><Run Text="A separate Halo: Campaign Evolved UEVR project, studied with his permission."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="OblivionVR (Pande4360)"/><LineBreak/><Run Text="How to build a widget so the mod can host the game's own crosshair."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="uevrlib (jbusfield)"/><LineBreak/><Run Text="The model for the world-space reticule. Its own credits: Pande4360, qwizdek, markmon, DJ, Mutar, CJ117, Ashok, Rusty Gere, lobotomy, letmein and Lukasblaster."/></TextBlock>
-                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Dead Island 2 VR, SH2R-UEVR, stalker2-uevr, AtomicHeart-UEVR"/><LineBreak/><Run Text="Models for putting a VR mod together, getting aim right, testing without the game, and comfort options."/></TextBlock>
-                    </StackPanel>
-                </ScrollViewer>
-                <GridSplitter Grid.Row="1" Style="{StaticResource AboutSplitter}"/>
-                <!-- The lower pane has three tabs: what this UEVR build adds, the Troubleshooting guide, and UEVR's settings
-                     for the game. -->
-                <DockPanel Grid.Row="2">
-                    <Grid DockPanel.Dock="Top" Margin="0,10,0,0">
+            </Grid>
+            <GridSplitter Grid.Row="1" Style="{StaticResource AboutSplitter}" ToolTip="Drag to resize" />
+            <Border Grid.Row="2" Background="{StaticResource BrandPanelBrush}" BorderBrush="{StaticResource BrandLineBrush}" BorderThickness="1">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="0,8,0,0">
                         <Rectangle Height="1" VerticalAlignment="Bottom" Fill="{StaticResource BrandLineBrush}" />
                         <WrapPanel Margin="8,0,8,0">
-                            <RadioButton x:Name="m_featuresTab" Style="{StaticResource AboutTab}" Content="Custom UEVR Features" IsChecked="True" />
-                            <RadioButton x:Name="m_troubleTab" Style="{StaticResource AboutTab}" Content="Troubleshooting" />
+                            <RadioButton x:Name="m_troubleTab" Style="{StaticResource AboutTab}" Content="Troubleshooting" IsChecked="True" />
+                            <RadioButton x:Name="m_featuresTab" Style="{StaticResource AboutTab}" Content="Custom UEVR Features" />
+                            <RadioButton x:Name="m_filesTab" Style="{StaticResource AboutTab}" Content="Files and Help" />
                             <RadioButton x:Name="m_settingsTab" Style="{StaticResource AboutTab}" Content="Game Settings" Checked="SettingsTab_Checked" />
                         </WrapPanel>
                     </Grid>
                 <Grid Background="{StaticResource BrandRaisedBrush}">
                 <ScrollViewer x:Name="m_featuresScroll" VerticalScrollBarVisibility="Auto"
-                              Visibility="{Binding IsChecked, ElementName=m_featuresTab, Converter={StaticResource AboutTabVisible}}">
+                              Visibility="{Binding IsChecked, ElementName=m_featuresTab, Converter={StaticResource Visible}}">
                     <StackPanel Margin="14,10,12,10" RequestBringIntoView="AboutScroll_RequestBringIntoView">
                         <TextBlock Style="{StaticResource AboutText}" Text="This is a custom build of UEVR, made for the Halo: Campaign Evolved VR mod. It starts from stock UEVR nightly-01139, adds PureDark's AFW from his beta 6 build, and adds changes the mod needs that stock UEVR does not have:"/>
                         <DockPanel Margin="4,0,0,0"><TextBlock DockPanel.Dock="Left" Style="{StaticResource AboutText}" Text="&#x2022;" Margin="0,0,8,0"/>
@@ -519,7 +477,7 @@
                 <!-- Troubleshooting: the same text as the Halo VR menu's Troubleshooting page. Only blockers and big
                      drags on play, not a full guide. -->
                 <ScrollViewer x:Name="m_troubleScroll" VerticalScrollBarVisibility="Auto"
-                              Visibility="{Binding IsChecked, ElementName=m_troubleTab, Converter={StaticResource AboutTabVisible}}">
+                              Visibility="{Binding IsChecked, ElementName=m_troubleTab, Converter={StaticResource Visible}}">
                     <StackPanel Margin="14,10,12,10" RequestBringIntoView="AboutScroll_RequestBringIntoView">
                         <TextBlock Style="{StaticResource AboutSection}" Margin="0,0,0,2" Text="Performance Guide"/>
                         <Rectangle Height="1" Margin="0,0,0,6" Fill="{StaticResource BrandLineBrush}"/>
@@ -575,8 +533,30 @@
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding IsChecked, ElementName=m_filesTab, Converter={StaticResource Visible}}">
+                    <UniformGrid Columns="2" Margin="14,14,6,6" VerticalAlignment="Top">
+                        <Button x:Name="m_globalDir" Style="{StaticResource ToolButton}" Click="GlobalDir_Click" ToolTip="UEVR's folder, with the mod's profile in it">
+                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Folder" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Open Global Directory" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
+                        <Button x:Name="m_gameDir" Style="{StaticResource ToolButton}" Click="GameDir_Click" ToolTip="The folder of the game's program">
+                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FolderOpen" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Open Game Directory" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
+                        <Button x:Name="m_export" Style="{StaticResource ToolButton}" Click="Export_Click" ToolTip="Saves your mod settings and calibration as a ZIP">
+                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Export" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Export Config" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
+                        <Button x:Name="m_import" Style="{StaticResource ToolButton}" Click="Import_Click" ToolTip="Brings an exported ZIP back. What you have now is exported first.">
+                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Import" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Import Config" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolButton}" Tag="https://praydog.github.io/uevr-docs/" Click="Link_Clicked" ToolTip="{Binding Tag, RelativeSource={RelativeSource Self}}">
+                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="HelpCircle" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="UEVR Documentation" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolButton}" Click="Log_Click" ToolTip="What this launcher did. Attach it when you report a launch problem.">
+                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="TextBoxOutline" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Launcher Log" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
+                    </UniformGrid>
+                </ScrollViewer>
                 <!-- UEVR's config.txt for the game, one row per key. -->
-                <DockPanel Margin="14,10,6,6" Visibility="{Binding IsChecked, ElementName=m_settingsTab, Converter={StaticResource AboutTabVisible}}">
+                <DockPanel Margin="14,10,6,6" Visibility="{Binding IsChecked, ElementName=m_settingsTab, Converter={StaticResource Visible}}">
                     <TextBlock x:Name="m_settingsNote" DockPanel.Dock="Top" Style="{StaticResource AboutText}" />
                     <ListView x:Name="m_settingsList" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListView.Resources>
@@ -607,23 +587,78 @@
                 </DockPanel>
                 </Grid>
                 </DockPanel>
-                <!-- Drag the right edge to widen or narrow the column. -->
-                <Thumb Grid.Row="0" Grid.RowSpan="3" Width="6" HorizontalAlignment="Right" Cursor="SizeWE"
-                       DragStarted="AboutWidth_DragStarted" DragDelta="AboutWidth_DragDelta" ToolTip="Drag to resize">
-                    <Thumb.Template>
-                        <ControlTemplate TargetType="{x:Type Thumb}">
-                            <Border x:Name="grip" Background="Transparent"/>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="grip" Property="Background" Value="{StaticResource BrandLineBrush}"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Thumb.Template>
-                </Thumb>
-                </Grid>
+            </Border>
+            </Grid>
+
+            <GridSplitter Grid.Column="1" Style="{StaticResource AboutSplitter}" Width="8" Height="Auto" ResizeDirection="Columns" Cursor="SizeWE" HorizontalAlignment="Center" VerticalAlignment="Stretch" ToolTip="Drag to resize" />
+
+            <!-- "About this Build": why this UEVR is a custom one, the people it credits and where to find them, and what
+                 it adds to stock UEVR, in a column at the right. The UEVR backend's in-game panel
+                 (Framework::draw_credits_panel) carries the same text: change both together. -->
+            <Border Grid.Column="2"
+                    Background="{StaticResource BrandPanelBrush}" BorderBrush="{StaticResource BrandLineBrush}" BorderThickness="1">
+                <ScrollViewer x:Name="m_aboutScroll" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="14,10,12,10" RequestBringIntoView="AboutScroll_RequestBringIntoView">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Rectangle Width="4" Height="16" VerticalAlignment="Center" Fill="{StaticResource BrandBlueBrush}" />
+                            <TextBlock Text="About this Build" Margin="8,0,0,0" FontSize="16" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" Foreground="{StaticResource BrandSnowBrush}" />
+                        </StackPanel>
+                        <!-- Each person's GitHub profile picture sits left of their part; the rest of NitsuJack's paragraph runs full width below. -->
+                        <DockPanel><Button Style="{x:Null}" DockPanel.Dock="Left" Margin="0,2,12,8" VerticalAlignment="Top" Cursor="Hand" Focusable="False" Tag="https://github.com/MOTYSHIZ" ToolTip="https://github.com/MOTYSHIZ" Click="Link_Clicked"><Button.Template><ControlTemplate TargetType="{x:Type Button}"><ContentPresenter/></ControlTemplate></Button.Template><Ellipse Width="56" Height="56" Stroke="{StaticResource BrandLineBrush}" StrokeThickness="1" RenderOptions.BitmapScalingMode="HighQuality"><Ellipse.Fill><ImageBrush ImageSource="pack://application:,,,/Images/nitsujack.png"/></Ellipse.Fill></Ellipse></Button>
+                            <TextBlock Style="{StaticResource AboutText}" Text="NitsuJack here! Thanks for checking out this mod! Halo in VR is something I've pursued for years, and it's been neat to finally get a substantial form of it in players' hands. This mod may be AI-coded, but there has been hundreds of hours of design, management, and testing put into it."/></DockPanel>
+                        <TextBlock Style="{StaticResource AboutText}" Text="I've applied my experiences from working on VR games for years, and it's been fulfilling to take a personal project to this level of completion. I hope that level of effort is obvious as you play with it and that it gives you a fantastic experience!"/>
+                        <TextBlock Style="{StaticResource AboutText}" Text="If you have issues, please see the Troubleshooting section! Also, Halo Campaign Evolved is a very difficult game to run in VR on today's hardware, so if you'd like tips on how to get a smoother play experience, please see the Performance subsection of Troubleshooting. If your issue isn't covered, please feel free to ask questions or provide feedback at the Discord channel provided below."/>
+                        <WrapPanel>
+                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="https://discord.com/channels/747967102895390741/1513840962546434158" Click="Link_Clicked"/>
+                        </WrapPanel>
+                        <Border Margin="0,4,0,10" Padding="10,8,10,4" BorderBrush="#F4C552" BorderThickness="3,1,1,1" Background="#14F4C552">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource AboutText}" Text="I was recently caught up in mass layoffs and I have to figure out how I'm going to sustain myself and those dependent on me. If you'd like to support my efforts on flat-to-VR modding (usually involving Halo), please consider supporting me at any of the links below. Every bit helps! In an ideal world, I'd love to continue making high-quality VR ports and games full-time, and I'm currently looking into ways in which I could do that."/>
+                                <WrapPanel>
+                                    <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="Patreon" Tag="https://patreon.com/cw/NitsuJack" Click="Link_Clicked"/>
+                                    <Button Style="{StaticResource AboutBadge}" Background="#FF6433" Content="Ko-fi" Tag="https://ko-fi.com/nitsujack" Click="Link_Clicked"/>
+                                    <Button Style="{StaticResource AboutBadge}" Background="#FF0000" Content="YouTube" Tag="https://youtube.com/@nitsujack7720" Click="Link_Clicked"/>
+                                    <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="X" Tag="https://x.com/NitsuJack" Click="Link_Clicked"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource AboutSection}" Text="UEVR Credits"/>
+                        <Rectangle Height="1" Margin="0,0,0,6" Fill="{StaticResource BrandLineBrush}"/>
+                        <DockPanel Margin="0,0,0,4"><Button Style="{x:Null}" DockPanel.Dock="Left" Margin="0,2,12,8" VerticalAlignment="Top" Cursor="Hand" Focusable="False" Tag="https://github.com/praydog" ToolTip="https://github.com/praydog" Click="Link_Clicked"><Button.Template><ControlTemplate TargetType="{x:Type Button}"><ContentPresenter/></ControlTemplate></Button.Template><Ellipse Width="56" Height="56" Stroke="{StaticResource BrandLineBrush}" StrokeThickness="1" RenderOptions.BitmapScalingMode="HighQuality"><Ellipse.Fill><ImageBrush ImageSource="pack://application:,,,/Images/praydog.jpg"/></Ellipse.Fill></Ellipse></Button>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="praydog"/><Run Text=" wrote UEVR: the injector, the framework, and the VR rendering that lets almost any Unreal Engine game run in a headset. This launcher is built on his injector, and everything underneath it is his work. This build only adds to it."/></TextBlock>
+                            <WrapPanel>
+                                <Button Style="{StaticResource AboutBadge}" Background="#24292F" Content="GitHub" Tag="https://github.com/praydog/UEVR" Click="Link_Clicked"/>
+                                <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="Patreon" Tag="https://patreon.com/praydog" Click="Link_Clicked"/>
+                            </WrapPanel></StackPanel></DockPanel>
+                        <DockPanel Margin="0,0,0,4"><Button Style="{x:Null}" DockPanel.Dock="Left" Margin="0,2,12,8" VerticalAlignment="Top" Cursor="Hand" Focusable="False" Tag="https://github.com/PureDark" ToolTip="https://github.com/PureDark" Click="Link_Clicked"><Button.Template><ControlTemplate TargetType="{x:Type Button}"><ContentPresenter/></ControlTemplate></Button.Template><Ellipse Width="56" Height="56" Stroke="{StaticResource BrandLineBrush}" StrokeThickness="1" RenderOptions.BitmapScalingMode="HighQuality"><Ellipse.Fill><ImageBrush ImageSource="pack://application:,,,/Images/puredark.png"/></Ellipse.Fill></Ellipse></Button>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="PureDark"/><Run Text=" wrote AFW (Alternate Frame Warping), a rendering method that keeps the picture smooth when the game cannot reach the headset's frame rate. His warper is used here as a VR Rendering mode with his permission."/></TextBlock>
+                            <WrapPanel>
+                                <Button Style="{StaticResource AboutBadge}" Background="#24292F" Content="GitHub" Tag="https://github.com/PureDark/UEVR" Click="Link_Clicked"/>
+                                <Button Style="{StaticResource AboutBadge}" Background="#000000" Content="Patreon" Tag="https://www.patreon.com/PureDark" Click="Link_Clicked"/>
+                            </WrapPanel></StackPanel></DockPanel>
+                        <!-- The mod's credits: the same list as the Halo VR menu's (UI.credits in halo_vr_settings.lua) and
+                             the README's Credits section. Add a person to all three. -->
+                        <TextBlock Style="{StaticResource AboutSection}" Text="Mod Credits"/>
+                        <Rectangle Height="1" Margin="0,0,0,6" Fill="{StaticResource BrandLineBrush}"/>
+                        <TextBlock Style="{StaticResource AboutText}" Text="This mod is built on the work, reports and help of these people. Thank you!"/>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="blindcowboy24"/><LineBreak/><Run Text="The main contributor: per-weapon calibration, directional melee (left hand too) and the over-the-shoulder holster. The vehicle cameras build on his seat detection, body hider and seat camera."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="elliotttate"/><LineBreak/><Run Text="Hosts the Flat2VR community. His CutsceneDetectionPlugin shaped the mod's cutscene handling, and he started its Player IK."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Pande4360 and deterministicj"/><LineBreak/><Run Text="Welcomed me into the Flat2VR community as a modder and shared learning resources."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="pancreations"/><LineBreak/><Run Text="Halo-MCC-VR: a reference for Player IK, and the design of the older scope pane."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="LunchAndVR"/><LineBreak/><Run Text="The community UEVR profile this one descends from, and the microstutter report fixed in 0.1.2."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="ShadowNK"/><LineBreak/><Run Text="The movement report and logs that led to game addresses that survive updates."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Players in the Flat2VR Discord"/><LineBreak/><Run Text="For the bug reports, logs and feedback."/></TextBlock>
+                        <TextBlock Margin="0,4,0,6" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" Foreground="{StaticResource BrandSnowBrush}" Text="Mods this one learned from"/>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="HaloCampaignEvolved-UEVR (elliotttate)"/><LineBreak/><Run Text="A separate Halo: Campaign Evolved UEVR project, studied with his permission."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="OblivionVR (Pande4360)"/><LineBreak/><Run Text="How to build a widget so the mod can host the game's own crosshair."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="uevrlib (jbusfield)"/><LineBreak/><Run Text="The model for the world-space reticule. Its own credits: Pande4360, qwizdek, markmon, DJ, Mutar, CJ117, Ashok, Rusty Gere, lobotomy, letmein and Lukasblaster."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Dead Island 2 VR, SH2R-UEVR, stalker2-uevr, AtomicHeart-UEVR"/><LineBreak/><Run Text="Models for putting a VR mod together, getting aim right, testing without the game, and comfort options."/></TextBlock>
+                    </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
-    </StackPanel>
+    </DockPanel>
     </Border>
 </Window>

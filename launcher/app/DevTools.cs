@@ -13,46 +13,71 @@ using System.Windows.Media.Imaging;
 namespace HaloCEVR {
     // Pictures of the window without a player, for checking the layout. Compiled out of every release.
     //   HaloCEVRLauncher.exe --render <out.png> --folder <package> [--profile <folder>] [--releases <GitHub answer.json>|live]
-    //                        [--tab settings|trouble] [--prompt]
-    //                        [--update <package.zip>]   the whole update, with the ZIP served from disk instead of GitHub
+    //                        [--tab features|files|settings] [--prompt] [--size <width>x<height>]
+    //                        [--pick <tag>]      a version in the list, as if chosen
+    //                        [--open version|game] a picture of that list, opened
+    //                        [--browse <folder>] a folder, as if picked with Browse
+    //                        [--update <package.zip>|<mod.zip>,<uevr.zip>] the whole update, from disk instead of GitHub
+    //   HaloCEVRLauncher.exe --window --folder <package> [--profile <folder>]
+    //                        the window itself, left of the screens, beside a launcher that may already be open
     static class DevTools {
         public static bool Run(string[] args) {
             string? Value(string name) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
 
-            if (Value("--render") is not string picture) {
+            var picture = Value("--render");
+
+            if (picture == null && !args.Contains("--window")) {
                 return false;
             }
 
             var window = new MainWindow { Left = -4000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, ShowInTaskbar = false };
             window.Folder = Path.GetFullPath(Value("--folder") ?? window.Folder);
             window.ProfileFolder = Path.GetFullPath(Value("--profile") ?? window.ProfileFolder);
+
+            if (Value("--size")?.Split('x') is { Length: 2 } size) {
+                (window.Width, window.Height) = (double.Parse(size[0]), double.Parse(size[1]));
+            }
+
             window.Show();
-            _ = Render(window, picture, Value("--releases"), Value("--tab"), args.Contains("--prompt"), Value("--update"));
+
+            if (picture != null) {
+                _ = Render(window, picture, Value, args.Contains("--prompt"));
+            }
+
             return true;
         }
 
         class FromDisk : HttpMessageHandler {
-            public string File = "";
-
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) =>
-                Task.FromResult(new HttpResponseMessage { Content = new StreamContent(System.IO.File.OpenRead(File)) });
+                Task.FromResult(new HttpResponseMessage { Content = new StreamContent(File.OpenRead(Uri.UnescapeDataString(request.RequestUri!.Query[1..]))) });
+
+            public static Asset Asset(string file) =>
+                new(Path.GetFileName(file), "https://github.com/rehearsal?" + Uri.EscapeDataString(Path.GetFullPath(file)), Manifest.HashFile(file), new FileInfo(file).Length);
         }
 
-        static async Task Render(MainWindow window, string picture, string? releases, string? tab, bool prompt, string? update) {
+        static async Task Render(MainWindow window, string picture, Func<string, string?> value, bool prompt) {
             await Task.Delay(4000);
 
-            if (update != null) {
-                window.NewFeed = () => new ReleaseFeed(new FromDisk { File = update });
-                await window.InstallRelease(new Release("rehearsal", DateTime.UtcNow, false, "HaloCEVR-Launcher.zip",
-                    "https://github.com/rehearsal", Manifest.HashFile(update), new FileInfo(update).Length), true);
+            if (value("--browse") is string folder) {
+                await window.AddGame(folder);
             }
 
-            if (releases != null) {
+            if (value("--update")?.Split(',').Select(FromDisk.Asset).ToArray() is { } files) {
+                window.NewFeed = () => new ReleaseFeed(new FromDisk());
+                bool whole = files.Length == 1;
+                await window.InstallRelease(new Release("rehearsal", DateTime.UtcNow, false, whole ? files[0] : null, whole ? null : files[0], whole ? null : files[1]), true, whole);
+            }
+
+            if (value("--releases") is string releases) {
                 window.ShowReleases(releases == "live" ? await new ReleaseFeed().List(CancellationToken.None) : ReleaseFeed.Parse(File.ReadAllBytes(releases)));
             }
 
-            if (tab != null) {
-                (tab == "settings" ? window.m_settingsTab : window.m_troubleTab).IsChecked = true;
+            if (value("--pick") is string tag) {
+                window.ShowVersions(tag);
+            }
+
+            if (value("--tab") is string tab) {
+                (tab switch { "settings" => window.m_settingsTab, "files" => window.m_filesTab, _ => window.m_featuresTab }).IsChecked = true;
             }
 
             Window shown = window;
@@ -66,8 +91,16 @@ namespace HaloCEVR {
                 shown = window.OwnedWindows[0];
             }
 
+            var content = (FrameworkElement)VisualTreeHelper.GetChild(shown, 0); // the window's template, with its resize grip
+
+            if (value("--open") is string list) {
+                var box = list == "game" ? window.m_gameBox : window.m_versionBox;
+                box.IsDropDownOpen = true;
+                await Task.Delay(1000);
+                content = (FrameworkElement)((System.Windows.Controls.Primitives.Popup)box.Template.FindName("PART_Popup", box)).Child;
+            }
+
             await Task.Delay(1000);
-            var content = (FrameworkElement)shown.Content;
             const double scale = 1.5;
             var bitmap = new RenderTargetBitmap((int)(content.ActualWidth * scale), (int)(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
             var backdrop = new DrawingVisual();

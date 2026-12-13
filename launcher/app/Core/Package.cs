@@ -23,6 +23,8 @@ namespace HaloCEVR {
         public Manifest Mod { get; private set; } = new();
         public string Identity { get; private set; } = "";
         public string ReleaseTag { get; private set; } = "";
+        public string Published { get; private set; } = "";   // empty for a package that no update installed
+        public string LauncherTag { get; private set; } = ""; // the release the launcher itself is from; an update may leave it behind
 
         Package(string folder) => Folder = folder;
 
@@ -49,7 +51,30 @@ namespace HaloCEVR {
                 package.ReleaseTag = commit.Length == 0 ? "unnamed build" : "build " + commit[..Math.Min(8, commit.Length)];
             }
 
+            var record = InstalledRelease(folder);
+
+            // A package unzipped over this one leaves the record of an older update behind.
+            bool current = KeyValueText.Get(record, "release") == package.ReleaseTag;
+            package.Published = current ? KeyValueText.Get(record, "published") : "";
+            package.LauncherTag = current && KeyValueText.Get(record, "launcher") is { Length: > 0 } tag ? tag : package.ReleaseTag;
             return package;
+        }
+
+        // Which release the launcher in `folder` is from, or "" when the package cannot tell.
+        public static string LauncherTagIn(string folder) {
+            try {
+                return Open(folder).LauncherTag;
+            } catch (LauncherException) {
+                return "";
+            }
+        }
+
+        static string InstalledRelease(string folder) {
+            try {
+                return File.ReadAllText(Path.Combine(folder, InstalledReleaseName));
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return "";
+            }
         }
     }
 
