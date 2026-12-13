@@ -1,7 +1,7 @@
 // HaloCEVRInject.exe <game process id> <full path of a DLL in this folder>
 //
 // Loads UEVR into Halo: Campaign Evolved, one DLL per run, and nothing else (inject_policy.h). The launcher runs it
-// twice: openxr_loader.dll, then UEVRBackend.dll. Keeping it apart from the launcher means the program that installs
+// three times: UEVRPluginNullifier.dll (and its nullify()), openxr_loader.dll, then UEVRBackend.dll. Keeping it apart from the launcher means the program that installs
 // files contains no code that writes into another process; antivirus scores one program that does both as a trojan.
 // It is small and rarely changes, so its hash stays the same from one release to the next.
 //
@@ -46,9 +46,9 @@ std::wstring FullPath(const wchar_t* path)
     return length && length < std::size(full) ? std::wstring(full) : std::wstring();
 }
 
-// Whether a module of this file name is loaded in the process. A snapshot can fail while a process is still starting
+// The base address of the module of this file name in the process, or null. A snapshot can fail while a process is still starting
 // (ERROR_PARTIAL_COPY / ERROR_BAD_LENGTH); retry briefly.
-bool ModuleLoaded(DWORD pid, const std::wstring& fileName, bool& known)
+const BYTE* ModuleBase(DWORD pid, const std::wstring& fileName, bool& known)
 {
     for (int attempt = 0; attempt < 20; ++attempt)
     {
@@ -59,12 +59,12 @@ bool ModuleLoaded(DWORD pid, const std::wstring& fileName, bool& known)
             continue;
         }
         MODULEENTRY32W entry{sizeof(entry)};
-        bool found = false;
+        const BYTE* found = nullptr;
         if (Module32FirstW(snap, &entry))
             do
                 if (_wcsicmp(entry.szModule, fileName.c_str()) == 0)
                 {
-                    found = true;
+                    found = entry.modBaseAddr;
                     break;
                 }
             while (Module32NextW(snap, &entry));
@@ -73,7 +73,37 @@ bool ModuleLoaded(DWORD pid, const std::wstring& fileName, bool& known)
         return found;
     }
     known = false;
-    return false;
+    return nullptr;
+}
+
+// Calls a no-argument export of a DLL that is already in the process. Its offset is read from the same file mapped here
+// as data, so none of the DLL's code runs in this program.
+bool CallExport(HANDLE process, DWORD pid, const std::wstring& dllPath, const char* name, std::wstring& failWhy)
+{
+    HMODULE local = LoadLibraryExW(dllPath.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    const auto* address = local ? reinterpret_cast<const BYTE*>(GetProcAddress(local, name)) : nullptr;
+    const SIZE_T offset = address ? address - reinterpret_cast<const BYTE*>(local) : 0;
+    if (local)
+        FreeLibrary(local);
+    bool known = false;
+    const BYTE* remote = offset ? ModuleBase(pid, inject_policy::FileName(dllPath), known) : nullptr;
+    if (!remote)
+    {
+        failWhy = L"the export could not be found";
+        return false;
+    }
+    HANDLE thread = CreateRemoteThread(process, nullptr, 0,
+                                       reinterpret_cast<LPTHREAD_START_ROUTINE>(reinterpret_cast<ULONG_PTR>(remote + offset)), nullptr, 0, nullptr);
+    if (!thread)
+    {
+        failWhy = L"CreateRemoteThread: " + WinErr(GetLastError());
+        return false;
+    }
+    const bool finished = WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0;
+    CloseHandle(thread);
+    if (!finished)
+        failWhy = L"it did not finish within 5 seconds";
+    return finished;
 }
 
 bool InjectDll(HANDLE process, const std::wstring& dllPath, std::wstring& failWhy)
@@ -127,7 +157,7 @@ bool InjectDll(HANDLE process, const std::wstring& dllPath, std::wstring& failWh
 int wmain(int argc, wchar_t** argv)
 {
     if (argc != 3)
-        return Fail(L"Usage: HaloCEVRInject.exe <game process id> <full path of openxr_loader.dll or UEVRBackend.dll>");
+        return Fail(L"Usage: HaloCEVRInject.exe <game process id> <full path of UEVRPluginNullifier.dll, openxr_loader.dll or UEVRBackend.dll>");
     wchar_t* end = nullptr;
     const unsigned long pid = wcstoul(argv[1], &end, 10);
     if (!pid || !end || *end)
@@ -139,7 +169,7 @@ int wmain(int argc, wchar_t** argv)
     if (!selfLength || selfLength >= std::size(self) || dllPath.empty())
         return Fail(L"Cannot resolve the helper's or the DLL's folder.");
     if (!inject_policy::IsAllowedDll(dllPath) || !inject_policy::InOwnFolder(dllPath, self))
-        return Fail(L"Only UEVR's openxr_loader.dll or UEVRBackend.dll, from the helper's own folder, is loaded: " + dllPath);
+        return Fail(L"Only UEVR's plugin nullifier, OpenXR loader and backend, from the helper's own folder, is loaded: " + dllPath);
     const DWORD attributes = GetFileAttributesW(dllPath.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
         return Fail(dllPath + L" is missing. An antivirus may have removed it.");
@@ -160,16 +190,16 @@ int wmain(int argc, wchar_t** argv)
     // One backend per game. A second UEVR in the same process crashes it.
     const std::wstring name = inject_policy::FileName(dllPath);
     bool known = false;
-    if (ModuleLoaded(pid, name, known))
+    if (ModuleBase(pid, name, known))
     {
         CloseHandle(process);
-        return inject_policy::IsRuntimeLoader(dllPath) ? 0 : Fail(L"UEVR is already loaded in this game.");
+        return inject_policy::IsBackend(dllPath) ? Fail(L"UEVR is already loaded in this game.") : 0;
     }
     // The backend only after the runtime loader: without it UEVR runs with no VR, silently.
-    if (!inject_policy::IsRuntimeLoader(dllPath))
+    if (inject_policy::IsBackend(dllPath))
     {
         bool loaderKnown = false;
-        if (!ModuleLoaded(pid, L"openxr_loader.dll", loaderKnown) && loaderKnown)
+        if (!ModuleBase(pid, L"openxr_loader.dll", loaderKnown) && loaderKnown)
         {
             CloseHandle(process);
             return Fail(L"openxr_loader.dll is not loaded in the game, so UEVR would start with no VR runtime. Load it first.");
@@ -177,7 +207,9 @@ int wmain(int argc, wchar_t** argv)
     }
 
     std::wstring failWhy;
-    const bool injected = InjectDll(process, dllPath, failWhy);
+    bool injected = InjectDll(process, dllPath, failWhy);
+    if (injected && inject_policy::IsNullifier(dllPath))
+        injected = CallExport(process, pid, dllPath, "nullify", failWhy);
     CloseHandle(process);
     return injected ? 0 : Fail(failWhy);
 }

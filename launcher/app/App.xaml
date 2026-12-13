@@ -1,0 +1,64 @@
+<Application x:Class="HaloCEVR.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             Startup="App_Startup">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- The NitsuJack brand's dark mode. Blue deep (1E6F94) is the primary because it is the brand's fill
+                     under white text (buttons, toggles); blue bright (4CB5E4) is the accent. -->
+                <materialDesign:CustomColorTheme BaseTheme="Dark" PrimaryColor="#1E6F94" SecondaryColor="#4CB5E4" />
+                <ResourceDictionary Source="pack://application:,,,/MaterialDesignThemes.Wpf;component/Themes/MaterialDesignTheme.Defaults.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Brand tokens: night (ground), panel (plates), raised (a second level), line (rules), snow / mist (text),
+                 blue (shapes and fills), blue bright (small blue text), blue deep (fills under white text). -->
+            <Color x:Key="BrandNight">#0E1217</Color>
+            <Color x:Key="BrandPanel">#161C23</Color>
+            <Color x:Key="BrandRaised">#1F2630</Color>
+            <Color x:Key="BrandLine">#2C3540</Color>
+            <Color x:Key="BrandSnow">#E9EDF0</Color>
+            <Color x:Key="BrandMist">#A9B4BC</Color>
+            <Color x:Key="BrandBlue">#2F9ECF</Color>
+            <Color x:Key="BrandBlueBright">#4CB5E4</Color>
+            <Color x:Key="BrandBlueDeep">#1E6F94</Color>
+            <Color x:Key="BrandGold">#F4C552</Color>
+            <SolidColorBrush x:Key="BrandNightBrush" Color="{StaticResource BrandNight}" />
+            <SolidColorBrush x:Key="BrandPanelBrush" Color="{StaticResource BrandPanel}" />
+            <SolidColorBrush x:Key="BrandRaisedBrush" Color="{StaticResource BrandRaised}" />
+            <SolidColorBrush x:Key="BrandLineBrush" Color="{StaticResource BrandLine}" />
+            <SolidColorBrush x:Key="BrandSnowBrush" Color="{StaticResource BrandSnow}" />
+            <SolidColorBrush x:Key="BrandMistBrush" Color="{StaticResource BrandMist}" />
+            <SolidColorBrush x:Key="BrandBlueBrush" Color="{StaticResource BrandBlue}" />
+            <SolidColorBrush x:Key="BrandBlueBrightBrush" Color="{StaticResource BrandBlueBright}" />
+            <SolidColorBrush x:Key="BrandBlueDeepBrush" Color="{StaticResource BrandBlueDeep}" />
+            <SolidColorBrush x:Key="BrandGoldBrush" Color="{StaticResource BrandGold}" />
+
+            <!-- MaterialDesign's own surface and text brushes, in brand colours. These sit in this dictionary, so they
+                 win over the merged theme's. -->
+            <SolidColorBrush x:Key="MaterialDesignPaper" Color="{StaticResource BrandNight}" />
+            <SolidColorBrush x:Key="MaterialDesignCardBackground" Color="{StaticResource BrandPanel}" />
+            <SolidColorBrush x:Key="MaterialDesignToolBarBackground" Color="{StaticResource BrandPanel}" />
+            <SolidColorBrush x:Key="MaterialDesignBody" Color="{StaticResource BrandSnow}" />
+            <SolidColorBrush x:Key="MaterialDesignBodyLight" Color="{StaticResource BrandMist}" />
+            <SolidColorBrush x:Key="MaterialDesignColumnHeader" Color="{StaticResource BrandMist}" />
+            <SolidColorBrush x:Key="MaterialDesignDivider" Color="{StaticResource BrandLine}" />
+            <SolidColorBrush x:Key="MaterialDesignTextBoxBorder" Color="{StaticResource BrandLine}" />
+            <SolidColorBrush x:Key="MaterialDesignCheckBoxOff" Color="{StaticResource BrandMist}" />
+            <SolidColorBrush x:Key="MaterialDesignSelection" Color="#142B38" />
+
+            <!-- Text on the blue fills (buttons, the selected toggle): snow, stated outright rather than left to the
+                 theme generator. -->
+            <SolidColorBrush x:Key="PrimaryHueLightForegroundBrush" Color="{StaticResource BrandSnow}" />
+            <SolidColorBrush x:Key="PrimaryHueMidForegroundBrush" Color="{StaticResource BrandSnow}" />
+            <SolidColorBrush x:Key="PrimaryHueDarkForegroundBrush" Color="{StaticResource BrandSnow}" />
+            <SolidColorBrush x:Key="SecondaryHueMidForegroundBrush" Color="{StaticResource BrandNight}" />
+
+            <!-- The brand typeface, Barlow (SIL OFL 1.1, Fonts\Barlow-OFL.txt). Both names, because the font carries
+                 "Barlow" as its typographic family and "Barlow Medium" as its legacy one. -->
+            <FontFamily x:Key="MaterialDesignFont">pack://application:,,,/Fonts/#Barlow, pack://application:,,,/Fonts/#Barlow Medium</FontFamily>
+            <FontFamily x:Key="BrandHeadingFont">pack://application:,,,/Fonts/#Barlow, pack://application:,,,/Fonts/#Barlow SemiBold</FontFamily>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

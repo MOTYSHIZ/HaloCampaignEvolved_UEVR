@@ -8,10 +8,18 @@
     -UevrDir  the UEVR add-on, extracted (UEVRBackend.dll, openxr_loader.dll, SHA256SUMS.txt, ...)
     build\launcher\HaloCEVRLauncher.exe and HaloCEVRInject.exe (scripts\build-launcher.ps1)
 
-  Output (-Out, default build\HaloCEVR-Launcher.zip):
+  Output (-Out, default build\HaloCEVR-Launcher.zip), one folder "HaloCEVR" holding:
     HaloCEVRLauncher.exe
+    PACKAGE-MANIFEST.sha256   every other file, which is what the launcher checks at start and updates by
     ModFiles\   the mod zip's contents + INSTALL-MANIFEST.sha256 + BUILD-IDENTITY.txt
-    UEVR\       the add-on's contents + HaloCEVRInject.exe
+    UEVR\       the add-on's contents + HaloCEVRInject.exe, without UEVRInjector.exe: the launcher replaces it
+    DIAGNOSTIC-BUILD.txt      only with -Diagnostic
+
+  The launcher's updater finds a release's package by its name: upload it as HaloCEVR-Launcher.zip or
+  HaloCEVR-Launcher-<version>.zip, one per release.
+
+  -Diagnostic "<name>" [-Note "<what it is for>"] makes a diagnostic build: the launcher says so and
+  turns updating off, so the files in it stay the ones that were sent. Never upload one to a release.
 
   The add-on is checked against its own SHA256SUMS.txt first, and the mod payload is refused if it
   holds a player's own file. Nothing is published.
@@ -21,13 +29,16 @@ param(
     [string]$ModZip,
     [Parameter(Mandatory)][string]$UevrDir,
     [string]$ReleaseTag = '',
+    [string]$ModCommit = '',      # the commit the mod zip was built from, when it is not this checkout's
+    [string]$Diagnostic = '',
+    [string]$Note = '',
     [ValidateSet('release', 'dev')][string]$BuildKind = 'release',
     [string]$Out
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $ModZip) { $ModZip = Join-Path $repo 'build\HaloCampaignEvolved.zip' }
-if (-not $Out) { $Out = Join-Path $repo 'build\HaloCEVR-Launcher.zip' }
+if (-not $Out) { $Out = Join-Path $repo $(if ($Diagnostic) { 'build\HaloCEVR-Launcher-diagnostic.zip' } else { 'build\HaloCEVR-Launcher.zip' }) }
 $bin = Join-Path $repo 'build\launcher'
 foreach ($need in @($ModZip, (Join-Path $UevrDir 'SHA256SUMS.txt'), (Join-Path $bin 'HaloCEVRLauncher.exe'), (Join-Path $bin 'HaloCEVRInject.exe'))) {
     if (-not (Test-Path -LiteralPath $need)) { throw "Missing input: $need" }
@@ -54,6 +65,12 @@ foreach ($line in Get-Content (Join-Path $uevr 'SHA256SUMS.txt')) {
     }
 }
 if ($bad) { throw 'The UEVR add-on is not intact.' }
+$injector = Join-Path $uevr 'UEVRInjector.exe'
+if (Test-Path -LiteralPath $injector) {
+    Remove-Item -LiteralPath $injector
+    $sums = Get-Content (Join-Path $uevr 'SHA256SUMS.txt') | Where-Object { $_ -notmatch '  UEVRInjector\.exe$' }
+    [IO.File]::WriteAllText((Join-Path $uevr 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
+}
 Copy-Item (Join-Path $bin 'HaloCEVRInject.exe') $uevr -Force
 Copy-Item (Join-Path $bin 'HaloCEVRLauncher.exe') $root -Force
 
@@ -71,8 +88,19 @@ $lines = foreach ($f in $files) {
 }
 [IO.File]::WriteAllText((Join-Path $mod 'INSTALL-MANIFEST.sha256'), (($lines -join "`n") + "`n"))
 $commit = (git -C $repo rev-parse HEAD).Trim()
-$identity = "source_commit=$commit`nbuild_kind=$BuildKind`nrelease_tag=$ReleaseTag`n"
+if (-not $ModCommit) { $ModCommit = $commit }
+$identity = "source_commit=$ModCommit`nlauncher_commit=$commit`nbuild_kind=$BuildKind`nrelease_tag=$ReleaseTag`n"
 [IO.File]::WriteAllText((Join-Path $mod 'BUILD-IDENTITY.txt'), $identity)
+
+if ($Diagnostic) {
+    [IO.File]::WriteAllText((Join-Path $root 'DIAGNOSTIC-BUILD.txt'), "build=$Diagnostic`nnote=$($Note -replace '\s+', ' ')`n")
+}
+
+# The package's own list, last: everything in it but the list itself.
+$all = Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName | ForEach-Object {
+    '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), ($_.FullName.Substring($root.Length + 1) -replace '\\', '/')
+}
+[IO.File]::WriteAllText((Join-Path $root 'PACKAGE-MANIFEST.sha256'), (($all -join "`n") + "`n"))
 
 if (Test-Path $Out) { Remove-Item -Force $Out }
 Compress-Archive -Path $root -DestinationPath $Out

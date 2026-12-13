@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Two lists name the player's own files: package.ps1's $forbidden (never shipped) and
-  launcher\src\user_owned.h (never overwritten; carried across on request). They must agree:
+  launcher\app\Core\UserOwned.cs (never overwritten; carried across on request). They must agree:
     * every file the launcher treats as the player's must be one package.ps1 refuses to ship,
       or a release could ship a file the launcher then refuses to install;
     * every player settings file package.ps1 refuses (halo_vr_*.cfg/.json/.txt, temp files aside)
@@ -22,15 +22,15 @@ if (-not $block.Success) { Write-Host 'FAIL: could not find $forbidden in packag
 $body = ($block.Groups['body'].Value -split "`n" | ForEach-Object { ($_ -replace '#.*$', '') }) -join "`n"
 $forbidden = [regex]::Matches($body, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() }
 
-$hdr = Get-Content -Raw (Join-Path $repo 'launcher\src\user_owned.h')
-$list = [regex]::Match($hdr, 'kUserOwnedFiles\[\]\s*=\s*\{(?<body>.*?)\};', 'Singleline')
-if (-not $list.Success) { Write-Host 'FAIL: could not find kUserOwnedFiles in user_owned.h' -ForegroundColor Red; exit 1 }
-$owned = [regex]::Matches($list.Groups['body'].Value, 'L"([^"]+)"') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() }
+$source = Get-Content -Raw (Join-Path $repo 'launcher\app\Core\UserOwned.cs')
+$list = [regex]::Match($source, 'string\[\] Files\s*=\s*\{(?<body>.*?)\};', 'Singleline')
+if (-not $list.Success) { Write-Host 'FAIL: could not find Files in UserOwned.cs' -ForegroundColor Red; exit 1 }
+$owned = [regex]::Matches($list.Groups['body'].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() }
 
 $fail = 0
 foreach ($f in $owned) {
     if ($forbidden -notcontains $f) {
-        Write-Host "FAIL: user_owned.h names $f, but package.ps1 does not refuse to ship it" -ForegroundColor Red; $fail++
+        Write-Host "FAIL: UserOwned.cs names $f, but package.ps1 does not refuse to ship it" -ForegroundColor Red; $fail++
     }
 }
 $settings = $forbidden | Where-Object { $_ -match '^halo_vr_[^\\]+\.(cfg|json|txt)$' }

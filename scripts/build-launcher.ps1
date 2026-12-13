@@ -3,19 +3,24 @@
   Build the launcher (HaloCEVRLauncher.exe), its inject helper (HaloCEVRInject.exe) and their tests.
 
 .DESCRIPTION
-  Plain cl.exe, like build.ps1: x64, /MT (no CRT redistributable), /O2, C++20. No UEVR SDK needed.
-  Output goes to build\launcher\. -Test also runs the unit tests (no game, no network).
+  The launcher (launcher\app) is a .NET 6 WPF program, published as one exe that uses the player's
+  .NET desktop runtime. The helper (launcher\inject) is plain cl.exe, /MT. Output goes to
+  build\launcher\. No UEVR SDK needed.
 
-  The launcher must import nothing that writes into another process: antivirus scores a program that
-  installs files AND injects as a trojan, which is why injection lives in HaloCEVRInject.exe. This
-  script checks the launcher's import table and fails the build if WriteProcessMemory,
-  CreateRemoteThread or VirtualAllocEx appears in it.
+  -Test        also runs the offline tests (no game, no network, temporary folders only)
+  -Dev         also builds build\launcher\dev\HaloCEVRLauncher.exe with the screenshot switch
+               (launcher\app\DevTools.cs); never ship that one
+  -NoRestore   use only NuGet packages already on this machine
+
+  The launcher must never write into another process: antivirus scores a program that installs files
+  AND injects as a trojan, which is why injection lives in HaloCEVRInject.exe. This script fails the
+  build if the launcher's own code names a process-writing API.
 #>
 [CmdletBinding()]
 param(
     [switch]$Test,
-    [switch]$InjectOnly,
-    [switch]$TestsOnly
+    [switch]$Dev,
+    [switch]$NoRestore
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,31 +63,43 @@ function Invoke-Cl([string]$name, [string[]]$sources, [string[]]$extra, [string[
     return $exe
 }
 
-if ($TestsOnly) {
-    $tests = Invoke-Cl 'launcher_tests' @('tests\launcher_tests.cpp', 'src\profile.cpp', 'src\sha256.cpp') @('/DCONSOLE') @('/SUBSYSTEM:CONSOLE', 'bcrypt.lib', 'shlwapi.lib', 'advapi32.lib')
-    & $tests
-    exit $LASTEXITCODE
+# Everything dotnet writes stays under build\launcher\, so the source folders stay clean.
+function Invoke-DotNet([string]$what, [string[]]$arguments) {
+    Write-Host "Building $what..." -ForegroundColor Cyan
+    if ($NoRestore) { $arguments += "-p:RestoreSources=$(Join-Path $env:USERPROFILE '.nuget\packages')" }
+    $out = & dotnet @arguments -nologo -v:minimal "-p:NuGetAudit=false"
+    $rc = $LASTEXITCODE
+    $out | Where-Object { $_ -match 'error|warning' } | Select-Object -Unique | ForEach-Object { Write-Host "  $_" }
+    if ($rc -ne 0) { Write-Host "BUILD FAILED: $what (dotnet exit $rc)" -ForegroundColor Red; exit 1 }
 }
 
-$inject = Invoke-Cl 'HaloCEVRInject' @('inject\inject.cpp') @('/DCONSOLE') @('/SUBSYSTEM:CONSOLE', 'kernel32.lib')
+$null = Invoke-Cl 'HaloCEVRInject' @('inject\inject.cpp') @('/DCONSOLE') @('/SUBSYSTEM:CONSOLE', 'kernel32.lib')
 
-if (-not $InjectOnly) {
-    $launcherSources = @('src\launcher.cpp', 'src\profile.cpp', 'src\game.cpp', 'src\sha256.cpp')
-    $launcher = Invoke-Cl 'HaloCEVRLauncher' $launcherSources @("/DHALOCEVR_LAUNCHER_VERSION=`"\`"$(git -C $repo rev-parse --short HEAD)\`"`"") @(
-        '/SUBSYSTEM:WINDOWS', '/MANIFEST:EMBED', "/MANIFESTINPUT:`"$(Join-Path $src 'HaloCEVRLauncher.manifest')`"",
-        'user32.lib', 'gdi32.lib', 'shell32.lib', 'ole32.lib', 'advapi32.lib', 'comctl32.lib', 'bcrypt.lib', 'shlwapi.lib', 'runtimeobject.lib')
+$project = Join-Path $src 'app\HaloCEVRLauncher.csproj'
+$publish = Join-Path $outDir 'publish'
+Invoke-DotNet 'HaloCEVRLauncher' @('publish', $project, '-c', 'Release', '-o', $publish, "-p:IntermediateOutputPath=$outDir\obj_app\", "-p:OutputPath=$outDir\bin_app\")
+$launcher = Join-Path $outDir 'HaloCEVRLauncher.exe'
+Copy-Item (Join-Path $publish 'HaloCEVRLauncher.exe') $launcher -Force
 
-    # THE SPLIT, ENFORCED: the launcher may not import process-writing APIs.
-    $imports = cmd /c "`"$vcvars`" >nul 2>&1 && dumpbin /nologo /imports `"$launcher`"" 2>&1
-    $bad = @('WriteProcessMemory', 'CreateRemoteThread', 'CreateRemoteThreadEx', 'VirtualAllocEx', 'NtWriteVirtualMemory') |
-        Where-Object { $name = $_; $imports | Where-Object { $_ -match "\b$name\b" } }
-    if ($bad) { Write-Host "SPLIT BROKEN: HaloCEVRLauncher.exe imports $($bad -join ', ')" -ForegroundColor Red; exit 1 }
-    Write-Host 'split OK: the launcher imports no process-writing API' -ForegroundColor Green
+# THE SPLIT, ENFORCED: the launcher's own code may not name a process-writing API. (Its assembly is
+# checked before it goes into the single file, whose bundled libraries are not ours.)
+$assembly = [IO.File]::ReadAllBytes((Get-ChildItem (Join-Path $outDir 'obj_app') -Filter HaloCEVRLauncher.dll -Recurse | Select-Object -First 1).FullName)
+$text = [Text.Encoding]::ASCII.GetString($assembly) + [Text.Encoding]::Unicode.GetString($assembly)
+$bad = 'WriteProcessMemory', 'CreateRemoteThread', 'VirtualAllocEx', 'NtWriteVirtualMemory', 'SetWindowsHookEx' | Where-Object { $text.Contains($_) }
+if ($bad) { Write-Host "SPLIT BROKEN: the launcher names $($bad -join ', ')" -ForegroundColor Red; exit 1 }
+if (-not $text.Contains('QueryFullProcessImageName')) { Write-Host 'The split check read the wrong file.' -ForegroundColor Red; exit 1 }
+Write-Host 'split OK: the launcher names no process-writing API' -ForegroundColor Green
+Write-Host ("BUILD OK  {0}  ({1:N0} bytes)" -f $launcher, (Get-Item $launcher).Length) -ForegroundColor Green
 
-    if ($Test) {
-        $tests = Invoke-Cl 'launcher_tests' @('tests\launcher_tests.cpp', 'src\profile.cpp', 'src\sha256.cpp') @('/DCONSOLE') @('/SUBSYSTEM:CONSOLE', 'bcrypt.lib', 'shlwapi.lib', 'advapi32.lib')
-        & $tests
-        if ($LASTEXITCODE -ne 0) { Write-Host "TESTS FAILED ($LASTEXITCODE)" -ForegroundColor Red; exit 1 }
-    }
+if ($Dev) {
+    Invoke-DotNet 'HaloCEVRLauncher (dev)' @('publish', $project, '-c', 'Release', '-o', (Join-Path $outDir 'dev'), '-p:LauncherDev=true', "-p:IntermediateOutputPath=$outDir\obj_dev\", "-p:OutputPath=$outDir\bin_dev\")
+}
+
+if ($Test) {
+    & (Invoke-Cl 'inject_policy_tests' @('tests\inject_policy_tests.cpp') @('/DCONSOLE') @('/SUBSYSTEM:CONSOLE'))
+    if ($LASTEXITCODE -ne 0) { Write-Host "TESTS FAILED ($LASTEXITCODE)" -ForegroundColor Red; exit 1 }
+    Invoke-DotNet 'LauncherTests' @('build', (Join-Path $src 'tests\LauncherTests.csproj'), '-c', 'Release', '-o', (Join-Path $outDir 'tests'), "-p:IntermediateOutputPath=$outDir\obj_tests\")
+    & (Join-Path $outDir 'tests\LauncherTests.exe')
+    if ($LASTEXITCODE -ne 0) { Write-Host "TESTS FAILED ($LASTEXITCODE)" -ForegroundColor Red; exit 1 }
 }
 exit 0
