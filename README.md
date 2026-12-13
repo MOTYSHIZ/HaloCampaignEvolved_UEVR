@@ -110,6 +110,12 @@ appropriately.
 - A VR controller pair. Developed against Quest touch controllers over Steam Link, and used on
   several other setups since.
 
+> [!WARNING]
+> **Cracked or pirated copies of the game are not tested and not supported.** This mod is developed
+> and tested against the Steam and Microsoft Store / Game Pass releases only. Much of what it does
+> depends on the exact layout of the game's own binary, which an unofficial build changes, so
+> expect features to be broken or missing, and expect that a report from one can't be diagnosed.
+
 > **If motion controls do nothing, press a trigger or a face button once, in game.** UEVR withholds
 > real controller poses until it has seen controller *input* — waving a controller around is not
 > enough to start it. One click is often the whole fix, and it costs nothing to try before anything
@@ -203,6 +209,7 @@ copy these out of the folder before deleting it and put them back afterwards:
 | `halo_vr_vehcams.json` | your vehicle cameras, if you edited them |
 | `halo_vr_reloads.json` | how each weapon reloads by hand, including your per-weapon reload calibrations |
 | `halo_vr_restposes.txt` | each weapon's resting pose, as the mod learned it in play (it learns it again if deleted) |
+| `data\Controls Presets\` | the controls presets you saved |
 
 Settings get added, renamed and re-tuned between releases, and a value measured against an older
 build can leave you worse off than the new defaults. So treat restoring them as a convenience, not a
@@ -468,7 +475,7 @@ the next launch), and that is a perfectly good place to be.
 thumbsticks) and pick **Halo VR** in the overlay's left column (under LuaLoader). The menu also shows
 on your monitor while it is open, so you can use it there with the mouse and keyboard.
 
-- **Pages.** Quick setup (the settings most players change first), Comfort, Height and crouch,
+- **Pages.** Quick setup (the settings most players change first), Comfort, Height,
   Controls, Weapons, Manual reload, Crosshair and HUD, Vehicles, Calibration, Graphics and performance,
   Troubleshooting, Experimental and Support. Each page shows the settings players usually want, with
   a line of help under each, and keeps the fine tuning in a closed **Advanced settings** section at
@@ -486,7 +493,10 @@ on your monitor while it is open, so you can use it there with the mouse and key
   the left stick while you hold right stick up, instead of reaching for your head). Change anything
   and the menu says so, with **Undo changes**. Save your own as a preset: each is a file in the
   profile's `data\Controls Presets` folder, so you can share it (copy your presets out before a fresh
-  install). A preset holds your controls only, never your calibration.
+  install). A preset holds your whole control scheme: turning, roomscale, crouching and every button
+  (all on the Controls page), the two-handed, zoom, melee and holster settings (Weapons), the manual
+  reload switches and vibration, and the vehicle seat controls. Never your calibration, crosshair or
+  graphics. A saved preset keeps the values you saved even when an update changes a default.
 - **Action buttons** (Controls page): put crouch, melee, reload, the older lens's zoom, equipment,
   grenade or the d-pad shift on a button of your choice. Press **Rebind**, close the menu, then press
   the button: it records what your controller actually sends.

@@ -36,8 +36,8 @@ was tested as. If the mod behaves oddly right after an update, this is the first
 
 You can copy `halo_vr_user.cfg` (your settings) and your calibration files — `halo_vr_calib.cfg`,
 `halo_vr_weapons.cfg`, `halo_vr_handposes.json`, `halo_vr_reloads.json` (how each weapon reloads by
-hand), `halo_vr_restposes.txt`, and `halo_vr_vehcams.json` if you edited your vehicle
-cameras — out first and put them back afterwards, but that is
+hand), `halo_vr_restposes.txt`, `halo_vr_vehcams.json` if you edited your vehicle
+cameras, and the `data\Controls Presets` folder if you saved presets — out first and put them back afterwards, but that is
 a convenience and not a guarantee: settings change between releases, and an old value can behave
 differently on a new build. If anything feels wrong after restoring them, delete them and use the
 shipped defaults.
@@ -188,7 +188,7 @@ physical crouch crouches Chief whenever your head drops below about 80 to 85% of
 height. Both assume you play standing, so sitting down reads as a crouch.
 
 - **Playing seated:** on the **Halo VR** menu, pick the **Seated** controls preset, or set **How you
-  play** to **Seated** on the **Height and crouch** page (`heightmode=seated`), or untick **Physical
+  play** to **Seated** on the **Height** page (`heightmode=seated`), or untick **Physical
   crouch: duck to crouch** (`heightcrouch=0`).
 - **The height feels off:** press **Calibrate height** (beside the Auto height switch), close the
   menu, and stand up straight for a moment.
