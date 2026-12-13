@@ -1402,7 +1402,7 @@
     int   tp_body_yaw = 1;
     float tp_body_yaw_dead = 35.0f;
     float tp_body_yaw_catch = 0.5f;
-    // tpbodyiksmoothpos: the time constant smoothing the waist and pelvis move, seconds (the legs ride it).
+    // tpbodyiksmoothpos: the time constant smoothing the pelvis and legs, seconds. The chest is never late: it stays on you.
     float tp_body_ik_smooth_pos = 0.08f;
     // tpbodyfeet 1 = while the body stands, each foot stays planted and steps on its own (lifted, tpbodyfeettime
     // seconds) once the body's facing (the head's) turns past tpbodyfeetturn degrees or its place drifts past
