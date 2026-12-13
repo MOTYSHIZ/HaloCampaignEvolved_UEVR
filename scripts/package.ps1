@@ -114,6 +114,8 @@ $forbidden = @('halo_vr_user.cfg', 'halo_vr_calib.cfg', 'halo_vr_calib_left.cfg'
                 # the built-in cameras and theirs after that, and the other two are its per-seat memory
                 # and a crash-repair marker. An author's own would overwrite a player's tuning.
                 'halo_vr_vehcams.json', 'halo_vr_vehcams_last.txt', 'halo_vr_vehcams.decoupledpitch.restore',
+                # The main menu screen's crash-repair marker.
+                'halo_vr_menuscreen.restore',
                 # How each weapon reloads by hand: written once from the built-in table, the player's
                 # after that (an untouched one follows the build's table on its own), and its temp file.
                 'halo_vr_reloads.json', 'halo_vr_reloads.json.tmp',
