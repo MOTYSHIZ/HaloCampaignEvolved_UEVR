@@ -1371,6 +1371,12 @@
     int   tp_body = 0;
     float tp_body_aim_fwd_offset = 0.0f;
     int   tp_body_shadow = 2;
+    // tpbodyhelmetback / tpbodyhelmetdown: the middle of the helmet that casts your head's shadow (tpbodyshadow=2), UE cm
+    // behind and below your eyes, along the head. The game seats it 15 forward of and 14 above the chest's neck joint;
+    // with the chest fitted to you that joint is about 26 behind and 16 below the eyes, so the game's seat is about 11 behind
+    // and 2 below; the defaults sit a little deeper. Further forward or higher shows a long bare neck, like a hat on it.
+    float tp_body_helmet_back = 14.0f;
+    float tp_body_helmet_down = 4.0f;
     int   tp_body_shell = 1;
     // tpbodyik 1 = the shown body's chest is turned and moved each frame so its shoulders meet the IK arms'
     // (no arms: the game's pose). tpbodyikmax: past this many UE cm of move beyond the spine's bend (into the
