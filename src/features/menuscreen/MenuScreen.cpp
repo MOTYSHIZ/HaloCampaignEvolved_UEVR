@@ -35,6 +35,9 @@ constexpr const char* kTag = "[Halo-CampE-UEVR] MENUSCREEN:";
 constexpr float    kMovedAway = 0.70f;
 constexpr uint32_t kMovedAwayTicks = 48;   // ~1.5 s
 
+// A UEVR build without one of the two settings never answers for it: asked this many ticks (~3 s), then no more.
+constexpr int kHoldTries = 100;
+
 // The two UEVR settings held while the menu is up. The second tilts the quad against the game camera's
 // pitch, which is wrong for a screen that should stand still.
 struct Held { const char* key; char was[16]; };
@@ -45,6 +48,7 @@ bool s_seen_game = false;      // gameplay has run this session
 bool s_placed = false;
 bool s_save_pending = false;   // restored in memory, UEVR's config.txt not saved yet
 uint32_t s_away = 0;
+int  s_hold_fails = 0;         // ticks in a row that UEVR did not answer for the settings
 Vec3 s_origin{};               // the room base as we set it...
 Quat s_rot{0, 0, 0, 1};
 Vec3 s_origin_was{};           // ...and as it was
@@ -164,7 +168,15 @@ void menuscreen_tick() {
     const bool cut2d = host::g_plugin_state.cut2d_engaged->load(std::memory_order_relaxed);
     const bool want = menu && !cut2d && g_cfg.enabled && g_cfg.menu_screen != 0;
 
-    if (want && !s_holding) { if (!hold()) return; }
+    if (want && !s_holding) {
+        if (s_hold_fails >= kHoldTries) return;
+        if (!hold()) {
+            if (++s_hold_fails == kHoldTries)
+                API::get()->log_info("%s this UEVR does not have the screen settings -- the menu's screen is left as UEVR places it", kTag);
+            return;
+        }
+        s_hold_fails = 0;
+    }
     else if (!want && s_holding) release(menu ? "switched off" : "gameplay");
 
     if (!s_holding) {
