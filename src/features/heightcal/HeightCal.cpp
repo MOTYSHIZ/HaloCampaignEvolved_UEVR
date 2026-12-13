@@ -6,6 +6,7 @@
 #include "Config.hpp"
 #include "core/Services.hpp"
 #include "Math.hpp"                    // clampf
+#include "FloorHold.hpp"
 #include "Rig.hpp"                     // player_trace_ignore: the pawn and the gun the floor trace ignores
 #include "core/EyeTrace.hpp"
 #include "core/WorldScale.hpp"         // S: UE cm per real metre, at the player's own scale
@@ -455,6 +456,9 @@ void efilt(EFilt& f, bool ok, float raw, float dt) {
 }
 
 EFilt g_etr, g_eblam, g_epawn;
+heightcal::FloorHold g_floor_hold;         // the trace's E while his feet are off the traced floor
+API::UObject* g_hold_pawn = nullptr;       // compared only
+bool g_hold_logged = false;
 float g_floor_z = 0.0f;                    // UE cm, from the trace
 float g_blam_off = 0.0f;  bool g_blam_off_have = false;   // unit z (cm) minus floor z, learned
 float g_pawn_off = 0.0f;  bool g_pawn_off_have = false;   // pawn root z minus floor z, learned
@@ -530,8 +534,33 @@ void measure_e(const Vec3& cam, bool active, API::UObject* const* ignore, int n_
     Vec3 imp{};
     const Vec3 down{cam.x, cam.y, cam.z - g_cfg.height_trace_max};
     const bool hit = kismet_line_trace(cam, down, ignore, n_ignore, g_cfg.height_trace_channel, &imp);
-    if (hit) g_floor_z = imp.z;
-    efilt(g_etr, hit, cam.z - imp.z, dt);
+
+    auto* pawn = reinterpret_cast<API::UObject*>(API::get()->get_local_pawn(0));
+    if (pawn != g_hold_pawn) { g_hold_pawn = pawn; g_floor_hold.reset(); g_pawn_off_have = false; }
+    Vec3 root{};
+    const bool root_ok = pawn != nullptr && actor_location(pawn, &root);
+    if (!root_ok) g_floor_hold.reset();
+    const float raw = cam.z - imp.z, over_root = cam.z - root.z;
+    const bool on_floor = g_floor_hold.on_floor(hit, raw, g_etr.have, g_etr.E, root_ok && g_pawn_off_have,
+                                                root.z - g_pawn_off - imp.z, g_e_follow_t > 0.0f, dt);
+    if (on_floor) {
+        if (hit) g_floor_z = imp.z;
+        if (g_floor_hold.relearn) { g_pawn_off_have = false; g_etr.E = raw; }
+        efilt(g_etr, hit, raw, dt);
+        if (root_ok && g_etr.have) g_floor_hold.took(g_etr.E, over_root);
+    } else {
+        // In the air, or over a floor that is not his: carried, and no sample for the learners below.
+        g_etr.E = clampf(g_floor_hold.carried(over_root), 20.0f, 400.0f);
+        g_etr.cand = g_etr.E; g_etr.cand_t = 0.0f;
+        g_etr.took = g_etr.raw_ok = false;
+        g_etr.raw = hit ? raw : 0.0f;
+    }
+    if (g_floor_hold.off_floor != g_hold_logged) {
+        g_hold_logged = g_floor_hold.off_floor;
+        if (g_cfg.height_log >= 2)
+            hlog("HEIGHT: %s (E %.1f cm, traced %.1f cm%s)", g_hold_logged ? "off the floor -- the eye height is carried"
+                 : "on the floor again", g_etr.E, raw, hit ? "" : ", nothing hit");
+    }
 
     // 2: the Blam biped's world position (+0x20, Blam units) and an offset to the feet.
     const bool blam_ok = g_unit_pvalid.load(std::memory_order_relaxed);
@@ -548,9 +577,8 @@ void measure_e(const Vec3& cam, bool active, API::UObject* const* ignore, int n_
     // 3: the UE pawn root, minus the capsule half-height (or a learned / configured offset).
     bool pawn_ok = false;
     float pawn_off = 0.0f;
-    if (auto* pawn = reinterpret_cast<API::UObject*>(API::get()->get_local_pawn(0))) {
-        Vec3 root{};
-        if (actor_location(pawn, &root)) {
+    if (pawn != nullptr) {
+        if (root_ok) {
             g_root_z = root.z;
             g_half_ok = pawn_capsule_half(pawn, &g_half);
             if (g_etr.took) {

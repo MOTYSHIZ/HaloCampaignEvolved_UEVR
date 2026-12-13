@@ -316,9 +316,10 @@ struct Shown {           // a third-person part made visible
     bool shell = false;                // the shield shell: see-through, so it never casts while hidden
     int  hcast_was = -1; bool hcast_ours = false;   // casts while hidden by the crouch swap (tpbodyshadow=2)
 };
-// tpbodyshadow=2: whose shadow you see. The game's own shadow body (BPC_FP_ShadowSkeletalMesh_C) follows the biped
-// Body, so the bones we hide on the Body (neck, shoulders) take its head and arms with them: a headless, armless
-// shadow posed by the game's animation, which turns with the aim and not with you. Instead:
+// tpbodyshadow: whose shadow you see. The game's own shadow body (BPC_FP_ShadowSkeletalMesh_C) follows the biped Body,
+// so bones hidden on the Body (neck, shoulders) take its head and arms with them. With 0 (the default) it is the
+// shadow: the Body keeps those bones, and only our posed copy hides them (body_bones_sync). It is posed by the game's
+// animation and turns with the aim, not with you. 2 makes the shadow from what you see instead:
 //   - SP_GAME: that shadow body is made invisible. It is a "world space representation" part, which the engine draws
 //     into shadows by a path of its own: clearing CastShadow on it does not stop its shadow, hiding it does.
 //   - SP_ARM / SP_GUN: the first-person arms, their armour and the gun in them cast. The engine switches dynamic shadows
@@ -354,6 +355,7 @@ struct State {
     Shown shown[kMaxParts]; int ns = 0;
     Hidden hidden[kMaxParts]; int nh = 0;
     bool bone_ours[kNumBones] = {};
+    bool bones_shown = false;                 // ...but shown on the Body for now, for the game's shadow (body_bones_sync)
     bool legs_hidden = false;                 // tpbodylegs=0 applied
     bool crouch_swapped = false;              // tpbodyhidebelow: the first-person legs are back, our parts hidden
     double crouch_back = 0.0;                 // UE cm the first-person legs are moved back (tpbodybehindheadcrouch)
@@ -370,7 +372,7 @@ struct State {
     float fwd_applied = 0.0f;           // the offset currently written
     int   shadow_applied = -1;
     ULONGLONG next_try = 0, next_keep = 0, applied_at = 0;
-    int   tries = 0, reasserts = 0, checks_logged = 0;
+    int   tries = 0, reasserts = 0, repoints = 0, checks_logged = 0;   // repoints: its own count, or re-shows use up the log
     // The chest pose (tpbodyik): our PoseableMeshComponent, leading the shown body in the Body's place.
     TrackedObject pose;
     bool pose_failed = false;     // refused once: not retried until the body is applied again
@@ -579,8 +581,45 @@ bool arm_shoulders(D3* l, D3* r) {
     return w > 10.0 && w < 90.0;   // UE cm: anything else is not a pair of shoulders
 }
 
+// The head and arms on the Body. The shown parts follow our posed copy, which hides its own, so the Body needs none
+// hidden while the game's shadow body is the shadow (tpbodyshadow 0 or 1): it follows the Body and would lose them.
+// Without the copy, or with one of its bones not hidden, they stay hidden: Chief's head would be in front of the eyes.
+void body_bones_sync(bool allow_shown = true) {
+    auto* body = s.body.get();
+    if (body == nullptr) return;
+    auto* pc = allow_shown && g_cfg.tp_body_shadow < 2 ? s.pose.get() : nullptr;
+    const bool want = pc != nullptr;
+    if (want == s.bones_shown) return;
+    if (s.crouch_swapped) { if (!want) s.bones_shown = false; return; }   // all shown while swapped: crouch_swap hides them after
+    if (want) {
+        for (int b = 0; b < kNumBones; ++b) if (bone_hidden(pc, kHideBones[b]) != 1) return;
+        for (int i = 0; i < s.ns; ++i) if (s.shown[i].led_by_body && !s.shown[i].led) return;   // still follows the Body
+    }
+    for (int b = 0; b < kNumBones; ++b) if (s.bone_ours[b]) hide_bone(body, kHideBones[b], !want);
+    s.bones_shown = want;
+    API::get()->log_info("%s the Body's head and arms are %s", kTag,
+                         want ? "back, for the game's shadow (the shown parts hide their own)" : "hidden");
+}
+
+// A part that follows another's pose has no bone transforms of its own. The engine's physics update queues one that
+// moves while it has physics bodies, without checking for that, and then reads the missing transforms: a crash, seen on
+// the shield shell at a mission restart. Type 1 (skip all bones) keeps it out of that queue, a teleport included,
+// unless it is a ragdoll. The type stays after a stand-down: the part is still a follower then, the Body's.
+// True when this call changed it.
+bool no_bone_physics(API::UObject* c) {
+    auto* t = c->get_property_data<uint8_t>(L"KinematicBonesUpdateType");
+    if (t == nullptr || *t != 0) return false;
+    *t = 1;
+    return true;
+}
+bool skips_bone_physics(API::UObject* c) {
+    auto* t = c->get_property_data<uint8_t>(L"KinematicBonesUpdateType");
+    return t != nullptr && *t == 1;
+}
+
 // Hand the shown body back to the Body and remove the pose.
 void pose_remove(const char* why) {
+    body_bones_sync(false);   // the parts follow the Body again from here
     auto* pc = s.pose.get();
     auto* body = s.body.get();
     int nl = 0, nm = 0;
@@ -1700,19 +1739,21 @@ void pose_frame() {
 void pose_keep() {
     auto* pc = s.pose.get();
     if (pc == nullptr) return;
-    int relead = 0, rehung = 0;
+    int relead = 0, rehung = 0, physics = 0;
     API::UObject* witness = nullptr;
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
         if (sh.led) {
             if (leader_index(c) != s.pose.index && set_leader(c, pc)) ++relead;
+            if (no_bone_physics(c)) ++physics;
             if (witness == nullptr) witness = c;
         }
         if (sh.moved && attach_parent(c) != pc && attach_to(c, pc, sh.socket, kKeepRelative)) ++rehung;
     }
-    if ((relead > 0 || rehung > 0) && s.reasserts++ < 8)
-        API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung", kTag, relead, rehung);
+    if ((relead > 0 || rehung > 0 || physics > 0) && s.repoints++ < 8)
+        API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung, %d out of the "
+                             "bone physics update again", kTag, relead, rehung, physics);
     if (witness != nullptr && s.st.posed > 0) {
         D3 fc; BoneXf pcx;
         if (socket_loc(witness, L"Chest_M", &fc) && bone_get(pc, L"Chest_M", &pcx)) {
@@ -2197,6 +2238,14 @@ bool apply() {
         API::get()->log_info("%s bone %ls on the Body: hidden=%d (before %d)%s", kTag, kHideBones[b], now, was,
                              now == 0 ? " -- NOT TAKEN: the skeleton may not have this bone" : "");
     }
+    {   // before anything below moves one
+        int np = 0, nf = 0;
+        for (int i = 0; i < n.ns; ++i) if (auto* c = n.shown[i].o.get(); c != nullptr && n.shown[i].led_by_body) { ++nf; no_bone_physics(c); np += skips_bone_physics(c) ? 1 : 0; }
+        for (int i = 0; i < n.nh; ++i) if (auto* c = n.hidden[i].o.get(); c != nullptr && leader_index(c) == body_idx) { ++nf; no_bone_physics(c); np += skips_bone_physics(c) ? 1 : 0; }
+        for (int i = 0; i < n.nsp; ++i) if (auto* c = n.sp[i].o.get(); c != nullptr && leader_index(c) == body_idx) { ++nf; no_bone_physics(c); np += skips_bone_physics(c) ? 1 : 0; }
+        API::get()->log_info("%s %d of %d following part(s) skip the engine's bone physics update%s", kTag, np, nf,
+                             np < nf ? " -- the others can crash the game at a mission restart" : "");
+    }
     const double tiny[3] = {kHiddenScale, kHiddenScale, kHiddenScale};
     for (int i = 0; i < n.nh; ++i) if (auto* c = n.hidden[i].o.get()) set_scale(c, tiny);
     for (int i = 0; i < n.ns; ++i) {
@@ -2224,6 +2273,7 @@ bool apply() {
                              obj_bool(c, L"CastShadow"), sh.on_root ? " (on the root)" : "");
     }
     shadows_apply(g_cfg.tp_body_shadow);
+    body_bones_sync();
     if (crouch_low()) crouch_swap(true);   // appearing while crouched: the body is never drawn
     helmet_place();
     API::get()->log_info("%s applied: %d part(s) shown, %d first-person part(s) hidden, %d shadow part(s), forward %.1f cm, biped %ls",
@@ -2300,6 +2350,7 @@ void keep() {
 #endif
     if (g_cfg.tp_body_ik != 0 && s.pose.get() == nullptr && !s.pose_failed) pose_create();
     else if (g_cfg.tp_body_ik == 0 && s.pose.get() != nullptr) pose_remove("tpbodyik=0");
+    body_bones_sync();
     if (!s.crouch_swapped && (g_cfg.tp_body_legs == 0) != s.legs_hidden) legs_apply(g_cfg.tp_body_legs == 0);
     pose_keep();
     abp_probe();
@@ -2456,7 +2507,7 @@ void crouch_swap(bool swap) {
         ++nl;
     }
     if (body != nullptr)
-        for (int b = 0; b < kNumBones; ++b) if (s.bone_ours[b]) hide_bone(body, kHideBones[b], !swap);
+        for (int b = 0; b < kNumBones; ++b) if (s.bone_ours[b]) hide_bone(body, kHideBones[b], !swap && !s.bones_shown);
     if (swap) {
         g_chest_fitted.store(false, std::memory_order_relaxed);
         g_pose_live.store(false, std::memory_order_relaxed);
