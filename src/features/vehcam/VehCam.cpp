@@ -3283,7 +3283,7 @@ void vehcam_game_tick_vehicle() {
             if (auto* pawn = API::get()->get_local_pawn(0)) ignore[ni++] = pawn;
             if (auto* owner = ch->get_outer()) ignore[ni++] = owner;
             Vec3 hit{};
-            if (boom_len > 1.0 && hit_trace(start, desired, ignore, ni, &hit)) {
+            if (boom_len > 1.0 && hit_trace_solid(start, desired, ignore, ni, &hit)) {
                 const double dx = (double)hit.x - (double)start.x;
                 const double dy = (double)hit.y - (double)start.y;
                 const double dz = (double)hit.z - (double)start.z;
