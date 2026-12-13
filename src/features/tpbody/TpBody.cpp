@@ -372,7 +372,7 @@ struct State {
     float fwd_applied = 0.0f;           // the offset currently written
     int   shadow_applied = -1;
     ULONGLONG next_try = 0, next_keep = 0, applied_at = 0;
-    int   tries = 0, reasserts = 0, checks_logged = 0;
+    int   tries = 0, reasserts = 0, repoints = 0, checks_logged = 0;   // repoints: its own count, or re-shows use up the log
     // The chest pose (tpbodyik): our PoseableMeshComponent, leading the shown body in the Body's place.
     TrackedObject pose;
     bool pose_failed = false;     // refused once: not retried until the body is applied again
@@ -599,6 +599,22 @@ void body_bones_sync(bool allow_shown = true) {
     s.bones_shown = want;
     API::get()->log_info("%s the Body's head and arms are %s", kTag,
                          want ? "back, for the game's shadow (the shown parts hide their own)" : "hidden");
+}
+
+// A part that follows another's pose has no bone transforms of its own. The engine's physics update queues one that
+// moves while it has physics bodies, without checking for that, and then reads the missing transforms: a crash, seen on
+// the shield shell at a mission restart. Type 1 (skip all bones) keeps it out of that queue, a teleport included,
+// unless it is a ragdoll. The type stays after a stand-down: the part is still a follower then, the Body's.
+// True when this call changed it.
+bool no_bone_physics(API::UObject* c) {
+    auto* t = c->get_property_data<uint8_t>(L"KinematicBonesUpdateType");
+    if (t == nullptr || *t != 0) return false;
+    *t = 1;
+    return true;
+}
+bool skips_bone_physics(API::UObject* c) {
+    auto* t = c->get_property_data<uint8_t>(L"KinematicBonesUpdateType");
+    return t != nullptr && *t == 1;
 }
 
 // Hand the shown body back to the Body and remove the pose.
@@ -1723,19 +1739,21 @@ void pose_frame() {
 void pose_keep() {
     auto* pc = s.pose.get();
     if (pc == nullptr) return;
-    int relead = 0, rehung = 0;
+    int relead = 0, rehung = 0, physics = 0;
     API::UObject* witness = nullptr;
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
         if (sh.led) {
             if (leader_index(c) != s.pose.index && set_leader(c, pc)) ++relead;
+            if (no_bone_physics(c)) ++physics;
             if (witness == nullptr) witness = c;
         }
         if (sh.moved && attach_parent(c) != pc && attach_to(c, pc, sh.socket, kKeepRelative)) ++rehung;
     }
-    if ((relead > 0 || rehung > 0) && s.reasserts++ < 8)
-        API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung", kTag, relead, rehung);
+    if ((relead > 0 || rehung > 0 || physics > 0) && s.repoints++ < 8)
+        API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung, %d out of the "
+                             "bone physics update again", kTag, relead, rehung, physics);
     if (witness != nullptr && s.st.posed > 0) {
         D3 fc; BoneXf pcx;
         if (socket_loc(witness, L"Chest_M", &fc) && bone_get(pc, L"Chest_M", &pcx)) {
@@ -2219,6 +2237,14 @@ bool apply() {
         n.bone_ours[b] = true;
         API::get()->log_info("%s bone %ls on the Body: hidden=%d (before %d)%s", kTag, kHideBones[b], now, was,
                              now == 0 ? " -- NOT TAKEN: the skeleton may not have this bone" : "");
+    }
+    {   // before anything below moves one
+        int np = 0, nf = 0;
+        for (int i = 0; i < n.ns; ++i) if (auto* c = n.shown[i].o.get(); c != nullptr && n.shown[i].led_by_body) { ++nf; no_bone_physics(c); np += skips_bone_physics(c) ? 1 : 0; }
+        for (int i = 0; i < n.nh; ++i) if (auto* c = n.hidden[i].o.get(); c != nullptr && leader_index(c) == body_idx) { ++nf; no_bone_physics(c); np += skips_bone_physics(c) ? 1 : 0; }
+        for (int i = 0; i < n.nsp; ++i) if (auto* c = n.sp[i].o.get(); c != nullptr && leader_index(c) == body_idx) { ++nf; no_bone_physics(c); np += skips_bone_physics(c) ? 1 : 0; }
+        API::get()->log_info("%s %d of %d following part(s) skip the engine's bone physics update%s", kTag, np, nf,
+                             np < nf ? " -- the others can crash the game at a mission restart" : "");
     }
     const double tiny[3] = {kHiddenScale, kHiddenScale, kHiddenScale};
     for (int i = 0; i < n.nh; ++i) if (auto* c = n.hidden[i].o.get()) set_scale(c, tiny);
