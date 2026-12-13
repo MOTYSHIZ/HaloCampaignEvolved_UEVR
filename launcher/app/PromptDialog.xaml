@@ -8,7 +8,7 @@
         TextOptions.TextRenderingMode="Auto"
         Background="{StaticResource BrandNightBrush}"
         FontFamily="{DynamicResource MaterialDesignFont}"
-        Title="Halo: Campaign Evolved VR" Icon="/Images/icon.png"
+        Title="Halo: Campaign Evolved VR" Icon="/launcher.ico"
         Width="500" SizeToContent="Height" ResizeMode="NoResize" WindowStyle="None" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" MouseLeftButtonDown="Window_MouseLeftButtonDown">
     <Border BorderBrush="{StaticResource BrandBlueBrush}" BorderThickness="1">

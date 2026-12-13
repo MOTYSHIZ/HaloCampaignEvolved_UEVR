@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <Resource Include="Images\*" />
+    <Resource Include="launcher.ico" />
     <Resource Include="Fonts\*.ttf" />
   </ItemGroup>
 
