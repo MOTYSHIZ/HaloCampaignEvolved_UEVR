@@ -89,28 +89,6 @@
             <Setter Property="WindowChrome.ResizeGripDirection" Value="BottomRight" />
         </Style>
 
-        <!-- A choice from a list: the same plate as the buttons beside it. -->
-        <Style x:Key="Choice" TargetType="{x:Type ComboBox}" BasedOn="{StaticResource {x:Type ComboBox}}">
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="BorderBrush" Value="{StaticResource BrandBlueBrightBrush}" />
-            <Setter Property="Padding" Value="10,0,0,0" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-        </Style>
-        <Style x:Key="ChoicePlate" TargetType="{x:Type Border}">
-            <Setter Property="Height" Value="32" />
-            <Setter Property="Background" Value="{StaticResource BrandRaisedBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource BrandLineBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource BrandBlueBrush}" />
-                </Trigger>
-                <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource BrandBlueBrightBrush}" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
         <!-- A button of the Files and Help tab. -->
         <Style x:Key="ToolButton" TargetType="{x:Type Button}" BasedOn="{StaticResource PlainButton}">
             <Setter Property="Height" Value="36" />
@@ -361,8 +339,7 @@
                                         ToolTip="Looks again for the copies Steam and the Xbox app have installed" />
                                 <Button x:Name="m_browse" DockPanel.Dock="Right" Style="{StaticResource PlainButton}" Content="Browse" Margin="8,0,0,0" Click="Browse_Click"
                                         ToolTip="Adds a copy of the game from a folder you pick" />
-                                <Border Style="{StaticResource ChoicePlate}">
-                                <ComboBox x:Name="m_gameBox" Style="{StaticResource Choice}" SelectionChanged="Game_SelectionChanged" AutomationProperties.Name="Game installation">
+                                <ComboBox x:Name="m_gameBox" SelectionChanged="Game_SelectionChanged" AutomationProperties.Name="Game installation">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate>
                                             <DockPanel ToolTip="{Binding Folder}">
@@ -372,7 +349,6 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
-                                </Border>
                             </DockPanel>
                             <TextBlock x:Name="m_gameNote" Style="{StaticResource Quiet}" Margin="0,8,0,0" Visibility="Collapsed" />
                         </StackPanel>
@@ -395,10 +371,8 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <Border Style="{StaticResource ChoicePlate}">
-                                <ComboBox x:Name="m_versionBox" Style="{StaticResource Choice}" SelectionChanged="Version_SelectionChanged" DropDownOpened="Version_DropDownOpened"
+                                <ComboBox x:Name="m_versionBox" SelectionChanged="Version_SelectionChanged" DropDownOpened="Version_DropDownOpened"
                                           AutomationProperties.Name="Version to install" />
-                                </Border>
                                 <Button x:Name="m_check" Grid.Column="1" Style="{StaticResource PlainButton}" Content="Check for updates" Margin="8,0,0,0" Padding="4,0,4,0" Click="Check_Click"
                                         ToolTip="Asks GitHub for the list of releases" />
                                 <Button x:Name="m_install" Grid.Row="1" Style="{StaticResource PlainButton}" Background="{StaticResource BrandBlueDeepBrush}" Content="Install" Margin="0,8,0,0" Click="Install_Click" />

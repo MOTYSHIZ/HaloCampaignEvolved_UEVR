@@ -15,7 +15,7 @@ namespace HaloCEVR {
     //   HaloCEVRLauncher.exe --render <out.png> --folder <package> [--profile <folder>] [--releases <GitHub answer.json>|live]
     //                        [--tab features|files|settings] [--prompt] [--size <width>x<height>]
     //                        [--pick <tag>]      a version in the list, as if chosen
-    //                        [--open version|game] a picture of that list, opened
+    //                        [--open version|game] a picture of that list, opened, and <out>.window.png of the window meanwhile
     //                        [--browse <folder>] a folder, as if picked with Browse
     //                        [--update <package.zip>|<mod.zip>,<uevr.zip>] the whole update, from disk instead of GitHub
     //   HaloCEVRLauncher.exe --window --folder <package> [--profile <folder>]
@@ -97,16 +97,22 @@ namespace HaloCEVR {
                 var box = list == "game" ? window.m_gameBox : window.m_versionBox;
                 box.IsDropDownOpen = true;
                 await Task.Delay(1000);
+                Save(content, shown.Background, Path.ChangeExtension(picture, ".window.png"));
                 content = (FrameworkElement)((System.Windows.Controls.Primitives.Popup)box.Template.FindName("PART_Popup", box)).Child;
             }
 
             await Task.Delay(1000);
+            Save(content, shown.Background, picture);
+            Environment.Exit(0);
+        }
+
+        static void Save(FrameworkElement content, Brush background, string picture) {
             const double scale = 1.5;
             var bitmap = new RenderTargetBitmap((int)(content.ActualWidth * scale), (int)(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
             var backdrop = new DrawingVisual();
 
             using (var context = backdrop.RenderOpen()) {
-                context.DrawRectangle(shown.Background, null, new Rect(0, 0, content.ActualWidth, content.ActualHeight));
+                context.DrawRectangle(background, null, new Rect(0, 0, content.ActualWidth, content.ActualHeight));
             }
 
             bitmap.Render(backdrop);
@@ -117,8 +123,6 @@ namespace HaloCEVR {
             using (var file = File.Create(picture)) {
                 encoder.Save(file);
             }
-
-            Environment.Exit(0);
         }
     }
 }
