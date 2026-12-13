@@ -1545,7 +1545,8 @@ issues.draw = function()
             "The mod normally switches it off, but that has been turned off (xrlayervdfixdrop=0 in " ..
             "halo_vr_dev.cfg). The fix makes head turns judder with current versions of Virtual Desktop, even " ..
             "at a steady frame rate. Remove that line to let the mod switch it off again, or untick Virtual " ..
-            "Desktop Fix in UEVR's menu under Runtime. UEVR turns it back on at every launch through SteamVR " ..
+            "Desktop Fix in UEVR's menu under Runtime" .. (UI.host.on and " (click UEVR settings in the page list first)" or "") ..
+            ". UEVR turns it back on at every launch through SteamVR " ..
             "while Virtual Desktop's Streamer is open." }
     end
     if #list == 0 then return end
@@ -3858,8 +3859,10 @@ local ACT = {
                                "or AFW, Virtual Desktop provides more control.")
                      sub("Further Measures")
                      minor("Render Resolution")
-                     print_text_block("The next biggest lever is UEVR's own Resolution Scale: in UEVR's menu, open the " ..
-                                      "Runtime page, then OpenXR Options. The image quality changes drastically with " ..
+                     print_text_block("The next biggest lever is UEVR's own Resolution Scale: " ..
+                                      UI.uevr.at("OpenXR_ResolutionScale", "it is on the Graphics and performance page",
+                                                 "in UEVR's menu, open the Runtime page, then OpenXR Options") ..
+                                      ". The image quality changes drastically with " ..
                                       "it, so I'd recommend trying the levers above first, then lowering this gradually " ..
                                       "for more frames.")
                      minor("Game Native Graphics Settings")
@@ -3878,9 +3881,10 @@ local ACT = {
                      print_text_block("- The game hangs when you inject. Inject at the main menu, never mid-mission. Our " ..
                                       "UEVR build makes the hang much rarer; if it still hangs, close the game, " ..
                                       "relaunch, and inject again.")
-                     print_text_block("- The game comes up in only one eye. You can fix this without restarting. In " ..
-                                      "UEVR's menu, open the Unreal page, and under Native Stereo Fix switch Enabled to " ..
-                                      "the other setting (it ships off).")
+                     print_text_block("- The game comes up in only one eye. You can fix this without restarting. " ..
+                                      UI.uevr.at("VR_NativeStereoFix", "Switch over the One-eye fix at the top of this page",
+                                                 "In UEVR's menu, open the Unreal page, and under Native Stereo Fix " ..
+                                                 "switch Enabled to the other setting") .. " (it ships off).")
                      heading("Motion controls")
                      print_text_block("- The gun ignores your hand from the moment you load in. Press a trigger or a " ..
                                       "face button once. UEVR doesn't pass on your controllers until it sees a button " ..
@@ -3978,6 +3982,229 @@ local ACT = {
                end }; return me end)(),
 }
 
+-- ---------------------------------------------------------------- UEVR's own settings on our pages
+-- A FEW OF UEVR'S SETTINGS MATTER TO EVERY PLAYER (the rendering method, the resolution, the one-eye fix), and the
+-- mod's own UEVR build folds UEVR's pages away behind one "UEVR settings" row. Each row below reads and writes UEVR's
+-- own value through its script API, so it IS the setting on UEVR's page, never a copy, and UEVR keeps it in its own
+-- config. A UEVR that does not answer for a key gets a line saying where that setting is instead.
+-- `ship` is the value in the profile's config.txt (a row's Reset goes back to it): keep the two in step.
+UI.uevr = { dirty = nil, reset_all_ask = false }
+UI.uevr.get = function(key)   -- "" when this UEVR has no such setting
+    local ok, v = pcall(function() return uevr.params.vr:get_mod_value(key) end)
+    if ok and type(v) == "string" then return v end
+    return ""
+end
+UI.uevr.set = function(key, value)
+    pcall(function() uevr.params.vr.set_mod_value(key, value) end)
+    UI.uevr.dirty = os.clock()
+end
+-- UEVR does not save its config on every way of closing its menu, so a change made here asks for the save itself,
+-- half a second after the last one (a dragged slider saves once, not every frame).
+UI.uevr.flush = function()
+    if UI.uevr.dirty ~= nil and os.clock() - UI.uevr.dirty > 0.5 then
+        UI.uevr.dirty = nil
+        pcall(function() uevr.params.vr.save_config() end)
+    end
+end
+pcall(function() uevr.sdk.callbacks.on_pre_engine_tick(function() UI.uevr.flush() end) end)
+UI.uevr.missing = function(label, where)
+    dim_block(label .. ": this UEVR build keeps it in its own menu, " .. where .. ".")
+end
+-- Where a UEVR setting is, for text that sends the player to it: a row on our page, else UEVR's own page.
+UI.uevr.at = function(key, ours, theirs)
+    if UI.uevr.get(key) ~= "" then return ours end
+    return theirs
+end
+UI.uevr.reset = function(key, ship, shown)   -- beside a control that is off the value the mod ships
+    imgui.same_line()
+    push_col(COL.Button, C.clear)
+    push_col(COL.Text, C.dim)
+    if imgui.button("Reset##uevr_" .. key) then UI.uevr.set(key, ship) end
+    pop_col(2)
+    if imgui.is_item_hovered() then imgui.set_tooltip("Back to what the mod ships with (" .. shown .. ")") end
+end
+UI.uevr.toggle = function(o)   -- o: key, label, help, where, ship ("true" or "false")
+    local v = UI.uevr.get(o.key)
+    if v == "" then UI.uevr.missing(o.label, o.where) return end
+    local changed, nv = imgui.checkbox(o.label .. "##uevr_" .. o.key, v == "true")
+    if changed then UI.uevr.set(o.key, nv and "true" or "false") end
+    if o.ship ~= nil and v ~= o.ship then UI.uevr.reset(o.key, o.ship, (o.ship == "true") and "on" or "off") end
+    dim_block(o.help)
+end
+UI.uevr.slider = function(o)   -- o: key, label, help, where, min, max, ship (a number), busy (text while UEVR's value is not the player's)
+    local v = tonumber(UI.uevr.get(o.key))
+    if v == nil then UI.uevr.missing(o.label, o.where) return end
+    if o.busy ~= nil and v < o.min * 0.5 then dim_block(o.label .. ": " .. o.busy) return end
+    imgui.text(o.label)
+    imgui.set_next_item_width(math.max(80, avail_w() - imgui.calc_text_size("Reset").x - UI.pad_x * 2 - UI.gap_x))
+    local changed, nv = imgui.slider_float("##uevr_" .. o.key, v, o.min, o.max)
+    if changed and type(nv) == "number" then UI.uevr.set(o.key, string.format("%.3f", nv)) end
+    if o.ship ~= nil and math.abs(v - o.ship) > 0.0005 then
+        UI.uevr.reset(o.key, string.format("%.3f", o.ship), (string.format("%.2f", o.ship):gsub("0$", "")))
+    end
+    dim_block(o.help)
+end
+-- The rendering method. UEVR stores a number; the mod's own UEVR build has two more methods than stock (Mono, and
+-- Alternate Frame Warping, known by a setting only that build has), and they are listed by how much they matter here.
+UI.uevr.method = function()
+    local key = "VR_RenderingMethod"
+    local v = tonumber(UI.uevr.get(key))
+    if v == nil then UI.uevr.missing("Rendering method", "on its Unreal page") return end
+    local names = { "Native Stereo: both eyes drawn every frame (best picture)" }
+    local values = { 0 }
+    if UI.uevr.get("VR_AFW_UseUINT64") ~= "" then
+        names[2], values[2] = "Alternate Frame Warping (AFW): faster, keeps 3D depth", 4
+        names[3], values[3] = "Mono: one picture for both eyes (fastest, no 3D depth)", 3
+    end
+    names[#names + 1], values[#values + 1] = "Synchronized Sequential", 1
+    names[#names + 1], values[#values + 1] = "Alternating / AFR", 2
+    local idx = nil
+    for i, val in ipairs(values) do if val == v then idx = i end end
+    if idx == nil then
+        names[#names + 1], values[#values + 1] = "Method " .. tostring(v) .. " (set in UEVR's own menu)", v
+        idx = #values
+    end
+    imgui.text("Rendering method")
+    imgui.set_next_item_width(math.max(80, avail_w() - imgui.calc_text_size("Reset").x - UI.pad_x * 2 - UI.gap_x))
+    local changed, sel = imgui.combo("##uevr_" .. key, idx, names)
+    if changed and values[sel] ~= nil then UI.uevr.set(key, tostring(values[sel])) end
+    if v ~= 0 then UI.uevr.reset(key, "0", "Native Stereo") end
+    dim_block("The biggest frame rate setting. Native Stereo gives the best picture. AFW is faster and keeps 3D depth; " ..
+              "keep DLSS on in the game's graphics settings with it. Mono is the fastest and has no 3D depth. The " ..
+              "Troubleshooting page says more about each.")
+end
+
+ACT.recenter = { id = "act:recenter", label = "Recenter view",
+                 notes = "Faces the game the way you are looking now.",
+                 draw = function()
+                     if imgui.button("Recenter view##uevr") then pcall(function() uevr.params.vr.recenter_view() end) end
+                     dim_block("Faces the game the way you are looking now. Look straight ahead, then press it.")
+                 end }
+ACT.uevr_method = { id = "uevr:VR_RenderingMethod", label = "Rendering method",
+                    notes = "Native Stereo, AFW or Mono: the biggest frame rate setting.",
+                    draw = function() UI.uevr.method() end }
+ACT.uevr_res = { id = "uevr:OpenXR_ResolutionScale", label = "Resolution scale",
+                 notes = "How sharply the game is drawn. Lower is faster and blurrier.",
+                 draw = function()
+                     UI.uevr.slider({ key = "OpenXR_ResolutionScale", label = "Resolution scale", min = 0.5, max = 2.0, ship = 1.0,
+                                      where = "on its Runtime page, under OpenXR Options",
+                                      help = "How sharply the game is drawn, on top of what your headset app asks for. " ..
+                                             "Lower is faster and blurrier. Change your headset app's own resolution " ..
+                                             "first: it decides more." })
+                 end }
+ACT.uevr_ghost = { id = "uevr:VR_GhostingFix", label = "Ghosting fix",
+                   notes = "UEVR's fix for smearing behind moving things.",
+                   draw = function()
+                       UI.uevr.toggle({ key = "VR_GhostingFix", label = "Ghosting fix", ship = "true",
+                                        where = "on its Unreal page",
+                                        help = "UEVR's fix for smearing behind moving things. The mod ships it on, and AFW " ..
+                                               "works best with it. If moving things leave squares or smears, try the " ..
+                                               "other setting." })
+                   end }
+ACT.uevr_oneeye = { id = "uevr:VR_NativeStereoFix", label = "One-eye fix",
+                    notes = "The game shows in only one eye: switch this over.",
+                    draw = function()
+                        UI.uevr.toggle({ key = "VR_NativeStereoFix", label = "One-eye fix (UEVR's Native Stereo Fix)", ship = "false",
+                                         where = "on its Unreal page, under Native Stereo Fix",
+                                         help = "The game shows in only one eye? Switch this over; it works without a " ..
+                                                "restart. The mod ships it off." })
+                    end }
+ACT.uevr_world = { id = "uevr:VR_WorldScale", label = "World scale",
+                   notes = "How big the world looks around you.",
+                   draw = function()
+                       UI.uevr.slider({ key = "VR_WorldScale", label = "World scale", min = 0.8, max = 2.0, ship = 1.312,
+                                        where = "on its Unreal page",
+                                        busy = "not shown during a cutscene. Open this page again in gameplay.",
+                                        help = "How big the world looks. Higher makes the world smaller around you, " ..
+                                               "lower makes it bigger. The mod follows the value you set." })
+                   end }
+ACT.uevr_hud_dist = { id = "uevr:UI_Distance", label = "HUD and menu distance",
+                      notes = "How far away the game's HUD, menus and cutscene screen sit.",
+                      draw = function()
+                          UI.uevr.slider({ key = "UI_Distance", label = "HUD and menu distance (metres)", min = 1.0, max = 2.9, ship = 2.43,
+                                           where = "on its Runtime page, under Overlay Options",
+                                           help = "How far away the game's HUD, its menus and the cutscene screen sit." })
+                      end }
+ACT.uevr_hud_size = { id = "uevr:UI_Size", label = "HUD and menu size",
+                      notes = "How big the game's HUD and menus are.",
+                      draw = function()
+                          UI.uevr.slider({ key = "UI_Size", label = "HUD and menu size", min = 0.5, max = 4.0, ship = 2.0,
+                                           where = "on its Runtime page, under Overlay Options",
+                                           help = "How big the game's HUD and its menus are drawn." })
+                      end }
+ACT.uevr_win_dist = { id = "uevr:UI_Framework_Distance", label = "This window: distance",
+                      notes = "How far away this settings window sits.",
+                      draw = function()
+                          UI.uevr.slider({ key = "UI_Framework_Distance", label = "This window: distance (metres)", min = 0.5, max = 3.0, ship = 1.691,
+                                           where = "on its Runtime page, under Overlay Options",
+                                           help = "How far away this settings window sits." })
+                      end }
+ACT.uevr_win_size = { id = "uevr:UI_Framework_Size", label = "This window: size",
+                      notes = "How big this settings window is.",
+                      draw = function()
+                          UI.uevr.slider({ key = "UI_Framework_Size", label = "This window: size", min = 0.5, max = 4.0, ship = 2.0,
+                                           where = "on its Runtime page, under Overlay Options",
+                                           help = "How big this settings window is drawn. Its text size is UEVR's Font Size." })
+                      end }
+ACT.uevr_hold = { id = "uevr:FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu",
+                  notes = "Off: a quick press of both sticks opens this menu.",
+                  draw = function()
+                      UI.uevr.toggle({ key = "FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu", ship = "true",
+                                       where = "on its FrameworkConfig page",
+                                       help = "On: press and hold both thumbsticks for a second to open this menu, so it " ..
+                                              "does not open by accident in a fight. Off: a quick press opens it." })
+                  end }
+-- Only the mod's own UEVR build folds its pages away, so only there is there anything to show.
+ACT.uevr_pages = { id = "uevr:FrameworkConfig_ShowUEVRSettings", label = "Show UEVR's own settings pages",
+                   notes = "UEVR is the tool that puts this game in VR. Its own pages are for people who know UEVR.",
+                   draw = function()
+                       if UI.uevr.get("FrameworkConfig_ShowUEVRSettings") == "" then
+                           dim_block("UEVR is the tool that puts this game in VR. Its own settings are the other " ..
+                                     "pages in the list at the left of this window.")
+                           return
+                       end
+                       UI.uevr.toggle({ key = "FrameworkConfig_ShowUEVRSettings", label = "Show UEVR's own settings pages",
+                                        where = "",
+                                        help = "UEVR is the tool that puts this game in VR. Its own pages are for people " ..
+                                               "who know UEVR, and are listed under the Halo VR pages while this is on " ..
+                                               "(or click UEVR settings at the bottom of the list). What matters in this " ..
+                                               "game is on the Halo VR pages; a setting that is in both places is the " ..
+                                               "same setting." })
+                   end }
+-- Every change the player made on these pages, at once. Two clicks; calibration, saved presets and UEVR's settings stay.
+ACT.reset_all = { id = "act:resetall", label = "Reset all Halo VR settings",
+                  notes = "Back to the mod's defaults on every page. Calibration is kept.",
+                  draw = function()
+                      local n = count_keys(user_over)
+                      if n == 0 then
+                          UI.uevr.reset_all_ask = false
+                          dim_block("Reset all Halo VR settings: nothing to reset. Every setting is at its default.")
+                          return
+                      end
+                      if not UI.uevr.reset_all_ask then
+                          if imgui.button("Reset all Halo VR settings...##resetall") then UI.uevr.reset_all_ask = true end
+                      else
+                          push_col(COL.Button, C.armed)
+                          if imgui.button("Yes: reset " .. n .. (n == 1 and " setting" or " settings") .. "##resetallyes") then
+                              for k, _ in pairs(user_over) do pending_user[k] = false end
+                              write_commands()
+                              UI.uevr.reset_all_ask = false
+                          end
+                          pop_col(1)
+                          imgui.same_line()
+                          if imgui.button("Cancel##resetallno") then UI.uevr.reset_all_ask = false end
+                      end
+                      dim_block("Puts every setting on the Halo VR pages back to the mod's default (" .. n ..
+                                " changed). Your calibration, your saved control presets " ..
+                                "and UEVR's own settings are kept.")
+                  end }
+
+-- THE PAGE LIST IN UEVR'S LEFT COLUMN. The mod's own UEVR build can list this panel's pages there, one row each
+-- (uevr.lua.set_panel_pages), with UEVR's own pages folded behind one row under them. The page then draws whichever
+-- page that list has selected, and asks UEVR when a search or a link goes to another page. On any other UEVR the
+-- calls do not exist, and the page keeps its own list. The functions are filled in below, where the page state is.
+UI.host = { on = false, tried = false, sent = nil, go = function() end, sync = function() end }
+
 
 local PAGES = {
     { id = "quick", title = "Quick setup", no_index = true, no_reset = true, issues = true,
@@ -3985,14 +4212,16 @@ local PAGES = {
       sections = { { items = { ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
                                { key = "smoothdps", show = when_turn(2) }, "heightmode", "roomscale", "heightcrouch",
                                "aimwidgetscale", { key = "scopehold", show = when_off("scopeframe") },
-                               { key = "zoomtaphold", show = when_on("scopeframe") }, "reloadvr", "vehaim", ACT.height } } } },
+                               { key = "zoomtaphold", show = when_on("scopeframe") }, "reloadvr", "vehaim", ACT.height,
+                               ACT.recenter } } } },
     { id = "comfort", title = "Comfort",
       blurb = "Walls, steady hands, cutscenes and the main menu.",
       sections = {
           { name = "Walls", items = { "headblock" } },
           { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
           { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } },
-          { name = "Main menu", items = { "menuscreen" } } },
+          { name = "Main menu", items = { "menuscreen" } },
+          { name = "Your view", items = { ACT.recenter, ACT.uevr_world } } },
       advanced = {
           { "Walls", { "headblockradius" } },
           { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
@@ -4024,7 +4253,8 @@ local PAGES = {
                                           "heightstickcrouch" } },
           { name = "Action buttons", items = { ACT.binds } },
           { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "pausechord",
-                                                     "rgripswallow", "gripexclusive", "vrmapping" } } },
+                                                     "rgripswallow", "gripexclusive", "vrmapping" } },
+          { name = "This menu", items = { ACT.uevr_hold } } },
       advanced = {
           { "Turning", { "turndz" } },
           { "Roomscale", { "roomscalethrottle", "roomscalegain", "roomscalemin", "roomscaledz", "roomscalethrottleysign" } },
@@ -4082,7 +4312,9 @@ local PAGES = {
           { name = "Crosshair", items = { "aimreticule", "xrlayer", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
           { name = "Weapon display", items = { "hudreservescale" } },
           { name = "Waypoints", items = { "xrlayernav" } },
-          { name = "Notes in front of you", items = { "xrtext", { key = "xrtextscale", show = when_on("xrtext") } } } },
+          { name = "Notes in front of you", items = { "xrtext", { key = "xrtextscale", show = when_on("xrtext") } } },
+          { name = "The game's HUD and menus", items = { ACT.uevr_hud_dist, ACT.uevr_hud_size } },
+          { name = "This settings window", items = { ACT.uevr_win_dist, ACT.uevr_win_size } } },
       advanced = {
           { "Crosshair placement", { "aimreticuletrace", "aimreticulemaxdist", "aimreticulesurfaceoff", "aimreticuledist" } },
           { "Crosshair size", { "aimreticuleminscale", "aimreticuleminscaledist", "aimreticulemaxscale" } },
@@ -4108,20 +4340,24 @@ local PAGES = {
       blurb = "Fit the weapon to your hand, place the zoom, and set the two-handed grip.",
       draw = function() draw_calib() end },
     { id = "graphics", title = "Graphics and performance",
-      blurb = "Draw distance and what it costs.",
-      sections = { { items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
+      blurb = "The rendering method, resolution and draw distance, and what they cost.",
+      sections = { { name = "Frame rate and picture", items = { ACT.uevr_method, ACT.uevr_res, ACT.uevr_ghost } },
+                   { name = "Draw distance", items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
     -- The Troubleshooting page keeps the id "perftips" (the page a player last had open is saved by id). It ends with
     -- the Discord link (ACT.thanks), so "ask here" is one click away.
     { id = "perftips", title = "Troubleshooting", no_reset = true, issues = true,
       blurb = "Frame rate, injection, motion controls, and what to send with a bug report.",
-      sections = { { items = { ACT.perftips } }, { name = "Questions and feedback", items = { ACT.thanks } } } },
+      sections = { { name = "Quick fixes", items = { ACT.uevr_oneeye, ACT.recenter } },
+                   { items = { ACT.perftips } }, { name = "Questions and feedback", items = { ACT.thanks } } } },
     { id = "exp", title = "Experimental", blurb_list_only = true,
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
     { id = "support", title = "Support",
       blurb = "Where to send feedback, logs for a bug report, and the Developer page.",
       sections = { { items = { ACT.thanks, ACT.credits } },
-                   { name = "Bug reports", items = { "perflog", "mapbtnlog", ACT.devpage } } },
+                   { name = "Bug reports", items = { "perflog", "mapbtnlog", ACT.devpage } },
+                   { name = "Start again", items = { ACT.reset_all } },
+                   { name = "UEVR", items = { ACT.uevr_pages } } },
       advanced = { { "Diagnostics", { "rigfast", "stabilityfixes" } } }, leftovers = true },
     { id = "dev", title = "Developer",
       blurb = "Internal research settings.",
@@ -4507,6 +4743,20 @@ local KEYWORDS = {
     grabguider = "colour color", grabguideg = "colour color", grabguideb = "colour color",
     scopeframesize = "bigger scope sniper fov field view", scopeframestrength = "magnification scope sniper",
     meleegrip = "fist", meleeleft = "left hand punch", reloadvr = "magazine mag ammo manual",
+    ["act:recenter"] = "recentre re-center center centre face forward straight crooked sideways turned reset view uevr",
+    ["uevr:VR_RenderingMethod"] = "fps frame rate framerate performance slow lag stutter afw alternate frame warping mono " ..
+                                  "native stereo synchronized sequential afr uevr",
+    ["uevr:OpenXR_ResolutionScale"] = "fps frame rate framerate performance blurry sharp sharper pixels supersampling render uevr",
+    ["uevr:VR_GhostingFix"] = "ghost ghosting smear smearing trails squares blocky artifacts afw uevr",
+    ["uevr:VR_NativeStereoFix"] = "one eye black eye blank eye single eye native stereo fix uevr",
+    ["uevr:VR_WorldScale"] = "world scale size giant tiny small big tall short too big too small uevr",
+    ["uevr:UI_Distance"] = "hud menu pause menu too close far near distance ui uevr",
+    ["uevr:UI_Size"] = "hud menu pause menu too big too small bigger smaller ui uevr",
+    ["uevr:UI_Framework_Distance"] = "settings window menu too close far near uevr overlay",
+    ["uevr:UI_Framework_Size"] = "settings window menu too small bigger smaller text uevr overlay",
+    ["uevr:FrameworkConfig_L3R3LongPress"] = "open menu by accident accidentally thumbsticks sticks l3 r3 long press hold toggle",
+    ["uevr:FrameworkConfig_ShowUEVRSettings"] = "uevr advanced power user own menu pages cvars console compatibility",
+    ["act:resetall"] = "reset everything all defaults factory restore start over start again undo",
 }
 
 local function build_index()
@@ -4594,6 +4844,7 @@ local function go_to(e)
     nav_home = false
     mstate.page = nav_cur
     save_state()
+    UI.host.go(nav_cur)
     -- This window is the one the page draws in: start it at the top, so a jump that never lands still opens the
     -- page at its top rather than where the search list had been scrolled.
     pcall(function() imgui.set_scroll_y(0) end)
@@ -4794,6 +5045,37 @@ local function open_page(id)
     end
     nav_home = false
     search.query = ""
+    UI.host.go(id)
+end
+
+-- See UI.host, above. go: ask UEVR's list to select a page of ours. sync: hand UEVR the list when it changes, and
+-- follow the page the player picked in it.
+UI.host.go = function(id)
+    if not UI.host.on then return end
+    for i, p in ipairs(visible_pages()) do
+        if p.id == id then pcall(function() uevr.lua.set_panel_page("Halo VR", i) end) end
+    end
+end
+UI.host.sync = function(pages)
+    if UI.host.tried and not UI.host.on then return end
+    local titles = {}
+    for i, p in ipairs(pages) do titles[i] = p.title end
+    local stamp = table.concat(titles, "|")
+    if UI.host.sent ~= stamp then
+        UI.host.tried = true
+        UI.host.on = pcall(function() uevr.lua.set_panel_pages("Halo VR", titles) end)
+        if not UI.host.on then return end
+        UI.host.sent = stamp
+        UI.host.go(nav_cur)   -- the page last left open; UEVR's list answers from the next frame
+        return
+    end
+    local ok, i = pcall(function() return uevr.lua.get_panel_page("Halo VR") end)
+    if ok and type(i) == "number" and pages[i] ~= nil and pages[i].id ~= nav_cur then
+        nav_cur = pages[i].id
+        mstate.page = nav_cur
+        save_state()
+        search.query = ""
+    end
 end
 
 local function draw_header(w)
@@ -4856,8 +5138,9 @@ end
 
 local function draw_body()
     local w = avail_w()
-    local searching = trim(search.query) ~= ""
     local pages = visible_pages()
+    if UI.host.page then UI.host.sync(pages) end
+    local searching = trim(search.query) ~= ""
     local page = page_by_id(nav_cur)
     if page == nil or (page.hidden ~= nil and page.hidden()) then page = pages[1]; nav_cur = page.id end
     local wide = w >= 760 * UI.s
@@ -4869,6 +5152,18 @@ local function draw_body()
     end
     -- Leaving the page, or searching again, ends what a landed jump kept (the room under the page, a hidden row).
     if JUMP.land ~= nil and (searching or JUMP.land.page ~= page.id or nav_home) then JUMP.land = nil end
+
+    -- UEVR's left column lists the pages: no list of our own, only the page (or the search's results).
+    if UI.host.page and UI.host.on then
+        nav_home = false
+        local shown = searching and "search" or page.id
+        if nav_last_page ~= nil and nav_last_page ~= shown and jump == nil then imgui.set_scroll_y(0) end
+        nav_last_page = shown
+        if searching then draw_search_results(); return end
+        if not page.issues then issues.draw() end
+        draw_page_content(page)
+        return
+    end
 
     if not wide then
         local shown = searching and "search" or (nav_home and "" or page.id)
@@ -4922,6 +5217,8 @@ local function draw_page(body_h)
         push_theme()
         push_font(fonts and fonts.body)   -- the whole page and the credits panel; ui_unwind pops it
         if body_h == 0 then UI.credits.window() else UI.credits.shown = false end   -- beside UEVR's window: our own page only
+        UI.host.page = (body_h == 0)   -- UEVR's left column can list our pages only for our own page, not in Script UI
+        UI.uevr.flush()
         local w = avail_w() + UI.scroll_w   -- the header never scrolls
         push_col(COL.ChildBg, C.panel)
         begin_child("##halovr_header", 0, header_h or math.floor(UI.base * 6.5), WF_NO_SCROLLBAR + WF_NO_SCROLL_MOUSE + WF_PADDING)
