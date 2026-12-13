@@ -343,6 +343,10 @@ PassClass g_pass[] = {
 // covered too.
 // Hidden components are NOT looked past: a real wall often takes its collision from a hidden proxy
 // mesh, and skipping those would put the reticule through the wall.
+// ONE KIND OF MESH IS: a gravity lift's or gravity bridge's PUSH ZONE. The lift devices carry their
+// zones as static meshes (cylinders 3 to 6 m in radius, up to the height of the shaft) that block
+// everything and are never drawn. Their components are all named ..._PHY or ..._PHYS
+// (SM_E30_Grav_Lift_Hydro_Entry_Down_Start_PHY), and no other mesh in the game's content is.
 // A shape is looked past by ignoring its owning actor, EXCEPT a shape on a biped or a vehicle:
 // ignoring that actor would ignore its body as well and put the reticule on the wall behind the
 // enemy. A capsule hugs the body, so it is kept: the nearest answer a per-actor ignore list allows.
@@ -386,6 +390,27 @@ ClassVerdict class_verdict(API::UObject* obj) {
     return slot;
 }
 
+// True for a gravity lift's push zone, by the component's name (see above). The answer depends only on
+// the name's text, so it is cached by name index: no string is built while the ray rests on one thing.
+bool is_push_zone(API::UObject* comp) {
+    const API::FName* fn = comp->get_fname();
+    if (fn == nullptr) return false;
+    struct Known { int32_t name_idx = -1; bool zone = false; };
+    static Known known[8];
+    static int   next = 0;
+    const int32_t idx = (int32_t)fn->comparison_index;
+    for (const Known& k : known) if (k.name_idx == idx) return k.zone;
+    const std::wstring n = fn->to_string();
+    auto ends_with = [&n](const wchar_t* tail) {
+        const size_t len = wcslen(tail);
+        return n.size() >= len && _wcsicmp(n.c_str() + (n.size() - len), tail) == 0;
+    };
+    const bool zone = ends_with(L"_PHY") || ends_with(L"_PHYS");
+    known[next] = Known{idx, zone};
+    next = (next + 1) % 8;
+    return zone;
+}
+
 // Once per component class + owner class + reason, at most 24 lines a session, in every build: this
 // is how a player's log names the volume the reticule used to stop on.
 void note_undrawn(API::UObject* comp, API::UObject* owner, const char* what) {
@@ -406,20 +431,21 @@ void note_undrawn(API::UObject* comp, API::UObject* owner, const char* what) {
                          owner != nullptr ? narrow(class_name_of(owner)).c_str() : "(no actor)");
 }
 
-// True when the hit component is a bare collision shape whose owner can be ignored; fills out_owner.
+// True when the hit component is a bare collision shape or a gravity lift's push zone, and its owner
+// can be ignored; fills out_owner.
 bool hit_trace_undrawn(API::UObject* comp, API::UObject** out_owner) {
     if (comp == nullptr || !g_cfg.trace_pass_through) return false;
     API::UObject* owner = comp->get_outer();
     if (owner == nullptr) return false;
-    const ClassVerdict cv = class_verdict(comp);
-    if (!cv.shape) return false;
+    const bool zone = is_push_zone(comp);
+    if (!zone && !class_verdict(comp).shape) return false;
     const ClassVerdict ov = class_verdict(owner);
     if (!ov.actor) return false;   // level-owned: the ignore list takes actors only, so stop here
     if (ov.unit) {
         note_undrawn(comp, owner, "keeping (a biped's or vehicle's own shape)");
         return false;
     }
-    note_undrawn(comp, owner, "looking past collision shape");
+    note_undrawn(comp, owner, zone ? "looking past gravity lift push zone" : "looking past collision shape");
     *out_owner = owner;
     return true;
 }
