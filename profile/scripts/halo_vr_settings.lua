@@ -4347,7 +4347,7 @@ local PAGES = {
     -- the Discord link (ACT.thanks), so "ask here" is one click away.
     { id = "perftips", title = "Troubleshooting", no_reset = true, issues = true,
       blurb = "Frame rate, injection, motion controls, and what to send with a bug report.",
-      sections = { { name = "Quick fixes", items = { ACT.uevr_oneeye, ACT.recenter } },
+      sections = { { name = "Quick fixes", items = { ACT.uevr_oneeye } },
                    { items = { ACT.perftips } }, { name = "Questions and feedback", items = { ACT.thanks } } } },
     { id = "exp", title = "Experimental", blurb_list_only = true,
       blurb = "Features still being tested, each off until you switch it on.",
