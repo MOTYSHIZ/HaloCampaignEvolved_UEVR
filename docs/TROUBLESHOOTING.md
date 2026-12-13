@@ -1,7 +1,9 @@
 # Troubleshooting
 
 The in-game **Halo VR** menu has a **Troubleshooting** page too: frame rate, injection, motion
-controls and what to send with a bug report, with the link to ask for help at its foot.
+controls and what to send with a bug report, with the link to ask for help at its foot. If UEVR's menu
+opens on a different page, pick **Halo VR** at the bottom of its left column (if it isn't listed, tick
+**Show Advanced Options**).
 
 ## Install
 

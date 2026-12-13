@@ -472,7 +472,9 @@ change — which is also what makes it the one file worth keeping a copy of acro
 the next launch), and that is a perfectly good place to be.
 
 **Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press and hold both
-thumbsticks) and pick **Halo VR** in the overlay's left column (under LuaLoader). The menu also shows
+thumbsticks). With the UEVR build that comes with the mod, it opens on the **Halo VR** page. With any
+other UEVR, or if you have moved to another page, pick **Halo VR** at the bottom of the overlay's left
+column (under LuaLoader; if it isn't listed, tick **Show Advanced Options**). The menu also shows
 on your monitor while it is open, so you can use it there with the mouse and keyboard.
 
 - **Pages.** Quick setup (the settings most players change first), Comfort, Height,
