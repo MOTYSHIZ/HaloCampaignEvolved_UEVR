@@ -8,6 +8,11 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace HaloCEVR {
+    // A swap that failed, and could not be undone completely either. The next start finishes undoing it.
+    class UnfinishedSwapException : LauncherException {
+        public UnfinishedSwapException(string message, bool antivirus, Exception inner) : base(message, antivirus, inner) { }
+    }
+
     // Replaces the launcher's own package folder with another release's, with or without the launcher itself. It starts no
     // other program: the download is unpacked here, checked against the package's own list, and moved into place file by
     // file. Windows lets a running exe be renamed but not replaced, so the old files go to a ".previous-" folder that the
@@ -239,8 +244,9 @@ namespace HaloCEVR {
         }
 
         // Old package files out, new ones in. Files the player added to the folder stay where they are, and so does the
-        // launcher unless it is replaced too. Any failure puts everything back.
-        public static void Swap(string folder, string unpacked, string stamp, bool replaceLauncher) {
+        // launcher unless it is replaced too. Any failure puts everything back. `move` is File.Move, or a test's.
+        public static void Swap(string folder, string unpacked, string stamp, bool replaceLauncher, Action<string, string>? move = null) {
+            move ??= File.Move;
             LoadEverything();
 
             var previous = Path.Combine(folder, PreviousPrefix + stamp);
@@ -273,7 +279,7 @@ namespace HaloCEVR {
             void Move(string fromFolder, string toFolder, string rel) {
                 var (from, to) = (Path.Combine(fromFolder, rel), Path.Combine(toFolder, rel));
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                File.Move(from, to);
+                move(from, to);
                 moved.Push((from, to));
             }
 
@@ -285,10 +291,18 @@ namespace HaloCEVR {
                     leaving.Where(r => IsLauncher(r) == launcher).ToList().ForEach(r => Move(folder, previous, r));
                     fresh.Where(r => IsLauncher(r) == launcher).ToList().ForEach(r => Move(unpacked, folder, r));
                 }
-            } catch {
+            } catch (Exception ex) {
+                int stuck = 0;
+
+                // One file that will not move back must not keep the others from it.
                 while (moved.Count > 0) {
                     var (from, to) = moved.Pop();
-                    File.Move(to, from);
+                    stuck += MoveBack(to, from, move) ? 0 : 1;
+                }
+
+                if (stuck > 0) { // `unfinished` stays, for CleanUp
+                    throw new UnfinishedSwapException($"The update failed ({ex.Message.Trim()}), and {stuck} file(s) could not be put back yet. " +
+                                                      $"Close the launcher and start it again: it then puts the previous version back from {Path.GetFileName(previous)}.", LauncherException.IsAntivirus(ex), ex);
                 }
 
                 File.Delete(unfinished);
@@ -296,6 +310,22 @@ namespace HaloCEVR {
             }
 
             File.Delete(unfinished);
+        }
+
+        // Something holding a file, such as an antivirus reading it, mostly lets go within a second.
+        static bool MoveBack(string from, string to, Action<string, string> move) {
+            for (int attempt = 1; ; ++attempt) {
+                try {
+                    move(from, to);
+                    return true;
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                    if (attempt == 5) {
+                        return false;
+                    }
+
+                    Thread.Sleep(200);
+                }
+            }
         }
 
         static bool IsLauncher(string rel) => rel.Equals(LauncherName, StringComparison.OrdinalIgnoreCase);

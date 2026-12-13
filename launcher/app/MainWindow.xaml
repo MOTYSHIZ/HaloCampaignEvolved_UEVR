@@ -538,7 +538,7 @@
                                 <ComboBox ToolTip="{Binding Tooltip}" ItemsSource="{Binding Choices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding Value}"/>
                             </DataTemplate>
                             <DataTemplate x:Key="TextBoxTemplate">
-                                <TextBox ToolTip="{Binding Tooltip}" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged, Delay=500}" Width="150"/>
+                                <TextBox ToolTip="{Binding Tooltip}" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged, Delay=500}" LostFocus="SettingText_LostFocus" Width="150"/>
                             </DataTemplate>
                             <DataTemplate x:Key="CheckBoxTemplate">
                                 <CheckBox ToolTip="{Binding Tooltip}" IsChecked="{Binding ValueAsBool}" Width="150"/>

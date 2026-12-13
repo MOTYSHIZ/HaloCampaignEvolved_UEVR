@@ -25,7 +25,7 @@ namespace HaloCEVR {
         };
 
         readonly Action<GameSetting> m_changed;
-        string m_value;
+        string m_value, m_inForce;
 
         public string Key { get; }
         public string? Tooltip { get; }
@@ -42,7 +42,19 @@ namespace HaloCEVR {
                 m_value = value;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Value)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ValueAsBool)));
-                m_changed(this);
+
+                // An empty box is not saved: UEVR has no empty settings, and the player may only be about to type the new one.
+                if (!string.IsNullOrWhiteSpace(value)) {
+                    m_inForce = value;
+                    m_changed(this);
+                }
+            }
+        }
+
+        // For a box left empty: shows the value that is still in force.
+        public void RestoreIfEmpty() {
+            if (string.IsNullOrWhiteSpace(m_value)) {
+                Value = m_inForce;
             }
         }
 
@@ -59,7 +71,7 @@ namespace HaloCEVR {
 
         public GameSetting(string key, string value, Action<GameSetting> changed) {
             Key = key;
-            m_value = value;
+            m_value = m_inForce = value;
             m_changed = changed;
 
             if (Known.TryGetValue(key, out var known)) {

@@ -49,14 +49,16 @@ namespace HaloCEVR {
     static class ProfileArchive {
         static readonly string[] LeftOut = { "plugins", "sdkdump" };
 
-        public static void Export(string profile, string zip) {
+        // `always` names files that go in whatever folder they are in, and that the export fails without.
+        public static void Export(string profile, string zip, IEnumerable<string>? always = null) {
+            var wanted = new HashSet<string>(always ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
             using var archive = new ZipArchive(new FileStream(zip, FileMode.Create), ZipArchiveMode.Create);
 
             foreach (var file in Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories)) {
                 var rel = Path.GetRelativePath(profile, file);
 
-                if (rel.Split('\\')[..^1].Any(part => LeftOut.Contains(part, StringComparer.OrdinalIgnoreCase))) {
+                if (!wanted.Contains(rel) && rel.Split('\\')[..^1].Any(part => LeftOut.Contains(part, StringComparer.OrdinalIgnoreCase))) {
                     continue;
                 }
 
@@ -66,7 +68,7 @@ namespace HaloCEVR {
                     entry.LastWriteTime = File.GetLastWriteTime(file);
                     using var output = entry.Open();
                     input.CopyTo(output);
-                } catch (IOException) {
+                } catch (IOException) when (!wanted.Contains(rel)) {
                     // a file the running game holds (its log)
                 }
             }
@@ -96,12 +98,13 @@ namespace HaloCEVR {
             return (files, files.Any(f => f.Rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)));
         }
 
-        // What is there now is exported to `backup` first, because an import overwrites files of the same name.
+        // What is there now is exported to `backup` first, because an import overwrites files of the same name: also
+        // the plugins among them, which an export otherwise leaves out.
         public static void Import(string zip, string profile, string backup) {
             var files = Inspect(zip).Files;
 
             if (Directory.Exists(profile)) {
-                Export(profile, backup);
+                Export(profile, backup, files.Select(f => f.Rel));
             }
 
             using var archive = OpenZip(zip);

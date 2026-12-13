@@ -15,6 +15,7 @@ namespace HaloCEVR {
         public ProfileState State;
         public List<string> Differing = new();
         public List<string> Missing = new();
+        public int PlayerFiles;          // NoMod: how many of the player's own files are there all the same
         public string InstalledFrom = ""; // the release that installed it, when the launcher did
     }
 
@@ -45,6 +46,7 @@ namespace HaloCEVR {
 
             if (!File.Exists(Path.Combine(profile, "plugins", "halo_vr.dll"))) {
                 check.State = ProfileState.NoMod;
+                check.PlayerFiles = ListUserOwned(profile).Count;
                 return check;
             }
 

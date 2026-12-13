@@ -165,7 +165,7 @@ namespace HaloCEVR {
             Check(Profile.Check(profile, package.Mod).State == ProfileState.Ours && !Directory.Exists(profile + ".installing-4") && !Directory.Exists(profile + ".replaced-4"));
 
             File.Delete(Path.Combine(profile, "plugins", "halo_vr.dll"));
-            Check(Profile.Check(profile, package.Mod).State == ProfileState.NoMod);
+            Check(Profile.Check(profile, package.Mod) is { State: ProfileState.NoMod, PlayerFiles: > 0 });
         }
 
         static void Packages(string root) {
@@ -234,9 +234,16 @@ namespace HaloCEVR {
             public readonly Dictionary<string, Func<HttpResponseMessage>> Answers = new();
             public readonly List<string> Asked = new();
 
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) {
+            public bool Silent; // never answers
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) {
                 Asked.Add(request.RequestUri!.AbsoluteUri);
-                return Task.FromResult(Answers.TryGetValue(request.RequestUri.AbsoluteUri, out var answer) ? answer() : new HttpResponseMessage(HttpStatusCode.NotFound));
+
+                if (Silent) {
+                    await Task.Delay(Timeout.Infinite, cancel);
+                }
+
+                return (Answers.TryGetValue(request.RequestUri.AbsoluteUri, out var answer) ? answer() : new HttpResponseMessage(HttpStatusCode.NotFound));
             }
 
             public void Redirect(string from, string to) => Answers[from] = () => {
@@ -271,6 +278,11 @@ namespace HaloCEVR {
             Check(Try(Offer(Sha(bytes), bytes.Length), w => { w.Redirect(url, "http://github.com/x"); w.Serve("http://github.com/x", bytes); })?.Contains("not GitHub") == true);
             Check(Try(Offer(Sha(bytes), bytes.Length), w => w.Redirect(url, url))?.Contains("too many") == true);
             Check(Try(Offer(Sha(bytes), bytes.Length), w => w.Answers[url] = () => new HttpResponseMessage(HttpStatusCode.Forbidden))?.Contains("limiting") == true);
+            var silent = new FakeGitHub { Silent = true };
+            using (var feed = new ReleaseFeed(silent) { AnswerLimit = TimeSpan.FromMilliseconds(50) }) {
+                Check(Fails(() => feed.Download(Offer(Sha(bytes), bytes.Length), file, null, CancellationToken.None))?.Contains("in time") == true);
+            }
+
             Check(!File.Exists(file));
         }
 
@@ -449,6 +461,26 @@ namespace HaloCEVR {
             Updater.CleanUp(folder);
             Check(!Directory.Exists(Path.Combine(folder, ".previous-1")));
 
+            // The same, and one file will not go back either: the others do, and the next start does the rest.
+            string backend = Path.Combine(folder, "UEVR", "UEVRBackend.dll"), nullifier = Path.Combine(folder, "UEVR", "UEVRPluginNullifier.dll");
+            string? stuck = null;
+
+            try {
+                Updater.Swap(folder, next, "1b", true, (from, to) => {
+                    if (from == nullifier || to == backend) {
+                        throw new IOException("held");
+                    }
+
+                    File.Move(from, to);
+                });
+            } catch (UnfinishedSwapException ex) {
+                stuck = ex.Message;
+            }
+
+            Check(stuck?.Contains("1 file(s)") == true && !File.Exists(backend) && File.Exists(nullifier) && File.Exists(Path.Combine(folder, "HaloCEVRLauncher.exe")));
+            Check(Updater.CleanUp(folder)?.Contains("put back") == true && Package.Open(folder).ReleaseTag == "v1" && Package.Open(next).ReleaseTag == "v2");
+            Check(!Directory.Exists(Path.Combine(folder, ".previous-1b")));
+
             // The program dies half way: the next start puts the old files back.
             var previous = Path.Combine(folder, ".previous-2");
             Put(Path.Combine(previous, "SWAP-NOT-FINISHED"), "");
@@ -494,6 +526,13 @@ namespace HaloCEVR {
             var evil = Path.Combine(root, "evil.zip");
             Zip(evil, ("../evil.txt", "1"));
             Check(Fails(() => { ProfileArchive.Inspect(evil); }) != null);
+
+            // A plugin the import overwrites is in the backup, others are not.
+            Put(Path.Combine(profile, "plugins", "p.dll"), "old");
+            var withPlugin = Path.Combine(root, "e", "backup3.zip");
+            ProfileArchive.Import(wrapped, profile, withPlugin);
+            var saved = ProfileArchive.Inspect(withPlugin).Files.Select(f => f.Rel).ToList();
+            Check(File.ReadAllText(Path.Combine(profile, "plugins", "p.dll")) == "1" && saved.Contains("plugins\\p.dll") && !saved.Contains("plugins\\halo_vr.dll"));
             Put(Path.Combine(root, "not.zip"), "hello");
             Check(Fails(() => { ProfileArchive.Inspect(Path.Combine(root, "not.zip")); })?.Contains("not a ZIP") == true);
 

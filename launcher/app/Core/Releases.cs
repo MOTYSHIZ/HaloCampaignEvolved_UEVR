@@ -37,6 +37,8 @@ namespace HaloCEVR {
 
         readonly HttpClient m_http;
 
+        public TimeSpan AnswerLimit { get; init; } = TimeSpan.FromSeconds(60); // for GitHub to begin its answer
+
         public ReleaseFeed(HttpMessageHandler? handler = null) {
             m_http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(20) }) {
                 Timeout = Timeout.InfiniteTimeSpan, // each request below has its own limit
@@ -190,9 +192,13 @@ namespace HaloCEVR {
                 }
 
                 HttpResponseMessage response;
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                limit.CancelAfter(AnswerLimit);
 
                 try {
-                    response = await m_http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancel);
+                    response = await m_http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+                } catch (OperationCanceledException) when (!cancel.IsCancellationRequested) {
+                    throw new LauncherException("GitHub did not answer in time. Try again.");
                 } catch (HttpRequestException ex) {
                     throw new LauncherException("GitHub could not be reached. Check your connection and try again.", false, ex);
                 }

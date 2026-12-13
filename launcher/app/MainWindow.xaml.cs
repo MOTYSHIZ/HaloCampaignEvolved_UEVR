@@ -169,6 +169,8 @@ namespace HaloCEVR {
 
         bool InVr => m_running is { } game && (game.Pid == m_vrPid || UevrLink.Read()?.Pid == game.Pid);
 
+        bool m_shownInVr; // what the status line last had to go by
+
         // Once a second, and after anything that changes what can be pressed.
         void Refresh() {
             var before = m_running;
@@ -190,6 +192,15 @@ namespace HaloCEVR {
             bool idle = m_busy.Length == 0 && m_package != null && !m_restart;
             bool running = m_running != null;
             bool vr = running && InVr;
+
+            // Put into VR by something else than this launcher, which says so itself.
+            if (vr != m_shownInVr) {
+                m_shownInVr = vr;
+
+                if (vr && m_busy.Length == 0) {
+                    SayReady();
+                }
+            }
 
             (m_launch.Content, m_action) = MainButton.State(m_busy, m_restart, running, vr ? DateTime.Now - m_vrSince : null, idle, Chosen != null);
             m_launch.IsEnabled = m_action != MainAction.None;
@@ -320,12 +331,13 @@ namespace HaloCEVR {
 
             try {
                 await Injection.Run(m_package!, pid, m_log.Write);
-            } catch (LauncherException ex) when (ex.Message.Contains("Access is denied")) {
+            } catch (LauncherException ex) when (ex.Message.Contains("(5)")) { // access denied, by its number: the words are in Windows' language
                 throw new LauncherException(ex.Message + "\n\nIf the game runs as administrator, close it and start it normally.", false, ex);
             }
 
             m_vrPid = pid;
             m_vrSince = DateTime.Now;
+            Refresh();
             bool reported = false;
 
             for (int i = 0; i < 100 && !reported; ++i) {
@@ -372,6 +384,8 @@ namespace HaloCEVR {
                     await process.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token);
                 } catch (ArgumentException) {
                     // already gone
+                } catch (OperationCanceledException) {
+                    throw new LauncherException("The game was told to close, but is still there after 10 seconds. Give it a moment. If it stays, end HaloCampaignEvolved.exe in Task Manager, or restart the PC.");
                 }
 
                 m_vrPid = 0; // closed on purpose, so not "it closed while it was starting"
@@ -461,12 +475,23 @@ namespace HaloCEVR {
                 return true;
             }
 
+            bool keep = check.PlayerFiles > 0 || m_diagnostic != null;
+
             if (check.State != ProfileState.Different) {
-                await InstallProfile(false);
+                if (check.PlayerFiles > 0 &&
+                    PromptDialog.Show(this, "The mod is missing from your UEVR profile",
+                        "Your settings or calibration are there, but the mod itself (halo_vr.dll) is not. If you did not remove it, your antivirus may have: check its quarantine.\n\n" +
+                        $"Installing {package.ReleaseTag} puts the mod back. Your current profile is renamed and kept, never deleted.",
+                        new[] { "Install " + package.ReleaseTag, "Cancel" }, KeepOption, ref keep) != 0) {
+                    Say("Not launched.");
+                    return false;
+                }
+
+                await InstallProfile(keep);
                 return true;
             }
 
-            bool keep = m_diagnostic != null;
+            keep = m_diagnostic != null;
             var answer = PromptDialog.Show(this, "A different version of the mod is installed",
                 $"The mod in your UEVR profile is {(check.InstalledFrom.Length > 0 ? check.InstalledFrom : "another version")}; this launcher carries {package.ReleaseTag}. " +
                 "A fresh install is recommended with every release: your current profile is renamed and kept, never deleted.\n\n" +
@@ -661,6 +686,11 @@ namespace HaloCEVR {
                 try {
                     using var feed = NewFeed();
                     await Updater.Update(feed, release, Folder, Stamp, replaceLauncher, progress, m_cancel.Token);
+                } catch (UnfinishedSwapException ex) {
+                    SayUpdate("");
+                    m_blocked = ex.Message;
+                    m_restart = true; // the next start puts the rest back
+                    throw;
                 } catch {
                     SayUpdate("Nothing was changed.");
                     throw;
@@ -733,12 +763,24 @@ namespace HaloCEVR {
                 var (files, hasDll) = await Task.Run(() => ProfileArchive.Inspect(dialog.FileName));
                 var text = $"{files.Count} files are copied over the ones of the same name in your UEVR profile, your settings and calibration included. What is there now is exported first, so you can bring it back.";
 
+                var state = (await Task.Run(() => Profile.Check(ProfileFolder, m_package!.Mod))).State;
+                bool installFirst = state is ProfileState.Absent or ProfileState.NoMod;
+
+                if (installFirst) {
+                    text += $"\n\nThe mod is not in your UEVR profile yet, so {m_package!.ReleaseTag} is installed first.";
+                }
+
                 if (hasDll) {
                     text += "\n\nThis ZIP also holds a DLL (a plugin), which is a program that will run inside the game. Only import one from someone you trust.";
                 }
 
                 if (PromptDialog.Show(this, "Import " + Path.GetFileName(dialog.FileName) + "?", text, "Import", "Cancel") != 0) {
                     return;
+                }
+
+                // Launching would otherwise install the mod afresh, and set the imported files aside.
+                if (installFirst) {
+                    await InstallProfile(true);
                 }
 
                 var backup = Path.Combine(exported, $"HaloCampaignEvolved-{Stamp}-before-import.zip");
@@ -780,6 +822,13 @@ namespace HaloCEVR {
                 }
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 m_settingsNote.Text = "Not saved: " + ex.Message;
+            }
+        }
+
+        void SettingText_LostFocus(object sender, RoutedEventArgs e) {
+            if (sender is TextBox { DataContext: GameSetting setting } box) {
+                box.GetBindingExpression(TextBox.TextProperty)?.UpdateSource(); // what was typed a moment ago
+                setting.RestoreIfEmpty();
             }
         }
 
