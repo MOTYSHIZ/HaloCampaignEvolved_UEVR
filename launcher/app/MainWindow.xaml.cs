@@ -36,6 +36,7 @@ namespace HaloCEVR {
         (int Pid, string Image)? m_running;
         int m_vrPid;                      // the game this launcher put into VR
         DateTime m_vrSince;
+        MainAction m_action;              // what the big button does now
         string m_busy = "";               // what the big button says while something is under way
         bool m_restart;                   // updated: this program is the old one
         CancellationTokenSource? m_cancel; // of the launch being waited for, or of the download
@@ -190,9 +191,9 @@ namespace HaloCEVR {
             bool running = m_running != null;
             bool vr = running && InVr;
 
-            m_launch.Content = m_restart ? "Close launcher" : m_busy.Length > 0 ? m_busy : vr ? "Playing in VR" : running ? "Enter VR" : "Launch";
-            m_launch.IsEnabled = m_restart || (idle && !vr && (running || Chosen != null));
-            m_quitGame.Visibility = running && m_busy.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            (m_launch.Content, m_action) = MainButton.State(m_busy, m_restart, running, vr ? DateTime.Now - m_vrSince : null, idle, Chosen != null);
+            m_launch.IsEnabled = m_action != MainAction.None;
+            m_quitGame.Visibility = running && !vr && m_busy.Length == 0 ? Visibility.Visible : Visibility.Collapsed; // in VR the big button does it
             m_gameBox.IsEnabled = m_browse.IsEnabled = m_detect.IsEnabled = m_busy.Length == 0 && !running && !m_restart;
             m_waitForMenu.IsEnabled = m_busy.Length == 0;
 
@@ -240,12 +241,11 @@ namespace HaloCEVR {
         // ------------------------------------------------------------------------------------------ launch and VR
 
         async void Launch_Click(object sender, RoutedEventArgs e) {
-            if (m_restart) {
-                Close();
-            } else if (m_running != null) {
-                await EnterRunningGame();
-            } else {
-                await Busy("Starting...", "The game could not be started.", LaunchGame);
+            switch (m_action) {
+                case MainAction.Launch: await Busy("Starting...", "The game could not be started.", LaunchGame); break;
+                case MainAction.EnterVr: await EnterRunningGame(); break;
+                case MainAction.QuitGame: await QuitGame(); break;
+                case MainAction.CloseLauncher: Close(); break;
             }
         }
 
@@ -349,9 +349,12 @@ namespace HaloCEVR {
             }
         }
 
-        async void QuitGame_Click(object sender, RoutedEventArgs e) {
+        async void QuitGame_Click(object sender, RoutedEventArgs e) => await QuitGame();
+
+        async Task QuitGame() {
             if (m_running is not { } game ||
-                PromptDialog.Show(this, "Quit the game?", "Halo: Campaign Evolved closes at once. Anything since your last checkpoint is lost.", "Quit game", "Cancel") != 0) {
+                PromptDialog.Show(this, "Quit the game?", "Halo: Campaign Evolved closes at once. Anything since your last checkpoint is lost.", "Quit game", "Cancel") != 0 ||
+                m_running?.Pid != game.Pid) { // it closed by itself meanwhile
                 return;
             }
 
@@ -371,6 +374,7 @@ namespace HaloCEVR {
                     // already gone
                 }
 
+                m_vrPid = 0; // closed on purpose, so not "it closed while it was starting"
                 Say("The game is closed. Press Launch to play again.");
             });
         }

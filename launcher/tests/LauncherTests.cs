@@ -502,6 +502,17 @@ namespace HaloCEVR {
             Check(LauncherSettings.Load(root) is { Game: @"C:\Halo", GameFolders: { Length: 1 }, WaitForMenu: true, KeepProfileFor: "abc" } && LauncherSettings.Load(Path.Combine(root, "none")).Game == "");
         }
 
+        static void BigButton() {
+            (string, MainAction) In(double seconds, string busy = "", bool restart = false) => MainButton.State(busy, restart, true, TimeSpan.FromSeconds(seconds), !restart && busy == "", true);
+            Check(MainButton.State("", false, false, null, true, true) == ("Launch", MainAction.Launch));
+            Check(MainButton.State("", false, false, null, true, false).Action == MainAction.None && MainButton.State("", false, false, null, false, true).Action == MainAction.None);
+            Check(MainButton.State("", false, true, null, true, true) == ("Enter VR", MainAction.EnterVr));
+            Check(MainButton.State("", true, false, null, false, true) == ("Close launcher", MainAction.CloseLauncher));
+            Check(MainButton.State("Starting...", false, false, null, false, true) == ("Starting...", MainAction.None));
+            Check(In(0).Item2 == MainAction.None && In(2.9).Item2 == MainAction.None && In(-5).Item2 == MainAction.None);
+            Check(In(3) == ("Quit game", MainAction.QuitGame) && In(60, restart: true).Item2 == MainAction.QuitGame && In(60, "Closing...").Item2 == MainAction.None);
+        }
+
         static int Main() {
             var root = Path.Combine(Path.GetTempPath(), "halocevr-launcher-tests-" + Guid.NewGuid().ToString("N"));
 
@@ -509,6 +520,7 @@ namespace HaloCEVR {
                 Paths();
                 Lists();
                 ReleaseLists();
+                BigButton();
 
                 foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config }) {
                     var folder = Path.Combine(root, test.Method.Name);
