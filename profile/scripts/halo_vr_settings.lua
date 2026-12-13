@@ -1,7 +1,7 @@
 -- halo_vr_settings.lua -- in-game settings menus for the Halo: Campaign Evolved VR mod.
 --
 -- One page in the UEVR overlay, "Halo VR" in its left column (uevr.lua.add_script_panel; a UEVR without
--- that draws the same page under Script UI). A header (title, the mod's state, tabs) over five tabs:
+-- that draws the same page under Script UI). The mod's own UEVR build opens on it. A header (title, the mod's state, tabs) over five tabs:
 --   Controls      the mod's own actions, rebound by capture.
 --   Settings      every player-facing setting, one page per catalog section (plus Manual reload);
 --                 saves to halo_vr_user.cfg, so changes survive updates and apply in ~2 s.
@@ -4941,6 +4941,9 @@ do
         uevr.lua.add_script_panel("Halo VR", function() draw_page(0) end)
     end)
     page_registered = ok
+    -- The page UEVR's menu opens on. Only the mod's own UEVR build has this call; on any other the pcall fails quietly
+    -- and the player picks "Halo VR" in the left column.
+    if ok then pcall(function() uevr.lua.set_opening_panel("Halo VR") end) end
 end
 
 if not page_registered then
