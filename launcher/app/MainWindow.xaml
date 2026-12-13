@@ -84,7 +84,7 @@
         <!-- The one loud thing in the window. -->
         <Style x:Key="LaunchButton" TargetType="{x:Type Button}">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Height" Value="76" />
+            <Setter Property="Height" Value="88" />
             <Setter Property="FontSize" Value="28" />
             <Setter Property="FontFamily" Value="{StaticResource BrandHeadingFont}" />
             <Setter Property="FontWeight" Value="SemiBold" />

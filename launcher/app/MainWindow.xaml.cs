@@ -281,6 +281,7 @@ namespace HaloCEVR {
             int pid = await WaitForGame(game, m_cancel.Token);
             m_log.Write("game process: " + pid);
             m_cancelLaunch.Visibility = m_direct.Visibility = Visibility.Collapsed;
+            Refresh(); // knows about the game before anything is said about it
 
             if (m_waitForMenu.IsChecked == true) {
                 Say("The game is starting. When it reaches the main menu, press Enter VR or Ctrl+Shift+F9.");
@@ -340,6 +341,10 @@ namespace HaloCEVR {
             for (int i = 0; i < 100 && !reported; ++i) {
                 reported = UevrLink.Read()?.Pid == pid;
                 await Task.Delay(100);
+            }
+
+            if (await Task.Run(Game.FindRunning) == null) {
+                throw new LauncherException("The game closed while it was starting. If it happens again, tick \"Wait for the main menu before entering VR\" and launch once more.");
             }
 
             m_log.Write(reported ? "UEVR is running in the game" : "UEVR was loaded, but has not reported itself yet");
@@ -473,7 +478,7 @@ namespace HaloCEVR {
             SayUpdate("Asking GitHub...");
 
             try {
-                using var feed = new ReleaseFeed();
+                using var feed = NewFeed();
                 ShowReleases(await feed.List(CancellationToken.None));
             } catch (Exception ex) {
                 m_log.Write("update check: " + (ex is LauncherException ? ex.Message : ex.ToString()));
@@ -519,11 +524,15 @@ namespace HaloCEVR {
 
             if (PromptDialog.Show(this, $"{item.Action}: {release.Tag}",
                     $"Downloads {release.Bytes / 1048576.0:0} MB from GitHub, replaces this launcher and its UEVR, and installs the mod fresh. " +
-                    "Your current profile is renamed and kept, never deleted.", new[] { item.Action, "Cancel" }, KeepOption, ref keep) != 0) {
-                return;
+                    "Your current profile is renamed and kept, never deleted.", new[] { item.Action, "Cancel" }, KeepOption, ref keep) == 0) {
+                await InstallRelease(release, keep);
             }
+        }
 
-            await Busy("Updating...", "The update was not installed.", async () => {
+        internal Func<ReleaseFeed> NewFeed = () => new ReleaseFeed();
+
+        internal Task InstallRelease(Release release, bool keep) =>
+            Busy("Updating...", "The update was not installed.", async () => {
                 m_cancel = new CancellationTokenSource();
                 m_progress.Value = 0;
                 m_download.Visibility = Visibility.Visible;
@@ -538,7 +547,7 @@ namespace HaloCEVR {
                 });
 
                 try {
-                    using var feed = new ReleaseFeed();
+                    using var feed = NewFeed();
                     await Updater.Update(feed, release, Folder, Stamp, progress, m_cancel.Token);
                 } catch {
                     SayUpdate("Nothing was changed.");
@@ -563,7 +572,6 @@ namespace HaloCEVR {
 
                 Say($"{release.Tag} is installed. Close the launcher, then start it again to play.");
             });
-        }
 
         void CancelDownload_Click(object sender, RoutedEventArgs e) => m_cancel?.Cancel();
 

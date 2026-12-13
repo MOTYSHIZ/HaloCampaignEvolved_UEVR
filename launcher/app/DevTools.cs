@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
@@ -10,8 +12,9 @@ using System.Windows.Media.Imaging;
 
 namespace HaloCEVR {
     // Pictures of the window without a player, for checking the layout. Compiled out of every release.
-    //   HaloCEVRLauncher.exe --render <out.png> --folder <package> [--profile <folder>] [--releases <GitHub answer.json>]
+    //   HaloCEVRLauncher.exe --render <out.png> --folder <package> [--profile <folder>] [--releases <GitHub answer.json>|live]
     //                        [--tab settings|trouble] [--prompt]
+    //                        [--update <package.zip>]   the whole update, with the ZIP served from disk instead of GitHub
     static class DevTools {
         public static bool Run(string[] args) {
             string? Value(string name) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
@@ -24,15 +27,28 @@ namespace HaloCEVR {
             window.Folder = Path.GetFullPath(Value("--folder") ?? window.Folder);
             window.ProfileFolder = Path.GetFullPath(Value("--profile") ?? window.ProfileFolder);
             window.Show();
-            _ = Render(window, picture, Value("--releases"), Value("--tab"), args.Contains("--prompt"));
+            _ = Render(window, picture, Value("--releases"), Value("--tab"), args.Contains("--prompt"), Value("--update"));
             return true;
         }
 
-        static async Task Render(MainWindow window, string picture, string? releases, string? tab, bool prompt) {
+        class FromDisk : HttpMessageHandler {
+            public string File = "";
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) =>
+                Task.FromResult(new HttpResponseMessage { Content = new StreamContent(System.IO.File.OpenRead(File)) });
+        }
+
+        static async Task Render(MainWindow window, string picture, string? releases, string? tab, bool prompt, string? update) {
             await Task.Delay(4000);
 
+            if (update != null) {
+                window.NewFeed = () => new ReleaseFeed(new FromDisk { File = update });
+                await window.InstallRelease(new Release("rehearsal", DateTime.UtcNow, false, "HaloCEVR-Launcher.zip",
+                    "https://github.com/rehearsal", Manifest.HashFile(update), new FileInfo(update).Length), true);
+            }
+
             if (releases != null) {
-                window.ShowReleases(ReleaseFeed.Parse(File.ReadAllBytes(releases)));
+                window.ShowReleases(releases == "live" ? await new ReleaseFeed().List(CancellationToken.None) : ReleaseFeed.Parse(File.ReadAllBytes(releases)));
             }
 
             if (tab != null) {
