@@ -12,7 +12,7 @@
         FontFamily="{DynamicResource MaterialDesignFont}"
         Title="Halo: Campaign Evolved VR"
         Loaded="Window_Loaded" Closing="Window_Closing" ContentRendered="Window_ContentRendered"
-        Width="1080" Height="940" MinWidth="760" MinHeight="480" ResizeMode="CanResizeWithGrip" Icon="/launcher.ico"
+        Width="1233" Height="940" MinWidth="760" MinHeight="480" ResizeMode="CanResizeWithGrip" Icon="/launcher.ico"
         WindowStartupLocation="CenterScreen" StateChanged="Window_StateChanged">
     <!-- The window draws its own title bar; Windows still moves, resizes, snaps and maximizes it. -->
     <WindowChrome.WindowChrome>
@@ -318,9 +318,9 @@
         <!-- Left: what the launcher does, and the tabs under it. Right: about this build. The bars between them can be dragged. -->
         <Grid Margin="8,2,8,8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="m_leftColumn" Width="3*" MinWidth="440" />
+                <ColumnDefinition x:Name="m_leftColumn" Width="794*" MinWidth="440" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition x:Name="m_rightColumn" Width="1*" MinWidth="220" />
+                <ColumnDefinition x:Name="m_rightColumn" Width="413*" MinWidth="220" />
             </Grid.ColumnDefinitions>
 
             <Grid x:Name="m_left" SizeChanged="Left_SizeChanged">
