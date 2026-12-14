@@ -332,7 +332,7 @@ struct Shown {           // a third-person part made visible
     double loc_base[3] = {}; bool have_loc = false;
     bool led_by_body = false;   // a follower of the Body's pose when found: the chest pose leads it instead
     bool piece = false;         // an armour piece on one of the Body's sockets
-    std::wstring socket;
+    std::wstring socket; double rel[9] = {0, 0, 0, 0, 0, 0, 1, 1, 1};   // its home on the Body (piece_home)
     bool led = false, moved = false;   // pointed at our pose / re-hung on it (each undone on stand-down)
     bool leg = false;                  // a piece on a leg socket (tpbodylegs=0 hides it)
     bool shell = false;                // the shield shell: see-through, so it never casts while hidden
@@ -397,7 +397,7 @@ struct State {
     double body_loc_base[3] = {}; bool have_body_loc = false;
     float fwd_applied = 0.0f;           // the offset currently written
     int   shadow_applied = -1;
-    ULONGLONG next_try = 0, next_keep = 0, applied_at = 0;
+    ULONGLONG next_try = 0, next_keep = 0, applied_at = 0, pose_lost_at = 0;
     int   tries = 0, reasserts = 0, repoints = 0, checks_logged = 0;   // repoints: its own count, or re-shows use up the log
     // The chest pose (tpbodyik): our PoseableMeshComponent, leading the shown body in the Body's place.
     TrackedObject pose;
@@ -671,6 +671,69 @@ bool skips_bone_physics(API::UObject* c) {
 
 namespace { void clips_restart(); }   // tpbodyclips (dev)
 
+// WHERE EACH ARMOUR PIECE BELONGS. The game hangs them on the Body's sockets once, when it makes them, and we re-hang them
+// on our pose. A mission restart or a checkpoint can destroy our pose with the pieces still on it: the engine then hangs
+// them on the Body itself, no socket, wherever they were. So a piece's own say is not enough: its socket and place there
+// are remembered from when the game had hung it, by object, and by mesh for a new biped's.
+struct PieceHome { TrackedObject o; std::wstring mesh, socket; double rel[9] = {}; };   // rel: location, rotation, scale
+PieceHome g_homes[48]; int g_homes_n = 0, g_homes_next = 0;
+
+const wchar_t* const kRelProps[3] = {L"RelativeLocation", L"RelativeRotation", L"RelativeScale3D"};
+bool no_socket(const std::wstring& s) { return s.empty() || s == L"None"; }
+
+// The piece's home: as the game has it now, else as remembered, else by its mesh's name (SM_Spartans_Knee_L_MkIV_Chief sits
+// on Knee_L). False = not known.
+bool piece_home(API::UObject* c, API::UObject* body, const std::wstring& mesh, std::wstring* socket, double rel[9], const char** from) {
+    const std::wstring now = socket_name(c);
+    PieceHome* own = nullptr; PieceHome* like = nullptr;
+    for (int i = 0; i < g_homes_n; ++i) {
+        auto& h = g_homes[i];
+        if (h.o.get() == c) own = &h;
+        if (h.mesh == mesh) like = &h;
+    }
+    if (!no_socket(now)) {
+        double r[9]; bool ok = true;
+        for (int k = 0; k < 3; ++k) ok = read_vec(c, kRelProps[k], r + 3 * k) && ok;
+        if (!ok) return false;
+        if (own == nullptr) {
+            if (g_homes_n < 48) own = &g_homes[g_homes_n++];
+            else { own = &g_homes[g_homes_next]; g_homes_next = (g_homes_next + 1) % 48; }
+            own->o.set(c);
+        }
+        own->mesh = mesh; own->socket = now;
+        for (int k = 0; k < 9; ++k) own->rel[k] = r[k];
+        *from = "";
+    } else if (own != nullptr) *from = " (remembered)";
+    else if (like != nullptr) { own = like; *from = " (as the same piece before)"; }
+    else {
+        const size_t a = mesh.find(L"Spartan"), b = mesh.find(L"_MkIV");
+        const size_t k = a != std::wstring::npos ? mesh.find(L'_', a) : std::wstring::npos;
+        if (k == std::wstring::npos || b == std::wstring::npos || b <= k + 1) return false;
+        const std::wstring bone = mesh.substr(k + 1, b - k - 1);
+        if (bone_index(body, bone.c_str()) < 0) return false;
+        *socket = bone;
+        for (int i = 0; i < 9; ++i) rel[i] = i < 6 ? 0.0 : 1.0;
+        *from = " (by its mesh's name)";
+        return true;
+    }
+    *socket = own->socket;
+    for (int k = 0; k < 9; ++k) rel[k] = own->rel[k];
+    return true;
+}
+
+// Hang a piece on `parent` at its home. Its own relative place is written first (the attach then moves it there).
+bool piece_hang(API::UObject* c, API::UObject* parent, const Shown& sh) {
+    for (int k = 0; k < 3; ++k) {
+        auto* d = c->get_property_data<double>(kRelProps[k]);
+        if (d == nullptr || IsBadReadPtr(d, sizeof(double) * 3)) return false;
+        for (int a = 0; a < 3; ++a) d[a] = sh.rel[3 * k + a];
+    }
+    return attach_to(c, parent, sh.socket, kKeepRelative);
+}
+bool piece_at_home(API::UObject* c, API::UObject* parent, const Shown& sh) {
+    return attach_parent(c) == parent && socket_name(c) == sh.socket;
+}
+
 // Hand the shown body back to the Body and remove the pose.
 void pose_remove(const char* why) {
     body_bones_sync(false);   // the parts follow the Body again from here
@@ -680,9 +743,11 @@ void pose_remove(const char* why) {
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get();
-        if (c != nullptr && body != nullptr && pc != nullptr) {
-            if (sh.led && leader_index(c) == s.pose.index && set_leader(c, body)) ++nl;
-            if (sh.moved && attach_parent(c) == pc && attach_to(c, body, sh.socket, kKeepRelative)) ++nm;
+        if (c != nullptr && body != nullptr) {
+            if (pc != nullptr && sh.led && leader_index(c) == s.pose.index && set_leader(c, body)) ++nl;
+            // On our pose, or on the Body where the engine left it when the game destroyed our pose.
+            auto* par = sh.moved ? attach_parent(c) : nullptr;
+            if (par != nullptr && (par == pc || par == body) && !piece_at_home(c, body, sh) && piece_hang(c, body, sh)) ++nm;
         }
         sh.led = sh.moved = false;
     }
@@ -762,7 +827,7 @@ bool pose_create() {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
         if (sh.led_by_body && set_leader(c, pc) && leader_index(c) == t.index) { sh.led = true; ++nl; }
-        if (sh.piece && attach_to(c, pc, sh.socket, kKeepRelative)) { sh.moved = true; ++nm; }
+        if (sh.piece && piece_hang(c, pc, sh)) { sh.moved = true; ++nm; }
     }
     if (nl == 0) { pose_remove("no follower took the new leader"); return fail("SetLeaderPoseComponent did not take"); }
     s.st = {};
@@ -1809,7 +1874,7 @@ void pose_keep() {
             if (no_bone_physics(c)) ++physics;
             if (witness == nullptr) witness = c;
         }
-        if (sh.moved && attach_parent(c) != pc && attach_to(c, pc, sh.socket, kKeepRelative)) ++rehung;
+        if (sh.moved && !piece_at_home(c, pc, sh) && piece_hang(c, pc, sh)) ++rehung;
     }
     relead += s.st_relead; s.st_relead = 0;
     if ((relead > 0 || rehung > 0 || physics > 0) && s.repoints++ < 8)
@@ -2180,6 +2245,12 @@ void gun_shadows_find(API::UObject* gun) {
         for (int i = 0; i < list->num; ++i) take(list->data[i]);
 }
 
+// The scale a first-person part goes back to. One still scaled away by us (a stand-down that missed it) is full size.
+void read_shown_scale(API::UObject* c, double out[3]) {
+    const double ours[3] = {kHiddenScale, kHiddenScale, kHiddenScale};
+    if (!read_vec(c, L"RelativeScale3D", out) || near3(out, ours, 1e-4)) out[0] = out[1] = out[2] = 1.0;
+}
+
 // Find the parts and change them. False = not this tick (logged once per few tries).
 bool apply() {
     State n{};
@@ -2199,7 +2270,7 @@ bool apply() {
             if (n.nh < kMaxParts) {
                 auto& h = n.hidden[n.nh]; h.o.set(pt[i]);
                 if (!h.o.empty()) {
-                    read_vec(pt[i], L"RelativeScale3D", h.scale_was);
+                    read_shown_scale(pt[i], h.scale_was);
                     h.have_loc = read_vec(pt[i], L"RelativeLocation", h.loc_was);
                     ++n.nh;
                 }
@@ -2245,7 +2316,7 @@ bool apply() {
         const std::wstring cn = class_name_of(c);
         auto* par = attach_parent(c);
         if (cn == L"BPC_PAWN_StaticMesh_C") {
-            if (n.nh < kMaxParts) { auto& h = n.hidden[n.nh]; h.o.set(c); if (!h.o.empty()) { read_vec(c, L"RelativeScale3D", h.scale_was); ++n.nh; } }
+            if (n.nh < kMaxParts) { auto& h = n.hidden[n.nh]; h.o.set(c); if (!h.o.empty()) { read_shown_scale(c, h.scale_was); ++n.nh; } }
             continue;
         }
         bool show = false, on_root = false;
@@ -2261,12 +2332,15 @@ bool apply() {
         } else if (par == broot) {
             API::get()->log_info("%s root part %-30ls %ls left as it is", kTag, cn.c_str(), fname_of(c).c_str());
         } else if (par == body && cn == L"BPC_StaticMesh_C") {
-            const std::wstring m = static_mesh_name(c), sk = socket_name(c);
+            const std::wstring m = static_mesh_name(c);
             const bool mine = owned_by(c, actor);
-            show = mine && piece_wanted(m, sk);
+            std::wstring sk; double rel[9]; const char* from = " (no home known: not shown)";
+            const bool home = mine && piece_home(c, body, m, &sk, rel, &from);
+            show = home && piece_wanted(m, sk);
+            if (show && n.ns < kMaxParts) { n.shown[n.ns] = Shown{}; n.shown[n.ns].socket = sk; for (int k = 0; k < 9; ++k) n.shown[n.ns].rel[k] = rel[k]; }
             // The helmet stays invisible, but casts your head's shadow under tpbodyshadow=2.
             if (mine && lower(m).find(L"helmet") != std::wstring::npos) shadow_part_add(n, c, SP_HEAD);
-            API::get()->log_info("%s   piece %-40ls socket %-20ls %s", kTag, m.c_str(), sk.c_str(),
+            API::get()->log_info("%s   piece %-40ls socket %-20ls%s %s", kTag, m.c_str(), sk.c_str(), mine ? from : "",
                                  show ? "shown" : (mine ? "skipped (head, arm or weapon)" : "skipped (not the biped's)"));
         }
         if (!show || n.ns >= kMaxParts) continue;
@@ -2274,7 +2348,7 @@ bool apply() {
         sh.o.set(c); if (sh.o.empty()) continue;
         sh.led_by_body = on_root && leader_index(c) == body_idx;
         if (!on_root) {
-            sh.piece = true; sh.socket = socket_name(c);
+            sh.piece = true;
             const std::wstring ls = lower(sh.socket);
             for (const wchar_t* k : kLegSockets) if (ls.find(k) != std::wstring::npos) { sh.leg = true; break; }
         }
@@ -2359,8 +2433,19 @@ bool body_current() {
 // zoom does) is shown in the same tick, not up to half a second later; one it pointed back at the Body, whose own head
 // is shown for the shadow, would draw Chief's head in front of the eyes.
 void shown_guard() {
-    if (!g_fast.ok()) return;
     auto* pc = s.pose.get();
+    if (pc != nullptr && attach_parent(pc) != s.body.get()) {
+        // The game took our pose off the Body (a restart or a checkpoint destroys what it did not make): the object stays
+        // until the next garbage collection, so only this shows it. Everything goes home, then onto a new pose; a second
+        // one lost within a second waits for keep().
+        const ULONGLONG t = GetTickCount64();
+        const bool again = t - s.pose_lost_at < 1000;
+        s.pose_lost_at = t;
+        pose_remove("the game removed it");
+        if (!again && g_cfg.tp_body_ik != 0) pose_create();
+        pc = s.pose.get();
+    }
+    if (!g_fast.ok()) return;
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
