@@ -743,11 +743,34 @@ bool piece_at_home(API::UObject* c, API::UObject* parent, const Shown& sh) {
     return attach_parent(c) == parent && socket_name(c) == sh.socket;
 }
 
+// THE FOLLOWERS' LEADER, after the game destroyed our pose (a restart, a checkpoint). The engine takes a follower off its
+// old leader's list only while that leader is valid, so a destroyed pose keeps ours on its list and, when the garbage
+// collector gets to it seconds later, clears the leader they have by then. Chief's body would stand frozen from there on,
+// in a seat or a cutscene too, and the next chest pose would find nothing to lead. So they are remembered and led by the
+// Body again when that happens: once per destroyed pose, so a leader the game itself clears is left alone.
+struct {
+    TrackedObject body, c[8];
+    int n = 0, owed = 0;
+} g_led;
+
+void leaders_heal(bool any) {
+    if (g_led.n == 0 || (g_led.owed <= 0 && !any)) return;
+    auto* body = g_led.body.get();
+    if (body == nullptr || attach_parent(body) == nullptr) { g_led.n = g_led.owed = 0; return; }   // another biped by now
+    int n = 0;
+    for (int i = 0; i < g_led.n; ++i)
+        if (auto* c = g_led.c[i].get(); c != nullptr && (g_fast.ok() ? g_fast.leader_of(c) : leader_index(c)) < 0 && set_leader(c, body)) ++n;
+    if (n == 0) return;
+    if (g_led.owed > 0) --g_led.owed;
+    API::get()->log_info("%s %d part(s) had lost their leader (the engine collected a pose the game destroyed) -- led by the Body again", kTag, n);
+}
+
 // Hand the shown body back to the Body and remove the pose.
 void pose_remove(const char* why) {
     body_bones_sync(false);   // the parts follow the Body again from here
     auto* pc = s.pose.get();
     auto* body = s.body.get();
+    if (!s.pose.empty() && (pc == nullptr || attach_parent(pc) != body)) ++g_led.owed;   // destroyed by the game
     int nl = 0, nm = 0;
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
@@ -836,7 +859,12 @@ bool pose_create() {
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
-        if (sh.led_by_body && set_leader(c, pc) && leader_index(c) == t.index) { sh.led = true; ++nl; }
+        if (sh.led_by_body && set_leader(c, pc) && leader_index(c) == t.index) {
+            sh.led = true;
+            if (nl == 0) { if (g_led.body.get() != body) g_led.owed = 0; g_led.body = s.body; g_led.n = 0; }
+            if (g_led.n < (int)(sizeof(g_led.c) / sizeof(g_led.c[0]))) g_led.c[g_led.n++] = sh.o;
+            ++nl;
+        }
         if (sh.piece && piece_hang(c, pc, sh)) { sh.moved = true; ++nm; }
     }
     if (nl == 0) { pose_remove("no follower took the new leader"); return fail("SetLeaderPoseComponent did not take"); }
@@ -2829,6 +2857,7 @@ void tpbody_game_tick_late() {
     // Last frame's render-time carry comes off before anything reads or restores the Body's place.
     s.fit_ok = false;
     rshift_undo();
+    if (s.pose.empty()) leaders_heal(false);   // with a pose up, shown_guard keeps them on it
     // The game owns its third-person body in every state where the game camera owns the view.
     const bool game_owned = halo::g_unit_mounted.load(std::memory_order_relaxed)
                          || g_view_seat_always.load(std::memory_order_relaxed)
@@ -2872,6 +2901,7 @@ void tpbody_game_tick_late() {
     // recorded from the first frame drawn with the key on.
     if (g_cfg.tp_body_ik != 0 && g_cfg.tp_body_tgt != 0 && !head_recent()) return;
     s.next_try = t + 1000;   // at most one resolve a second while it cannot apply
+    leaders_heal(true);      // on foot the game's own parts always follow the Body
     apply();
 }
 
