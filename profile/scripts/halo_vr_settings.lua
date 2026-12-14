@@ -3809,9 +3809,9 @@ local ACT = {
                      imgui.spacing()
                      dim_block("If you need a better frame rate after changing the render resolution/graphics quality " ..
                                "from within your respective VR app, you'll likely see the best results by choosing a " ..
-                               "different Rendering Method.")
-                     sub("UEVR Rendering Methods and SSW")
-                     print_text_block("- Native Stereo (UEVR's default Rendering Method) draws both eyes every frame: the " ..
+                               "different Rendering method, on the Graphics and performance page.")
+                     sub("Rendering methods and SSW")
+                     print_text_block("- Native Stereo (the default Rendering method) draws both eyes every frame: the " ..
                                       "best picture, and the most work.")
                      print_text_block("- Alternate Frame Warping (AFW): the eyes take turns, and the other eye is filled " ..
                                       "in from the last frame. In our test it gave about 20 more frames a second. The " ..
@@ -3845,7 +3845,7 @@ local ACT = {
                      print_text_block("On my PC with an RTX 4090 and a Ryzen 7 7800X3D:")
                      imgui.spacing()
                      print_text_block("With Virtual Desktop, the game runs on Ultra at a flawless 90 with VR Graphics " ..
-                                      "Quality at Medium, SSW on, and UEVR's Rendering Method set to Mono.")
+                                      "Quality at Medium, SSW on, and the Rendering method set to Mono.")
                      imgui.spacing()
                      print_text_block("With Steam Link, it also feels like a steady 90 at 100% resolution and in Mono. " ..
                                       "Frame counters such as fpsVR may report less (something on the way to the headset " ..
@@ -4044,24 +4044,31 @@ UI.uevr.slider = function(o)   -- o: key, label, help, where, min, max, ship (a 
     end
     dim_block(o.help)
 end
--- The rendering method. UEVR stores a number; the mod's own UEVR build has two more methods than stock (Mono, and
--- Alternate Frame Warping, known by a setting only that build has), and they are listed by how much they matter here.
+-- The rendering method. UEVR stores a number, and every number it can hold has its name here: the row never shows a
+-- bare number. The mod's own UEVR build has two more methods than stock (AFW and Mono). VR_AFW_FramewarpMode is a
+-- setting only that build answers for, so it says whether those two can be offered; the method in use is listed
+-- whatever the build, so the row always shows what is set.
+UI.uevr.method_names = {
+    [0] = "Native Stereo: both eyes drawn every frame (best picture)",
+    [4] = "AFW (Alternate Frame Warping): faster, keeps 3D depth",
+    [3] = "Mono: one picture for both eyes (fastest, no 3D depth)",
+    [1] = "Synchronized Sequential",
+    [2] = "Alternating / AFR",
+}
 UI.uevr.method = function()
     local key = "VR_RenderingMethod"
     local v = tonumber(UI.uevr.get(key))
     if v == nil then UI.uevr.missing("Rendering method", "on its Unreal page") return end
-    local names = { "Native Stereo: both eyes drawn every frame (best picture)" }
-    local values = { 0 }
-    if UI.uevr.get("VR_AFW_UseUINT64") ~= "" then
-        names[2], values[2] = "Alternate Frame Warping (AFW): faster, keeps 3D depth", 4
-        names[3], values[3] = "Mono: one picture for both eyes (fastest, no 3D depth)", 3
+    local extra = UI.uevr.get("VR_AFW_FramewarpMode") ~= ""
+    local names, values, idx = {}, {}, nil
+    for _, val in ipairs({ 0, 4, 3, 1, 2 }) do
+        if val < 3 or extra or val == v then
+            names[#names + 1], values[#values + 1] = UI.uevr.method_names[val], val
+            if val == v then idx = #values end
+        end
     end
-    names[#names + 1], values[#values + 1] = "Synchronized Sequential", 1
-    names[#names + 1], values[#values + 1] = "Alternating / AFR", 2
-    local idx = nil
-    for i, val in ipairs(values) do if val == v then idx = i end end
-    if idx == nil then
-        names[#names + 1], values[#values + 1] = "Method " .. tostring(v) .. " (set in UEVR's own menu)", v
+    if idx == nil then   -- a number no UEVR build we know uses
+        names[#names + 1], values[#values + 1] = "Another method (" .. tostring(v) .. ")", v
         idx = #values
     end
     imgui.text("Rendering method")
@@ -4144,7 +4151,7 @@ ACT.uevr_win_size = { id = "uevr:UI_Framework_Size", label = "This window: size"
                       draw = function()
                           UI.uevr.slider({ key = "UI_Framework_Size", label = "This window: size", min = 0.5, max = 4.0, ship = 2.0,
                                            where = "on its Runtime page, under Overlay Options",
-                                           help = "How big this settings window is drawn. Its text size is UEVR's Font Size." })
+                                           help = "How big this settings window is drawn." })
                       end }
 ACT.uevr_hold = { id = "uevr:FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu",
                   notes = "Off: a quick press of both sticks opens this menu.",
@@ -4207,6 +4214,10 @@ UI.host = { on = false, tried = false, sent = nil, go = function() end, sync = f
 
 
 local PAGES = {
+    { id = "graphics", title = "Graphics and performance",
+      blurb = "The rendering method, resolution and draw distance, and what they cost.",
+      sections = { { name = "Frame rate and picture", items = { ACT.uevr_method, ACT.uevr_res, ACT.uevr_ghost } },
+                   { name = "Draw distance", items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
     { id = "quick", title = "Quick setup", no_index = true, no_reset = true, issues = true,
       blurb = "The settings most players change first. Each one is also on its own page.",
       sections = { { items = { ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
@@ -4339,10 +4350,6 @@ local PAGES = {
     { id = "calib", title = "Calibration",
       blurb = "Fit the weapon to your hand, place the zoom, and set the two-handed grip.",
       draw = function() draw_calib() end },
-    { id = "graphics", title = "Graphics and performance",
-      blurb = "The rendering method, resolution and draw distance, and what they cost.",
-      sections = { { name = "Frame rate and picture", items = { ACT.uevr_method, ACT.uevr_res, ACT.uevr_ghost } },
-                   { name = "Draw distance", items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
     -- The Troubleshooting page keeps the id "perftips" (the page a player last had open is saved by id). It ends with
     -- the Discord link (ACT.thanks), so "ask here" is one click away.
     { id = "perftips", title = "Troubleshooting", no_reset = true, issues = true,
