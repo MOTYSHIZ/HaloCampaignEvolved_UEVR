@@ -1616,6 +1616,9 @@
     // aim can only run parallel to the hand -- right at infinity, off by the game camera's offset over the
     // range at any real distance. A tank engages well past 100 m, so reach them as hits.
     float veh_aim_far = 100000.0f;
+    // vehaimships: the Seraph's guns cross your line at the ship or turret you point at (VehTargets.hpp). 0 = only
+    // at what the trace hits, else at 300 m.
+    bool  veh_aim_ships = true;
     // vehcamreadout: 1 = a short readout on the text panel whenever the vehicle camera changes (you get
     // in, step with left Y / X, or the camera file is saved): the vehicle, the camera's number and name,
     // its tethering mode, and its settings -- the rotation tracking in yellow. Placed and timed by the xrtext* defaults below.

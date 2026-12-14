@@ -328,7 +328,7 @@ const FeatureRow kFeatures[] = {
     { "vehaim",       1, Tier::Stable, "", "Aim vehicles with your hand",
       "In the vehicle cameras the vehicle aims where your controller points, and the right stick turns your view. Clicking the left stick switches a seat between this and aiming with the stick.",
       "vehorbitrate,vehorbitreturn,vehstick",
-      "vehaimfar,vehaimorigin,vehaimpivotz,vehaimray",
+      "vehaimfar,vehaimorigin,vehaimpivotz,vehaimray,vehaimships",
       "vehtp,blamangles", FEATURE_BOOL(veh_aim) },
     { "grenadegunhold", 1, Tier::Experimental, "Melee and grenades", "Hold the weapon through a throw",
       "Keeps the game's grenade throw animation off your weapon under the base mod's arms.",

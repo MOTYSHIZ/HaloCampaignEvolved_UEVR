@@ -15,6 +15,7 @@
 #include "features/vehcam/VehCamMath.hpp"      // rotator <-> axes, the per-ride vehicle frame (tested out of tree)
 #include "features/vehcam/VehCamPresets.hpp"   // the camera file's types (CamType, Origin, Rides)
 #include "features/vehcam/VehCamSelect.hpp"    // the selected camera: veh_active_cam()
+#include "features/vehcam/VehTargets.hpp"      // veh_target_range: the ship you point at
 #include "features/vehcam/VehMeshes.hpp"       // vehmesh_tick: the vehicle's own parts ("hideMeshes")
 #include "features/hooks/PluginHooks.hpp"      // features_standing_origin_lock: the origin's writers share it
 #include "Rig.hpp"
@@ -2581,6 +2582,7 @@ static bool parse_veh_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "vehmarkeralpha") == 0) { g_cfg.veh_marker_alpha = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "vehaimray")      == 0) { g_cfg.veh_aim_ray = (v != 0.0); return true; }
     // An infinite far end made the traced point infinite and the aim pitch NaN, written into Blam's aim record.
+    if (_stricmp(key, "vehaimships")    == 0) { g_cfg.veh_aim_ships = (v != 0.0); return true; }
     if (_stricmp(key, "vehaimfar")      == 0) { if (std::isfinite(v)) g_cfg.veh_aim_far = clampf((float)v, 100.0f, 1000000.0f); return true; }
     if (_stricmp(key, "vehaimpivotz")   == 0) { g_cfg.veh_aim_pivot_z = (float)v; return true; }
     if (_stricmp(key, "vehcamanchor")   == 0) { g_cfg.veh_cam_anchor = (int)v; return true; }
@@ -3276,7 +3278,29 @@ void vehcam_game_tick_vehicle() {
                     Vec3 hit{};
                     float range = veh_aim_range_eff();   // held, or the far end before any hit this ride
                     const bool hitok = far_cm > 1.0f && hit_trace(o, e, ignore, ni, &hit);
-                    if (hitok) {
+                    // THE SERAPH'S GUNS ALWAYS CROSS THE HAND'S LINE AT A REAL DISTANCE. Its game camera sits 33 m back and
+                    // 11 m up, so an aim that merely runs parallel passes 11 m from where you point. The distance is the
+                    // ship's or turret's you point at (the trace sees neither), else the surface's the trace hit, else
+                    // 300 m: nearer than parallel all the way out to 600 m, and a fight is inside that. Eased, so moving
+                    // from one target to the next does not jerk the ship; the reticle sits at the same distance.
+                    const bool seraph = veh_in_seraph();
+                    float ship_r = 0.0f;
+                    if (seraph) {
+                        ship_r = g_cfg.veh_aim_ships ? veh_target_range(o, d, ch != nullptr ? ch->get_outer() : nullptr) : 0.0f;
+                        float want_r = 30000.0f;
+                        if (hitok) {
+                            const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
+                            want_r = std::sqrt(hx * hx + hy * hy + hz * hz);
+                        }
+                        if (ship_r > 0.0f && (!hitok || ship_r < want_r)) want_r = ship_r;
+                        else ship_r = 0.0f;
+                        static ULONGLONG s_eased = 0;
+                        const ULONGLONG now_ms = GetTickCount64();
+                        const float prev = g_veh_aim_range.load(std::memory_order_relaxed);
+                        range = vehcammath::ease_range(now_ms - s_eased < 500 ? prev : 0.0f, want_r, (float)(now_ms - s_eased) * 0.001f, 0.1f);
+                        s_eased = now_ms;
+                        g_veh_aim_range.store(range, std::memory_order_relaxed);
+                    } else if (hitok) {
                         const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
                         range = std::sqrt(hx * hx + hy * hy + hz * hz);
                         g_veh_aim_range.store(range, std::memory_order_relaxed);
@@ -3293,15 +3317,11 @@ void vehcam_game_tick_vehicle() {
                     // round lands short of anything past it. On foot the same rule is harmless because
                     // the offset is only head-to-hand. So with no surface the aim runs PARALLEL to the
                     // hand's ray (a point 10 km out along it); with one, through the impact point as ever.
-                    // THE SERAPH MEETS THE HAND'S LINE AT 300 M INSTEAD. Its game camera sits 33 m back and 11 m up, so a
-                    // parallel aim passes 11 m from where you point at every distance, and leading a fighter is
-                    // exactly this case: the ray ahead of it hits nothing. Meeting at 300 m is nearer than parallel all
-                    // the way out to 600 m, and a fight is inside that.
-                    const float aim_r = hitok ? range : (veh_in_seraph() ? 30000.0f : 1000000.0f);
+                    const float aim_r = (hitok || seraph) ? range : 1000000.0f;
                     const Vec3 ta{o.x + d.x * aim_r, o.y + d.y * aim_r, o.z + d.z * aim_r};
 #if HALO_VR_DEV
                     if (g_cfg.veh_probe) aimframe_shot_probe();
-                    veh_shot_probe_aim(o, d, hitok ? range : -1.0f, c);
+                    veh_shot_probe_aim(o, d, (hitok || ship_r > 0.0f) ? aim_r : -1.0f, c);
 #endif
                     const float ax = ta.x - c.x, ay = ta.y - c.y, az = ta.z - c.z;
                     const float al = std::sqrt(ax * ax + ay * ay + az * az);
@@ -3333,7 +3353,7 @@ void vehcam_game_tick_vehicle() {
                                 "o=(%.0f %.0f %.0f) t=(%.0f %.0f %.0f) pivot=(%.0f %.0f %.0f) org=%s "
                                 "aim(y=%.1f p=%.1f) des(y=%.1f p=%.1f ok%d) ok=%d",
                                 ry, rp, wrap180(ry - halo::g_view_base_yaw.load(std::memory_order_relaxed)),
-                                hitok ? "HIT" : "miss", range, o.x, o.y, o.z, t.x, t.y, t.z, c.x, c.y, c.z,
+                                ship_r > 0.0f ? "SHIP" : hitok ? "HIT" : "miss", range, o.x, o.y, o.z, t.x, t.y, t.z, c.x, c.y, c.z,
                                 from_cam ? "cam" : "seat",
                                 g_veh_aim_yaw.load(), g_veh_aim_pitch.load(), dy, dp, (int)hd, (int)ok);
                             auto* hc = hitok ? hit_trace_last_component() : nullptr;
