@@ -2816,8 +2816,12 @@ void reticle_rescan(uint32_t tick) {
 void menu_poll(uint32_t tick) {
     if (!g_cfg.menu_detect) { g_menu_widget_open = false; return; }
 
+    // While the menu pointer is on and a menu is up, every tick: the pointer has the trigger until the menu is seen
+    // to be gone, and 10 ticks of that would swallow the first shot after closing it. Only while the UI manager is
+    // answering, because a miss sweeps the object array.
+    const bool pointing = g_cfg.menu_pointer != 0 && g_menu_widget_open.load() && g_ui_manager_ok;
     static uint32_t last = 0;
-    if (tick - last < 10) return;
+    if (tick - last < (pointing ? 1u : 10u)) return;
     last = tick;
 
     // PRIMARY: ask the game. Cheap enough to poll and correct by construction.
@@ -16052,6 +16056,10 @@ public:
         // It IS silenced during AIM calibration, which is the point of that gesture: the reticle
         // must hold still while you point the controller at it, or you would be chasing it.
         if (g_aimcal_held.load()) return;
+
+        // The aim loop's stick drive also runs at the main menu. There it would undo every click of the
+        // menu pointer, so the sticks stay as the pointer left them.
+        if (halo::menupointer_has_menu()) return;
 
         if (g_cfg.aim_rate_render) {
             // RENDER-RATE LAW. Recomputed from a FRESH controller pose and a fresh ControlRotation
