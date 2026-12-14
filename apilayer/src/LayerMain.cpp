@@ -688,6 +688,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                 XrCompositionLayerQuad        pin_quad[kPinMax];
                 XrCompositionLayerCylinderKHR pin_cyl[kPinMax];
                 uint32_t pin_quads = 0, pin_cyls = 0;
+                // TWO-CLOCKS: the projection's space, at xrEndFrame -- the anchor is latched from this submitted frame's own
+                // eye poses and every later frame is placed from it here, at render rate. Nothing comes from the game tick:
+                // the plugin sends only the on/off switch.
                 const bool stay = stay_update(info, mono, vd_drop_idx);
 
                 for (uint32_t i = 0; i < info->layerCount; ++i) {
