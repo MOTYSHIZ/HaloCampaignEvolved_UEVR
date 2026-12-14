@@ -2728,6 +2728,11 @@ struct Config {
     //                                                 never confirm (its breadth rule), and refuses
     //                                                 once you walk any other way
     //
+    //   0x10000 the rig's attachment list cannot be -> resolve_rig (Rig.cpp) must search every object at
+    //          read (dev builds)                      the old rate, as rigfast=0 does with no gun held
+    //   0x20000 that list reads, but misses the gun -> its rare confirming sweep must find the gun, log
+    //          (dev builds)                           WEAPON LOOKUP, and stop trusting the list
+    //
     // The throttle bits act only while the guard is still measuring (you walk with the stick held
     // past the deadzone), and the verdict is decided once per session: arm them before you first
     // walk, or in a fresh session if it has already confirmed. A changed roomscalethrottleoff or
@@ -3075,7 +3080,8 @@ struct Config {
 
     // ---- RIG RESOLUTION FAST PATH ----------------------------------------------------------
     // 1 = re-derive the rig through a CACHED first-person weapon actor, else read the weapon off the
-    //     pawn's own rig; the full object-array sweep is left for a pawn without one, and backs off.
+    //     pawn's own rig. The full object-array sweep is left for a list that cannot be trusted, for a pawn
+    //     with no rig (backing off), and for a rare check that empty hands really are empty.
     // 0 = full sweep every time (the original behaviour, kept for A/B).
     //
     // The invariant from Rig.cpp is preserved either way: the rig is still reached THROUGH a live

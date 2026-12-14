@@ -193,6 +193,21 @@ static bool weapon_on_rig(API::UObject* rig, API::UObject** weapon) {
     return true;
 }
 
+// Does AttachChildren read true on this build? Asked of a pair whose answer is known: whatever the rig hangs
+// from must list the rig. Without this an offset that reads as an empty list would pass for empty hands, and
+// the gun would never be found. It needs no weapon, so it holds in a level that starts you in a seat.
+static bool attach_lists_read(API::UObject* rig) {
+    auto* par = follow_object(rig, L"AttachParent");
+    if (par == nullptr) return false;
+    auto* kids = par->get_property_data<FRawArrayRO>(L"AttachChildren");
+    if (kids == nullptr || IsBadReadPtr(kids, sizeof(FRawArrayRO))) return false;
+    if (kids->num <= 0 || kids->num > 4096) return false;
+    auto** elems = reinterpret_cast<API::UObject**>(kids->data);
+    if (elems == nullptr || IsBadReadPtr(elems, sizeof(void*) * (size_t)kids->num)) return false;
+    for (int32_t i = 0; i < kids->num; ++i) if (elems[i] == rig) return true;
+    return false;
+}
+
 static void note_fp_weapon(API::UObject* weapon, int32_t index) {
     // A DIFFERENT weapon actor means the HUD has been rebuilt around it -- a swap, a respawn, a pickup.
     // That rebuild makes the game a FRESH flat crosshair while we are still hosting the old widget, so
@@ -265,37 +280,65 @@ API::UObject* resolve_rig() {
     // Safe against a stale-but-attached one too -- the rig is the PAWN's component and does not
     // change when the gun does, so the derived answer is still correct. Pawn changes (level load,
     // respawn) clear g_rig_component and re-resolve from scratch on the next tick.
-    static ULONGLONG s_sweep_at = 0, s_sweep_wait = 0;
+    static ULONGLONG s_check_at = 0;                    // empty hands: when the next confirming sweep is due; 0 = none set
+    static ULONGLONG s_sweep_at = 0, s_sweep_wait = 0;  // no rig on the pawn: the back-off
+    static bool s_gun_by_list = false;                  // this session, a gun was found on the rig's list
+    static bool s_rig_by_pawn = false;                  // this session, the pawn's component list gave us a rig
+    static bool s_list_wrong  = false;                  // a sweep found a gun the list had missed: never trust it again
+    API::UObject* confirm_rig = nullptr;                // set = the sweep below only checks the list's "empty hands"
     if (g_cfg.rig_fast) {
         if (auto* w = g_fp_weapon.get()) {
             if (is_fp_weapon_class(class_name_of(w))) {
-                if (auto* rig = rig_through_weapon(w)) { note_resolved_rig(rig); s_sweep_wait = 0; return rig; }
+                if (auto* rig = rig_through_weapon(w)) {
+                    note_resolved_rig(rig);
+                    s_check_at = 0; s_sweep_wait = 0;
+                    return rig;
+                }
             }
         }
         g_fp_weapon.reset();   // handle is no good; the lookup below re-establishes it
 
-        // ---- NO KNOWN WEAPON: ask the pawn's own rig what hangs from it. A swap finds the new gun here,
-        // and empty hands -- a vehicle seat, the campaign's opening -- are answered for good. The sweep
-        // finds nothing in that state however often it runs, and it cost ~26 ms about once a second for
-        // the whole ride. Scoped to the live local pawn's component list, so a pooled corpse from a
-        // previous life is not reachable.
-        if (auto* rig = component_on_pawn(kRigClass)) {
+        // ---- NO KNOWN WEAPON: ask the pawn's own rig what hangs from it. A swap finds the new gun here, and
+        // empty hands -- a vehicle seat, the campaign's opening -- are answered without the sweep, which finds
+        // nothing in that state however often it runs and cost ~26 ms about once a second for a whole ride.
+        // Scoped to the live local pawn's component list, so a pooled corpse is not reachable.
+        //
+        // Every doubt falls through to the sweep at its old rate: a list that cannot be read, one that fails
+        // the known-answer check, or one a sweep has caught missing a gun.
+        const ULONGLONG now = GetTickCount64();
+        if (auto* rig = s_list_wrong ? nullptr : component_on_pawn(kRigClass)) {
+            s_rig_by_pawn = true;
+            s_sweep_wait = 0;
             API::UObject* weapon = nullptr;
-            if (weapon_on_rig(rig, &weapon)) {
-                if (weapon != nullptr) note_fp_weapon(weapon, uobject_slot_index(weapon));
+            bool read = weapon_on_rig(rig, &weapon);
+#if HALO_VR_DEV
+            // FAULT INJECTION, so the two fallbacks can be watched working: blamfault 0x10000 = the list cannot
+            // be read, 0x20000 = it reads but misses the gun.
+            if (g_cfg.blam_fault & 0x10000) read = false;
+            if (g_cfg.blam_fault & 0x20000) weapon = nullptr;
+#endif
+            if (read && weapon != nullptr) {
+                s_gun_by_list = true;
+                s_check_at = 0;
+                note_fp_weapon(weapon, uobject_slot_index(weapon));
                 note_resolved_rig(rig);
-                s_sweep_wait = 0;
                 return rig;
             }
+            if (read && attach_lists_read(rig)) {
+                // The safety net: one sweep 5 s into empty hands while no gun has yet been found this way,
+                // then one every 5 minutes. Not sooner, so a swap never pays for it.
+                if (s_check_at == 0) s_check_at = now + (s_gun_by_list ? 300000 : 5000);
+                if (now < s_check_at) { note_resolved_rig(rig); return rig; }
+                s_check_at  = now + 300000;
+                confirm_rig = rig;
+            }
+        } else if (s_rig_by_pawn && !s_list_wrong) {
+            // A pawn without a rig on a build where the pawn's list is known to work: the main menu, a level
+            // load. Back off from 1 s to 16 s; the pawn itself is still asked on every call.
+            if (s_sweep_wait != 0 && now < s_sweep_at) return nullptr;
+            s_sweep_wait = s_sweep_wait == 0 ? 1000 : (std::min)(s_sweep_wait * 2, (ULONGLONG)16000);
+            s_sweep_at = now + s_sweep_wait;
         }
-
-        // What is left is a pawn with no rig (the main menu, a level load) or a build whose lists cannot be
-        // read. The sweep below stays for those, backing off from 1 s to 16 s: it may find nothing for
-        // minutes, and each go is a dropped frame. The pawn is still asked on every call.
-        const ULONGLONG now = GetTickCount64();
-        if (s_sweep_wait != 0 && now < s_sweep_at) return nullptr;
-        s_sweep_wait = s_sweep_wait == 0 ? 1000 : (std::min)(s_sweep_wait * 2, (ULONGLONG)16000);
-        s_sweep_at = now + s_sweep_wait;
     }
 
     auto* arr = API::get()->get_uobject_array();
@@ -325,9 +368,15 @@ API::UObject* resolve_rig() {
         if (cls != nullptr && obj == cls->get_class_default_object()) continue;
 
         if (auto* par = rig_through_weapon(obj)) {
+            if (confirm_rig != nullptr) {
+                if (par != confirm_rig) continue;   // another body's gun says nothing about your hands
+                s_list_wrong = true;
+                API::get()->log_info("[Halo-CampE-UEVR] WEAPON LOOKUP: the rig's attachment list missed %s; "
+                                     "searching every object from here on", narrow(cn).c_str());
+            }
             note_fp_weapon(obj, i);   // the ROUTE, with its array slot, so the next call can skip this sweep
             note_resolved_rig(par);
-            s_sweep_wait = 0;
+            s_check_at = 0; s_sweep_wait = 0;
             return par;
         }
     }
@@ -345,8 +394,8 @@ API::UObject* resolve_rig() {
     // reachable at all -- the same property that makes the weapon walk trustworthy, obtained a
     // different way.
     //
-    // Reached only when the rig's own list could not be read (or rigfast=0), so it must stay AFTER the
-    // sweep: taking the pawn's rig without having looked for a weapon would leave the weapon handle
+    // Reached only after a sweep (the list is in doubt, being confirmed, or rigfast=0) and it must stay AFTER
+    // it: taking the pawn's rig without having looked for a weapon would leave the weapon handle
     // permanently unset, picking a gun up would never be noticed and the unarmed state would never end.
     if (auto* rig = component_on_pawn(kRigClass)) {
         note_resolved_rig(rig);
