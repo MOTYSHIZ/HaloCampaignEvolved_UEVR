@@ -1425,6 +1425,10 @@
     // tpbodyrender: once per rendered frame, carry the shown body by how far the eye moved since the tick fitted the
     // pose (the two clocks). 0 = the tick's placement only.
     int   tp_body_render = 1;
+    // Whether a cfg file sets tpbodyhidebelow and tpbodybehindheadcrouch: the player's value then stands where the body
+    // would pick another for want of the crouched clips (tpbody::crouch_view). Reset with everything else on a reload.
+    bool  tp_body_hide_below_set = false;
+    bool  tp_body_behind_head_crouch_set = false;
     // tpbodytgtfwd: the head-built shoulders moved forward along the head's level forward, room metres. The arms hang
     // their shoulders from the first-person model's root, not from the eye: measured 12-14 UE cm in front of the eye at
     // world scale 1.312 (2026-12-08, standing, no shoulder slide), so 0.10 puts the chest where the arms start.
