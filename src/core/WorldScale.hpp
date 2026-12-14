@@ -3,7 +3,7 @@
 // UEVR's VR_WorldScale AS THE PLAYER SET IT -- the one reader every feature uses.
 //
 // UEVR draws a real metre of head or hand movement as 100 x VR_WorldScale UE centimetres, and
-// players choose their own scale: the profile ships 1.312, plenty run 1.0 or somewhere between.
+// players choose their own scale: the profile ships 1.25, plenty run 1.0 or somewhere between.
 // Anything that carries a length or a speed between the ROOM (real metres) and the WORLD (UE cm)
 // has to go through this value. A bare x0.01 is right at 1.0 and quietly wrong everywhere else --
 // roomscale used exactly that, and at 1.312 slid the view back by 31% of every step it took.
