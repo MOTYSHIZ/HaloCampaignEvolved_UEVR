@@ -36,6 +36,8 @@ namespace HaloCEVR {
         (int Pid, string Image)? m_running;
         int m_vrPid;                      // the game this launcher put into VR
         DateTime m_vrSince;
+        (int Pid, VrLog Log)? m_vrLog;    // whether VR really started in the game UEVR is in
+        VrState m_vrState;
         MainAction m_action;              // what the big button does now
         string m_busy = "";               // what the big button says while something is under way
         bool m_restart;                   // updated: this program is the old one
@@ -185,7 +187,10 @@ namespace HaloCEVR {
 
         // ------------------------------------------------------------------------------------------------ status
 
-        void Say(string text) => m_status.Text = text;
+        void Say(string text) {
+            m_status.Text = text;
+            m_status.ClearValue(System.Windows.Controls.TextBlock.ForegroundProperty);
+        }
 
         void SayReady() {
             if (m_blocked.Length > 0) {
@@ -193,12 +198,40 @@ namespace HaloCEVR {
             } else if (m_games.Count == 0) {
                 Say("Halo: Campaign Evolved was not found. Install it and press Detect, or press Browse and pick its folder.");
             } else if (InVr) {
-                Say("The game is running in VR. Put your headset on.");
+                SayVr();
             } else if (m_running != null) {
                 Say("The game is already running, outside VR. At its main menu, press Enter VR or Ctrl+Shift+F9.");
             } else {
-                Say("Press Launch, then put your headset on.");
+                Say("Connect your headset, then press Launch.");
             }
+        }
+
+        const string ConnectFirst = "The game is closed. Connect your headset, then press Launch.";
+
+        void SayVr() {
+            Say(m_vrState switch {
+                VrState.Started => "In VR. Put your headset on.",
+                VrState.NoHeadset => "VR did not start: your headset was not connected, so the game is running without VR. Press Quit game, connect your headset, then launch again.",
+                VrState.Failed => "VR did not start, so the game is running without it. Press Quit game, then launch again. If it keeps happening, log.txt says why: on the Files and Help tab, press Open Global Directory, then open the HaloCampaignEvolved folder.",
+                _ => "Entering VR. Put your headset on and wait for the title screen.",
+            });
+
+            if (m_vrState is VrState.NoHeadset or VrState.Failed) {
+                m_status.Foreground = (System.Windows.Media.Brush)FindResource("BrandGoldBrush");
+            }
+        }
+
+        // UEVR being in the game does not mean VR started, so its log decides what is said.
+        VrState ReadVrState(int pid) {
+            if (m_vrLog?.Pid != pid) {
+                if (Game.StartTime(pid) is not { } started) {
+                    return VrState.Starting;
+                }
+
+                m_vrLog = (pid, new VrLog(Path.Combine(ProfileFolder, "log.txt"), started, pid, VrLog.FindSteamVrLogs()));
+            }
+
+            return m_vrLog.Value.Log.Read();
         }
 
         bool InVr => m_running is { } game && (game.Pid == m_vrPid || UevrLink.Read()?.Pid == game.Pid);
@@ -212,11 +245,13 @@ namespace HaloCEVR {
 
             if (before != null && m_running == null) {
                 m_log.Write("the game exited");
-                bool early = before.Value.Pid == m_vrPid && DateTime.Now - m_vrSince < TimeSpan.FromMinutes(1) && m_waitForMenu.IsChecked != true;
+                bool flat = m_vrState is VrState.NoHeadset or VrState.Failed;
+                bool early = !flat && before.Value.Pid == m_vrPid && DateTime.Now - m_vrSince < TimeSpan.FromMinutes(1) && m_waitForMenu.IsChecked != true;
                 m_vrPid = 0;
 
                 if (m_busy.Length == 0) {
-                    Say(early ? "The game closed while it was starting. If it happens again, tick \"Wait for the main menu before entering VR\" and launch once more."
+                    Say(m_vrState == VrState.NoHeadset ? ConnectFirst :
+                        early ? "The game closed while it was starting. If it happens again, tick \"Wait for the main menu before entering VR\" and launch once more."
                               : "The game is closed. Press Launch to play again.");
                 }
             } else if (before == null && m_running != null && m_busy.Length == 0) {
@@ -227,9 +262,19 @@ namespace HaloCEVR {
             bool running = m_running != null;
             bool vr = running && InVr;
 
-            // Put into VR by something else than this launcher, which says so itself.
-            if (vr != m_shownInVr) {
-                m_shownInVr = vr;
+            var state = vr ? ReadVrState(m_running!.Value.Pid) : VrState.Starting;
+
+            if (state != m_vrState && vr) {
+                m_log.Write(state switch {
+                    VrState.Started => "VR started",
+                    VrState.Starting => "VR is starting again",
+                    _ => $"VR did not start ({state}): {m_vrLog?.Log.Reason}",
+                });
+            }
+
+            // Also when something else than this launcher put the game into VR.
+            if (vr != m_shownInVr || state != m_vrState) {
+                (m_shownInVr, m_vrState) = (vr, state);
 
                 if (vr && m_busy.Length == 0) {
                     SayReady();
@@ -384,7 +429,7 @@ namespace HaloCEVR {
             }
 
             m_log.Write(reported ? "UEVR is running in the game" : "UEVR was loaded, but has not reported itself yet");
-            Say(m_waitForMenu.IsChecked == true ? "In VR. Put your headset on." : "In VR. Put your headset on. The game takes a little longer to start this way: wait for the title screen.");
+            SayVr();
             _ = FocusGame(pid);
         }
 
@@ -406,6 +451,7 @@ namespace HaloCEVR {
 
             await Busy("Closing...", "The game could not be closed.", async () => {
                 m_log.Write("the player asked to quit the game");
+                var closed = m_vrState == VrState.NoHeadset ? ConnectFirst : "The game is closed. Press Launch to play again.";
 
                 if (InVr) {
                     UevrLink.Send(UevrLink.Command.Quit);
@@ -423,7 +469,7 @@ namespace HaloCEVR {
                 }
 
                 m_vrPid = 0; // closed on purpose, so not "it closed while it was starting"
-                Say("The game is closed. Press Launch to play again.");
+                Say(closed);
             });
         }
 

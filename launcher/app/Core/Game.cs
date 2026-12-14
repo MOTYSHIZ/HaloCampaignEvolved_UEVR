@@ -238,6 +238,15 @@ namespace HaloCEVR {
             return found;
         }
 
+        public static DateTime? StartTime(int pid) {
+            try {
+                using var process = Process.GetProcessById(pid);
+                return process.StartTime;
+            } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+                return null; // gone, or not ours to ask
+            }
+        }
+
         public static bool IsGameImage(string image) =>
             image.EndsWith(@"\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase) ||
             image.EndsWith(@"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase);

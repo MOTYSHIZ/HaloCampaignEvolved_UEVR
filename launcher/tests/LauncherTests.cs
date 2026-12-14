@@ -558,6 +558,50 @@ namespace HaloCEVR {
             Check(In(3) == ("Quit game", MainAction.QuitGame) && In(60, restart: true).Item2 == MainAction.QuitGame && In(60, "Closing...").Item2 == MainAction.None);
         }
 
+        static void VrStart(string root) {
+            var log = Path.Combine(root, "log.txt");
+            var steam = Path.Combine(root, "vrserver.txt");
+            var start = new DateTime(2026, 12, 3, 17, 15, 50);
+            VrLog New(int pid = 50384) => new(log, start, pid, new[] { Path.Combine(root, "none.txt"), steam });
+            string Line(string text, string time = "2026-12-03 17:16:05.223") => $"[{time}] [UnrealVR] [info] {text}\r\n";
+            const string refused = "Could not create openxr instance: -2";
+            var failed = Line("UnrealVR entry") + Line("[VR] Background OpenXR instance: not created after 5523 ms") + Line("[VR] Initializing OpenXR") + Line("[VR] " + refused);
+            void Steam(string time, int pid, string why) => Put(steam, $"{time} [Info] - New Connect message\n{time} [Info] - Refusing connect from {pid}: HaloCampaignEvolved because {why}\n");
+
+            Check(New().Read() == VrState.Starting); // no log yet
+            Put(log, failed.Replace("2026-12-03 17:16", "2026-12-03 16:47"));
+            Check(New().Read() == VrState.Starting); // an older session's
+
+            var vr = New();
+            Put(log, Line("UnrealVR entry") + Line("[VR] Background OpenXR instance: not created after 5523 ms"));
+            Check(vr.Read() == VrState.Starting); // UEVR tries once more after that
+            File.AppendAllText(log, Line("[VR] Initializing OpenXR") + Line("[VR] " + refused).TrimEnd());
+            Check(vr.Read() == VrState.Starting); // half a line
+            File.AppendAllText(log, "\r\n");
+            Check(vr.Read() == VrState.Failed && vr.Reason == "[VR] " + refused);
+            File.AppendAllText(log, Line("[VR] Initializing OpenXR"));
+            Check(vr.Read() == VrState.Starting && vr.Reason == "");
+            File.AppendAllText(log, Line("[VR] Creating OpenXR swapchain") + Line("[VR] Creating OpenXR swapchains for D3D12"));
+            Check(vr.Read() == VrState.Started);
+            File.AppendAllText(log, Line("[D3D12Component.cpp:30] [D3D12 VR] Could not set up, trying again next frame"));
+            Check(vr.Read() == VrState.Started);
+
+            Put(log, failed);
+            Steam("Thu Dec  3 2026 17:16:05.746", 50384, "VRInitError_Driver_WirelessHmdNotConnected");
+            vr = New();
+            Check(vr.Read() == VrState.NoHeadset && vr.Reason.EndsWith("; SteamVR: VRInitError_Driver_WirelessHmdNotConnected"));
+            Check(New(50385).Read() == VrState.Failed); // another program's refusal
+            Steam("Thu Dec 03 2026 14:40:46.511", 50384, "VRInitError_Driver_WirelessHmdNotConnected");
+            Check(New().Read() == VrState.Failed); // the same number, earlier
+            Steam("Thu Dec 03 2026 17:16:05.746", 50384, "VRInitError_Init_VRServiceStartupFailed");
+            Check(New().Read() == VrState.Failed);
+            Put(log, Line("UnrealVR entry") + Line("[VR] Could not create openxr system: XR_ERROR_FORM_FACTOR_UNAVAILABLE"));
+            Check(New().Read() == VrState.NoHeadset);
+
+            using var held = new FileStream(log, FileMode.Open, FileAccess.Write, FileShare.Read); // as UEVR holds it
+            Check(New().Read() == VrState.NoHeadset);
+        }
+
         static int Main() {
             var root = Path.Combine(Path.GetTempPath(), "halocevr-launcher-tests-" + Guid.NewGuid().ToString("N"));
 
@@ -567,7 +611,7 @@ namespace HaloCEVR {
                 ReleaseLists();
                 BigButton();
 
-                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config }) {
+                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config, VrStart }) {
                     var folder = Path.Combine(root, test.Method.Name);
                     Directory.CreateDirectory(folder);
                     test(folder);
