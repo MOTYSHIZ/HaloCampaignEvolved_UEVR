@@ -94,6 +94,7 @@ VR_RoomscaleMovementSweep=true
 VR_ShowFPSOverlay=false
 VR_ShowStatsOverlay=false
 VR_SnapTurn=false
+VR_StartupScreen=true
 VR_SnapturnJoystickDeadzone=0.200000
 VR_SnapturnTurnAngle=45
 VR_SplitscreenViewIndex=0
