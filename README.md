@@ -386,6 +386,7 @@ Getting into a vehicle seat or a mounted turret gives you **the mod's own vehicl
 | Right A | Banshee trick — flip/roll (still the hard brake in ground vehicles) |
 | Left trigger (hold) | Handbrake — the sharp, quick turn. **In passenger seats: switch weapon** |
 | Right trigger | Fire |
+| Right stick click | Banshee: drop the bomb. **Seraph: switch between its cannon and its bombs** (the right trigger fires both) |
 | Head | Free look, as always. Left Y with a controller near your head, or left Y + right B, still pauses |
 
 Good to know:
@@ -397,6 +398,8 @@ Good to know:
   setting), and the view stays where you leave it. `vehstick=2` gives the stick back to the game.
 - **In a passenger seat** you keep your own weapons, so the left trigger switches weapon there
   (left Y is the camera). `vehpassswap=0` gives both back to the game.
+- **In the Seraph** the game switches weapons on left Y, which is the camera here, so the switch is on
+  the right stick click. `vehweaponswitch=0` gives both back to the game.
 - **The left grip and the passenger trigger must be let go once after you sit down** before they
   act, so one held while boarding does nothing.
 - **The opening Pelican ride** is left to the game's own camera.

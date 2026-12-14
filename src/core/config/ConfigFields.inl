@@ -1645,6 +1645,9 @@
     // the game's, as before. Only while our vehicle cameras run (vehtp), since that is when left Y is taken
     // and how the seat is known; a trigger held as you sit down does nothing until it has been let go.
     int   veh_pass_swap = 1;
+    // THE SERAPH'S WEAPON SWITCH (vehweaponswitch): on the right stick click, where the Banshee drops its bomb,
+    // with left Y left to the cameras. False = left Y and the click are the game's own. Same pad bit as above.
+    bool  veh_weapon_switch = true;
     // vehpassswapmask: the pad bit the game's SWITCH WEAPON is on -- 0x8000, XInput's Y, which is how left
     // Y reaches the game (Plugin.cpp's head-tap pause reads the same bit). Dev key.
     int   veh_pass_swap_mask = 0x8000;

@@ -62,6 +62,10 @@ bool veh_cam_selected();
 // False until the game has named the seat. For the input hook.
 bool veh_seat_passenger();
 
+// Any thread, one atomic load: a camera is selected AND the vehicle is the Seraph. For the input hook's
+// weapon switch (vehweaponswitch).
+bool veh_in_seraph();
+
 // GAME thread, once at startup: remember the path, write the built-in cameras there if the player
 // has no file (never overwrites one), and load it.
 void vehcam_presets_init(const char* path);

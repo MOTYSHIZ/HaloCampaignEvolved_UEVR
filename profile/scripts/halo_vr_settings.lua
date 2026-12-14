@@ -348,6 +348,7 @@ local HINTS = {
     vehctrlclick   = { t = "enum", items = { "off (the click is the game's)", "on", "on, and the game gets the click too" }, values = { 0, 1, 2 }, needs = { "vehtp" } },
     vehseatgrip    = { t = "enum", items = { "left X (as the game ships)", "left grip", "right grip" }, values = { 0, 1, 2 }, needs = { "vehtp" } },
     vehpassswap    = { t = "bool", needs = { "vehtp" } },
+    vehweaponswitch = { t = "bool", needs = { "vehtp" } },
     xrtext         = { t = "bool" },
     xrtextdist     = { t = "drag", min = 30, max = 500 },
     xrtextup       = { t = "drag", min = -150, max = 150 },
@@ -446,6 +447,7 @@ local LABELS = {
     vehcamresethold = "Hold left X or Y to reset the view (ms)",
     vehctrlclick = "Left stick click switches hand and stick aiming", xrtext = "Text notices",
     vehseatgrip = "Switch seat button", vehpassswap = "Passenger seats: left trigger switches weapon",
+    vehweaponswitch = "Seraph: right stick click switches weapon",
     xrtextdist = "Notice distance", xrtextup = "Notice height", xrtextright = "Notice sideways",
     xrtextwidth = "Notice width", xrtextfadein = "Notice fade in", xrtexthold = "Notice hold",
     xrtextfadeout = "Notice fade out", xrtextbg = "Notice backing", xrtextscale = "Notice text size",
@@ -805,6 +807,7 @@ local HELP = {
     vehorbitrate = "How fast the right stick turns your view in a vehicle.",
     vehseatgrip = "Which button switches seats, since left X steps the camera mode.",
     vehpassswap = "In a passenger seat, the left trigger switches your weapon instead of zooming.",
+    vehweaponswitch = "In the Seraph, the right stick click switches between its cannon and its bombs.",
     vehctrlclick = "Clicking the left stick in a seat switches between hand and stick aiming.",
     vehcamhidebody = "Hide Chief's body in the cameras that sit at your seat.",
     vehmarker = "A ring where the vehicle itself is aiming, beside your crosshair.",
@@ -3431,7 +3434,7 @@ local SCHEME = {
     "heightmode", "heightcrouch", "heightcrouchfrac", "heightstickcrouch",
     -- Vehicle seats.
     "vehaim", "vehstick", "vehorbitrate", "vehorbitreturn", "vehcamresethold", "vehctrlclick", "vehseatgrip",
-    "vehpassswap" }
+    "vehpassswap", "vehweaponswitch" }
 local SCHEME_SET = {}
 for _, k in ipairs(SCHEME) do SCHEME_SET[k] = true end
 -- Fitted to the player's body, often by hand. A saved preset carries them; a built-in one knows no one's body, so
@@ -4596,7 +4599,7 @@ local PAGES = {
           { name = "Aiming", items = { "vehaim", "vehctrlclick", "vehstick", "vehorbitrate" } } },
       advanced = {
           { "Cameras", { "vehcamreadout" } },
-          { "Seat buttons", { "vehseatgrip", "vehpassswap" } },
+          { "Seat buttons", { "vehseatgrip", "vehpassswap", "vehweaponswitch" } },
           { "View", { "vehorbitreturn", "vehcamrecenter", "vehcamrecenterpos", "vehcamresethold" } },
           { "Vehicle aim ring", { "vehmarker", "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
                                   "vehmarkercg", "vehmarkercb", "vehmarkeralpha" } },

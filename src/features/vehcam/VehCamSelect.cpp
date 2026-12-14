@@ -33,6 +33,7 @@ std::atomic<int> s_view_reset{0};            // left X or Y held a second, poste
 std::atomic<int> s_ctrl_toggle{0};           // left stick click, posted by the input hook
 std::atomic<bool> s_selected{false};         // veh_cam_selected(): the published camera's `valid`
 std::atomic<bool> s_passenger{false};        // veh_seat_passenger(): a camera selected in a passenger seat
+std::atomic<bool> s_in_seraph{false};        // veh_in_seraph(): a camera selected in the Seraph
 
 void publish(const VehActiveCam& a) {
     const int back = s_active_front.load(std::memory_order_relaxed) ^ 1;
@@ -294,6 +295,11 @@ bool passenger_swap_seat() {
     return g_cfg.veh_pass_swap != 0 && g_cfg.veh_pass_swap_mask != 0 && s_seat == vcp::kSeatPassenger;
 }
 
+// THE SERAPH, by the game's own actor name. The one vehicle with two weapons of its own, a quad cannon and a
+// bomb launcher, switched with the game's switch weapon. The Banshee's bomb is not a second weapon but a
+// second trigger of its one gun.
+bool seraph_seat() { return s_vehicle_actor.find("SeraphVehicleActor") != std::string::npos; }
+
 // THE READOUT on the text panel (vehcamreadout): which vehicle, which camera of how many, its name and
 // its tethering mode's, and what it does. ROTATION TRACKING IS YELLOW: in VR the view turning when you
 // did not turn is what carries the most motion-sickness risk, so the axes that do it stand out.
@@ -334,6 +340,7 @@ void readout(int vi, int ci, int mi, const VehActiveCam& a) {
     if (motion_on(a) && driver_steers()) md += "*Point to steer and aim*\n";
     // A passenger's left trigger (vehpassswap): said here, on the panel that names the seat.
     if (passenger_swap_seat()) md += "*Left trigger: switch weapon*\n";
+    if (seraph_seat() && g_cfg.veh_weapon_switch && g_cfg.veh_pass_swap_mask != 0) md += "*Right stick click: switch weapon*\n";
     xrtext_show(md);
 }
 
@@ -584,6 +591,8 @@ VehActiveCam veh_active_cam() {
 
 bool veh_seat_passenger() { return s_passenger.load(std::memory_order_relaxed); }
 
+bool veh_in_seraph() { return s_in_seraph.load(std::memory_order_relaxed); }
+
 bool veh_cam_selected() {
     return s_selected.load(std::memory_order_relaxed);
 }
@@ -700,6 +709,7 @@ void vehcam_select_tick(bool in_vehicle, uintptr_t chassis, const std::wstring& 
         s_view_reset.store(0, std::memory_order_relaxed);
         s_ctrl_toggle.store(0, std::memory_order_relaxed);
         s_passenger.store(false, std::memory_order_relaxed);
+        s_in_seraph.store(false, std::memory_order_relaxed);
         decoupled_pitch_update(false);
         return;
     }
@@ -801,6 +811,7 @@ void vehcam_select_tick(bool in_vehicle, uintptr_t chassis, const std::wstring& 
 
     const VehActiveCam a = veh_active_cam();
     s_passenger.store(a.valid && passenger_swap_seat(), std::memory_order_relaxed);
+    s_in_seraph.store(a.valid && seraph_seat(), std::memory_order_relaxed);
     decoupled_pitch_update(a.valid && g_veh_tp_active.load(std::memory_order_relaxed)
                            && (a.rot_pitch || a.rot_roll));
 }

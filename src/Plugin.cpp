@@ -15478,6 +15478,41 @@ public:
                 state->Gamepad.bLeftTrigger = 0;                         // not the game's zoom in this seat
             }
         }
+        // ---- A VEHICLE WITH TWO WEAPONS: RIGHT STICK CLICK -> SWITCH WEAPON (vehweaponswitch). The Seraph has a
+        // cannon and a bomb launcher, and the game switches them on left Y, which our cameras read as the next
+        // camera. So the switch goes where the Banshee drops its bomb, the right stick click, and left Y is kept
+        // from the game there. The stick click's own action is kept from it too: on the Seraph's bomb launcher it
+        // is a second trigger, so a click that only switched would also fire. Left X needs nothing here: the seat
+        // grip lane above already keeps it, and with that lane off (vehseatgrip=0) it is the game's by choice.
+        //
+        // On RELEASE of a click that started seated, like the left stick's: both sticks together open UEVR's
+        // menu, and that must not also switch. The press sent is a timed pulse, like the holster's swap.
+        {
+            static bool s_armed = false, s_chord = false;
+            static ULONGLONG s_until = 0;
+            const WORD m = (WORD)g_cfg.veh_pass_swap_mask;
+            if (m == 0 || !g_cfg.veh_weapon_switch || !veh_in_seraph() || !veh_controls_live(g_in_menu.load())) {
+                s_armed = false; s_until = 0;
+            } else {
+                const ULONGLONG t = GetTickCount64();
+                const bool r3 = (raw_btn & XINPUT_GAMEPAD_RIGHT_THUMB) != 0;
+                if ((seat_btn_down & XINPUT_GAMEPAD_RIGHT_THUMB) != 0) { s_armed = true; s_chord = false; }
+                if (s_armed && (raw_btn & XINPUT_GAMEPAD_LEFT_THUMB) != 0) s_chord = true;
+                if (s_armed && !r3) {
+                    s_armed = false;
+                    if (!s_chord) {
+                        s_until = t + (ULONGLONG)(g_cfg.holster_press_ms > 0 ? g_cfg.holster_press_ms : 1);
+                        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: right stick click -- switch weapon (0x%04X for %d ms)",
+                                             (unsigned)m, g_cfg.holster_press_ms);
+                    }
+                }
+                const WORD before = state->Gamepad.wButtons;
+                state->Gamepad.wButtons &= (WORD)~(m | XINPUT_GAMEPAD_RIGHT_THUMB);
+                if (s_until != 0 && t < s_until) state->Gamepad.wButtons |= m;
+                else s_until = 0;
+                if (state->Gamepad.wButtons != before) state->dwPacketNumber++;
+            }
+        }
         // ---- HOLSTERS: TAKE THE BUTTONS WE SYNTHESISE, BEFORE WE SYNTHESISE THEM.
         //
         // The swap / throw / grenade-switch masks are real game buttons. Holster.cpp decides when
