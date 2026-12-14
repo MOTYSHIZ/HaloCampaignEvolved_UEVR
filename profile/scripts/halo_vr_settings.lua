@@ -503,7 +503,7 @@ local MORE_HINTS = {
     meleeleft      = { t = "bool", needs = { "meleeswing" } },
     meleespeed     = { t = "slider", min = 0.8, max = 4, needs = { "meleeswing" } },
     grabguide      = { t = "bool", needs = { "twohand" } },
-    grabguidemode  = { t = "enum", items = { "None", "The word \"Grip\" at your hand", "A beam to the grab spot" }, values = { 2, 0, 1 }, needs = { "twohand" } },
+    grabguidemode  = { t = "enum", items = { "None (your hand on the gun is the cue)", "The word \"Grip\" at your hand", "A beam to the grab spot" }, values = { 2, 0, 1 }, needs = { "twohand" } },
     xrlayernav     = { t = "bool" },
     cutsceneup     = { t = "slider", min = -60, max = 60 },
     cutscenepitch  = { t = "slider", min = -45, max = 45 },
@@ -520,7 +520,7 @@ local MORE_HINTS = {
     heighttrim     = { t = "slider", min = -30, max = 30, needs = { "heightcal" } },
     heightcap      = { t = "slider", min = -1, max = 60, int = true, needs = { "heightcal" } },
     heightmode     = { t = "choice", items = { "absolute", "seated", "eyes" },
-                       names = { "Standing: your real height", "Seated", "Eyes at Chief's eye height" }, needs = { "heightcal" } },
+                       names = { "Standing", "Seated", "Eyes at Chief's eye height" }, needs = { "heightcal" } },
     vehorbitrate   = { t = "slider", min = 30, max = 360, needs = { "vehaim" } },
     vehtp          = { t = "bool" },
     xrtextscale    = { t = "slider", min = 0.5, max = 2, needs = { "xrtext" } },
@@ -551,7 +551,7 @@ local MORE_LABELS = {
     holster = "Holsters: reach over a shoulder to switch or stow", holstergren = "Grab grenades from chest pouches",
     holstermarkers = "Show the pouches", holstergrenhand = "Hand that takes grenades",
     meleeswing = "Melee by swinging", meleegrip = "Only while you make a fist (grip held)", meleeleft = "Punch with your other hand too",
-    grabguide = "Show when the two-handed grip is in reach", grabguidemode = "Grip guide style",
+    grabguide = "Show the grip guide", grabguidemode = "Grip guide style",
     scope = "Zoom with the left trigger", scopeframe = "Aim Frame Zoom (the game's zoom on a large frame)",
     scopeframesize = "Aim Frame size (degrees)", scopeframestrength = "Aim Frame zoom strength",
     scopehold = "How the zoom trigger works", zoomtaphold = "Tap to stay zoomed, hold to zoom while held",
@@ -695,14 +695,14 @@ local TIPS = {
     handsmooth = "Your headset is never smoothed. Melee reads your hands unsmoothed unless you change that under Advanced.",
     cutscenesize = "It changes the screen's size only; a smaller screen looks further away, though it sits in the same place.",
     heightcal = "Calibrate height measures you again. In a seat, a ride or a cutscene your on-foot height is kept.",
-    heightmode = "Standing uses your real height above the floor. Seated lifts your view to Chief's height while you sit. "
+    heightmode = "Standing measures your head above the real floor. Seated lifts your view to Chief's height while you sit. "
               .. "Eyes at Chief's eye height uses the headset alone, for setups that report no floor.",
     heightcrouch = "Your standing height is measured while you stand still. Crouching with the stick pauses it until you stand up.",
     heightcrouchfrac = "0.8 crouches Chief at 80% of your standing height, or a little sooner (up to 85%) if heightcap lowers your view.",
     aimwidgetgain = "The game's auto-exposure dims the crosshair along with the scenery; this fights it.",
     twohand = "Squeezing in the grab spot keeps the hold until you let go of the grip. One-handed weapons never two-hand.",
     scope = "Without the two-handed grip, the left trigger throws a grenade instead.",
-    scopeframe = "Off: the older zoom lens on the gun (its settings are under Advanced).",
+    scopeframe = "Without the two-handed grip, the left trigger throws a grenade instead. Off: the older zoom lens on the gun, whose settings then show here and under Advanced.",
     meleeswing = "Never in vehicles, cutscenes, after death or while calibrating.",
     holster = "Y still switches weapons as well. While your gun is put away, the trigger does not fire.",
     holstergren = "Off by default, because it throws a grenade with no button pressed. Left chest: frag; right chest: plasma.",
@@ -738,7 +738,7 @@ local HELP = {
     roomscalerecenterstarttime = "Shorter is quicker; longer is gentler.",
     roomscalerecenterwalk = "Keeps closing the gap between your view and Chief for as long as you walk with the stick.",
     roomscalerecenterwalkspeed = "Lower is gentler; higher catches up faster.",
-    handsmoothlinestrength = "Higher is steadier (+10 makes it twice as steady); 0 turns it off. Needs Steady my hands on (Comfort).",
+    handsmoothlinestrength = "Higher is steadier (+10 makes it twice as steady); 0 turns it off.",
     rackeject = "Pulling the charging handle with a round in the chamber throws that round out, as on a real gun. Off: pulling it on a loaded gun does nothing.",
     rackejectlose = "On: a round you throw out is gone. Off: it goes back to your spare ammo.",
     reloadprompts = "Small hints (PULL, MAG, SHELL) over what a stalled reload is waiting for. Each fades once you take hold of it.",
@@ -753,7 +753,7 @@ local HELP = {
     roomscale = "Step around your play space and your Spartan walks with you.",
     headblock = "Your view stops at walls instead of passing through them when you lean in.",
     hmdleash = "Without roomscale, the world follows you once you step away, so your view stays with the Spartan.",
-    handsmooth = "Holds still hands steady; fast moves pass straight through. Still shaky? Under Advanced, lower the two \"still hand\" values.",
+    handsmooth = "Holds still hands steady; fast moves pass straight through. Still shaky? Lower \"Still hand: position\" and \"Still hand: angle\".",
     handsmoothhands = "\"The other hand only\" steadies two-handed holds without touching your aim.",
     cutscenesize = "Cutscenes play on one flat screen in front of you. 1 fills the view; smaller looks like a screen further away.",
     cutsceneup = "Raise or lower that screen (cm).",
@@ -775,9 +775,9 @@ local HELP = {
     xrtext = "Short notes such as the vehicle camera readout.",
     xrtextscale = "Size of the writing in those notes.",
     twohand = "Bring your other hand to the barrel and squeeze its grip to steady your aim.",
-    grabguide = "A marker at your hand whenever squeezing the grip would take hold.",
+    grabguide = "Draws the style above whenever squeezing your other hand's grip would take hold of the gun. With the style at None it draws nothing.",
     scope = "Hold the gun two-handed and squeeze the left trigger to zoom.",
-    scopeframe = "Shows the game's own zoom, art and all, on a large frame where you aim.",
+    scopeframe = "Hold the gun two-handed and squeeze the left trigger: the game's own zoom shows on a large frame where you aim.",
     scopeframesize = "How wide the Aim Frame is.",
     scopeframestrength = "1 is the flat game's zoom; higher zooms further.",
     scopeframemono = "While the frame is up both eyes see the same picture, so the game is drawn once instead of twice: about half the cost while zoomed. Needs the UEVR build that ships with this mod and Native Stereo.",
@@ -798,7 +798,7 @@ local HELP = {
     slidemarker = "Shows every grab zone (slide, magazine, the gun's well) as a see-through sphere, to set them by eye.",
     gripzonemarker = "Shows where your other hand takes the gun two-handed, as a see-through tube.",
     vehtp = "Your own cameras in every seat. Off gives the game's chase camera and gamepad controls.",
-    vehaim = "The vehicle aims where your controller points. Off: every seat aims with the right stick. To switch only the seat you are in, click the left stick (below).",
+    vehaim = "The vehicle aims where your controller points. Off: every seat aims with the right stick. To switch only the seat you are in, click the left stick there.",
     vehstick = "With hand aiming, the right stick turns your view.",
     vehorbitrate = "How fast the right stick turns your view in a vehicle.",
     vehseatgrip = "Which button switches seats, since left X steps the camera mode.",
@@ -1466,21 +1466,23 @@ end
 -- kept as its own line (so aligned value tables survive), and only over-long lines are
 -- soft-wrapped at word boundaries. Prose continues flush left; a list item's continuation hangs
 -- under its text, not under its number or dash.
-local char_w = nil
-local function avail_cols()
-    if char_w == nil then
-        local ok, w = pcall(function()
-            local probe = "The quick brown fox jumps over the lazy dog, 0123456789 -- (measure)"
-            return imgui.calc_text_size(probe).x / 69
-        end)
-        char_w = (ok and w ~= nil and w > 0) and w or 8
+-- The width is measured with the font in use and stops short of the scrollbar, which is drawn over the page. The
+-- wrapped lines are kept per text and width, so a page that does not change measures nothing.
+UI.wrapped = { n = 0, lines = {} }
+UI.fits = function(line, w)   -- the longest start of `line` that fits in `w`, and the rest (nil when it all fits)
+    if imgui.calc_text_size(line).x <= w then return line, nil end
+    local best = nil
+    for p in line:gmatch("%S()%s+") do
+        if imgui.calc_text_size(line:sub(1, p - 1)).x > w then break end
+        best = p
     end
-    local ok, cols = pcall(function()
-        local avail = imgui.get_window_size().x - imgui.get_cursor_pos().x - 24
-        return math.floor(avail / char_w)
-    end)
-    if not ok or cols == nil or cols < 24 then return 24 end
-    return cols
+    if best ~= nil then return line:sub(1, best - 1), line:sub(best) end
+    -- One word wider than the page (a path): cut it, never in the middle of a character.
+    local n = #line
+    while n > 1 and (imgui.calc_text_size(line:sub(1, n)).x > w or (line:byte(n + 1) or 0) >= 0x80 and line:byte(n + 1) < 0xC0) do
+        n = n - 1
+    end
+    return line:sub(1, n), line:sub(n + 1)
 end
 
 -- Lines that must keep their own line: indented text, numbered/dashed list items, banners.
@@ -1489,43 +1491,56 @@ local function is_verbatim(line)
         or line:match("^[-%*>]") ~= nil
 end
 
-local function print_text_block(s)
+-- `w` is the width to keep to; without it, the width left on this line of the window.
+local function print_text_block(s, w)
     if s == nil or s == "" then return end
-    -- REFLOW first: the catalog files hard-wrap their prose at file width, which reads as a
-    -- sawtooth once re-wrapped to the panel. Consecutive plain prose lines merge into one
-    -- paragraph so the panel's own wrap decides every break; verbatim lines stay as they are.
-    local units = {}
-    local prose = nil
-    for line in s:gmatch("[^\n]+") do
-        if is_verbatim(line) then
-            if prose ~= nil then units[#units + 1] = prose; prose = nil end
-            units[#units + 1] = line
-        elseif prose == nil then
-            prose = line
-        else
-            prose = prose .. " " .. line
-        end
-    end
-    if prose ~= nil then units[#units + 1] = prose end
-
-    local cols = avail_cols()
-    for _, unit in ipairs(units) do
-        local line = unit
-        -- continuation lines hang under a list item's text, not under its number
-        local lead = line:match("^(%s*%d+[%.%)=]%s)") or line:match("^(%s*[-*]%s)")
-        local hang = lead ~= nil and string.rep(" ", #lead) or ""
-        while #line > cols do
-            local cut = nil
-            for i = cols, math.max(1, cols - 40), -1 do
-                if line:sub(i, i) == " " then cut = i break end
+    w = math.max(60, math.floor(w or avail_w()))
+    local id = w .. ":" .. math.floor(imgui.calc_text_size("0123456789").x) .. ":" .. s
+    local done = UI.wrapped.lines[id]
+    if done == nil then
+        -- REFLOW first: the catalog files hard-wrap their prose at file width, which reads as a
+        -- sawtooth once re-wrapped to the panel. Consecutive plain prose lines merge into one
+        -- paragraph so the panel's own wrap decides every break; verbatim lines stay as they are.
+        local units = {}
+        local prose = nil
+        for line in s:gmatch("[^\n]+") do
+            if is_verbatim(line) then
+                if prose ~= nil then units[#units + 1] = prose; prose = nil end
+                units[#units + 1] = line
+            elseif prose == nil then
+                prose = line
+            else
+                prose = prose .. " " .. line
             end
-            if cut == nil or cut < 8 then cut = cols end
-            imgui.text(line:sub(1, cut))
-            line = hang .. trim(line:sub(cut + 1))
-            if trim(line) == "" then line = "" end
         end
-        if #line > 0 and trim(line) ~= "" then imgui.text(line) end
+        if prose ~= nil then units[#units + 1] = prose end
+
+        done = {}
+        for _, unit in ipairs(units) do
+            -- continuation lines hang under a list item's text, not under its number
+            local lead = unit:match("^(%s*%d+[%.%)=]%s)") or unit:match("^(%s*[-*]%s)")
+            local hang = lead ~= nil and string.rep(" ", #lead) or ""
+            local line = unit
+            while line ~= nil do
+                local head, rest = UI.fits(line, w)
+                if trim(head) ~= "" then done[#done + 1] = head end
+                rest = (rest ~= nil) and trim(rest) or ""
+                line = nil
+                if rest ~= "" then line = (#head > #hang) and (hang .. rest) or rest end
+            end
+        end
+        if UI.wrapped.n >= 600 then UI.wrapped.n, UI.wrapped.lines = 0, {} end   -- texts with live numbers in them
+        UI.wrapped.n = UI.wrapped.n + 1
+        UI.wrapped.lines[id] = done
     end
+    for _, line in ipairs(done) do imgui.text(line) end
+end
+
+-- A name or a heading that may be longer than the page is wide.
+UI.line = function(s, color)
+    push_col(COL.Text, color or C.text)
+    print_text_block(s)
+    pop_col(1)
 end
 
 -- Explanations in the secondary colour, warnings in amber: the same wrapping, a different voice.
@@ -1686,7 +1701,7 @@ local function plain_text(s)
 end
 
 local function draw_entry(entry, layer, opts)
-    if MENU_HIDDEN[entry.key] then return end
+    if MENU_HIDDEN[entry.key] or (layer == "user" and UI.lens.hides(entry.key)) then return end
     local key = entry.key
     local hint = HINTS[key]
     -- Dev knobs never take the player hints (their ranges are player UX), but a 0/1 or numbered-choice knob still
@@ -1714,7 +1729,7 @@ local function draw_entry(entry, layer, opts)
     -- of accepting a change that would silently do nothing.
     local missing = (layer ~= "dev") and unmet_needs(hint) or nil
     if missing ~= nil then
-        imgui.text_colored("Needs " .. need_names(missing) .. " on", C.warn)
+        warn_block("Needs " .. need_names(missing) .. " on")
     end
     local disabled = begin_disabled(missing ~= nil)
 
@@ -1726,14 +1741,20 @@ local function draw_entry(entry, layer, opts)
     local reset_w = imgui.calc_text_size("Reset").x + UI.pad_x * 2
     local label_hovered = false
     if not is_bool then
-        imgui.text(lbl)
+        print_text_block(lbl)
         label_hovered = imgui.is_item_hovered()
         imgui.set_next_item_width(math.max(80, avail_w() - reset_w - UI.gap_x))
     end
     local wl = "##" .. key   -- the name is drawn above; the control keeps an id of its own
 
     if is_bool then
-        local changed, v = imgui.checkbox(lbl, (num or 0) ~= 0)
+        local box = lbl
+        if imgui.calc_text_size(lbl).x + UI.base * 2 + UI.pad_x > avail_w() then   -- a name too long to sit beside its box
+            print_text_block(lbl)
+            label_hovered = imgui.is_item_hovered()
+            box = "On" .. wl
+        end
+        local changed, v = imgui.checkbox(box, (num or 0) ~= 0)
         if changed then queue(layer, key, v and "1" or "0") end
     elseif hint ~= nil and hint.t == "slider" and hint.int then
         local changed, v = imgui.slider_int(wl, math.floor((num or 0) + 0.5), hint.min, hint.max)
@@ -1899,9 +1920,9 @@ local function draw_height_calibration()
                                 :gsub("held by heightleash", "kept above Chief's eyes (Lowest view, under Advanced)")
                                 :gsub("held by heightcap", "kept at Chief's eyes (Highest view, on the Height page)")
                                 :gsub("lowered (%d+) cm by heightcap", "lowered %1 cm to Chief's eyes (Highest view, on the Height page)")
-        imgui.text("Height: " .. hs)
+        print_text_block("Height: " .. hs)
     else
-        imgui.text("Height: no reading yet (this version of the mod may not support the button yet)")
+        print_text_block("Height: no reading yet (this version of the mod may not support the button yet)")
     end
     imgui.pop_id()
 end
@@ -2160,7 +2181,7 @@ local function draw_feature(f, part)
         local jp0 = imgui.get_cursor_screen_pos()
         local y0 = jp0.y
         local missing = unmet_needs(f)
-        if missing ~= nil then imgui.text_colored("Needs " .. need_names(missing) .. " on", C.warn) end
+        if missing ~= nil then warn_block("Needs " .. need_names(missing) .. " on") end
         -- Greyed only while off: a feature whose prerequisite went away can still be switched off.
         local dis = begin_disabled(missing ~= nil and not on)
         local changed, v = imgui.checkbox(f.name, on)
@@ -2258,7 +2279,7 @@ local function draw_reload_calibration()
     if reload_wpn == 0 then
         imgui.text("Weapon in hand: none")
     elseif reload_wpn == 1 then
-        imgui.text("Weapon in hand: " .. reload_wpn_name .. " (no reload entry: the game's own reload)")
+        print_text_block("Weapon in hand: " .. reload_wpn_name .. " (no reload entry: the game's own reload)")
         if imgui.button("Create reload entry for held weapon") then fire("reloadweapon:create") end
         if imgui.is_item_hovered() then
             imgui.set_tooltip("Adds an entry for the weapon in your hand to halo_vr_reloads.json, named after it, with the\n" ..
@@ -2267,7 +2288,7 @@ local function draw_reload_calibration()
         end
     else
         local on = (reload_wpn == 3)
-        imgui.text("Weapon in hand: " .. reload_wpn_name .. (on and " (manual reload on)" or " (manual reload OFF)"))
+        print_text_block("Weapon in hand: " .. reload_wpn_name .. (on and " (manual reload on)" or " (manual reload OFF)"))
         imgui.same_line()
         if imgui.button(on and "Switch off##rwpn" or "Switch on##rwpn") then fire(on and "reloadweapon:off" or "reloadweapon:on") end
         if imgui.is_item_hovered() then
@@ -2760,7 +2781,7 @@ local function draw_calib()
     if imgui.is_item_hovered() then
         imgui.set_tooltip("Deletes halo_vr_calib.cfg (this hand) -- the shipped Quest Touch fit\n" ..
                           "applies again within ~2 s. That is everything in it at once: weapon\n" ..
-                          "pose, captured barrel lines, the global scope placement and the\n" ..
+                          "pose, captured barrel lines, the older zoom lens's placement and the\n" ..
                           "support hand. Per-weapon adjustments (halo_vr_weapons.cfg) are kept.")
     end
     imgui.spacing()
@@ -2864,7 +2885,8 @@ local function draw_calib()
     --
     -- Deliberately NOT a calib: mode like the three above -- the scope pane has its own hold in
     -- Scope.cpp, and duplicating that here would give two things to keep in agreement.
-    heading("Scope")
+    if UI.lens.used() then
+    heading("Older zoom lens")
     imgui.push_id("calwpnscope")
     -- ARMED STATE COMES FROM THE PLUGIN, not from our own click -- the capture consumes the arm, so
     -- a locally-tracked flag would keep saying "armed" after the gesture had spent it.
@@ -2908,6 +2930,7 @@ local function draw_calib()
                           "(or nothing is equipped) this does nothing and says so in the log.")
     end
     imgui.pop_id()
+    end   -- UI.lens.used
 
     -- Drawn after the base scope row, under the two-handed heading with the support hand.
     local function grip_rows()
@@ -2979,6 +3002,7 @@ local function draw_calib()
     -- (the pane closes with the scope), so there was nothing on screen to place. Arming is what
     -- keeps it visible. The capture DESTINATION is unchanged -- with the per-weapon arm clear a
     -- capture has always written the global fit -- so this adds a way in, not a new write path.
+    if UI.lens.used() then
     imgui.push_id("scopebase")
     local base_armed = (scope_base_arm == 1)
     if base_armed then imgui.push_style_color(21, C.armed) end
@@ -3018,6 +3042,7 @@ local function draw_calib()
         end
     end
     imgui.pop_id()
+    end   -- UI.lens.used
 
     heading("Two-handed grip")
     grip_rows()
@@ -3101,9 +3126,9 @@ local BIND_ROWS = {
       builtin = "Right B, or the magazine gesture", keeps = true,
       note = "Unbound = reload is the game's own button (right B), or the magazine gesture\n" ..
              "while Manual reload is on (the default)." },
-    { key = "bindscope",     name = "Scope toggle",     def = "0x0000",
+    { key = "bindscope",     name = "Older zoom lens",  def = "0x0000",
       builtin = "Left trigger", keeps = true,
-      note = "Unbound = the scope is on the LEFT TRIGGER. Binding a button keeps the trigger too." },
+      note = "Opens the older zoom lens. It does nothing while Aim Frame Zoom is on: that zooms with the left trigger." },
     { key = "binddpadshift", name = "D-pad shift",      def = "0x0000",
       builtin = "Reach for your head", keeps = true,
       note = "Hold to turn the left stick into the d-pad.\n" ..
@@ -3235,7 +3260,7 @@ local function draw_controls()
         ui_open("table")
         imgui.table_setup_column("Action", TC_STRETCH, 1.0, nil)
         imgui.table_setup_column("Buttons", TC_FIXED, btn_w, nil)
-        for _, row in ipairs(BIND_ROWS) do
+        for _, row in ipairs(UI.lens.bind_rows(BIND_ROWS, bind_value)) do
             imgui.push_id("bind:" .. row.key)
             local cur = bind_value(row)
             local n = tonumber(cur)
@@ -3244,8 +3269,10 @@ local function draw_controls()
             imgui.table_next_column()
             imgui.text(row.name)
             local hovered = imgui.is_item_hovered()
-            imgui.text_colored(mask_label(cur, row) .. (shared and "  -- shared with another action" or ""),
-                               shared and C.warn or C.dim)
+            push_col(COL.Text, shared and C.warn or C.dim)
+            print_text_block(mask_label(cur, row) .. (shared and ", shared with another action" or ""),
+                             avail_w() - btn_w - UI.pad_x * 2)
+            pop_col(1)
             if hovered or imgui.is_item_hovered() then
                 local entry = find_entry(row.key)
                 local tip = row.note
@@ -3538,7 +3565,7 @@ local function draw_presets(full)
     for _, b in ipairs(BUILTIN_PRESETS) do names[#names + 1] = b.name end
     for _, p in ipairs(saved_presets) do names[#names + 1] = p.name end
     for i, n in ipairs(names) do if active ~= nil and n == active.name then idx = i end end
-    if idx == nil then names[#names + 1] = "(not saved)"; idx = #names end
+    if idx == nil then names[#names + 1] = "Custom (your own changes)"; idx = #names end
     imgui.text("Controls preset")
     imgui.set_next_item_width(math.max(80, avail_w()))
     local changed, sel = imgui.combo("##preset", idx, names)
@@ -3598,7 +3625,7 @@ local function draw_presets(full)
             end
         end
         if name == nil and trim(preset_ui.name or "") ~= "" then
-            imgui.text_colored("A name uses letters, digits, spaces, - and _, and is not a built-in's.", C.warn)
+            warn_block("A name uses letters, digits, spaces, - and _, and is not a built-in's.")
         end
         dim_block("A preset holds your whole control scheme: everything on this page, the two-handed, zoom, melee " ..
                   "and holster settings on Weapons, the Manual reload switches and vibration, and the seat controls " ..
@@ -3611,7 +3638,7 @@ local function draw_presets(full)
     imgui.pop_id()
 end
 
-return { draw = draw_presets, num_of = num_of }
+return { draw = draw_presets, num_of = num_of, value = user_value }
 end)()
 local num_of = Presets.num_of
 
@@ -3640,6 +3667,33 @@ local function when_on(key)
     JUMP.why[f] = { key = key, on = true }
     return f
 end
+-- THE OLDER ZOOM LENS. Aim Frame Zoom replaced it, and while that has the zoom none of these settings does anything,
+-- so the menu leaves them out: pages, search and the Calibration page alike. They come back when the lens is what
+-- zooms (Aim Frame Zoom off, the headset-drawn layer it needs off, or OpenVR). Their lines in the settings files
+-- keep working.
+UI.lens = { keys = {} }
+for _, k in ipairs({ "scope", "scopehold", "scopecalibkey", "xrlayerhidescope", "scopezoom", "scoperes", "scopediv",
+                     "scopeshape", "scopebright", "scopecamroll", "scopecamlock", "scopeparent", "scopefpdepth",
+                     "xrlayerscopereticle", "xrlayerscopereticlesize", "xrlayerscopereticledepth", "scopedist",
+                     "scopesize", "scoperight", "scopeup", "scopeoffsets", "bindscope" }) do UI.lens.keys[k] = true end
+UI.lens.used = function()
+    if UI.lens.asked ~= frame then   -- once a frame: every row asks
+        local ok, openvr = pcall(function() return uevr.params.vr.is_openvr() end)
+        UI.lens.asked = frame
+        UI.lens.zooms = (ok and openvr == true) or num_of("scopeframe") == 0 or num_of("xrlayer") == 0
+    end
+    return UI.lens.zooms
+end
+UI.lens.hides = function(k) return UI.lens.keys[k] == true and not UI.lens.used() end
+-- The rebind table's rows: the lens's button only while the lens is used, or while a button is bound to it (that
+-- button does nothing else, so its owner must be able to find and unbind it).
+UI.lens.bind_rows = function(rows, value)
+    local list = {}
+    for _, r in ipairs(rows) do
+        if not UI.lens.hides(r.key) or (tonumber(value(r)) or 0) ~= 0 then list[#list + 1] = r end
+    end
+    return list
+end
 -- The lens's hold/toggle choice does nothing while the Aim Frame has the zoom (it has its own, zoomtaphold).
 local function when_off(key)
     local f = function() local v = num_of(key); return v ~= nil and v == 0 end
@@ -3651,10 +3705,10 @@ end
 -- says so; the row that works there is then the nudge.
 function JUMP.height_eyes()
     if (height_status or ""):find("^eyes") ~= nil then return true end
-    return trim(tostring(user_value("heightmode") or "")):lower() == "eyes"
+    return trim(tostring(Presets.value("heightmode") or "")):lower() == "eyes"
 end
 function JUMP.height_standing()
-    return not JUMP.height_eyes() and trim(tostring(user_value("heightmode") or "absolute")):lower() == "absolute"
+    return not JUMP.height_eyes() and trim(tostring(Presets.value("heightmode") or "absolute")):lower() == "absolute"
 end
 JUMP.why[JUMP.height_eyes] = { key = "heightmode", value = 2 }
 JUMP.why[JUMP.height_standing] = { key = "heightmode", value = 0 }
@@ -3734,7 +3788,7 @@ UI.credits.draw_list = function()
             imgui.spacing()
             heading(c.section)
         else
-            imgui.text_colored(c.name, C.accent_text)
+            UI.line(c.name, C.accent_text)
             dim_block(c.what)
             imgui.spacing()
         end
@@ -3822,6 +3876,12 @@ local ACT = {
     perftips = { id = "act:perftips", label = "Troubleshooting",
                  notes = "Frame rate, injection, motion controls, and what to send with a bug report.",
                  draw = function()
+                     -- The mod's own UEVR build shows this same text in the panel beside its window.
+                     if UI.uevr.get("FrameworkConfig_NitsuJackStyle") == "true" then
+                         print_text_block("The whole guide is in the panel at the right of this window, on its " ..
+                                          "Troubleshooting tab.")
+                         return
+                     end
                      local function sub(t)
                          imgui.spacing()
                          push_font(fonts and fonts.head); imgui.text_colored(t, C.text); pop_font(fonts and fonts.head)
@@ -3913,10 +3973,9 @@ local ACT = {
                      print_text_block("- The game hangs when you inject. Inject at the main menu, never mid-mission. Our " ..
                                       "UEVR build makes the hang much rarer; if it still hangs, close the game, " ..
                                       "relaunch, and inject again.")
-                     print_text_block("- The game comes up in only one eye. You can fix this without restarting. " ..
-                                      UI.uevr.at("VR_NativeStereoFix", "Switch over the One-eye fix at the top of this page",
-                                                 "In UEVR's menu, open the Unreal page, and under Native Stereo Fix " ..
-                                                 "switch Enabled to the other setting") .. " (it ships off).")
+                     print_text_block("- The game comes up in only one eye. Close the game, relaunch, and inject again at the " ..
+                                      "main menu. If it keeps happening, check that UEVR's Native Stereo Fix is off (the " ..
+                                      "mod ships it off): in UEVR's menu, on the Unreal page, under Native Stereo Fix.")
                      heading("Motion controls")
                      print_text_block("- The gun ignores your hand from the moment you load in. Press a trigger or a " ..
                                       "face button once. UEVR doesn't pass on your controllers until it sees a button " ..
@@ -4144,18 +4203,21 @@ ACT.uevr_ghost = { id = "uevr:VR_GhostingFix", label = "Ghosting fix",
                                                "works best with it. If moving things leave squares or smears, try the " ..
                                                "other setting." })
                    end }
-ACT.uevr_oneeye = { id = "uevr:VR_NativeStereoFix", label = "One-eye fix",
-                    notes = "The game shows in only one eye: switch this over.",
+-- Shipped off, and off is what keeps both eyes: with it on, one eye can go black and every frame is drawn twice over.
+-- So the row shows only where it has been switched on. UEVR's own Unreal page has the same switch.
+ACT.uevr_oneeye = { id = "uevr:VR_NativeStereoFix", label = "UEVR's Native Stereo Fix",
+                    notes = "Leave it off. With it on, one eye can go black.",
+                    show = function() return UI.uevr.get("VR_NativeStereoFix") == "true" end,
                     draw = function()
-                        UI.uevr.toggle({ key = "VR_NativeStereoFix", label = "One-eye fix (UEVR's Native Stereo Fix)", ship = "false",
+                        UI.uevr.toggle({ key = "VR_NativeStereoFix", label = "UEVR's Native Stereo Fix", ship = "false",
                                          where = "on its Unreal page, under Native Stereo Fix",
-                                         help = "The game shows in only one eye? Switch this over; it works without a " ..
-                                                "restart. The mod ships it off." })
+                                         help = "Leave this off, as the mod ships it. With it on, one eye can go black " ..
+                                                "and the game runs slower. It switches without a restart." })
                     end }
 ACT.uevr_world = { id = "uevr:VR_WorldScale", label = "World scale",
                    notes = "How big the world looks around you.",
                    draw = function()
-                       UI.uevr.slider({ key = "VR_WorldScale", label = "World scale", min = 0.8, max = 2.0, ship = 1.312,
+                       UI.uevr.slider({ key = "VR_WorldScale", label = "World scale", min = 0.8, max = 2.0, ship = 1.25,
                                         where = "on its Unreal page",
                                         busy = "not shown during a cutscene. Open this page again in gameplay.",
                                         help = "How big the world looks. Higher makes the world smaller around you, " ..
@@ -4395,13 +4457,13 @@ end
 
 local PAGES = {
     { id = "graphics", title = "Graphics and performance",
-      blurb = "The rendering method, resolution and draw distance, and what they cost.",
-      sections = { { name = "Frame rate and picture", items = { ACT.uevr_method, ACT.uevr_res, ACT.uevr_ghost } },
-                   { name = "Draw distance", items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
+      blurb = "The rendering method and resolution, and what they cost.",
+      sections = { { name = "Frame rate and picture", items = { ACT.uevr_method, ACT.uevr_res, ACT.uevr_ghost } } },
+      advanced = { { "Draw distance", { "cullfix", "culldist" } } } },
     { id = "quick", title = "Quick setup", no_index = true, no_reset = true, issues = true,
       blurb = "The settings most players change first. Each one is also on its own page.",
       sections = { { items = { ACT.uevr_method, ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
-                               { key = "smoothdps", show = when_turn(2) }, "handsmooth", "heightmode", "roomscale", "heightcrouch",
+                               { key = "smoothdps", show = when_turn(2) }, "heightmode", "roomscale", "heightcrouch",
                                "aimwidgetscale", { key = "scopehold", show = when_off("scopeframe") },
                                { key = "zoomtaphold", show = when_on("scopeframe") }, "reloadvr", "vehaim", ACT.height,
                                ACT.recenter } } } },
@@ -4434,15 +4496,13 @@ local PAGES = {
                               "holsterthrowmask", "holstergswitchmask", "reloadmask", "reloadgrip" } },
           { "Keyboard keys", { "calibkey", "aimcalibkey", "scopecalibkey", "wpncalibkey" } } } },
     { id = "comfort", title = "Comfort",
-      blurb = "Your view, steady hands, walls and cutscenes.",
+      blurb = "Your view and cutscenes.",
       sections = {
           { name = "Your view", items = { ACT.recenter, ACT.uevr_world } },
-          { name = "Steady hands", items = { "handsmooth" } },
-          { name = "Walls", items = { "headblock" } },
           { name = "Cutscenes", items = { "cutscenestay", "cutscenesize", "cutsceneup" } } },
       advanced = {
-          { "Walls", { "headblockradius" } },
-          { "Hand smoothing", { "handsmoothhands", "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
+          { "Walls", { "headblock", "headblockradius" } },
+          { "Steady hands", { "handsmooth", "handsmoothhands", "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
                                 "handsmoothdcut", "handsmoothmelee" } },
           { "Cutscenes", { "cutscenepitch" } },
           { "Main menu", { "menuscreen" } },
@@ -4456,7 +4516,7 @@ local PAGES = {
     { id = "weapons", title = "Weapons",
       blurb = "Holding, two-handed steadiness, zooming, melee, holsters and grenades.",
       sections = {
-          { name = "Two-handed aiming", items = { "twohand", "grabguide" } },
+          { name = "Two-handed aiming", items = { "twohand" } },
           -- The per-zoom strengths show while hand smoothing and the two-handed line are both on (no new local:
           -- the chunk is at Lua's 200-local limit).
           { name = "Two-handed steadiness", items = {
@@ -4476,7 +4536,7 @@ local PAGES = {
           { "Two-handed aiming", { "twohandgrabms", "twohanddeny", "gripoffsets", "gripfixaim" } },
           { "Two-handed steadiness", { "handsmoothline" } },
           { "Two-handed steadiness: let-go speed", { "handsmoothlinebeta", "handsmoothlinezoom1beta", "handsmoothlinezoom2beta" } },
-          { "Grip guide", { "grabguidemode", "grabguider", "grabguideg", "grabguideb", "grabguidelabelcm",
+          { "Grip guide", { "grabguidemode", "grabguide", "grabguider", "grabguideg", "grabguideb", "grabguidelabelcm",
                             "grabguidethick", "grabguidemin" } },
           { "Zoom", { "scopeframemono", "zoomtapms", "scopeframehudwidth", "scopethresh", "xrlayerhidescope" } },
           { "Old lens zoom (only with Aim Frame Zoom off)", { "scopezoom", "scoperes", "scopediv", "scopeshape", "scopebright",
@@ -4518,23 +4578,22 @@ local PAGES = {
       blurb = "Cameras, aiming and buttons in vehicle seats.",
       sections = {
           { name = "Cameras", items = { "vehtp", "vehcamhidebody" } },
-          { name = "Aiming", items = { "vehaim", "vehstick", "vehorbitrate", "vehmarker" } },
-          { name = "Seat buttons", items = { "vehseatgrip", "vehctrlclick" } } },
+          { name = "Aiming", items = { "vehaim", "vehctrlclick", "vehstick", "vehorbitrate" } } },
       advanced = {
           { "Cameras", { "vehcamreadout" } },
-          { "Seat buttons", { "vehpassswap" } },
+          { "Seat buttons", { "vehseatgrip", "vehpassswap" } },
           { "View", { "vehorbitreturn", "vehcamrecenter", "vehcamrecenterpos", "vehcamresethold" } },
-          { "Vehicle aim ring", { "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
+          { "Vehicle aim ring", { "vehmarker", "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
                                   "vehmarkercg", "vehmarkercb", "vehmarkeralpha" } },
           { "Crosshair in vehicles", { "aimreticuledistveh", "aimreticulescaleveh" } } } },
     { id = "calib", title = "Calibration",
-      blurb = "Fit the weapon to your hand, place the zoom, and set the two-handed grip.",
+      blurb = "Fit the weapon to your hand, and set the two-handed grip.",
       draw = function() draw_calib() end },
     -- The Troubleshooting page keeps the id "perftips" (the page a player last had open is saved by id). It ends with
     -- the Discord link (ACT.thanks), so "ask here" is one click away.
     { id = "perftips", title = "Troubleshooting", no_reset = true, issues = true,
       blurb = "Frame rate, injection, motion controls, and what to send with a bug report.",
-      sections = { { name = "Quick fixes", items = { ACT.uevr_oneeye } },
+      sections = { { name = "Quick fix", items = { ACT.uevr_oneeye } },
                    { items = { ACT.perftips } }, { name = "Questions and feedback", items = { ACT.thanks } } } },
     { id = "exp", title = "Experimental", blurb_list_only = true,
       blurb = "Features still being tested, each off until you switch it on.",
@@ -4612,7 +4671,8 @@ local function page_changed(p)
         return count_changed(keys, "user")
     end
     if p.id == "quick" or p.draw ~= nil then return 0 end
-    local keys = page_keys(p)
+    local keys = {}
+    for _, k in ipairs(page_keys(p)) do if not UI.lens.hides(k) then keys[#keys + 1] = k end end
     if p.leftovers then for _, k in ipairs(leftover_keys()) do keys[#keys + 1] = k end end
     return count_changed(keys, "user")
 end
@@ -4638,7 +4698,7 @@ local function draw_item(it)
     if spec.key ~= nil then
         local e = find_entry(spec.key)
         if e ~= nil then
-            if need ~= nil then imgui.text_colored(need, C.warn) end
+            if need ~= nil then warn_block(need) end
             local dis = begin_disabled(need ~= nil)
             draw_entry(e, "user")                    -- draw_entry answers a jump itself
             end_disabled(dis)
@@ -4646,7 +4706,7 @@ local function draw_item(it)
         if why ~= nil then dim_block(why) end
         return
     end
-    if need ~= nil then imgui.text_colored(need, C.warn) end
+    if need ~= nil then warn_block(need) end
     local dis = begin_disabled(need ~= nil)
     JUMP.before(spec.id)
     local p0 = imgui.get_cursor_screen_pos()
@@ -4659,7 +4719,7 @@ end
 
 local function section_title(name)
     imgui.spacing()
-    imgui.text_colored(name, C.accent_text)
+    UI.line(name, C.accent_text)
     local p = imgui.get_cursor_screen_pos()
     stroke(p.x, p.y - 2 * UI.s, p.x + avail_w(), p.y - 2 * UI.s, C.hairline, 1)
 end
@@ -4672,10 +4732,14 @@ local function draw_advanced(p)
     if imgui.tree_node("Advanced settings##adv_" .. p.id) then
         dim_block("Fine tuning, rarely needed. The defaults are what the mod is tested with; hover a setting for what it does.")
         for _, g in ipairs(groups) do
-            section_title(g[1])
-            for _, k in ipairs(g[2]) do
-                local e = find_entry(k)
-                if e ~= nil then draw_entry(e, "user", { no_help = true }) end
+            local any = false
+            for _, k in ipairs(g[2]) do any = any or not UI.lens.hides(k) end
+            if any then
+                section_title(g[1])
+                for _, k in ipairs(g[2]) do
+                    local e = find_entry(k)
+                    if e ~= nil then draw_entry(e, "user", { no_help = true }) end
+                end
             end
         end
         imgui.tree_pop()
@@ -4693,7 +4757,9 @@ local function draw_page_reset(p)
     local mine = {}
     for _, k in ipairs(keys) do
         local pend = pending_user[k]
-        if (pend ~= nil and pend ~= false) or (pend == nil and user_over[k] ~= nil) then mine[#mine + 1] = k end
+        if not UI.lens.hides(k) and ((pend ~= nil and pend ~= false) or (pend == nil and user_over[k] ~= nil)) then
+            mine[#mine + 1] = k
+        end
     end
     imgui.spacing()
     if #mine == 0 then
@@ -4725,7 +4791,14 @@ local function draw_page_content(p)
     if p.blurb and not p.blurb_list_only then dim_block(p.blurb) end
     if p.draw ~= nil then p.draw() end
     for _, s in ipairs(p.sections or {}) do
-        if s.name then section_title(s.name) end
+        -- A section whose every row is hidden right now has no title either.
+        local any = false
+        for _, it in ipairs(s.items) do
+            local id = (type(it) == "table") and (it.key or it.id) or it
+            any = any or (not UI.lens.hides(id) and (type(it) ~= "table" or it.show == nil or it.show() or
+                          JUMP.keeps(it.show) or JUMP.wants(id) or (JUMP.land ~= nil and JUMP.land.id == id)))
+        end
+        if any and s.name then section_title(s.name) end
         for _, it in ipairs(s.items) do draw_item(it) end
     end
     draw_advanced(p)
@@ -4862,8 +4935,8 @@ local CALIB_ACTIONS = {
       "gun position sits wrong hold angle fit offset" },
     { "calib", "Weapon in your hand", "Calibrate weapon pose: this weapon only", "When one gun sits wrong and the rest are fine." },
     { "calib", "Weapon in your hand", "Capture this weapon's barrel line", "For a weapon that shoots off its barrel (or Page Down in game)." },
-    { "calib", "Scope", "Per-weapon scope trim", "Place the zoom lens for the weapon in your hand only." },
-    { "calib", "Scope", "Base scope calibration", "Place the zoom lens for every weapon." },
+    { "calib", "Older zoom lens", "Place the zoom lens: this weapon only", "Place the zoom lens for the weapon in your hand only." },
+    { "calib", "Older zoom lens", "Place the zoom lens: every weapon", "Place the zoom lens for every weapon." },
     { "calib", "Two-handed grip", "Calibrate support grip zone", "Where your other hand grabs the weapon to hold it two-handed." },
     { "calib", "Two-handed grip", "Calibrate support hand", "Where your other hand sits inside its controller." },
     { "calib", "Start over", "Use shipped calibration for everything", "Remove your calibration and go back to the mod's own fit.",
@@ -4879,7 +4952,8 @@ local CALIB_ACTIONS = {
 }
 
 local function index_stamp()
-    return tostring(user_catalog) .. tostring(features)
+    return tostring(user_catalog) .. tostring(features) .. tostring(UI.lens.used()) ..
+           tostring(user_over.bindscope) .. tostring(pending_user.bindscope)
 end
 
 -- Everyday words a player searches with that a setting's own text does not use ("bigger crosshair", "fps").
@@ -4921,7 +4995,7 @@ local KEYWORDS = {
     xrlayernav = "objective marker navpoint waypoints", xrtext = "notification notifications message popup popups notice notices",
     twohand = "both hands two hands stock support", scope = "sniper aim", scopehold = "toggle sniper",
     zoomtaphold = "toggle tap hold sniper second zoom level", handsmoothline = "shake shaky jitter wobble two hands zoom sniper",
-    scopeframe = "scope sniper", meleeswing = "punch hit bash", holster = "shoulder swap stow switch weapon",
+    scopeframe = "scope sniper aim left trigger", meleeswing = "punch hit bash", holster = "shoulder swap stow switch weapon",
     holstergren = "throw chest", reloadvr = "magazine mag ammo", vehtp = "warthog ghost banshee scorpion tank",
     vehaim = "steer drive turret warthog thumbstick stick", vehorbitrate = "faster slower camera",
     vehseatgrip = "switch seat change seat", vehcamhidebody = "chief body master",
@@ -4982,7 +5056,7 @@ local function build_index()
         idx[#idx + 1] = e
     end
     local function add_key(p, section, k, help)
-        if MENU_HIDDEN[k] then return end
+        if MENU_HIDDEN[k] or UI.lens.hides(k) then return end
         local en = find_entry(k)
         if en == nil then return end
         add({ page = p, section = section, id = k, key = k, entry = en, label = label_for(en),
@@ -5005,7 +5079,7 @@ local function build_index()
                 for _, k in ipairs(g[2]) do add_key(p, "Advanced: " .. g[1], k) end
             end
             if p.id == "controls" then
-                for _, r in ipairs(BIND_ROWS) do
+                for _, r in ipairs(UI.lens.bind_rows(BIND_ROWS, bind_value)) do
                     add({ page = p, section = "Action buttons", id = "bind:" .. r.key, key = r.key, label = r.name,
                           notes = r.note, bind = r })
                 end
@@ -5033,7 +5107,7 @@ local function build_index()
                 end
             end
             for _, a in ipairs(CALIB_ACTIONS) do
-                if a[1] == p.id then
+                if a[1] == p.id and (a[2] ~= "Older zoom lens" or UI.lens.used()) then
                     add({ page = p, section = a[2], id = "calibact:" .. a[3], label = a[3], notes = a[4], live = false,
                           tags = a[5] })
                 end
@@ -5131,7 +5205,7 @@ local function draw_search_results()
         local grp = (e.section == e.page.title) and e.page.title or (e.page.title .. "  " .. RAQUO .. "  " .. e.section)
         if grp ~= last then
             imgui.spacing()
-            imgui.text_colored(grp, C.accent_text)
+            UI.line(grp, C.accent_text)
             last = grp
         end
         imgui.push_id("hit" .. i)
@@ -5147,13 +5221,13 @@ local function draw_search_results()
             draw_feature(e.feature, "master")
             dim_block(e.notes)
         elseif e.bind ~= nil then
-            imgui.text(e.label .. ":  " .. mask_label(bind_value(e.bind), e.bind.dest and e.bind or nil))
+            print_text_block(e.label .. ":  " .. mask_label(bind_value(e.bind), e.bind.dest and e.bind or nil))
             dim_block(e.notes)
         elseif e.draw ~= nil and e.live then
             imgui.new_line()
             e.draw()
         else
-            imgui.text(e.label)
+            print_text_block(e.label)
             if e.notes ~= nil and e.notes ~= "" then dim_block(e.notes) end
         end
         imgui.pop_id()

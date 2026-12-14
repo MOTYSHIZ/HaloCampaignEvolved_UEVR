@@ -90,7 +90,7 @@ appropriately.
 - **Cutscenes and sound that work in VR** — pre-rendered cutscenes play on a single flat screen in
   front of you (size adjustable), and positional audio follows your head rather than your gun.
 - **Pose-match calibration** — optional per-hardware tuning: line your controller up with the visual
-  weapon to calibrate grip, record where a weapon's front handle is, and place the older zoom lens
+  weapon to calibrate grip, and record where a weapon's front handle is
   — all armed from the in-game menu and persisting across sessions, with per-weapon adjustments on
   top (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
 - **In-game settings** — a settings menu in the UEVR overlay (its own **Halo VR** page) edits your personal
@@ -348,7 +348,8 @@ while held** (`zoomtaphold=0`) to zoom only while the trigger is held, as the fl
 the frame can't take the zoom, a magnified lens rises on the gun instead, while you hold the
 trigger. Untick **Aim Frame Zoom** (`scopeframe=0`) to always use the lens. Only the lens uses
 **How the zoom trigger works** (`scopehold=0` taps it open and shut), **Zoom with the left
-trigger** (`scope`) and the **Old lens zoom** settings under Advanced, such as `scopezoom`.
+trigger** (`scope`) and the **Old lens zoom** settings under Advanced, such as `scopezoom`. The menu
+shows those only while the lens is what zooms.
 
 If zooming never works, check that **Two-handed aiming** is on (`twohand=1`, the default) on the
 **Weapons** page of the **Halo VR** menu (see [Configuration](#configuration)). An older
@@ -505,7 +506,7 @@ on your monitor while it is open, so you can use it there with the mouse and key
   (all on the Controls page), the two-handed, zoom, melee and holster settings (Weapons), the manual
   reload switches and vibration, and the vehicle seat controls. Never your calibration, crosshair or
   graphics. A saved preset keeps the values you saved even when an update changes a default.
-- **Action buttons** (Controls page): put crouch, melee, reload, the older lens's zoom, equipment,
+- **Action buttons** (Controls page): put crouch, melee, reload, equipment,
   grenade or the d-pad shift on a button of your choice. Press **Rebind**, close the menu, then press
   the button: it records what your controller actually sends.
 - **Manual reload**: its switches and a few basics, then **Calibration**, numbered in the order you
@@ -515,8 +516,8 @@ on your monitor while it is open, so you can use it there with the mouse and key
 - **Calibration**: the calibration gestures as buttons, no keyboard needed. Arm one, close the
   menu (controllers don't reach the game while it's open), line your controller up, then **right
   trigger saves & finishes** or **left trigger saves & re-arms** for another pass. Triggers won't
-  fire your weapon while a calibration is armed. The older lens's placement is armed from here too,
-  and the resets back to the shipped fit are at the foot of the page.
+  fire your weapon while a calibration is armed. With the older lens in use, its placement is armed from
+  here too. The resets back to the shipped fit are at the foot of the page.
 - **Experimental**: early previews, every one off until you switch it on: a wrist HUD with the
   motion tracker, a grenade throw on grip release, ForceTube gunstock kicks, a vehicle seat camera
   and more, contributed by [blindcowboy24](https://github.com/blindcowboy24). They are works in
@@ -568,7 +569,7 @@ thing to suspect.
 | **Calibrate weapon pose** | **Pose-match** (grip) | Line your controller up with the frozen on-screen weapon, then save. This aligns the weapon's grip to how you actually hold your controller. |
 | **Calibrate weapon pose — THIS WEAPON only** | **Per-weapon pose** | The same gesture, stored as an adjustment for the weapon in your hands. Every other weapon keeps the global fit. |
 | **Calibrate weapon grip (off-centre handles)** | **Front handle** | Click it and the weapon freezes. Put your support hand where that weapon's front handle really is, then click **SAVE grip**. Only the two-handed hold changes. |
-| **Arm per-weapon scope trim** / **Arm BASE scope calibration** | **Lens placement** (the older lens, `scopeframe=0`) | The lens stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
+| **Place the zoom lens: this weapon only** / **every weapon** | **Lens placement** (the older lens; the buttons show with `scopeframe=0`) | The lens stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
 
 **Aim needs no calibration.** Shots follow the weapon's own barrel. If a particular weapon still
 shoots off its barrel for you, hold it steady where it should point and tap `Page Down` to capture

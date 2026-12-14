@@ -91,6 +91,9 @@ It happens, and it is intermittent rather than a setup problem. Two shapes:
 Same remedy for both: force-kill the game, relaunch, and inject again at the main menu. A retry
 normally works, and nothing needs reconfiguring in between.
 
+If one eye keeps coming up black, check that UEVR's own **Native Stereo Fix** is off (UEVR's
+**Unreal** page, under **Native Stereo Fix**). The mod ships it off; with it on, one eye can go black.
+
 **For the hang, use our UEVR build.** `UEVR-HaloVR-AFW-01139.zip`, attached to each release, fixes the
 causes we found for it, and injecting has been far more reliable with it — see
 [Our UEVR build](../README.md#our-uevr-build-recommended) in the README. If you are on stock UEVR,

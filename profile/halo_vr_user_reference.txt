@@ -1136,8 +1136,9 @@
 
 # ---------------------------------------------------------------- THE GRAB GUIDE
 #
-# A marker at your support hand telling you the two-handed grip is available: the word "Grip" by
-# default, or a beam to the spot on the weapon it would grab (see grabguidemode below).
+# A marker at your support hand telling you the two-handed grip is available: the word "Grip", or a
+# beam to the spot on the weapon it would grab. Pick which with grabguidemode below: it ships at none,
+# so nothing is drawn until you choose one.
 #
 # It appears ONLY when squeezing the grip would actually take hold -- so it is a promise, not a
 # hint. If you can see it, the two-handed grip works right now. It vanishes the moment you take
@@ -1607,8 +1608,8 @@
 # differ from your global scope fit WITHOUT re-fitting everything: each entry is a DELTA, and a
 # weapon with no entry sits exactly where the global fit puts it.
 #
-# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Arm per-weapon scope
-# trim", then do the ordinary scope calibration while holding that weapon: raise the scope, hold
+# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Place the zoom lens:
+# this weapon only" (it shows while Aim Frame Zoom is off), then do the ordinary scope calibration while holding that weapon: raise the scope, hold
 # the scope calibration key, move the pane where you want it, release. The result is stored for
 # that weapon alone and written to halo_vr_weapons.cfg.
 #
