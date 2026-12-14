@@ -1,12 +1,12 @@
-// Legs from the game's own third-person walk clips (tpbodyclips, DEV ONLY). Pure: no engine, no game state.
+// Legs from the game's own third-person walk clips (tpbodyclips). Pure: no engine, no game state.
 //
 // The game walks its biped's legs the way the AIM faces. Here the walk is chosen instead by the body's velocity in the
 // body's own head-leashed frame: the four cardinal clips blended by direction, slow and fast blended by speed, one
-// shared phase advanced by distance so the feet stay planted at any pace. The clips are the game's data: they come from
-// a file made from the player's own install, never from this repository.
+// shared phase advanced by distance so the feet stay planted at any pace. The clips are the game's data: they are read
+// from the player's own installed game as it runs (TpBodyClipGraph.hpp, TpBodyClipLoad.cpp), never shipped.
 // Standing, the game's idle plays by time; the turn toward the head is stepped by TpBodyLegs.hpp. Crouched, the same from
-// the crouched set, when the file has it.
-// File: "TPLG", u32 version (1 or 2), u32 bone count; per bone u8 name length, i32 parent (-1 = Pedestal, else an
+// the crouched set, when there is one.
+// A dev build can also read a file exported from an install, to compare the two (clips_parse): "TPLG", u32 version (1 or 2), u32 bone count; per bone u8 name length, i32 parent (-1 = Pedestal, else an
 // earlier bone), name; u32 clip count; per clip u8 name length, name, u32 frames, f32 cycle cm, f32 rate, i32
 // left-plant frame, [v2: u8 kind: 0 walk cycle, 1 loop, 2 one-shot], then frames x bones x (quat x y z w, loc x y z),
 // UE local space, cm; [v2: then frames x the Pedestal relative to its first frame, same layout].
@@ -41,6 +41,31 @@ struct ClipSet {
     int nb() const { return (int)bones.size(); }
 };
 
+constexpr int kMaxClipBones = 64;
+
+// Finds the walks and the idles by name, and checks the set is one the legs can play.
+inline bool clips_finish(ClipSet* cs, std::string* why) {
+    for (int i = 0; i < (int)cs->clips.size(); ++i) {
+        const std::string& m = cs->clips[i].name;
+        auto is = [&](const char* tail) { return m.size() >= std::strlen(tail) && m.compare(m.size() - std::strlen(tail), std::string::npos, tail) == 0; };
+        const bool low = m.compare(0, 7, "crouch:") == 0;
+        ClipSet::Family& f = cs->fam[low ? 1 : 0];
+        if (is(":idle")) { if (cs->clips[i].kind == ClipSet::kLoop) f.idle = i; }
+        else if (cs->clips[i].kind != ClipSet::kCycle) continue;
+        else if (is(":move_front_slow") || is(":walk_front")) f.front_slow = i;
+        else if (is(":move_front_fast") || is(":move_front")) f.front = i;
+        else if (is(":move_back_slow") || is(":walk_back")) f.back_slow = i;
+        else if (is(":move_back")) f.back = i;
+        else if (is(":walk_left")) f.left_slow = i;
+        else if (is(":move_left")) f.left = i;
+        else if (is(":walk_right")) f.right_slow = i;
+        else if (is(":move_right")) f.right = i;
+    }
+    if (cs->bones.empty() || cs->bones.size() > (size_t)kMaxClipBones || cs->bones[0] != "Root_M" || cs->parent[0] != -1) { *why = "the first bone is not Root_M on the Pedestal"; return false; }
+    if (cs->fam[0].front_slow < 0 && cs->fam[0].front < 0) { *why = "no forward clip"; return false; }
+    return true;
+}
+
 inline bool clips_parse(const uint8_t* p, size_t n, ClipSet* cs, std::string* why) {
     size_t at = 0;
     auto need = [&](size_t k) { return at + k <= n; };
@@ -55,7 +80,7 @@ inline bool clips_parse(const uint8_t* p, size_t n, ClipSet* cs, std::string* wh
     const uint32_t ver = u32();
     if (ver != 1 && ver != 2) { *why = "version is not 1 or 2"; return false; }
     const uint32_t nb = u32();
-    if (nb == 0 || nb > 64) { *why = "bone count out of range"; return false; }
+    if (nb == 0 || nb > (uint32_t)kMaxClipBones) { *why = "bone count out of range"; return false; }
     for (uint32_t i = 0; i < nb; ++i) {
         if (!need(5)) { *why = "truncated in the bones"; return false; }
         const size_t k = u8(); const int par = i32();
@@ -90,25 +115,7 @@ inline bool clips_parse(const uint8_t* p, size_t n, ClipSet* cs, std::string* wh
         }
         cs->clips.push_back(std::move(cl));
     }
-    for (int i = 0; i < (int)cs->clips.size(); ++i) {
-        const std::string& m = cs->clips[i].name;
-        auto is = [&](const char* tail) { return m.size() >= std::strlen(tail) && m.compare(m.size() - std::strlen(tail), std::string::npos, tail) == 0; };
-        const bool low = m.compare(0, 7, "crouch:") == 0;
-        ClipSet::Family& f = cs->fam[low ? 1 : 0];
-        if (is(":idle")) { if (cs->clips[i].kind == ClipSet::kLoop) f.idle = i; }
-        else if (cs->clips[i].kind != ClipSet::kCycle) continue;
-        else if (is(":move_front_slow") || is(":walk_front")) f.front_slow = i;
-        else if (is(":move_front_fast") || is(":move_front")) f.front = i;
-        else if (is(":move_back_slow") || is(":walk_back")) f.back_slow = i;
-        else if (is(":move_back")) f.back = i;
-        else if (is(":walk_left")) f.left_slow = i;
-        else if (is(":move_left")) f.left = i;
-        else if (is(":walk_right")) f.right_slow = i;
-        else if (is(":move_right")) f.right = i;
-    }
-    if (cs->bones.empty() || cs->bones[0] != "Root_M" || cs->parent[0] != -1) { *why = "the first bone is not Root_M on the Pedestal"; return false; }
-    if (cs->fam[0].front_slow < 0 && cs->fam[0].front < 0) { *why = "no forward clip"; return false; }
-    return true;
+    return clips_finish(cs, why);
 }
 
 // The clip weights for a velocity in the body's frame (forward, left; cm/s). Direction blends the two neighbouring
@@ -149,10 +156,11 @@ struct ClipLocal { DQ rot; D3 loc; };
 // Every bone's local transform at phase (0..1, 0 = the left foot's plant) under the weights; out holds nb() entries.
 inline bool clips_sample(const ClipSet& cs, const std::vector<double>& w, double phase, ClipLocal* out) {
     const int nb = cs.nb();
-    std::vector<double> acc((size_t)nb * 7, 0.0);
+    if (nb > kMaxClipBones) return false;
+    double acc[kMaxClipBones * 7] = {};
     double tot = 0.0;
     bool first = true;
-    std::vector<DQ> ref((size_t)nb);
+    DQ ref[kMaxClipBones];
     for (size_t c = 0; c < cs.clips.size() && c < w.size(); ++c) {
         if (!(w[c] > 1e-4) || cs.clips[c].kind != ClipSet::kCycle) continue;
         const ClipSet::Clip& cl = cs.clips[c];
