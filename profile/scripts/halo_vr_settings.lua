@@ -4328,6 +4328,11 @@ local PAGES = {
           { "Cutscenes", { "cutscenepitch" } },
           { "Main menu", { "menuscreen" } },
 } },
+    { id = "height", title = "Height",
+      blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
+      sections = {
+          { name = "Height", items = { ACT.height, "heightmode", "heighttrim" } } },
+      advanced = { { "Height", { "heightcal", "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
     { id = "weapons", title = "Weapons",
       blurb = "Holding, two-handed steadiness, zooming, melee, holsters and grenades.",
       sections = {
@@ -4402,11 +4407,6 @@ local PAGES = {
           { "Vehicle aim ring", { "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
                                   "vehmarkercg", "vehmarkercb", "vehmarkeralpha" } },
           { "Crosshair in vehicles", { "aimreticuledistveh", "aimreticulescaleveh" } } } },
-    { id = "height", title = "Height",
-      blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
-      sections = {
-          { name = "Height", items = { ACT.height, "heightmode", "heighttrim" } } },
-      advanced = { { "Height", { "heightcal", "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
     { id = "calib", title = "Calibration",
       blurb = "Fit the weapon to your hand, place the zoom, and set the two-handed grip.",
       draw = function() draw_calib() end },
