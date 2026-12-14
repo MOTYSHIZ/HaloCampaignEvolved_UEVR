@@ -67,7 +67,7 @@ struct FeetCfg {
     double snap = 80.0;          // cm off rest = a teleport: put the foot down at once
 };
 struct Foot { bool have = false; D3 pos; DQ rot; double yaw_at = 0.0; bool stepping = false; double t = 0.0;
-              D3 from; DQ from_rot; bool have_stance = false; D3 stance; };
+              D3 from; DQ from_rot; bool have_stance = false; D3 stance; double up = 0.0; };   // up: the clips' feet only, cm off the ground now
 struct Feet { Foot f[2]; bool standing = false; bool turning = false; double still = 0.0; double w = 0.0; uint32_t steps = 0; };
 
 // body_yaw is the yaw of the body's RIGHT vector (as yaw_of reads it); its forward is a quarter turn back.
@@ -160,6 +160,7 @@ struct TurnStep {
     bool on = false; double t = 0.0, time = 0.5, from = 0.0, by = 0.0; int lead = 0;
     double p[2] = {0.0, 0.0};          // how far along each foot is (0 = where it stood, 1 = its new place)
     double goal() const { return wrap_pi(from + by); }
+    double now() const { return wrap_pi(from + by * smooth01(t)); }   // the hips' facing
     // How far the hips dip on the way, cm: a foot reaching for its new place would pull a nearly straight leg taut, and
     // the knee snaps as it locks.
     double dip() const { return on ? 4.0 * clamp01(t) * (1.0 - clamp01(t)) * (2.0 + 4.0 * std::fabs(by)) : 0.0; }
@@ -186,7 +187,7 @@ inline double turn_step(TurnStep* T, double* stand_yaw, bool have_head, double h
     T->p[T->lead]     = smooth01(T->t / 0.55);
     T->p[1 - T->lead] = smooth01((T->t - 0.45) / 0.55);
     if (T->t >= 1.0) { *stand_yaw = T->goal(); T->on = false; return *stand_yaw; }
-    return wrap_pi(T->from + T->by * smooth01(T->t));
+    return T->now();
 }
 
 // The feet under a body whose legs come from the clips: as feet_step, but the pose's own stance is known (no learning),
@@ -198,7 +199,7 @@ struct PlantIn {
     double z[2] = {0.0, 0.0};          // the ankles' height standing on the ground
     D3 stance[2];                      // each ankle from the pelvis at rest, in the body's facing (x forward, y right), level
     D3 root; double yaw = 0.0;         // the pelvis and the body's facing now
-    bool turning = false; double p[2] = {0.0, 0.0}; D3 root_goal; double yaw_goal = 0.0;   // the turn under way and its end
+    bool turning = false; double p[2] = {0.0, 0.0}; D3 root_goal; double yaw_goal = 0.0, by = 0.0;   // the turn under way, its end, how far it goes
 };
 inline void plant_step(Feet* F, const FeetCfg& c, const PlantIn& in, double dt, FootOut out[2], double* w_out) {
     if (in.walk) { F->standing = false; F->still = 0.0; }
@@ -234,7 +235,9 @@ inline void plant_step(Feet* F, const FeetCfg& c, const PlantIn& in, double dt, 
         if (in.turning) {
             const double p = clamp01(in.p[i]);
             ft.pos = ft.from + (rest_at(i, in.root_goal, in.yaw_goal) - ft.from) * p;
-            ft.rot = qslerp(ft.from_rot, qnorm(qmul(q_yaw(wrap_pi(in.yaw_goal - in.yaw)), in.anim[i].rot)), p);
+            // Round by the turn itself, the rest blended: the short way to a target half a turn off can change sides.
+            const DQ end = qnorm(qmul(q_yaw(in.yaw_goal - in.yaw - in.by), in.anim[i].rot));
+            ft.rot = qnorm(qmul(q_yaw(in.by * p), qslerp(ft.from_rot, end, p)));
             up = 4.0 * p * (1.0 - p);
         } else if (ft.stepping) {
             ft.t += (c.step_time > 1e-4) ? dt / c.step_time : 1.0;
@@ -247,7 +250,10 @@ inline void plant_step(Feet* F, const FeetCfg& c, const PlantIn& in, double dt, 
             // Standing up or crouching changes how the foot sits (a raised heel), not where it stands.
             ft.rot = qslerp(ft.rot, in.anim[i].rot, 1.0 - std::exp(-dt / 0.12));
         }
-        ft.pos.z = in.z[i] + c.lift * up;
+        // A step cut short (another turn, a walk) is put down, not dropped.
+        const double fall = ft.up - 60.0 * dt;
+        ft.up = c.lift * up; if (ft.up < fall) ft.up = fall;
+        ft.pos.z = in.z[i] + ft.up;
         out[i].pos = in.anim[i].loc + (ft.pos - in.anim[i].loc) * F->w;
         out[i].rot = qslerp(in.anim[i].rot, ft.rot, F->w);
     }

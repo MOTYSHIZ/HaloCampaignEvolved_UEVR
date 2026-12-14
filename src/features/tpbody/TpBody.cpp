@@ -402,6 +402,7 @@ struct State {
     // The chest pose (tpbodyik): our PoseableMeshComponent, leading the shown body in the Body's place.
     TrackedObject pose;
     bool pose_failed = false;     // refused once: not retried until the body is applied again
+    int  pose_retries = 0;        // ...but after the game removed ours, a few times (keep)
     ULONGLONG next_summary = 0;
     int witness_logged = 0;
     tpbody::ChestState chest;     // the solve's smoothing, frame to frame
@@ -689,8 +690,9 @@ bool piece_home(API::UObject* c, API::UObject* body, const std::wstring& mesh, s
     PieceHome* own = nullptr; PieceHome* like = nullptr;
     for (int i = 0; i < g_homes_n; ++i) {
         auto& h = g_homes[i];
+        if (h.mesh != mesh) continue;   // another piece's, in a recycled slot
+        like = &h;
         if (h.o.get() == c) own = &h;
-        if (h.mesh == mesh) like = &h;
     }
     if (!no_socket(now)) {
         double r[9]; bool ok = true;
@@ -745,7 +747,8 @@ void pose_remove(const char* why) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get();
         if (c != nullptr && body != nullptr) {
-            if (pc != nullptr && sh.led && leader_index(c) == s.pose.index && set_leader(c, body)) ++nl;
+            // Our pose may be collected already: the follower still names its slot, or nothing.
+            if (sh.led) { const int32_t li = leader_index(c); if ((li == s.pose.index || li < 0) && set_leader(c, body)) ++nl; }
             // On our pose, or on the Body where the engine left it when the game destroyed our pose.
             auto* par = sh.moved ? attach_parent(c) : nullptr;
             if (par != nullptr && (par == pc || par == body) && !piece_at_home(c, body, sh) && piece_hang(c, body, sh)) ++nm;
@@ -760,7 +763,7 @@ void pose_remove(const char* why) {
     s.have_hip_off = false;
     s.feet = {};
     clips_restart();
-    if (pc != nullptr) destroy_component(pc);
+    if (pc != nullptr && class_name_of(pc) == L"PoseableMeshComponent") destroy_component(pc);
     if (pc != nullptr || nl > 0 || nm > 0)
         API::get()->log_info("%s chest pose removed (%s): %d part(s) led by the Body again, %d piece(s) re-hung on it", kTag, why, nl, nm);
     s.pose = TrackedObject{};
@@ -1232,6 +1235,10 @@ struct ClipFeet {
 void legs_frame(API::UObject* pc, double dt, bool have_body, double body_yaw) {
     if (g_cfg.tp_body_feet == 0 || s.legs_hidden) { s.feet = {}; return; }
 #if HALO_VR_DEV
+    // The clips' feet and the game's are planted by different rules: neither's record starts the other.
+    static ClipFeetMode was = kFeetGame;
+    if (was == kFeetClips && g_clip_feet.mode == kFeetGame) s.feet = {};
+    was = g_clip_feet.mode;
     // Off the ground there is nothing to stand on, and a walk's feet are the clips' own.
     if (g_clip_feet.mode == kFeetAir || (g_clip_feet.mode == kFeetClips && g_clip_feet.in.walk && !(s.feet.w > 0.0))) { s.feet = {}; return; }
 #endif
@@ -1327,7 +1334,7 @@ struct ClipRun {
     bool stand_ok = false;               // the file has the standing idle
     bool crouch_ok = false;              // ...and the crouched set
     double low = 0.0;                    // 0 standing .. 1 crouched, from the game's own pelvis height
-    bool air = false; double air_low = 0.0;   // off the ground, and how long the fall has been slow
+    bool air = false; double air_low = 0.0, air_mid = 0.0;   // off the ground, and how long the fall has been slow
     double wa = 0.0;                     // the clips' weight against the game's legs (fades out airborne or crouched)
     double face_w = 0.0;                 // how much of the body's facing is the clips' (pose_frame's facing turn)
     bool have_stand = false; double stand_yaw = 0.0;   // where the feet face standing (a RIGHT vector's yaw)
@@ -1345,7 +1352,7 @@ ClipRun g_clip;
 // The pose starts over (a seat, a cutscene, a new biped): the feet are put down afresh, not facing where they last did.
 void clips_restart() {
     auto& C = g_clip;
-    C.w = C.wa = C.face_w = C.air_low = 0.0;
+    C.w = C.wa = C.face_w = C.air_low = C.air_mid = 0.0;
     C.active = C.have_prev = C.composed = C.have_ank = C.have_stand = C.have_head = C.air = false;
     C.turn = {};
     C.vel = D3{};
@@ -1451,9 +1458,14 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     const double v_fwd = C.vel.x * std::cos(fy) + C.vel.y * std::sin(fy);
     const double v_left = -(C.vel.x * std::cos(yaw) + C.vel.y * std::sin(yaw));
     const double sp = std::sqrt(v_fwd * v_fwd + v_left * v_left);
-    // Off the ground from 150 cm/s up or down, until the height has held for a while: at the top of a jump it is slow too.
-    if (std::fabs(C.vel.z) > 150.0) { C.air = true; C.air_low = 0.0; }
-    else if (C.air) { C.air_low = std::fabs(C.vel.z) < 60.0 ? C.air_low + dt : 0.0; if (C.air_low > 0.2) C.air = false; }
+    // Off the ground from 150 cm/s up or down, until the height has held for a while (at the top of a jump it is slow
+    // too), or has been no faster than a walk up a slope for longer than a jump's top lasts.
+    if (std::fabs(C.vel.z) > 150.0) { C.air = true; C.air_low = C.air_mid = 0.0; }
+    else if (C.air) {
+        C.air_low = std::fabs(C.vel.z) < 60.0 ? C.air_low + dt : 0.0;
+        C.air_mid += dt;
+        if (C.air_low > 0.2 || C.air_mid > 0.6) C.air = false;
+    }
     const bool airborne = C.air;
     BoneXf ped0;
     if (!bone_get(pc, L"Pedestal", &ped0)) { ++C.fail; return; }
@@ -1495,11 +1507,14 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
     if (!C.have_stand) { C.have_stand = true; C.stand_yaw = yaw; C.turn = {}; }
     double stand_face = C.stand_yaw;
     if (C.stand_ok) {
-        if (C.w > 0.5) {
-            // Walking: the feet face the walk; a turn under way is dropped (the walk takes over from it).
-            C.turn = {}; C.stand_yaw = yaw; stand_face = yaw;
+        C.idle_t += dt;
+        if (!(C.w < 1.0)) {
+            C.turn = {}; C.stand_yaw = yaw; stand_face = yaw;   // all walk: the feet face it
+        } else if (C.active) {
+            // Setting off: the standing share keeps the facing it has, a turn's included, until the walk has faded in.
+            if (C.turn.on) { C.stand_yaw = C.turn.now(); C.turn = {}; }
+            stand_face = C.stand_yaw;
         } else {
-            C.idle_t += dt;
             bool began = false;
             stand_face = tpbody::turn_step(&C.turn, &C.stand_yaw, C.have_head, C.head_yaw,
                                            (double)g_cfg.tp_body_turn_at * 0.017453292519943, dt, &began);
@@ -1644,6 +1659,7 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
         pi.walk = C.active;
         pi.yaw = face;
         pi.turning = C.turn.on;
+        pi.by = C.turn.on ? C.turn.by : 0.0;
         pi.yaw_goal = C.turn.on ? C.turn.goal() : face;
         for (int i = 0; i < 2; ++i) pi.p[i] = C.turn.p[i];
     }
@@ -2501,9 +2517,9 @@ bool body_current() {
 // is shown for the shadow, would draw Chief's head in front of the eyes.
 void shown_guard() {
     auto* pc = s.pose.get();
-    if (pc != nullptr && attach_parent(pc) != s.body.get()) {
-        // The game took our pose off the Body (a restart or a checkpoint destroys what it did not make): the object stays
-        // until the next garbage collection, so only this shows it. Everything goes home, then onto a new pose; a second
+    if (!s.pose.empty() && (pc == nullptr || attach_parent(pc) != s.body.get())) {
+        // The game took our pose off the Body (a restart or a checkpoint destroys what it did not make). The object stays
+        // until the next garbage collection, so both are asked: gone, or no longer on the Body. Everything goes home, then onto a new pose; a second
         // one lost within a second waits for keep().
         const ULONGLONG t = GetTickCount64();
         const bool again = t - s.pose_lost_at < 1000;
@@ -2592,6 +2608,8 @@ void keep() {
         }
     }
 #endif
+    // The biped may still be in the middle of the restart that took our pose: a refusal then is tried again.
+    if (s.pose_failed && s.pose_lost_at != 0 && s.pose_retries < 10) { ++s.pose_retries; s.pose_failed = false; }
     if (g_cfg.tp_body_ik != 0 && s.pose.get() == nullptr && !s.pose_failed) pose_create();
     else if (g_cfg.tp_body_ik == 0 && s.pose.get() != nullptr) pose_remove("tpbodyik=0");
     body_bones_sync();
