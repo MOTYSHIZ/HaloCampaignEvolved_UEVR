@@ -66,6 +66,9 @@ appropriately.
   weapon in the menu's **Manual reload** section (Calibration, in the order a weapon is set up), or
   switch it off there (`reloadvr=0`) for the game's own reload. Originally contributed by
   [blindcowboy24](https://github.com/blindcowboy24).
+- **Your whole body** — look down and see the Chief's chest, hips and legs, facing the way your head
+  does. Only your own view changes. How far back it stands is on the menu's **Comfort** page, under
+  Advanced; `tpbody=0` goes back to the game's own legs, with no chest.
 - **Physical melee and weapon switching** — squeeze the grip and swing either hand to melee, and the
   strike follows the swing rather than wherever the gun ended up pointing. Reach over your right
   shoulder and squeeze the grip to switch weapons; over your left shoulder to put the weapon away and
@@ -93,6 +96,9 @@ appropriately.
   weapon to calibrate grip, and record where a weapon's front handle is
   — all armed from the in-game menu and persisting across sessions, with per-weapon adjustments on
   top (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
+- **Point and click in the game's menus** — point your weapon hand at the main menu, the pause menu
+  or the settings, and pull the trigger to click. Hold it to drag; the right stick scrolls. The left
+  stick, d-pad and buttons still work (`menupointer=0` for those only).
 - **In-game settings** — a settings menu in the UEVR overlay (its own **Halo VR** page) edits your personal
   `halo_vr_user.cfg` live, no restart, and the mod never writes over your choices. Calibration can be
   run from the menu too — no keyboard needed. (When a new release lands, install it fresh — see
