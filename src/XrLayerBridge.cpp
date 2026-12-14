@@ -224,6 +224,16 @@ bool xrbridge_set_vd_fix_drop(bool on) {
     return api->set_vd_fix_drop(on ? 1 : 0) == 1;
 }
 
+bool xrbridge_set_mono_stay(bool on) {
+    const HaloVrLayerApi* api = xrbridge_api();
+    if (api == nullptr) return false;
+    // Eighth append. A layer built before it ends at set_vd_fix_drop: its screen follows the head.
+    constexpr size_t kNeed = offsetof(HaloVrLayerApi, set_mono_stay)
+                           + sizeof(((HaloVrLayerApi*)nullptr)->set_mono_stay);
+    if (api->struct_size < kNeed || api->set_mono_stay == nullptr) return false;
+    return api->set_mono_stay(on ? 1 : 0) == 1;
+}
+
 const char* xrbridge_status() {
     if (g_state.load(std::memory_order_acquire) < 0) return "not probed";
     if (g_api != nullptr && g_api->status != nullptr) {

@@ -107,6 +107,7 @@ std::atomic<PFN_xrReleaseSwapchainImage> g_next_release_swapchain_image{nullptr}
 std::atomic<PFN_xrCreateAction>         g_next_create_action{nullptr};
 std::atomic<PFN_xrCreateActionSpace>    g_next_create_action_space{nullptr};
 std::atomic<PFN_xrDestroySpace>         g_next_destroy_space{nullptr};
+std::atomic<PFN_xrCreateReferenceSpace> g_next_create_reference_space{nullptr};
 std::atomic<PFN_xrPathToString>         g_next_path_to_string{nullptr};
 
 // THE APPLICATION'S CONTROLLER SPACES (see hand_space in XrLayerAbi.h). Two small fixed tables:
@@ -130,6 +131,13 @@ PoseActionSlot        g_pose_actions[kPoseActions];
 HandSpaceSlot         g_hand_spaces[kHandSpaces];
 std::atomic_flag      g_hand_lock = ATOMIC_FLAG_INIT;
 std::atomic<uint64_t> g_hand_serial{0};
+
+// THE APPLICATION'S VIEW SPACES (see set_mono_stay in XrLayerAbi.h): the reference spaces of type VIEW
+// it made with no offset. A layer it submits in one of them rides the head. UEVR makes one per session.
+// Writers (create/destroy) claim or clear a slot with one atomic operation; the submit thread scans.
+// A full table leaves a space out, and its layers then keep following the head.
+constexpr uint32_t    kViewSpaces = 8;
+std::atomic<uint64_t> g_view_spaces[kViewSpaces]{};
 
 // THE APPLICATION'S SWAPCHAINS AND THEIR RELEASE ORDER (see swapchain_info in XrLayerAbi.h). A fixed
 // table: UEVR makes a handful of swapchains (eyes, depth, UI quads) and 32 is far past that. Create, destroy
@@ -180,6 +188,7 @@ std::atomic<float>    g_mono_distance{0.f};    // mode 5: convergence depth, met
 std::atomic<float>    g_mono_size{1.f};        // mode 5: picture scale; 1 = as rendered
 std::atomic<float>    g_mono_up{0.f};          // mode 6: quad shift along head-local UP, metres (- lowers)
 std::atomic<float>    g_mono_pitch{0.f};       // mode 6: quad tilt about local RIGHT, radians (- top toward viewer)
+std::atomic<int>      g_mono_stay{0};          // mode 6: 1 = the screen is placed once and stays in the room
 std::atomic<uint64_t> g_mono_patched{0};
 std::atomic<uint64_t> g_frame_mode_flips{0};   // the Aim Frame's switches to and from mode 7, not logged
 std::atomic<uint64_t> g_batch_refused{0};   // callback returned more than it was offered
@@ -426,6 +435,115 @@ void timing_on_end_frame(const XrFrameEndInfo* info) {
 // Wrapped entry points
 // ============================================================================================
 
+// ============================================================================================
+// THE CUTSCENE SCREEN STAYS IN THE ROOM (mode 6 with set_mono_stay)
+// ============================================================================================
+// Frame: the projection layer's own space (UEVR's stage space), which the runtime keeps fixed in the
+// room. Nothing moves the screen between submits, so a pose placed once is right on every frame the
+// runtime composites, including the ones a streamer synthesises between the application's own.
+//
+// Submit thread only: xrEndFrame is the one caller of everything here.
+struct StayAnchor {
+    bool       valid = false;
+    XrSpace    space = XR_NULL_HANDLE;   // the projection's space the anchor is in
+    XrVector3f pos{};                    // the head when the screen was placed
+    float      sy = 0.f, cy = 1.f;       // its level heading then: a turn about +Y, as sin and cos of half the angle
+    XrTime     last_cutscene = 0;        // display time of the last mode-6 frame
+    XrTime     away_since = 0;           // when the head was first seen far from pos; 0 = it is near
+};
+StayAnchor g_stay;
+
+// A new cutscene places the screen again: no mode-6 frame for this long.
+constexpr XrTime kStayGapNs = 500000000;
+// Placed again when the head has been this far from the anchor for this long: the headset was put on
+// after the cutscene began, or the player moved to another seat. Standing up from a chair is about 0.45 m.
+constexpr float  kStayAwayM  = 0.70f;
+constexpr XrTime kStayAwayNs = 1500000000;
+
+bool is_view_space(XrSpace space) {
+    if (space == XR_NULL_HANDLE) return false;
+    for (const std::atomic<uint64_t>& s : g_view_spaces) {
+        if (s.load(std::memory_order_acquire) == (uint64_t)space) return true;
+    }
+    return false;
+}
+
+// A pose given relative to the head, as the same pose relative to the anchor, in the anchor's space.
+XrPosef stay_pose(const XrPosef& p) {
+    const float s = g_stay.sy, c = g_stay.cy;
+    const float cs = c * c - s * s, sn = 2.f * s * c;   // cos and sin of the heading
+    XrPosef out;
+    out.position.x = g_stay.pos.x + p.position.x * cs + p.position.z * sn;
+    out.position.y = g_stay.pos.y + p.position.y;
+    out.position.z = g_stay.pos.z - p.position.x * sn + p.position.z * cs;
+    out.orientation.w = c * p.orientation.w - s * p.orientation.y;
+    out.orientation.x = c * p.orientation.x + s * p.orientation.z;
+    out.orientation.y = c * p.orientation.y + s * p.orientation.w;
+    out.orientation.z = c * p.orientation.z - s * p.orientation.x;
+    return out;
+}
+
+// Once per submit, before the layer list is rebuilt. true = this frame's screen is placed from the anchor.
+bool stay_update(const XrFrameEndInfo* info, int mono, int vd_drop_idx) {
+    if (mono != 6 || info == nullptr || info->layers == nullptr) return false;
+    const XrTime now = info->displayTime;
+    if (g_stay.valid && (now - g_stay.last_cutscene > kStayGapNs || now < g_stay.last_cutscene)) g_stay.valid = false;
+    g_stay.last_cutscene = now;
+    // Switched off: the screen follows the head. The anchor is kept, so switching back on inside the
+    // same cutscene returns the screen to where it was.
+    if (g_mono_stay.load(std::memory_order_relaxed) != 1) return false;
+
+    // The projection mode 6 turns into the movie quad: the first one with two views.
+    const XrCompositionLayerProjection* proj = nullptr;
+    for (uint32_t i = 0; i < info->layerCount && proj == nullptr; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if ((int)i == vd_drop_idx || base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+        if (p->views != nullptr && p->viewCount >= 2) proj = p;
+    }
+    if (proj == nullptr) return false;
+    if (g_stay.valid && g_stay.space != proj->space) g_stay.valid = false;
+
+    const XrVector3f a = proj->views[0].pose.position, b = proj->views[1].pose.position;
+    const XrVector3f head{ 0.5f * (a.x + b.x), 0.5f * (a.y + b.y), 0.5f * (a.z + b.z) };
+    // Heading from the sum of both eyes' forward, so displays canted outward cancel.
+    float fx = 0.f, fz = 0.f;
+    for (int v = 0; v < 2; ++v) {
+        const XrQuaternionf q = proj->views[v].pose.orientation;
+        fx += -2.f * (q.x * q.z + q.w * q.y);
+        fz += -(1.f - 2.f * (q.x * q.x + q.y * q.y));
+    }
+
+    bool place = !g_stay.valid;
+    if (g_stay.valid) {
+        const float dx = head.x - g_stay.pos.x, dy = head.y - g_stay.pos.y, dz = head.z - g_stay.pos.z;
+        if (dx * dx + dy * dy + dz * dz > kStayAwayM * kStayAwayM) {
+            if (g_stay.away_since == 0) g_stay.away_since = now;
+            else if (now - g_stay.away_since > kStayAwayNs) place = true;
+        } else {
+            g_stay.away_since = 0;
+        }
+    }
+    if (place) {
+        // Looking nearly straight up or down gives no heading, and a head at the exact origin is a
+        // headset not tracked yet. Until there is a pose to place from: the old place if there is one,
+        // the head otherwise.
+        const bool has_heading = fx * fx + fz * fz > 0.16f;   // the two forwards sum to length 2 when level
+        const bool tracked = head.x != 0.f || head.y != 0.f || head.z != 0.f;
+        if (!has_heading || !tracked) return g_stay.valid;
+        const float half = 0.5f * atan2f(-fx, -fz);
+        g_stay.valid = true;
+        g_stay.space = proj->space;
+        g_stay.pos   = head;
+        g_stay.sy    = sinf(half);
+        g_stay.cy    = cosf(half);
+        g_stay.away_since = 0;
+        logf("mono mode 6: the screen stays in the room -- placed from head (%.2f, %.2f, %.2f) m, heading %.0f deg",
+             head.x, head.y, head.z, 2.f * half * 57.29578f);
+    }
+    return true;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrameEndInfo* info) {
     PFN_xrEndFrame next = g_next_end_frame.load(std::memory_order_acquire);
     if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;   // cannot happen; not a crash if it does
@@ -561,6 +679,17 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                 XrCompositionLayerQuad movie_quad{};
                 bool                   have_movie = false;
 
+                // MODE 6, THE SCREEN STAYS (set_mono_stay). The movie quad below, and every quad or
+                // cylinder the application submits in a view space (UEVR's subtitle and menu quad
+                // when its UI follows the view), are placed from the head as it was when the cutscene
+                // began instead of from the live head. Clones, like the mono views: they live on this
+                // stack frame until next() returns. More than kPinMax of a kind pass through unpinned.
+                constexpr uint32_t kPinMax = 6;
+                XrCompositionLayerQuad        pin_quad[kPinMax];
+                XrCompositionLayerCylinderKHR pin_cyl[kPinMax];
+                uint32_t pin_quads = 0, pin_cyls = 0;
+                const bool stay = stay_update(info, mono, vd_drop_idx);
+
                 for (uint32_t i = 0; i < info->layerCount; ++i) {
                     const XrCompositionLayerBaseHeader* base = info->layers[i];
                     if ((int)i == vd_drop_idx) continue;   // UEVR's Virtual Desktop Fix (see the scan above)
@@ -646,11 +775,17 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                             // orientation. Forward is that orientation applied to local -Z.
                             const XrVector3f a = src->views[0].pose.position;
                             const XrVector3f b = src->views[1].pose.position;
-                            const XrQuaternionf q = v0.pose.orientation;
+                            XrQuaternionf q = v0.pose.orientation;
+                            float hx = 0.5f * (a.x + b.x), hy = 0.5f * (a.y + b.y), hz = 0.5f * (a.z + b.z);
+                            // THE SCREEN STAYS: the same placement, from the head and level heading the
+                            // anchor holds. It is in this projection's space (stay_update checked).
+                            if (stay) {
+                                q = XrQuaternionf{ 0.f, g_stay.sy, 0.f, g_stay.cy };
+                                hx = g_stay.pos.x; hy = g_stay.pos.y; hz = g_stay.pos.z;
+                            }
                             const float fwdx = -2.f * (q.x * q.z + q.w * q.y);
                             const float fwdy = -2.f * (q.y * q.z - q.w * q.x);
                             const float fwdz = -(1.f - 2.f * (q.x * q.x + q.y * q.y));
-                            const float hx = 0.5f * (a.x + b.x), hy = 0.5f * (a.y + b.y), hz = 0.5f * (a.z + b.z);
                             // PLACEMENT (set_mono_place). up_m shifts the quad along the head's
                             // LOCAL up (rotated +Y of q); pitch tilts it about the local RIGHT axis.
                             // Both 0 by default -> orientation stays q and position stays the plain
@@ -698,6 +833,30 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                         // quad already carries the movie.
                         g_mono_patched.fetch_add(1, std::memory_order_relaxed);
                         continue;
+                    }
+
+                    // THE SCREEN STAYS: the application's own head-riding layers stay with it.
+                    if (stay && base != nullptr && base->type == XR_TYPE_COMPOSITION_LAYER_QUAD && pin_quads < kPinMax) {
+                        const auto* sq = reinterpret_cast<const XrCompositionLayerQuad*>(base);
+                        if (is_view_space(sq->space)) {
+                            XrCompositionLayerQuad& d = pin_quad[pin_quads++];
+                            d = *sq;
+                            d.space = g_stay.space;
+                            d.pose  = stay_pose(sq->pose);
+                            combined[w++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&d);
+                            continue;
+                        }
+                    }
+                    if (stay && base != nullptr && base->type == XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR && pin_cyls < kPinMax) {
+                        const auto* sc = reinterpret_cast<const XrCompositionLayerCylinderKHR*>(base);
+                        if (is_view_space(sc->space)) {
+                            XrCompositionLayerCylinderKHR& d = pin_cyl[pin_cyls++];
+                            d = *sc;
+                            d.space = g_stay.space;
+                            d.pose  = stay_pose(sc->pose);
+                            combined[w++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&d);
+                            continue;
+                        }
                     }
 
                     if ((mono == 1 || mono == 2 || mono == 5) && base != nullptr
@@ -1062,9 +1221,35 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateActionSpace(XrSession session, cons
     return r;
 }
 
+// Remembers the application's view spaces (g_view_spaces). Never fails or changes the call.
+XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateReferenceSpace(XrSession session,
+                                                            const XrReferenceSpaceCreateInfo* create_info,
+                                                            XrSpace* space) {
+    PFN_xrCreateReferenceSpace next = g_next_create_reference_space.load(std::memory_order_acquire);
+    if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    const XrResult r = next(session, create_info, space);
+    if (!XR_SUCCEEDED(r) || space == nullptr || create_info == nullptr || *space == XR_NULL_HANDLE) return r;
+    if (create_info->referenceSpaceType != XR_REFERENCE_SPACE_TYPE_VIEW) return r;
+    // Only a space exactly at the head: one made with an offset would need it carried into every pose.
+    const XrPosef& o = create_info->poseInReferenceSpace;
+    if (fabsf(o.position.x) + fabsf(o.position.y) + fabsf(o.position.z) > 1e-4f || fabsf(o.orientation.w) < 0.99999f) return r;
+    for (std::atomic<uint64_t>& s : g_view_spaces) {
+        uint64_t empty = 0;
+        if (s.compare_exchange_strong(empty, (uint64_t)*space, std::memory_order_acq_rel)) {
+            logf("view space: %p", (void*)*space);
+            break;
+        }
+    }
+    return r;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroySpace(XrSpace space) {
     PFN_xrDestroySpace next = g_next_destroy_space.load(std::memory_order_acquire);
     if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;
+    for (std::atomic<uint64_t>& s : g_view_spaces) {
+        uint64_t mine = (uint64_t)space;
+        s.compare_exchange_strong(mine, 0, std::memory_order_acq_rel);
+    }
     {
         // Forgotten BEFORE the runtime destroys it, so the plugin never hands the runtime a dead space.
         HandLock lock;
@@ -1104,6 +1289,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroySession(XrSession session) {
         HandLock lock;
         for (HandSpaceSlot& s : g_hand_spaces) s.handle.store(0, std::memory_order_release);
     }
+    for (std::atomic<uint64_t>& s : g_view_spaces) s.store(0, std::memory_order_release);
     logf("session destroyed (%p)", (void*)session);
     return next(session);
 }
@@ -1139,6 +1325,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroyInstance(XrInstance instance) {
         HandLock lock;
         for (HandSpaceSlot& s : g_hand_spaces) s.handle.store(0, std::memory_order_release);
         for (PoseActionSlot& s : g_pose_actions) s.handle.store(0, std::memory_order_release);
+        for (std::atomic<uint64_t>& s : g_view_spaces) s.store(0, std::memory_order_release);
     }
     logf("instance destroyed (%p) -- frames_seen=%llu layers_appended=%llu mono_patched=%llu",
          (void*)instance,
@@ -1220,6 +1407,12 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrGetInstanceProcAddr(XrInstance instance, 
         *function = (PFN_xrVoidFunction)layer_xrDestroySpace;
         return XR_SUCCESS;
     }
+    // The view spaces (set_mono_stay). Same rule.
+    if (strcmp(name, "xrCreateReferenceSpace") == 0 &&
+        g_next_create_reference_space.load(std::memory_order_acquire) != nullptr) {
+        *function = (PFN_xrVoidFunction)layer_xrCreateReferenceSpace;
+        return XR_SUCCESS;
+    }
     return next(instance, name, function);
 }
 
@@ -1280,6 +1473,8 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrCreateApiLayerInstance(const XrInstanceCr
     g_next_create_action.store((PFN_xrCreateAction)resolve("xrCreateAction"), std::memory_order_release);
     g_next_create_action_space.store((PFN_xrCreateActionSpace)resolve("xrCreateActionSpace"), std::memory_order_release);
     g_next_destroy_space.store((PFN_xrDestroySpace)resolve("xrDestroySpace"), std::memory_order_release);
+    g_next_create_reference_space.store((PFN_xrCreateReferenceSpace)resolve("xrCreateReferenceSpace"),
+                                        std::memory_order_release);
 #if HALO_VR_DEV
     g_next_wait_frame.store((PFN_xrWaitFrame)resolve("xrWaitFrame"), std::memory_order_release);
 #endif
@@ -1482,6 +1677,12 @@ XRAPI_ATTR int XRAPI_CALL api_set_mono_place(float up_m, float pitch_rad) {
     return 1;
 }
 
+XRAPI_ATTR int XRAPI_CALL api_set_mono_stay(int on) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    g_mono_stay.store(on != 0 ? 1 : 0, std::memory_order_relaxed);
+    return 1;
+}
+
 XRAPI_ATTR int XRAPI_CALL api_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height,
                                              uint64_t* seq, uint64_t* mark) {
     if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
@@ -1525,6 +1726,7 @@ const HaloVrLayerApi g_api = {
     api_hand_space,            // fifth append; same discipline
     api_issue_flags,           // sixth append; same discipline
     api_set_vd_fix_drop,       // seventh append; same discipline
+    api_set_mono_stay,         // eighth append; same discipline
 };
 
 }   // namespace

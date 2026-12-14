@@ -170,6 +170,7 @@ static bool parse_scope_key(const char* key, double v) {
     else if (_stricmp(key, "cutscenesize") == 0) g_cfg.cutscene_size   = clampf((float)v, 0.25f, 1.5f);
     else if (_stricmp(key, "cutsceneup")   == 0) g_cfg.cutscene_up     = clampf((float)v, -100.0f, 100.0f);
     else if (_stricmp(key, "cutscenepitch")== 0) g_cfg.cutscene_pitch  = clampf((float)v, -34.0f, 34.0f);
+    else if (_stricmp(key, "cutscenestay") == 0) g_cfg.cutscene_stay   = (v != 0.0) ? 1 : 0;
     else if (_stricmp(key, "cutscenedump") == 0) g_cfg.cutscene_dump   = (int)v;
     else if (_stricmp(key, "switchtiming") == 0) g_cfg.switch_timing   = (int)clampf((float)v, 0.0f, 2.0f);
     else if (_stricmp(key, "diaglog") == 0)      g_cfg.diag_log        = (int)v;

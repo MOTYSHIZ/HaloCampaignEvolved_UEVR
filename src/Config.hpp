@@ -3858,6 +3858,13 @@ struct Config {
     //                    Default 0.
     float cutscene_up     = -15.0f;
     float cutscene_pitch  = 0.0f;
+    // cutscenestay: 1 = the cutscene screen is placed in front of the player when a cutscene begins and
+    // then stays there in the room, subtitles with it, so the player can look around it. 0 = it follows
+    // the head. Done in the API layer (XrLayerAbi.h, set_mono_stay), so it needs the mode-6 screen
+    // (cutscenemono=6) and a layer build that has the call; with an older layer the screen keeps
+    // following the head, logged once. While UEVR's own menu is open the screen follows the head: UEVR
+    // aims its pointer at its menu from where IT placed that quad. Live.
+    int   cutscene_stay   = 0;
     // ---- EYE DUMP (cutscenedump, DEV ONLY, one-shot) ------------------------------------------
     // Set to 1 during a cutscene: on the next render callback the plugin reads back the whole
     // side-by-side scene render target and writes it as a BMP into the profile's data\ folder,

@@ -256,6 +256,18 @@ typedef struct HaloVrLayerApi {
     //   0 = keep. Returns 1 when applied, 0 when gated off.
     // Seventh append after ABI 1, same discipline -- xrbridge_set_vd_fix_drop. Any thread.
     int (XRAPI_PTR *set_vd_fix_drop)(int on);
+    // THE CUTSCENE SCREEN STAYS IN THE ROOM (mode 6 only). on = 1: when a cutscene begins the layer
+    // places the movie quad in front of the head as it is then, level, and keeps it there, in the
+    // projection layer's own space, instead of placing it from the head on every frame. Every quad or
+    // cylinder the application itself submits in a VIEW reference space (UEVR's subtitle and menu quad
+    // while its UI follows the view) is placed from the same anchor, so the subtitles stay on the
+    // movie. The screen is placed again when the head has been more than 0.7 m from the anchor for
+    // 1.5 s, and at the next cutscene. on = 0 (the default, and all an older plugin ever gets): the
+    // screen follows the head as before. The size, distance, up and pitch of set_mono_screen and
+    // set_mono_place apply either way; with on = 1 "up" is the room's up.
+    // Returns 1 when accepted, 0 when gated off.
+    // Eighth append after ABI 1, same discipline -- xrbridge_set_mono_stay. Any thread.
+    int (XRAPI_PTR *set_mono_stay)(int on);
 } HaloVrLayerApi;
 
 #define HALOVR_ISSUE_VD_FIX 0x1u
