@@ -399,6 +399,8 @@ void menupointer_on_message(HWND__* window, uint32_t msg, uint64_t wparam) {
     if (msg == WM_ACTIVATEAPP) s_told_active.store(wparam != 0 ? 1 : 0, std::memory_order_relaxed);
 }
 
+bool menupointer_has_menu() { return s_wanted.load(std::memory_order_acquire); }
+
 constinit const FeatureHooks kMenuPointerHooks{
     .key            = "menupointer",
     .parse_key      = &menupointer_parse_key,

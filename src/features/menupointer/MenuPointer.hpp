@@ -33,4 +33,8 @@ extern const FeatureHooks kMenuPointerHooks;
 // THE GAME WINDOW'S THREAD, every message. Remembers the window and whether the game was last told it is active.
 void menupointer_on_message(HWND__* window, uint32_t msg, uint64_t wparam);
 
+// ANY THREAD. A menu is up and the pointer is serving it: nothing else may write the pad's sticks. The game reads
+// any stick as the player going back to the gamepad, and then drops the click in progress.
+bool menupointer_has_menu();
+
 } // namespace halo

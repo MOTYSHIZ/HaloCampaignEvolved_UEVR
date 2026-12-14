@@ -16056,6 +16056,10 @@ public:
         // must hold still while you point the controller at it, or you would be chasing it.
         if (g_aimcal_held.load()) return;
 
+        // The aim loop's stick drive also runs at the main menu. There it would undo every click of the
+        // menu pointer, so the sticks stay as the pointer left them.
+        if (halo::menupointer_has_menu()) return;
+
         if (g_cfg.aim_rate_render) {
             // RENDER-RATE LAW. Recomputed from a FRESH controller pose and a fresh ControlRotation
             // read at every XInput poll, instead of applying a deflection the ~32 Hz tick computed
