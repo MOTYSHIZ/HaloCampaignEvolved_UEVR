@@ -4935,6 +4935,24 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             ? Vec3{g_eye_pos_x.load(), g_eye_pos_y.load(), g_eye_pos_z.load()}
             : Vec3{g_view_pos_x.load(), g_view_pos_y.load(), g_view_pos_z.load()};
 
+        // A LEVEL FLOWN FAR ABOVE THE ORIGIN. The space mission is played near z = 416000 cm, so the
+        // 1 km height bound below refused every navpoint in it and the game's flat markers stayed up.
+        // The bound is kept everywhere else: entries with no readable position are routine there, and
+        // it is part of what keeps their leftover bytes from being drawn. Up here the test is distance
+        // from the eye instead. Two thresholds, so a dive towards the bound does not switch it.
+        static bool s_high_level = false;
+        {
+            const float eye_up = std::fabs(vo.z);
+            const bool  high   = s_high_level ? (eye_up > 5.0e4f) : (eye_up > 1.0e5f);
+            if (high != s_high_level) {
+                s_high_level = high;
+                API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: eye at height %.0f cm -- navpoint positions "
+                                     "are now checked %s", vo.z,
+                                     high ? "by distance from the eye (20 km)" : "against the usual level bounds");
+            }
+        }
+        const bool high_level = s_high_level;
+
         // Read an FVector3f through one candidate chain. Returns false unless every step is
         // readable AND the result reads like a world position.
         auto try_chain = [&](const uint8_t* elem, int32_t ptr_off, int32_t pos_off, Vec3* out) -> bool {
@@ -4945,7 +4963,12 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             if (IsBadReadPtr(e + pos_off, 12)) return false;
             const float* f = reinterpret_cast<const float*>(e + pos_off);
             if (!std::isfinite(f[0]) || !std::isfinite(f[1]) || !std::isfinite(f[2])) return false;
-            if (std::fabs(f[0]) > 1.0e6f || std::fabs(f[1]) > 1.0e6f || std::fabs(f[2]) > 1.0e5f) return false;
+            if (high_level) {
+                if (std::fabs(f[0] - vo.x) > 2.0e6f || std::fabs(f[1] - vo.y) > 2.0e6f
+                    || std::fabs(f[2] - vo.z) > 2.0e6f) return false;
+            } else if (std::fabs(f[0]) > 1.0e6f || std::fabs(f[1]) > 1.0e6f || std::fabs(f[2]) > 1.0e5f) {
+                return false;
+            }
             // NEAR-zero, not exactly zero. An unbound entry holds tiny fractions (~1e-8), which
             // an == 0 test passes and %.0f prints as "-0" -- that is how a phantom marker ended
             // up parked at the world origin 191 m away, field-visible as a stray icon.
@@ -4964,8 +4987,9 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // persistent slot, PLACE per slot. A given navpoint keeps one slot for its whole lifetime.
 
         // ---- PASS A: RESOLVE. Collect entries that read like a live navpoint the game is showing.
-        struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; };
-        NavwCand cand[16];
+        struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; float rank; };
+        constexpr int NAVW_SCAN_MAX = 32;
+        NavwCand cand[NAVW_SCAN_MAX];
         int n_cand = 0, seen_entries = 0;
 
         // POPULATION CAP: `max` IS CAPACITY, NOT POPULATION. FScriptArray's ArrayMax is the
@@ -4986,7 +5010,9 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // census.beyond counts entries that resolved AFTER the cap was reached: resolvable entries
         // in excess of what the map says exists, i.e. a direct measurement of how much garbage the
         // old unbounded scan was feeding in. Zero means the bound never mattered.
-        const int32_t scan_hi = (map->max < 16) ? map->max : 16;
+        // The space mission has had 17 navpoints live at once, so there the scan goes past 16.
+        const int32_t scan_cap = high_level ? NAVW_SCAN_MAX : 16;
+        const int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
         const int32_t pop_cap = (map->num > 0 && map->num < scan_hi) ? map->num : scan_hi;
 
 #if HALO_VR_DEV
@@ -5001,7 +5027,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         const bool census_fast = (g_cfg.nav_world_log != 0) && ((tick % 64) == 0);
 #endif
 
-        for (int32_t s = 0; s < scan_hi && n_cand < 16; ++s) {
+        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_SCAN_MAX; ++s) {
             const uint8_t* elem = reinterpret_cast<const uint8_t*>(map->data) + (size_t)s * stride;
             if (IsBadReadPtr(elem, (size_t)stride)) continue;
             // A FREED SLOT IS SKIPPED BEFORE IT COSTS ANYTHING -- deliberately above the pop_cap
@@ -5255,7 +5281,15 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             if (ecls == nullptr) { ++g_navw_census.noclass; continue; }
 
             const int prio = (kind == NAVW_OBJECTIVE) ? 1 : 2;
-            NavwCand nc{ ident, prio, wp, ecls, -1, s, {} };
+            NavwCand nc{ ident, prio, wp, ecls, -1, s, {}, 0.0f };
+            // Which ones keep a marker when more than eight are live (high levels only; 0 elsewhere,
+            // which leaves the order to prio and identity): the ally first, then the nearest. One that
+            // already has a marker counts as a fifth nearer, so two at like range do not trade it.
+            if (high_level && kind != NAVW_ALLY) {
+                const float rx = wp.x - vo.x, ry = wp.y - vo.y, rz = wp.z - vo.z;
+                nc.rank = std::sqrt(rx * rx + ry * ry + rz * rz);
+                for (int sl = 0; sl < 8; ++sl) if (g_navw_slot_ident[sl] == ident) { nc.rank *= 0.8f; break; }
+            }
             {
                 size_t k = 0;
                 for (; k < ecn.size() && k + 1 < sizeof(nc.cls); ++k) {
@@ -5277,8 +5311,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // entries accepted last tick are re-checked here: freed by the game, live with no
         // position, or live with a position and dropped by a filter (the census deltas name it).
         {
-            static int32_t    s_prev_s[16] = {};
-            static char       s_prev_cls[16][48] = {};
+            static int32_t    s_prev_s[NAVW_SCAN_MAX] = {};
+            static char       s_prev_cls[NAVW_SCAN_MAX][48] = {};
             static int        s_prev_n = 0;
             static NavwCensus s_prev_census = {};
             if (n_cand == 0 && s_prev_n > 0) {
@@ -5324,11 +5358,12 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // one, giving free slots to the rest, retiring slots whose identity is not among the
         // chosen. A given navpoint keeps its slot for its lifetime; a short slot budget (>8 live
         // navpoints) sheds the lowest-priority ones, never an objective.
-        int order[16]; for (int i = 0; i < n_cand; ++i) order[i] = i;
-        for (int i = 1; i < n_cand; ++i) {          // insertion sort by (prio asc, ident asc)
+        int order[NAVW_SCAN_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
+        for (int i = 1; i < n_cand; ++i) {          // insertion sort by (prio, rank, ident), all asc
             const int key = order[i]; int j = i - 1;
             auto worse = [&](int a, int b) {
                 if (cand[a].prio != cand[b].prio) return cand[a].prio > cand[b].prio;
+                if (cand[a].rank != cand[b].rank) return cand[a].rank > cand[b].rank;
                 return cand[a].ident > cand[b].ident;
             };
             while (j >= 0 && worse(order[j], key)) { order[j + 1] = order[j]; --j; }
@@ -5654,7 +5689,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                 // non-contiguous); pass B has already dropped the lowest-priority navpoints, and
                 // the layer sheds further within a priority by apparent size.
                 if (submitted < g_cfg.xr_layer_nav_max) {
-                    // TWO-CLOCKS: world + hold distance -- a navpoint marks a fixed place; hold_cm re-derives the eye ray every rendered frame
+                    // TWO-CLOCKS: world + hold distance -- hold_cm re-derives the eye ray every rendered frame; a moving target (enemy, ally) is as old as its last tick
                     halo::xrlayer_notice_quad(lay_slot, wp, world_cm, draw_dist, prio);
                     ++submitted;
                 } else {
