@@ -3816,13 +3816,17 @@ end
 -- takes focus from the menu, and is not drawn at all when it would run off the screen.
 UI.credits.window = function()
     UI.credits.shown = false
-    -- Our own UEVR build draws this panel beside its window itself, for every page, while its NitsuJack style is
-    -- on. Stock UEVR has no such key and answers "".
-    local okb, brand = pcall(function() return uevr.params.vr:get_mod_value("FrameworkConfig_NitsuJackStyle") end)
-    if okb and brand == "true" then UI.credits.shown = true return end
     local ok, pos, size, disp = pcall(function()
         return imgui.get_window_pos(), imgui.get_window_size(), imgui.get_display_size()
     end)
+    -- Our own UEVR build draws this panel beside its window itself, for every page, while its NitsuJack style is
+    -- on, and leaves it out where its narrowest (360) does not fit. Stock UEVR has no such key and answers "".
+    local okb, brand = pcall(function() return uevr.params.vr:get_mod_value("FrameworkConfig_NitsuJackStyle") end)
+    if okb and brand == "true" then
+        UI.credits.shown = ok and pos ~= nil and size ~= nil and disp ~= nil and size.y >= 200 * UI.s and
+                           pos.x + size.x + math.floor(16 * UI.s + 0.5) + 360 * UI.s <= disp.x - 4
+        return
+    end
     if not ok or pos == nil or size == nil or disp == nil then return end
     local w = math.floor(330 * UI.s + 0.5)
     local x = pos.x + size.x + math.floor(16 * UI.s + 0.5)   -- past UEVR's own window padding and border
@@ -3894,7 +3898,7 @@ local ACT = {
                  notes = "Frame rate, injection, motion controls, and what to send with a bug report.",
                  draw = function()
                      -- The mod's own UEVR build shows this same text in the panel beside its window.
-                     if UI.uevr.get("FrameworkConfig_NitsuJackStyle") == "true" then
+                     if UI.credits.shown and UI.uevr.get("FrameworkConfig_NitsuJackStyle") == "true" then
                          print_text_block("The whole guide is in the panel at the right of this window, on its " ..
                                           "Troubleshooting tab.")
                          return
