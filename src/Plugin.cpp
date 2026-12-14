@@ -98,6 +98,7 @@
 #include "core/dev/AmmoProbe.hpp"   // dev builds: the ammoprobe pass's own presses
 #include "core/PalettePose.hpp"     // the on-foot reticule's STOMPLOG marks
 #include "core/ReticuleDepth.hpp"   // the on-foot reticule's trace depth publish
+#include "core/RoomTurn.hpp"       // room_turned: UEVR's recenter turn
 #include "core/UnitState.hpp"
 #include "core/ControlsLayout.hpp"   // VR controls independent of the game's controller layout
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hook: startup resolved-state log
@@ -9316,6 +9317,8 @@ void update() {
     // same physical pointing direction means a different game direction, and the reference is
     // stale by exactly the turn. Both the rig frame AND this mapping need the correction;
     // correcting only one leaves the other breaking the same way.
+    // The recenter turn first, exactly as derive_ctrl_angles applies it.
+    fwd = halo::room_turned(fwd);
     float ctrl_yaw   = wrap180(std::atan2(fwd.x, -fwd.z) * RAD2DEG
                                + g_cfg.aim_turn * g_turn_offset.load());
     float ctrl_pitch = std::asin(clampf(fwd.y, -1.0f, 1.0f)) * RAD2DEG;

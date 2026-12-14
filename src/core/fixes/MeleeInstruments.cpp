@@ -4,6 +4,7 @@
 #include "Gesture.hpp"
 #include "Holster.hpp"            // holster_melee_veto and the proximity evidence it logs
 #include "Math.hpp"               // wrap180, RAD2DEG
+#include "core/RoomTurn.hpp"      // room_turned: UEVR's recenter turn
 #include "MotionAimControl.hpp"   // g_desired_*, derive_ctrl_angles, g_ref_*, g_turn_offset, the gesture aim hold
 #include "core/host/GestureState.hpp"
 #include "uevr/API.hpp"
@@ -122,9 +123,10 @@ bool melee_fired(long long now, float speed, float reach) {
     float hy = s_swing_ctrl_yaw, hp = s_swing_ctrl_pitch;
     bool  hold_src_ok = s_swing_ctrl_ok;
     if (g_cfg.melee_aim_mode == 1) {
-        hy = wrap180(std::atan2(s_vel.x, -s_vel.z) * RAD2DEG
+        const Vec3 sv = room_turned(s_vel);   // as derive_ctrl_angles turns the hand's own direction
+        hy = wrap180(std::atan2(sv.x, -sv.z) * RAD2DEG
                      + g_cfg.aim_turn * g_turn_offset.load(std::memory_order_relaxed));
-        hp = std::asin(std::fmax(-1.0f, std::fmin(1.0f, s_vel.y / speed))) * RAD2DEG;
+        hp = std::asin(std::fmax(-1.0f, std::fmin(1.0f, sv.y / speed))) * RAD2DEG;
         hold_src_ok = true;
     }
     s_hold_was_armed = (g_cfg.melee_aim_hold_ms > 0 && hold_src_ok);
