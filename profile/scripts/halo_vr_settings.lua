@@ -4263,6 +4263,103 @@ ACT.reset_all = { id = "act:resetall", label = "Reset all Halo VR settings",
                                 "and UEVR's own settings are kept.")
                   end }
 
+-- REPORT A PROBLEM. The player types what went wrong and presses one button; the plugin packs that text, the logs
+-- and the settings into one zip in the profile's reports folder (src\features\report\Report.cpp). Nothing is sent
+-- anywhere: the player attaches the file to their message. The script writes the description to
+-- data\halo_vr_report_text.txt and sends `report:create`; the plugin answers in data\halo_vr_report_status.txt.
+ACT.report = (function() local me; me = { id = "act:report", label = "Report a problem",
+    notes = "Makes one file with your description, the logs and your settings, to attach to a bug report.",
+    text = "", dump = false, multi = true,
+    read = function()
+        local st = {}
+        for line in (fs.read("halo_vr_report_status.txt") or ""):gmatch("[^\r\n]+") do
+            local k, v = line:match("^(%w+)=(.*)$")
+            if k ~= nil then st[k] = v end
+        end
+        return st
+    end,
+    draw = function()
+        imgui.spacing()
+        imgui.text_colored("Report a problem", C.accent_text)
+        dim_block("Say what went wrong, then make the report file. It holds what you wrote, the mod's logs and your " ..
+                  "settings. It stays on this PC, nothing is sent: you attach it to your message in the Flat2VR Discord.")
+        imgui.text_colored("What went wrong, and what were you doing when it happened?", C.dim)
+        local w = math.max(80, avail_w())
+        local c, v = false, nil
+        if me.multi then
+            local ok
+            ok, c, v = pcall(function()
+                return imgui.input_text_multiline("##reporttext", me.text, { w, math.floor(UI.base * 6.5 + 0.5) }, 0)
+            end)
+            if not ok then me.multi, c = false, false end
+        end
+        if not me.multi then   -- a UEVR without the several-line box
+            imgui.set_next_item_width(w)
+            c, v = imgui.input_text("##reportline", me.text, 0)
+        end
+        if c and type(v) == "string" then me.text = v end
+        dim_block("Typing needs the keyboard at your desk. You can also leave this empty and write it in your message.")
+        local cd, dv = imgui.checkbox("Include the last crash dump, if there is one##reportdump", me.dump)
+        if cd then me.dump = dv end
+        if imgui.is_item_hovered() then
+            imgui.set_tooltip("For crashes. A crash dump is a copy of part of the game's memory from its last crash.\n" ..
+                              "Unlike the other files, names and folders on your PC cannot be taken out of it.")
+        end
+        if imgui.tree_node("What goes in the file##report") then
+            dim_block("What you wrote above.")
+            dim_block("The mod's and UEVR's log from this session and the one before (the newest part of each).")
+            dim_block("Your Halo VR settings and calibration files, and UEVR's settings for this game.")
+            dim_block("The game's own settings file (graphics and controls).")
+            dim_block("A short description of this PC: Windows version, processor, memory, graphics card and driver, " ..
+                      "the OpenXR runtime and layers, and the program files loaded into the game.")
+            dim_block("Taken out of every text file where it can be found: your Windows user folder and user " ..
+                      "name, your PC's name, and Steam or Xbox account numbers. A name written some other way " ..
+                      "can remain. No save games are included.")
+            imgui.tree_pop()
+        end
+        local st = me.st
+        local final = st ~= nil and (st.state == "done" or st.state == "failed")
+        local late = me.asked ~= nil and frame >= me.asked + 1800
+        local busy = me.asked ~= nil and not final and not late
+        if busy and (frame - me.asked) % 20 == 0 then me.st = me.read(); st = me.st end
+        local dis = begin_disabled(busy)
+        if imgui.button((busy and "Making the report file..." or "Make the report file") .. "##reportmake") and not busy then
+            fs.write("halo_vr_report_text.txt", me.text:sub(1, 4000))
+            fs.write("halo_vr_report_status.txt", "")
+            fire(me.dump and "report:create:dump" or "report:create")
+            me.asked, me.st, me.copied, me.shown = frame, nil, nil, nil
+        end
+        end_disabled(dis)
+        if me.asked == nil then return end
+        if st ~= nil and st.state == "done" then
+            local mb = (tonumber(st.size) or 0) / 1048576
+            imgui.text_colored(string.format("Report file made: %s (%.1f MB)", st.file or "", mb), C.good)
+            dim_block("It is here: " .. (st.shown or st.path or ""))
+            if imgui.button("Copy where it is##reportcopy") then
+                if pcall(function() imgui.set_clipboard(st.path or "") end) then me.copied = frame end
+            end
+            imgui.same_line()
+            if imgui.button("Show the folder on the desktop##reportopen") then
+                fire("report:open")
+                me.shown = frame
+            end
+            if me.copied ~= nil and frame < me.copied + 900 then
+                dim_block("Copied. Paste it into the file box when you attach the file.")
+            end
+            if me.shown ~= nil and frame < me.shown + 900 then
+                dim_block("The folder opens on the desktop. The game keeps your controls.")
+            end
+            dim_block("Attach that file to your message in the Flat2VR Discord (the button above)." ..
+                      (st.dump == "1" and " It includes the crash dump." or ""))
+        elseif st ~= nil and st.state == "failed" then
+            warn_block("The report file could not be made: " .. (st.why or "unknown reason") .. ".")
+        elseif late then
+            warn_block("The mod did not answer. The report file needs the mod's plugin from the same release as this menu.")
+        else
+            dim_block("Collecting the logs and settings...")
+        end
+    end }; return me end)()
+
 -- THE PAGE LIST IN UEVR'S LEFT COLUMN. The mod's own UEVR build can list this panel's pages there, one row each
 -- (uevr.lua.set_panel_pages), with UEVR's own pages folded behind one row under them. The page then draws whichever
 -- page that list has selected, and asks UEVR when a search or a link goes to another page. On any other UEVR the
@@ -4426,8 +4523,8 @@ local PAGES = {
       blurb = "Features still being tested, each off until you switch it on.",
       draw = function() draw_experimental() end },
     { id = "support", title = "Support",
-      blurb = "Where to send feedback, logs for a bug report, and the Developer page.",
-      sections = { { items = { ACT.thanks, ACT.credits } },
+      blurb = "Where to send feedback, a report file for a bug report, and the Developer page.",
+      sections = { { items = { ACT.thanks, ACT.report, ACT.credits } },
                    { name = "Bug reports", items = { "perflog", "mapbtnlog", ACT.devpage } },
                    { name = "Start again", items = { ACT.reset_all } },
                    { name = "UEVR", items = { ACT.uevr_pages } } },
@@ -4772,6 +4869,8 @@ end
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
     ["act:credits"] = "credits thanks contributors contributor authors author people who made made by",
+    ["act:report"] = "bug report a bug problem issue broken crash crashed crashes log logs log file send logs attach zip " ..
+                     "diagnose dump developer contact email not working help support file",
     ["act:thanks"] = "discord flat2vr feedback bug report bugs report a bug help contact developer logs log file where",
     turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy smooth turning snap turn speed right stick " ..
                "speed turning speed turn sensitivity", snapdeg = "rotate rotation smaller steps snap turn speed angle",
