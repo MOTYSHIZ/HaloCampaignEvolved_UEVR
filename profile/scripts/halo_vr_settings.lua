@@ -4095,8 +4095,12 @@ UI.uevr.method = function()
               "Troubleshooting page says more about each.")
 end
 
+-- The mod's own UEVR build has a Recenter view button in the window's header and recentres on the both-sticks
+-- press, so this row (Quick setup, Comfort) is for a UEVR without them: the same test as ACT.uevr_l3r3_recenter.
+-- It stays in the page lists so a search for it still finds a button.
 ACT.recenter = { id = "act:recenter", label = "Recenter view",
                  notes = "Faces the game the way you are looking now.",
+                 show = function() return UI.uevr.get("FrameworkConfig_L3R3RecenterView") == "" end,
                  draw = function()
                      if imgui.button("Recenter view##uevr") then pcall(function() uevr.params.vr.recenter_view() end) end
                      dim_block("Faces the game the way you are looking now. Look straight ahead, then press it.")
