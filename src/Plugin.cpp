@@ -9614,6 +9614,7 @@ void update() {
         Vec3 hpos{}; Quat hq{};
         const auto hidx = API::VR::get_hmd_index();
         if (hidx >= 0 && get_pose(hidx, &hpos, &hq, /*use_aim=*/false)) {
+            hq = quat_mul(halo::uevr_rotation_offset(), hq);   // the recenter turn, which the drawn view has
             float hp, hy, hr;
             const float ux = -hq.z, uy = hq.x, uz = hq.y, uw = -hq.w;   // VR -> UE
             quat_to_rotator(ux, uy, uz, uw, &hp, &hy, &hr);
