@@ -96,6 +96,7 @@ public:
     }
 
     bool awake() const { return awake_; }
+    bool inside() const { return inside_; }              // a menu was up at the last step
     bool holding() const { return lmb_ || owned_; }
 
 private:

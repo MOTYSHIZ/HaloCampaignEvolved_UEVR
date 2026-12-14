@@ -69,6 +69,7 @@ extern const FeatureHooks kGrenadeGunHoldHooks;
 extern const FeatureHooks kHandSmoothHooks;
 extern const FeatureHooks kTpBodyHooks;
 extern const FeatureHooks kMenuScreenHooks;
+extern const FeatureHooks kMenuPointerHooks;
 void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double);   // TpBody.cpp
 
 namespace {
@@ -99,6 +100,7 @@ const FeatureHooks* const kFeatureListStorage[] = {
     &kHandSmoothHooks,
     &kTpBodyHooks,
     &kMenuScreenHooks,
+    &kMenuPointerHooks,
     nullptr,   // end marker: keeps the array non-empty in a build with every feature folder removed
 };
 // The tables, without the end marker. A span, so a build with no feature at all still compiles and every

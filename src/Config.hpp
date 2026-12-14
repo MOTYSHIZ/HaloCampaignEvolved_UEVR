@@ -3847,6 +3847,12 @@ struct Config {
     // menuscreen: 1 = the main menu's screen stands still in the room, placed in front of the player once;
     // 0 = it follows the head, as UEVR's UI_FollowView has it. See features/menuscreen/MenuScreen.hpp.
     int   menu_screen     = 1;
+    // menupointer: 1 = point at the game's own menus with the aiming hand and click with its trigger. 0 = off.
+    // See features/menupointer/MenuPointer.hpp.
+    int   menu_pointer    = 0;
+    // menupointerbehind (dev): 1 = it also works while another window is in front of the game. 0 = only with the
+    // game in front.
+    bool  menu_pointer_behind = true;
     // PLACEMENT of the head-locked movie panel (mode 6 = the shipped cutscenemono). Both are
     // comfort tuning like cutscenesize, live (~2 s).
     //   cutsceneup    -- vertical shift in CENTIMETRES (every distance key here is cm, per Unreal).
