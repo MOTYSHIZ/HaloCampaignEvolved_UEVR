@@ -138,6 +138,23 @@ void restore_imports() {
     s_imports_state = Imports::Untried;
 }
 
+// UEVR's "Reload Plugins" and "Attempt Unload Plugins" free this DLL without telling it, and the game would go on
+// calling through the four entries into code that is gone. A DLL's static destructors run while it is still mapped,
+// so they are put back here. Pinning the DLL instead would make a reload start the old copy over a second time, on
+// top of state whose hooks UEVR has already removed. When the whole process is ending there is nobody left to call.
+struct PutBackOnUnload {
+    ~PutBackOnUnload() {
+        if (s_imports_state != Imports::Ours) return;
+        const auto ending = reinterpret_cast<BOOLEAN(NTAPI*)()>(
+            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress"));
+        if (ending != nullptr && ending()) return;
+        s_virtual.store(false, std::memory_order_release);
+        for (Import& m : s_imports) if (*m.slot == m.ours) write_import_slot(m.slot, *m.original);
+        Sleep(20);   // a call of the game's that is already inside one of ours gets to leave
+    }
+};
+PutBackOnUnload s_put_back_on_unload;
+
 // GAME THREAD, the first time a menu is up with the feature on.
 void take_imports() {
     if (s_imports_state != Imports::Untried) return;
