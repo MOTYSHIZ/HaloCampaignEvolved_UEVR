@@ -221,6 +221,9 @@ inline bool pointed_at(const float o[3], const float d[3], const float at[3], fl
     return true;
 }
 
+// Where the Seraph's guns cross your line with nothing under it.
+constexpr float kOpenCrossCm = 100000.0f;
+
 // The distance the guns cross your line at, eased. Eased as 1/distance because that is what the aim angle follows: the
 // step from 600 m to 300 m turns the ship as little as the one from 100 m to 86 m. prev <= 0 = the first of a ride.
 inline float ease_range(float prev, float now, float dt_s, float tau_s) {
