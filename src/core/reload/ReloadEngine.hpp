@@ -184,6 +184,8 @@ void reload_engine_owns_hands_publish();   // game thread, once a tick: the answ
 // The off hand is holding something for the reload: the cover, a charge handle, a magazine on the gun or in the hand, or a
 // calibration. An open cover or a magazine left out with the hand empty does not count. Any thread (published per tick).
 bool reload_engine_hand_gripping();
+// The game's hidden reload is running, was just sent, or is still owed to a magazine already in. Any thread.
+bool reload_engine_hidden_reload_busy();
 // The off hand grips a magazine still in the gun that waits for its release (magazine.pullNeedsRelease with
 // gripInWell): the reload button, or the off hand's trigger, lets it come out. Any thread (published per tick).
 bool reload_engine_mag_grip_locked();

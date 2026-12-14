@@ -542,9 +542,14 @@ void am_note_press() { s_am_press_at = now_ticks(); ++s_am_press_tries; }
 // The trigger, as the count sees it. Any thread.
 bool am_blocks() { return g_am_block.load(std::memory_order_relaxed); }
 
+// THE WHOLE HIDDEN RELOAD, from the press to the game's reload ending: a melee would cut it off, so the off hand's punch
+// stands down for it (Gesture.cpp).
+std::atomic<bool> g_am_reload_busy{false};
+
 void am_tick() {
     if (!reload_manual_available()) {
         if (s_am_on) { s_am_on = false; am_forget_all("manual reload off"); magazine_present(false, -1, 0, 0); }
+        g_am_reload_busy.store(false, std::memory_order_relaxed);
         return;
     }
     s_am_on = true;
@@ -557,6 +562,7 @@ void am_tick() {
         gd_tick(false);   // the game's drops already hidden stay hidden (the weapon check inside stands down the rest)
         if (s_am_bul.n > 0) am_bullets_restore();
         g_am_block.store(false, std::memory_order_relaxed);
+        g_am_reload_busy.store(false, std::memory_order_relaxed);
         g_rw_shell_now.store(false, std::memory_order_relaxed);
         s_shell_pending = 0;
         if (s_am_tint) { s_am_tint = false; magazine_hud_tint(false); }
@@ -697,6 +703,8 @@ void am_tick() {
     s_am_prev_reloading = m.reloading;
 
     g_am_block.store(!s_am.trigger_ok(), std::memory_order_relaxed);
+    g_am_reload_busy.store(m.reloading || s_am_press_at != 0 || reload_press_active() || (!press_due && s_am.behind() > 0 && s_am.game_can_reload()),
+                           std::memory_order_relaxed);
     if (!shell) am_bullets_tick(s_am.mag_in() && s_am.mag() > 0);
 
     // THE CHAMBER IS EMPTY: the tint says the gun will not fire, whatever the magazine holds or whether it is in at all

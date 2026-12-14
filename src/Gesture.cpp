@@ -388,7 +388,8 @@ static bool melee_grip_ok(bool right_hand, const char* which, float speed, float
 // the grip closed: exactly what the swing test looks for. The stand-down on the reload's own grip ends the moment the
 // magazine seats, with the hand still moving, so the rest of that push struck, and the melee cut off the game's reload
 // that the grab had already started. The same closed grip, carried on to the foregrip, is still the reload's hand. So:
-// quiet while that grip stays closed (capped), and briefly after it opens.
+// quiet while that grip stays closed (capped), and briefly after it opens. And quiet for as long as the hidden reload
+// runs, whatever the hand does: any punch in it would cut the reload off.
 namespace {
 constexpr int RELOAD_GRIP_QUIET_MS = 1500;   // the same grip, still closed
 constexpr int RELOAD_OPEN_QUIET_MS = 300;    // after it opened, and for the aim hand after the seat
@@ -405,15 +406,16 @@ static void reload_grip_track(long long nowt) {
     }
 }
 static bool reload_push_quiet(bool off_hand, long long nowt, float speed) {
-    if (s_rg_held_at == 0) return false;
+    const bool hidden_reload = off_hand && reload_engine_hidden_reload_busy();
+    if (s_rg_held_at == 0 && !hidden_reload) return false;
     if (!off_hand && reload_engine_hand_gripping()) return false;   // the gun hand may strike while the other holds a magazine
-    const bool quiet = nowt - s_rg_held_at < ms_to_ticks(RELOAD_OPEN_QUIET_MS)
+    const bool quiet = hidden_reload || nowt - s_rg_held_at < ms_to_ticks(RELOAD_OPEN_QUIET_MS)
                     || (off_hand && (s_rg_same_grip ? nowt - s_rg_held_at < ms_to_ticks(RELOAD_GRIP_QUIET_MS)
                                                     : nowt - s_rg_open_at < ms_to_ticks(RELOAD_OPEN_QUIET_MS)));
     if (quiet && !s_rg_said) {
         s_rg_said = true;
-        API::get()->log_info("[Halo-CampE-UEVR] MELEE (%s) not sent: the hand is still finishing a reload (speed %.2f, grip %s)",
-                             off_hand ? "off hand" : "aim hand", speed, s_rg_same_grip ? "still closed" : "opened");
+        API::get()->log_info("[Halo-CampE-UEVR] MELEE (%s) not sent: %s (speed %.2f, grip %s)",
+                             off_hand ? "off hand" : "aim hand", hidden_reload ? "the game's reload is running" : "the hand is still finishing a reload", speed, s_rg_same_grip ? "still closed" : "opened");
     }
     return quiet;
 }
