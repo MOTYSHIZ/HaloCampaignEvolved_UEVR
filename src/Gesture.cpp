@@ -406,6 +406,7 @@ static void reload_grip_track(long long nowt) {
 }
 static bool reload_push_quiet(bool off_hand, long long nowt, float speed) {
     if (s_rg_held_at == 0) return false;
+    if (!off_hand && reload_engine_hand_gripping()) return false;   // the gun hand may strike while the other holds a magazine
     const bool quiet = nowt - s_rg_held_at < ms_to_ticks(RELOAD_OPEN_QUIET_MS)
                     || (off_hand && (s_rg_same_grip ? nowt - s_rg_held_at < ms_to_ticks(RELOAD_GRIP_QUIET_MS)
                                                     : nowt - s_rg_open_at < ms_to_ticks(RELOAD_OPEN_QUIET_MS)));
