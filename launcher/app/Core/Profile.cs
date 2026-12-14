@@ -17,6 +17,20 @@ namespace HaloCEVR {
         public List<string> Missing = new();
         public int PlayerFiles;          // NoMod: how many of the player's own files are there all the same
         public string InstalledFrom = ""; // the release that installed it, when the launcher did
+
+        // What is installed, then how that compares with the copy in this launcher (`here`). Two different things: a player
+        // can have any build in the profile, whatever this launcher carries.
+        public (string Installed, string Compared) Describe(string here) {
+            int count = Differing.Count + Missing.Count;
+            var files = count == 1 ? "1 file is" : count + " files are";
+
+            return State switch {
+                ProfileState.Ours => ("Installed: " + here, "The same version as in this launcher."),
+                ProfileState.Different when InstalledFrom == here => ($"Installed: {here}, changed since", $"{files} different from the {here} in this launcher."),
+                ProfileState.Different => ("Installed: " + (InstalledFrom.Length > 0 ? InstalledFrom : "another build of the mod"), $"This launcher has {here}. {files} different."),
+                _ => ("Installed: nothing yet", $"Launching installs {here} from this launcher."),
+            };
+        }
     }
 
     class InstallResult {

@@ -139,6 +139,12 @@ namespace HaloCEVR {
             var result = Profile.InstallFresh(package.ModFiles, package.Mod, profile, false, "1", package.Identity);
             var check = Profile.Check(profile, package.Mod);
             Check(result.AsideFolder == null && check.State == ProfileState.Ours && check.InstalledFrom == "v1");
+            Check(check.Describe("v1").Installed == "Installed: v1" && new ProfileCheck { State = ProfileState.NoMod }.Describe("v1").Installed == "Installed: nothing yet");
+
+            // Never this launcher's own version for something else in the profile.
+            ProfileCheck Other(string from) => new() { State = ProfileState.Different, InstalledFrom = from, Differing = { "a" } };
+            Check(Other("").Describe("v1") == ("Installed: another build of the mod", "This launcher has v1. 1 file is different."));
+            Check(Other("v0").Describe("v1").Installed == "Installed: v0" && Other("v1").Describe("v1").Installed == "Installed: v1, changed since");
 
             Put(Path.Combine(profile, "config.txt"), "VR_RenderingMethod=1\n"); // UEVR rewrites this one itself
             Put(Path.Combine(profile, "halo_vr_user.cfg"), "turnspeed=2\n");

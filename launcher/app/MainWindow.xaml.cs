@@ -108,11 +108,15 @@ namespace HaloCEVR {
                 ? "The launcher is inside the game's folder." + advice : null;
         }
 
+        // What Install puts into the profile. A diagnostic build's mod is not the release it was made from, so it never goes
+        // by that release's name.
+        string TheMod => m_diagnostic != null ? "this build's mod" : m_package?.ReleaseTag ?? "unknown";
+
+        static string Files(int count) => count == 1 ? "1 file" : count + " files";
+
         async Task RefreshProfile() {
             var release = m_package?.ReleaseTag ?? "unknown";
-            var published = m_package?.Published ?? "";
-            m_installed.Text = (m_diagnostic != null ? m_diagnostic.Name.Length > 0 ? $"{m_diagnostic.Name} (based on {release})" : "Based on " + release : "Current version: " + release) +
-                               (published.Length > 0 ? "  (" + published + ")" : "");
+            m_installed.Text = m_diagnostic == null ? "" : m_diagnostic.Name.Length > 0 ? $"{m_diagnostic.Name} (based on {release})" : "Based on " + release;
             m_profileMatches = false;
             bool different = false;
 
@@ -133,12 +137,17 @@ namespace HaloCEVR {
                 var check = await Task.Run(() => Profile.Check(ProfileFolder, package.Mod));
                 m_profileMatches = check.State == ProfileState.Ours;
                 different = check.State == ProfileState.Different;
-                m_profileText.Text = check.State switch {
-                    ProfileState.Ours => "Installed in your UEVR profile.",
-                    ProfileState.Different => (check.InstalledFrom.Length > 0 ? $"The mod in your UEVR profile is {check.InstalledFrom}" : "Another version of the mod is in your UEVR profile") +
-                                              $", {check.Differing.Count + check.Missing.Count} files different from this version.",
-                    _ => "The mod is not in your UEVR profile yet. Launching installs it.",
-                };
+                int differ = check.Differing.Count + check.Missing.Count;
+
+                if (m_diagnostic == null) {
+                    (m_installed.Text, m_profileText.Text) = check.Describe(release);
+                } else {
+                    m_profileText.Text = check.State switch {
+                        ProfileState.Ours => "This build's mod is installed in your UEVR profile.",
+                        ProfileState.Different => $"Your UEVR profile has a different mod from the one this build came with ({Files(differ)} different).",
+                        _ => "The mod is not in your UEVR profile yet. Launching installs it.",
+                    };
+                }
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or LauncherException) {
                 m_profileText.Text = "Your UEVR profile could not be read: " + ex.Message;
             }
@@ -506,8 +515,8 @@ namespace HaloCEVR {
                 if (check.PlayerFiles > 0 &&
                     PromptDialog.Show(this, "The mod is missing from your UEVR profile",
                         "Your settings or calibration are there, but the mod itself (halo_vr.dll) is not. If you did not remove it, your antivirus may have: check its quarantine.\n\n" +
-                        $"Installing {package.ReleaseTag} puts the mod back. Your current profile is renamed and kept, never deleted.",
-                        new[] { "Install " + package.ReleaseTag, "Cancel" }, KeepOption, ref keep) != 0) {
+                        $"Installing {TheMod} puts the mod back. Your current profile is renamed and kept, never deleted.",
+                        new[] { "Install " + TheMod, "Cancel" }, KeepOption, ref keep) != 0) {
                     Say("Not launched.");
                     return false;
                 }
@@ -517,11 +526,17 @@ namespace HaloCEVR {
             }
 
             keep = m_diagnostic != null;
-            var answer = PromptDialog.Show(this, "A different version of the mod is installed",
-                $"The mod in your UEVR profile is {(check.InstalledFrom.Length > 0 ? check.InstalledFrom : "another version")}; this launcher carries {package.ReleaseTag}. " +
-                "A fresh install is recommended with every release: your current profile is renamed and kept, never deleted.\n\n" +
-                $"{check.Differing.Count + check.Missing.Count} of the mod's files differ.",
-                new[] { "Install " + package.ReleaseTag, "Keep what I have", "Cancel" }, KeepOption, ref keep);
+            int differ = check.Differing.Count + check.Missing.Count;
+            var answer = m_diagnostic != null
+                ? PromptDialog.Show(this, "Install this build's mod?",
+                    $"This diagnostic build came with its own copy of the mod. Your UEVR profile has {(check.InstalledFrom.Length > 0 ? check.InstalledFrom : "a different one")} ({Files(differ)} different).\n\n" +
+                    DiagnosticInstall + "\n\nIf you keep your mod, only this build's UEVR is used.",
+                    new[] { "Install this build's mod", "Keep my mod", "Cancel" }, KeepOption, ref keep)
+                : PromptDialog.Show(this, "A different version of the mod is installed",
+                    $"The mod in your UEVR profile is {(check.InstalledFrom.Length > 0 ? check.InstalledFrom : "another version")}; this launcher carries {package.ReleaseTag}. " +
+                    "A fresh install is recommended with every release: your current profile is renamed and kept, never deleted.\n\n" +
+                    $"{Files(differ)} of the mod {(differ == 1 ? "is" : "are")} different.",
+                    new[] { "Install " + package.ReleaseTag, "Keep what I have", "Cancel" }, KeepOption, ref keep);
 
             if (answer == 0) {
                 await InstallProfile(keep);
@@ -536,18 +551,24 @@ namespace HaloCEVR {
             return answer != 2;
         }
 
+        const string DiagnosticInstall = "Installing renames your current profile and keeps it; nothing is deleted. To go back afterwards, open your normal launcher and press Install.";
+
         async Task InstallProfile(bool keepSettings) {
             var package = m_package!;
-            Say($"Installing the mod ({package.ReleaseTag})...");
-            var result = await Task.Run(() => Profile.InstallFresh(package.ModFiles, package.Mod, ProfileFolder, keepSettings, Stamp, package.Identity));
-            m_log.Write($"installed {package.ReleaseTag}; previous profile: {result.AsideFolder ?? "none"}; carried across: {string.Join(", ", result.Carried)}");
+            Say(m_diagnostic != null ? "Installing this build's mod..." : $"Installing the mod ({package.ReleaseTag})...");
+
+            // The first release_tag is the one read back, so a normal launcher says later what is really there.
+            var identity = m_diagnostic == null ? package.Identity :
+                           "release_tag=the diagnostic build" + (m_diagnostic.Name.Length > 0 ? $" \"{m_diagnostic.Name}\"" : "") + "\n" + package.Identity;
+            var result = await Task.Run(() => Profile.InstallFresh(package.ModFiles, package.Mod, ProfileFolder, keepSettings, Stamp, identity));
+            m_log.Write($"installed {TheMod} ({package.ReleaseTag}); previous profile: {result.AsideFolder ?? "none"}; carried across: {string.Join(", ", result.Carried)}");
 
             if (result.Warning != null) {
                 m_log.Write("warning: " + result.Warning);
                 PromptDialog.Show(this, "The mod is installed, with one problem", result.Warning);
             }
 
-            Say($"Installed {package.ReleaseTag}." + (result.AsideFolder != null ? $" Your previous profile was kept as {Path.GetFileName(result.AsideFolder)}." : ""));
+            Say($"Installed {TheMod}." + (result.AsideFolder != null ? $" Your previous profile was kept as {Path.GetFileName(result.AsideFolder)}." : ""));
             await RefreshProfile();
             ReloadSettings();
         }
@@ -605,7 +626,7 @@ namespace HaloCEVR {
             var latest = releases.FirstOrDefault(r => !r.Prerelease);
             ShowVersions((latest ?? releases.FirstOrDefault())?.Tag);
             SayUpdate(releases.Count == 0 ? "GitHub has no release to install." : latest == null ? "Only pre-releases are available." :
-                      latest.Tag == m_package?.ReleaseTag ? "You have the latest version." : $"{latest.Tag} is available.");
+                      latest.Tag == m_package?.ReleaseTag ? $"{latest.Tag} is the latest version." : $"{latest.Tag} is available.");
         }
 
         // Newest first, with the version this launcher has here marked, or on top when GitHub does not have it.
@@ -615,14 +636,15 @@ namespace HaloCEVR {
             int current = releases.FindIndex(r => r.Tag == here);
             int latest = releases.FindIndex(r => !r.Prerelease);
             var local = m_profileMatches ? "Reinstall" : "Install";
+            var mark = m_profileMatches ? "  (installed)" : "  (in this launcher)";
             var items = releases.Select((r, i) => new VersionItem {
                 Tag = r.Tag, Release = r, Here = i == current, Newest = i <= Math.Max(latest, 0),
-                Text = $"{r.Tag}  |  {r.Published:yyyy-MM-dd}" + (i == latest ? "  (latest)" : "") + (r.Prerelease ? "  (pre-release)" : "") + (i == current ? "  (current)" : ""),
+                Text = $"{r.Tag}  |  {r.Published:yyyy-MM-dd}" + (i == latest ? "  (latest)" : "") + (r.Prerelease ? "  (pre-release)" : "") + (i == current ? mark : ""),
                 Action = i == current ? local : current < 0 || i < current ? "Install update" : "Install older version",
             }).ToList();
 
             if (here != null && current < 0) {
-                items.Insert(0, new VersionItem { Tag = here, Here = true, Text = here + "  (current)", Action = local });
+                items.Insert(0, new VersionItem { Tag = here, Here = true, Text = here + mark, Action = local });
             }
 
             m_versionBox.ItemsSource = items;
@@ -633,7 +655,7 @@ namespace HaloCEVR {
         // mod goes back, since an older launcher may not have this list.
         void Version_SelectionChanged(object sender, SelectionChangedEventArgs e) {
             var item = m_versionBox.SelectedItem as VersionItem;
-            m_install.Content = item?.Action ?? "Install";
+            m_install.Content = m_diagnostic != null ? "Install this build's mod" : item?.Action ?? "Install";
             m_releasePage.Content = item?.Release != null ? $"Release page ({item.Tag})" : "Release page";
             m_releasePage.Tag = item?.Release?.Page ?? ReleaseFeed.ReleasePage;
             m_updateLauncher.IsChecked = item is { Newest: true, Release.Launcher: not null } && m_package?.LauncherTag != item.Tag;
@@ -669,6 +691,14 @@ namespace HaloCEVR {
             const string aside = " Your current profile is renamed and kept, never deleted.";
             bool replaceLauncher = m_updateLauncher.IsChecked == true;
             bool keep = m_diagnostic != null;
+
+            if (m_diagnostic != null) {
+                if (PromptDialog.Show(this, "Install this build's mod?", DiagnosticInstall, new[] { "Install this build's mod", "Cancel" }, KeepOption, ref keep) == 0) {
+                    await Busy("Installing...", "The mod could not be installed.", () => InstallProfile(keep));
+                }
+
+                return;
+            }
 
             if (item.Here && !replaceLauncher) {
                 if (PromptDialog.Show(this, $"{item.Action}: {item.Tag}", $"Installs the mod fresh from this launcher's own files.{aside}", new[] { item.Action, "Cancel" }, KeepOption, ref keep) == 0) {
@@ -792,7 +822,7 @@ namespace HaloCEVR {
                 bool installFirst = state is ProfileState.Absent or ProfileState.NoMod;
 
                 if (installFirst) {
-                    text += $"\n\nThe mod is not in your UEVR profile yet, so {m_package!.ReleaseTag} is installed first.";
+                    text += $"\n\nThe mod is not in your UEVR profile yet, so {TheMod} is installed first.";
                 }
 
                 if (hasDll) {
