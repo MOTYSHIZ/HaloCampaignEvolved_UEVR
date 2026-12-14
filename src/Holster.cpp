@@ -7,6 +7,7 @@
 #include "Rig.hpp"
 #include "BlamDrive.hpp"
 #include "MotionAimControl.hpp"   // the throw aim hold
+#include "core/RoomTurn.hpp"      // room_turned: UEVR's recenter turn
 #include "UeObject.hpp"
 #include "Markers.hpp"
 #include "WeaponCalib.hpp"        // weapon_key(): which weapon's magazine to render
@@ -1061,9 +1062,10 @@ void holster_update(float dt) {
             if (g_cfg.holster_aim_hold_ms > 0) {
                 const float vlen = std::sqrt(cpeak.x * cpeak.x + cpeak.y * cpeak.y + cpeak.z * cpeak.z);
                 if (vlen > 0.2f) {
-                    float hy = wrap180(std::atan2(cpeak.x, -cpeak.z) * RAD2DEG
+                    const Vec3 tv = room_turned(cpeak);   // as derive_ctrl_angles turns the hand's own direction
+                    float hy = wrap180(std::atan2(tv.x, -tv.z) * RAD2DEG
                                        + g_cfg.aim_turn * g_turn_offset.load(std::memory_order_relaxed));
-                    float hpp = std::asin(std::fmax(-1.0f, std::fmin(1.0f, cpeak.y / vlen))) * RAD2DEG;
+                    float hpp = std::asin(std::fmax(-1.0f, std::fmin(1.0f, tv.y / vlen))) * RAD2DEG;
                     swing_aim_in_aim_frame(cpeak, hpos, &hy, &hpp);   // see Holster.hpp
                     g_melee_aim_ctrl_yaw.store(hy, std::memory_order_relaxed);
                     g_melee_aim_ctrl_pitch.store(hpp, std::memory_order_relaxed);

@@ -6,6 +6,7 @@
 #include "Config.hpp"
 #include "Math.hpp"
 #include "MotionAimControl.hpp"
+#include "core/RoomTurn.hpp"   // room_turned: UEVR's recenter turn
 #include "features/hooks/GestureHooks.hpp"
 
 #include <chrono>
@@ -511,9 +512,10 @@ void offhand_melee_update(float dt) {
 
     // Aim hold along the punch, mode 1 only (the shipped mode), exactly as the aim hand does it.
     if (g_cfg.melee_aim_mode == 1 && g_cfg.melee_aim_hold_ms > 0 && speed > 0.0001f) {
-        float hy = wrap180(std::atan2(s2_vel.x, -s2_vel.z) * RAD2DEG
+        const Vec3 sv = room_turned(s2_vel);   // as derive_ctrl_angles turns the hand's own direction
+        float hy = wrap180(std::atan2(sv.x, -sv.z) * RAD2DEG
                            + g_cfg.aim_turn * g_turn_offset.load(std::memory_order_relaxed));
-        float hp = std::asin(std::fmax(-1.0f, std::fmin(1.0f, s2_vel.y / speed))) * RAD2DEG;
+        float hp = std::asin(std::fmax(-1.0f, std::fmin(1.0f, sv.y / speed))) * RAD2DEG;
         swing_aim_in_aim_frame(s2_vel, hpos, &hy, &hp);   // see Holster.hpp
         g_melee_aim_ctrl_yaw.store(hy, std::memory_order_relaxed);
         g_melee_aim_ctrl_pitch.store(hp, std::memory_order_relaxed);
@@ -725,9 +727,10 @@ void gesture_update(float dt) {
     // elevation, clamped before asin because a normalised-looking ratio can still land at 1.0000001
     // and produce a NaN that would poison the aim for the rest of the session.
     if (g_cfg.melee_aim_mode == 1 && g_cfg.melee_aim_hold_ms > 0 && speed > 0.0001f) {
-        float hy = wrap180(std::atan2(s_vel.x, -s_vel.z) * RAD2DEG
+        const Vec3 sv = room_turned(s_vel);   // as derive_ctrl_angles turns the hand's own direction
+        float hy = wrap180(std::atan2(sv.x, -sv.z) * RAD2DEG
                            + g_cfg.aim_turn * g_turn_offset.load(std::memory_order_relaxed));
-        const float ratio = s_vel.y / speed;
+        const float ratio = sv.y / speed;
         float hp = std::asin(std::fmax(-1.0f, std::fmin(1.0f, ratio))) * RAD2DEG;
         swing_aim_in_aim_frame(s_vel, hpos, &hy, &hp);   // see Holster.hpp
         g_melee_aim_ctrl_yaw.store(hy, std::memory_order_relaxed);
