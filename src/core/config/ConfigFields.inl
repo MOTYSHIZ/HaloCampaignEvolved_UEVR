@@ -1448,7 +1448,7 @@
     // places the third-person body instead, blended in from tpbodybehindhead as the eye goes down.
     float tp_body_behind_head_crouch = 0.0f;
     // tpbodyclips (DEV BUILDS ONLY): 1 = while walking, the legs play the game's own third-person walk clips chosen by
-    // the body's velocity in its head-leashed frame, not the aim's. Needs halo_vr_tplegs_dev.bin in the profile, made
+    // the body's velocity in its head-leashed frame, not the aim's. Needs halo_vr_tplegs2_dev.bin in the profile, made
     // from the player's own install; the clips are the game's data and never ship.
     int   tp_body_clips = 0;
     // tpbodygauge (DEV BUILDS ONLY): 1 = measure where the shown chest and feet sit against the eye on every rendered
@@ -1465,8 +1465,8 @@
     // tpbodyikstretch: how far the waist may also stretch straight UP, cm, so a head carried higher than the body's
     // (a tall player) keeps the chest on the arms instead of fading the fit out. 0 = fade as before.
     float tp_body_ik_stretch = 60.0f;
-    // tpbodyturnat (DEV, with tpbodyclips): standing, the legs turn in place with the game's own turn clip once the
-    // head is this many degrees from where the feet face.
+    // tpbodyturnat (DEV, with tpbodyclips): standing or crouched, the feet step round to face the head once it is
+    // this many degrees from where they face.
     float tp_body_turn_at = 50.0f;
     // worldscalefollow: rig_scale follows UEVR's VR_WorldScale (100 x it), so the arms and the weapon
     // carry match the world UEVR draws. See features/worldscalefollow/WorldScaleFollow.hpp.
