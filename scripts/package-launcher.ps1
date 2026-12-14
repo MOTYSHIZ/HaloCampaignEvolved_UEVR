@@ -18,8 +18,9 @@
   The launcher's updater finds a release's package by its name: upload it as HaloCEVR-Launcher.zip or
   HaloCEVR-Launcher-<version>.zip, one per release.
 
-  -Diagnostic "<name>" [-Note "<what it is for>"] makes a diagnostic build: the launcher says so and
-  turns updating off, so the files in it stay the ones that were sent. Never upload one to a release.
+  -Diagnostic "<name>" -Note "<what it is for>" makes a diagnostic build: the launcher shows the note
+  under "What this build is for" (several lines are fine: say what to do and what to send back) and
+  has no updates, so the files in it stay the ones that were sent. Never upload one to a release.
 
   The add-on is checked against its own SHA256SUMS.txt first, and the mod payload is refused if it
   holds a player's own file. Nothing is published.
@@ -39,6 +40,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $ModZip) { $ModZip = Join-Path $repo 'build\HaloCampaignEvolved.zip' }
 if (-not $Out) { $Out = Join-Path $repo $(if ($Diagnostic) { 'build\HaloCEVR-Launcher-diagnostic.zip' } else { 'build\HaloCEVR-Launcher.zip' }) }
+if ($Diagnostic -and -not $Note.Trim()) { throw 'A diagnostic build needs -Note: what it is for, shown to the player.' }
 $bin = Join-Path $repo 'build\launcher'
 foreach ($need in @($ModZip, (Join-Path $UevrDir 'SHA256SUMS.txt'), (Join-Path $bin 'HaloCEVRLauncher.exe'), (Join-Path $bin 'HaloCEVRInject.exe'))) {
     if (-not (Test-Path -LiteralPath $need)) { throw "Missing input: $need" }
@@ -93,7 +95,7 @@ $identity = "source_commit=$ModCommit`nlauncher_commit=$commit`nbuild_kind=$Buil
 [IO.File]::WriteAllText((Join-Path $mod 'BUILD-IDENTITY.txt'), $identity)
 
 if ($Diagnostic) {
-    [IO.File]::WriteAllText((Join-Path $root 'DIAGNOSTIC-BUILD.txt'), "build=$Diagnostic`nnote=$($Note -replace '\s+', ' ')`n")
+    [IO.File]::WriteAllText((Join-Path $root 'DIAGNOSTIC-BUILD.txt'), "build=$Diagnostic`n$((($Note.Trim() -split '\r?\n') | ForEach-Object { "note=$($_.Trim())" }) -join "`n")`n")
 }
 
 # The package's own list, last: everything in it but the list itself.

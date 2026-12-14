@@ -65,7 +65,7 @@ namespace HaloCEVR {
             Put(Path.Combine(mod, "BUILD-IDENTITY.txt"), "source_commit=0123456789abcdef\nrelease_tag=" + version + "\n");
 
             if (diagnostic) {
-                Put(Path.Combine(folder, "DIAGNOSTIC-BUILD.txt"), "build=jitter probe 3\nnote=Logs the head pose.\n");
+                Put(Path.Combine(folder, "DIAGNOSTIC-BUILD.txt"), "build=jitter probe 3\nnote=Logs the head pose.\nnote=\nnote=Play for a minute, then send log.txt.\n");
             }
 
             WriteManifest(folder, Package.ManifestName);
@@ -181,7 +181,7 @@ namespace HaloCEVR {
 
             var diagnostic = Path.Combine(root, "diagnostic");
             MakePackage(diagnostic, "v1", true);
-            Check(DiagnosticBuild.Find(diagnostic) is { Name: "jitter probe 3", Note: "Logs the head pose." } && Fails(() => Package.Open(diagnostic)) == null);
+            Check(DiagnosticBuild.Find(diagnostic) is { Name: "jitter probe 3", Note: "Logs the head pose.\n\nPlay for a minute, then send log.txt." } && Fails(() => Package.Open(diagnostic)) == null);
         }
 
         static string AssetJson(string name, string url, string digest, long size) => $"{{\"name\":\"{name}\",\"browser_download_url\":\"{url}\",\"digest\":\"{digest}\",\"size\":{size}}}";

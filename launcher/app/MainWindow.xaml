@@ -317,16 +317,6 @@
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                 <StackPanel>
 
-                    <!-- Only in a diagnostic build. -->
-                    <Border x:Name="m_diagnosticPlate" Visibility="Collapsed" Margin="0,0,0,8" Padding="14,10,14,12"
-                            BorderBrush="{StaticResource BrandGoldBrush}" BorderThickness="3,1,1,1" Background="#14F4C552">
-                        <StackPanel>
-                            <TextBlock x:Name="m_diagnosticTitle" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" FontSize="14"
-                                       Foreground="{StaticResource BrandGoldBrush}" TextWrapping="Wrap" />
-                            <TextBlock x:Name="m_diagnosticText" Style="{StaticResource Quiet}" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
-
                     <!-- Which copy of the game Launch starts. -->
                     <Border Style="{StaticResource Plate}">
                         <StackPanel>
@@ -354,13 +344,22 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource Plate}">
+                    <!-- In a diagnostic build this is the notice about it instead: ShowDiagnostic. -->
+                    <Border x:Name="m_versionPlate" Style="{StaticResource Plate}">
                         <StackPanel>
                             <DockPanel>
-                                <Rectangle Style="{StaticResource Tick}" />
-                                <TextBlock Style="{StaticResource PlateTitle}" Text="Mod version" />
+                                <Rectangle x:Name="m_versionTick" Style="{StaticResource Tick}" />
+                                <TextBlock x:Name="m_versionTitle" Style="{StaticResource PlateTitle}" Text="Mod version" />
                             </DockPanel>
                             <TextBlock x:Name="m_installed" Margin="0,10,0,0" TextWrapping="Wrap" />
+                            <StackPanel x:Name="m_diagnostics" Visibility="Collapsed" Margin="0,10,0,8">
+                                <StackPanel x:Name="m_purpose" Margin="0,0,0,12">
+                                    <TextBlock Text="What this build is for" FontFamily="{StaticResource BrandHeadingFont}" FontWeight="SemiBold" FontSize="14"
+                                               Foreground="{StaticResource BrandGoldBrush}" />
+                                    <TextBlock x:Name="m_purposeText" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource Quiet}" Text="It only runs the mod and UEVR files it came with, so it does not update. For normal play, use the launcher from the release page." />
+                            </StackPanel>
                             <TextBlock x:Name="m_profileText" Style="{StaticResource Quiet}" Margin="0,4,0,0" />
                             <Grid Margin="0,12,0,0">
                                 <Grid.ColumnDefinitions>

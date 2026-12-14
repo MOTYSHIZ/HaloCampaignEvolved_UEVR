@@ -118,5 +118,9 @@ namespace HaloCEVR {
 
             return "";
         }
+
+        // A key given more than once is a text of several lines.
+        public static string Lines(string text, string key) =>
+            string.Join("\n", text.Split('\n').Where(l => l.StartsWith(key + "=", StringComparison.Ordinal)).Select(l => l[(key.Length + 1)..].Trim())).Trim();
     }
 }

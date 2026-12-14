@@ -78,8 +78,9 @@ namespace HaloCEVR {
         }
     }
 
-    // A diagnostic build is the same package plus DIAGNOSTIC-BUILD.txt: "build=" and "note=" lines. It runs exactly the
-    // files it came with, so nothing in it may be replaced from GitHub: both the window and Updater check this.
+    // A diagnostic build is the same package plus DIAGNOSTIC-BUILD.txt: its name in "build=", and what it is for in
+    // "note=", one for each line of the description. It runs exactly the files it came with, so nothing in it may be
+    // replaced from GitHub: the window offers no updates, and Updater refuses them.
     class DiagnosticBuild {
         public string Name { get; private init; } = "";
         public string Note { get; private init; } = "";
@@ -99,7 +100,7 @@ namespace HaloCEVR {
                 // Unreadable still means diagnostic: the safe side is "no updates".
             }
 
-            return new DiagnosticBuild { Name = KeyValueText.Get(text, "build"), Note = KeyValueText.Get(text, "note") };
+            return new DiagnosticBuild { Name = KeyValueText.Get(text, "build"), Note = KeyValueText.Lines(text, "note") };
         }
     }
 }

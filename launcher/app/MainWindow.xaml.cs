@@ -111,13 +111,19 @@ namespace HaloCEVR {
         async Task RefreshProfile() {
             var release = m_package?.ReleaseTag ?? "unknown";
             var published = m_package?.Published ?? "";
-            m_installed.Text = (m_diagnostic != null ? "Diagnostic build: " + (m_diagnostic.Name.Length > 0 ? m_diagnostic.Name : release) : "Current version: " + release) +
+            m_installed.Text = (m_diagnostic != null ? m_diagnostic.Name.Length > 0 ? $"{m_diagnostic.Name} (based on {release})" : "Based on " + release : "Current version: " + release) +
                                (published.Length > 0 ? "  (" + published + ")" : "");
             m_profileMatches = false;
+            bool different = false;
 
             if (m_package == null) {
                 m_profileText.Text = "";
                 ShowVersions(null);
+
+                if (m_diagnostic != null) {
+                    ShowDiagnosticInstall(false);
+                }
+
                 return;
             }
 
@@ -126,6 +132,7 @@ namespace HaloCEVR {
             try {
                 var check = await Task.Run(() => Profile.Check(ProfileFolder, package.Mod));
                 m_profileMatches = check.State == ProfileState.Ours;
+                different = check.State == ProfileState.Different;
                 m_profileText.Text = check.State switch {
                     ProfileState.Ours => "Installed in your UEVR profile.",
                     ProfileState.Different => (check.InstalledFrom.Length > 0 ? $"The mod in your UEVR profile is {check.InstalledFrom}" : "Another version of the mod is in your UEVR profile") +
@@ -137,16 +144,34 @@ namespace HaloCEVR {
             }
 
             ShowVersions(m_package.ReleaseTag);
+
+            if (m_diagnostic != null) {
+                ShowDiagnosticInstall(different);
+            }
         }
 
+        // A diagnostic build cannot update, so the version section explains the build instead of offering versions.
         void ShowDiagnostic() {
-            const string why = "Off in a diagnostic build: it only runs the files it came with.";
-            m_diagnosticPlate.Visibility = Visibility.Visible;
-            m_diagnosticTitle.Text = "Diagnostic build" + (m_diagnostic!.Name.Length > 0 ? ": " + m_diagnostic.Name : "");
-            m_diagnosticText.Text = (m_diagnostic.Note.Length > 0 ? m_diagnostic.Note + "\n" : "") +
-                                    "It runs the specific mod and UEVR files it came with, so updating from here is off. For normal play, use the launcher from the release page.";
-            m_check.ToolTip = m_updateLauncher.ToolTip = why;
-            m_log.Write($"diagnostic build: {m_diagnostic.Name} | {m_diagnostic.Note}");
+            var gold = (System.Windows.Media.Brush)FindResource("BrandGoldBrush");
+            m_versionPlate.BorderBrush = m_versionTick.Fill = m_versionTitle.Foreground = gold;
+            m_versionPlate.BorderThickness = new Thickness(3, 1, 1, 1);
+            m_versionPlate.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0x14, 0xF4, 0xC5, 0x52));
+            m_versionTitle.Text = "Diagnostic build";
+            m_purposeText.Text = m_diagnostic!.Note;
+            m_purpose.Visibility = m_diagnostic.Note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            m_diagnostics.Visibility = Visibility.Visible;
+            m_versionBox.Visibility = m_check.Visibility = m_updateLauncher.Visibility = Visibility.Collapsed;
+            m_log.Write($"diagnostic build: {m_diagnostic.Name} | {m_diagnostic.Note.Replace("\n", " / ")}");
+        }
+
+        // Launch installs a missing mod by itself and asks about a different one, until the player keeps theirs. After that
+        // this button is the only way to the mod the diagnostic build came with.
+        void ShowDiagnosticInstall(bool different) {
+            m_install.Visibility = different ? Visibility.Visible : Visibility.Collapsed;
+            System.Windows.Controls.Grid.SetColumn(m_releasePage, different ? 1 : 0);
+            m_releasePage.Margin = new Thickness(different ? 8 : 0, 8, 0, 0);
+            m_releasePage.Width = different ? double.NaN : 152;
+            m_releasePage.HorizontalAlignment = different ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         }
 
         // ------------------------------------------------------------------------------------------------ status
@@ -214,8 +239,8 @@ namespace HaloCEVR {
             m_install.IsEnabled = still && version != null && (m_package != null || m_updateLauncher.IsChecked == true);
             m_install.ToolTip = running ? "Close the game first." : null;
             m_versionBox.IsEnabled = m_busy.Length == 0 && !m_restart;
-            m_check.IsEnabled = m_busy.Length == 0 && !m_restart && !m_checking && m_diagnostic == null;
-            m_updateLauncher.IsEnabled = still && m_diagnostic == null && version?.Release?.Launcher != null && m_package?.LauncherTag != version.Tag;
+            m_check.IsEnabled = m_busy.Length == 0 && !m_restart && !m_checking;
+            m_updateLauncher.IsEnabled = still && version?.Release?.Launcher != null && m_package?.LauncherTag != version.Tag;
             m_import.IsEnabled = still && m_package != null;
             m_gameDir.IsEnabled = GameFolder != null;
             HotKey(running && !vr && idle);
