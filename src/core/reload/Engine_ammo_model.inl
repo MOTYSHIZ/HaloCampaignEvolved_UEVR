@@ -619,13 +619,22 @@ void am_tick() {
     // DID THE GAME TAKE OUR PRESS? It starts reloading 38-50 ms after one (measured). Not within
     // 400 ms means the tap was taken as Interact or the game was busy: press once more, then stand
     // down -- the catch-up below tries again later if the game is still behind.
+    // AFTER A MELEE IT IS NEITHER: a melee cuts the game's reload off and the game refuses a new one until the melee has
+    // run its course (the Needle Rifle: refused at 1.98 s, taken at 2.02 s), while its magazine already says it can fire.
+    // Two presses and a wait put the reload ~3.8 s late, into the player's next shots. So nothing is sent while the melee
+    // plays, and then the press repeats until the game takes it.
+    const long long melee_at = g_melee_sent_at.load(std::memory_order_relaxed);
+    const bool melee_busy  = melee_at != 0 && nowt - melee_at < ms_to_ticks(700);
+    const bool after_melee = melee_at != 0 && nowt - melee_at < ms_to_ticks(3500);
+    const int  press_tries = after_melee ? 10 : 2;
+    const int  press_gap   = after_melee ? (std::max)(300, (net_is_coop() ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms) + 150) : 400;
     if (s_am_press_at != 0) {
         if (m.reloading) { s_am_press_at = 0; s_am_press_tries = 0; }
-        else if (nowt - s_am_press_at > ms_to_ticks(400) && !reload_press_active() && (m.can_fire || nowt - s_am_press_at > ms_to_ticks(2500))) {
+        else if (!melee_busy && nowt - s_am_press_at > ms_to_ticks(press_gap) && !reload_press_active() && (m.can_fire || nowt - s_am_press_at > ms_to_ticks(2500))) {
             // Not while the weapon is still coming up (a draw after a swap): the game takes no reload
             // until it can fire, so a press then is wasted (measured: the catch-up on a swap back).
-            if (s_am_press_tries < 2 && s_am.game_can_reload() && m.can_fire) {
-                if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press not taken within 400 ms: pressing once more");
+            if (s_am_press_tries < press_tries && s_am.game_can_reload() && m.can_fire) {
+                if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press not taken within %d ms: pressing once more", press_gap);
                 reload_press_now("retry");
             } else {
                 if (s_am.game_can_reload())
@@ -641,11 +650,13 @@ void am_tick() {
     // (the rack sends the press), or a press waiting for the grab or the chambered shot.
     const bool press_due = reload_gestures_busy() || s_sl_press_pending || s_sl_press_due_at != 0 || reload_press_active();
     if (s_am.behind() == 0) s_am_catchups = 0;
-    else if (!press_due && !m.reloading && m.can_fire && s_am_press_at == 0 && nowt - s_am_catchup_at > ms_to_ticks(1500)) {
+    else if (!press_due && !m.reloading && m.can_fire && s_am_press_at == 0 && !melee_busy &&
+             (nowt - s_am_catchup_at > ms_to_ticks(1500) || melee_at > s_am_catchup_at)) {
         s_am_catchup_at = nowt;
         if (s_am.game_can_reload() && s_am_catchups < 3) {
             ++s_am_catchups;
-            if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game is %d behind the hands: pressing (%d of 3)", s_am.behind(), s_am_catchups);
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game is %d behind the hands: pressing (%d of 3), last melee %lld ms ago", s_am.behind(), s_am_catchups,
+                                 melee_at != 0 ? (nowt - melee_at) / ms_to_ticks(1) : -1LL);
             reload_press_now("catch up");
         } else {
             API::get()->log_info("[Halo-CampE-UEVR] AMMO the game stayed %d behind the hands (game %d/%d, reserve %d): ours comes down to the game's count",

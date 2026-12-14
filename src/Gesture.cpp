@@ -101,6 +101,15 @@ bool reload_watchdog_expired() {
 
 HALO_GESTURE_STATE_BRIDGE
 
+// THE LAST MELEE THE GAME WAS SENT, from a swing or a button: stamped by the XInput hook as the melee button goes down.
+// The manual reload reads it, because a melee cuts the game's reload off and refuses a new one for a while.
+std::atomic<long long> g_melee_sent_at{0};
+void melee_note_sent(bool down) {
+    static std::atomic<bool> s_was{false};
+    if (down && !s_was.exchange(down, std::memory_order_relaxed)) g_melee_sent_at.store(now_ticks(), std::memory_order_relaxed);
+    else if (!down) s_was.store(false, std::memory_order_relaxed);
+}
+
 bool melee_press_active() {
     const long long until = g_melee_hold_until.load(std::memory_order_relaxed);
     return until != 0 && now_ticks() < until;
@@ -375,6 +384,39 @@ static bool melee_grip_ok(bool right_hand, const char* which, float speed, float
     return false;
 }
 
+// ---- THE PUSH THAT SEATS A MAGAZINE IS NOT A PUNCH. Pushing a magazine home, or working a handle, is a fast reach with
+// the grip closed: exactly what the swing test looks for. The stand-down on the reload's own grip ends the moment the
+// magazine seats, with the hand still moving, so the rest of that push struck, and the melee cut off the game's reload
+// that the grab had already started. The same closed grip, carried on to the foregrip, is still the reload's hand. So:
+// quiet while that grip stays closed (capped), and briefly after it opens.
+namespace {
+constexpr int RELOAD_GRIP_QUIET_MS = 1500;   // the same grip, still closed
+constexpr int RELOAD_OPEN_QUIET_MS = 300;    // after it opened, and for the aim hand after the seat
+long long s_rg_held_at = 0;       // the off hand last held something for the reload, 0 = never
+long long s_rg_open_at = 0;       // ...and that grip opened
+bool      s_rg_same_grip = false; // ...and has not opened since
+bool      s_rg_said = false;      // one line per reload
+}
+static void reload_grip_track(long long nowt) {
+    if (reload_engine_hand_gripping()) {
+        s_rg_held_at = nowt; s_rg_same_grip = true; s_rg_said = false;
+    } else if (s_rg_same_grip && !holster_grip_held(/*right_hand=*/g_cfg.aim_left_hand)) {
+        s_rg_same_grip = false; s_rg_open_at = nowt;
+    }
+}
+static bool reload_push_quiet(bool off_hand, long long nowt, float speed) {
+    if (s_rg_held_at == 0) return false;
+    const bool quiet = nowt - s_rg_held_at < ms_to_ticks(RELOAD_OPEN_QUIET_MS)
+                    || (off_hand && (s_rg_same_grip ? nowt - s_rg_held_at < ms_to_ticks(RELOAD_GRIP_QUIET_MS)
+                                                    : nowt - s_rg_open_at < ms_to_ticks(RELOAD_OPEN_QUIET_MS)));
+    if (quiet && !s_rg_said) {
+        s_rg_said = true;
+        API::get()->log_info("[Halo-CampE-UEVR] MELEE (%s) not sent: the hand is still finishing a reload (speed %.2f, grip %s)",
+                             off_hand ? "off hand" : "aim hand", speed, s_rg_same_grip ? "still closed" : "opened");
+    }
+    return quiet;
+}
+
 void offhand_melee_update(float dt) {
     static Vec3      s2_prev_rel{};
     static float     s2_prev_reach = 0.0f;
@@ -506,6 +548,7 @@ void offhand_melee_update(float dt) {
         return;
     }
     if (!melee_grip_ok(/*right_hand=*/g_cfg.aim_left_hand, "OFF HAND", speed, s2_ext, reach)) return;
+    if (reload_push_quiet(/*off_hand=*/true, nowt, speed)) return;
 
     g_melee_hold_until.store(nowt + ms_to_ticks(g_cfg.melee_hold_ms), std::memory_order_relaxed);
     s_cooldown_until = nowt + ms_to_ticks(g_cfg.melee_cooldown_ms);
@@ -591,6 +634,7 @@ void gesture_update(float dt) {
     }
 
     // The off hand's own detector (meleeleft). Its own poses and state; shares the cooldown.
+    reload_grip_track(now_ticks());
     offhand_melee_update(dt);
 
     // HEAD-RELATIVE, and the head pose is REQUIRED -- no fail-open here. Without it there is no
@@ -712,6 +756,7 @@ void gesture_update(float dt) {
     // forward swing with the grip still closed, as is a throw with a grenade in the aim hand.
     if (holster_melee_veto()) return;
     if (!melee_grip_ok(/*right_hand=*/!g_cfg.aim_left_hand, "AIM HAND", speed, s_ext, reach)) return;
+    if (reload_push_quiet(/*off_hand=*/false, now, speed)) return;
     if (features_melee_vetoed(now, speed, reach)) return;
 
     g_melee_hold_until.store(now + ms_to_ticks(g_cfg.melee_hold_ms), std::memory_order_relaxed);
