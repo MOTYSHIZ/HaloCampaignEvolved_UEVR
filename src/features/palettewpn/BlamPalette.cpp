@@ -6882,6 +6882,15 @@ constexpr uint8_t BANK_BLEND_PROLOGUE[12] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48,
 using BankBlendFn = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t,
                                   uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 BankBlendFn g_blend_original = nullptr;
+
+// A detour can still be running on the render or sim thread when blam_palette_release() takes its hook out and clears
+// the saved original. The game's function is whole again by then, so the detour calls it where it lives. `saved` is a
+// copy: the caller's one read of the pointer.
+template <class Fn>
+Fn original_or_unhooked(Fn saved, uintptr_t rva) {
+    if (saved != nullptr) return saved;
+    return reinterpret_cast<Fn>((uintptr_t)GetModuleHandleA("HaloSimulation_tag_release.dll") + rva);
+}
 int g_blend_hook_id = -1;
 uintptr_t hooked_bank_blend(uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
                             uintptr_t a5, uintptr_t a6, uintptr_t a7, uintptr_t a8) {
@@ -6905,7 +6914,7 @@ uintptr_t hooked_bank_blend(uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t 
             }
         }
     }
-    return g_blend_original(a1, a2, a3, a4, a5, a6, a7, a8);
+    return original_or_unhooked(g_blend_original, RVA_BANK_BLEND)(a1, a2, a3, a4, a5, a6, a7, a8);
 }
 constexpr uint8_t NODE_SLERP_PROLOGUE[12] = {0x4C, 0x8B, 0xDC, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00, 0x00, 0xC5, 0xFA};
 // ADDR-HYGIENE: guarded -- by content, not by value: hooked_node_slerp() uses these two pointers only
@@ -6918,7 +6927,7 @@ NodeSlerpFn g_slerp_original = nullptr;
 int g_slerp_hook_id = -1;
 void hooked_node_slerp(void* a, void* b, void* t, void* dst) {
     CFG_HOOK_READ;   // off the game thread: see core/config/CfgRead.hpp
-    g_slerp_original(a, b, t, dst);
+    original_or_unhooked(g_slerp_original, RVA_NODE_SLERP)(a, b, t, dst);
     // MINIMAL unless gameplay is live: the level-load crashes ride this function's load-time
     // call storms, so outside live gameplay the hook is a tail-call and nothing more.
     if (g_cfg.palette_final != 1 || !palette_weapon_mode()) return;
@@ -7155,7 +7164,7 @@ uintptr_t hooked_fp_anim(uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4,
                 *reinterpret_cast<uint32_t*>(slot_base + OFF_SLOT_FLAGS) |= 3u;
         }
     }
-    const uintptr_t r = g_fpanim_original(a1, a2, a3, a4, a5, a6, a7, a8);
+    const uintptr_t r = original_or_unhooked(g_fpanim_original, RVA_FP_ANIM)(a1, a2, a3, a4, a5, a6, a7, a8);
     if (g_cfg.fp_anim_kill == 1 && palette_weapon_mode() &&
         g_p_valid.load(std::memory_order_acquire)) {
         static std::atomic<uint32_t> s_calls{0}, s_landed{0}, s_null{0}, s_mismatch{0};

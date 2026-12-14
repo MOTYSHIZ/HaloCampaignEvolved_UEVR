@@ -53,6 +53,8 @@ bool hit_trace_ready();
 // other hidden mesh, which may be a wall's collision proxy -- except a shape on a biped or vehicle, which is kept
 // because ignoring that actor would ignore its body too. This wider rule is hit_trace's only:
 // hit_trace_passable, which the head block shares, still answers for the class list alone.
+// A SOFT CEILING (a flying level's invisible limit, by its "+soft_ceiling" material) is looked past here and in
+// hit_trace_solid alike: it turns a ship back and stops neither a round nor the space behind it.
 bool hit_trace(const Vec3& start, const Vec3& end,
                uevr::API::UObject* const* ignore, int ignore_count, Vec3* out_hit);
 

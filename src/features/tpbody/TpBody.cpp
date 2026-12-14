@@ -2859,7 +2859,7 @@ void tpbody_game_tick_late() {
     rshift_undo();
     if (s.pose.empty()) leaders_heal(false);   // with a pose up, shown_guard keeps them on it
     // The game owns its third-person body in every state where the game camera owns the view.
-    const bool game_owned = halo::g_unit_mounted.load(std::memory_order_relaxed)
+    const bool game_owned = halo::unit_seated()
                          || g_view_seat_always.load(std::memory_order_relaxed)
                          || g_stick_mode.load() || g_cut2d_engaged.load();
     if (s.applied) {
@@ -2869,7 +2869,14 @@ void tpbody_game_tick_late() {
         if (pawn == nullptr || s.pawn.get() != pawn || !body_current()) {
             restore("the pawn or the biped changed", false); return;
         }
-        if (fp_legs_gone()) { restore("the first-person legs were rebuilt", true); return; }           // re-applies next tick
+        if (fp_legs_gone()) {
+            // Death takes the first-person legs away in the same tick as it shows the third-person body, and stick mode
+            // only notices later in that tick. Asked here, or the parts just shown for the ragdoll would be hidden again.
+            const bool first_person = fp_presentation_state(false) == 1;
+            restore(first_person ? "the first-person legs were rebuilt"   // re-applies next tick
+                                 : "the first-person legs went and the game left first person (death)", first_person);
+            return;
+        }
         if (g_cfg.tp_body_shell != s.shell_applied) { restore("tpbodyshell changed", true); return; }   // re-applies next tick
         const ULONGLONG t = GetTickCount64();
         shown_guard();

@@ -98,6 +98,7 @@
 #include "core/dev/AmmoProbe.hpp"   // dev builds: the ammoprobe pass's own presses
 #include "core/PalettePose.hpp"     // the on-foot reticule's STOMPLOG marks
 #include "core/ReticuleDepth.hpp"   // the on-foot reticule's trace depth publish
+#include "core/RoomTurn.hpp"       // room_turned: UEVR's recenter turn
 #include "core/UnitState.hpp"
 #include "core/ControlsLayout.hpp"   // VR controls independent of the game's controller layout
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hook: startup resolved-state log
@@ -7936,6 +7937,27 @@ void update() {
         }
     }
 
+    // ---- UEVR'S AIM METHOD STAYS ON GAME: the mod steers the game's own aim, and any other method steers it too.
+    //
+    // Stock UEVR switches Game and Head when both sticks are held for a second with its menu open, unless
+    // FrameworkConfig_L3R3LongPress is on, and saves the result with its other settings. The profile ships that off so
+    // a short press opens the menu, which leaves the switch live for anyone who keeps holding.
+    // Looked at once a second, written only when it is not Game. Not under the kill switch.
+    if (g_cfg.enabled) {
+        static uint32_t s_last_look = 0;
+        static bool s_looked = false;
+        if (!s_looked || tick - s_last_look >= 32) {
+            s_looked = true;
+            s_last_look = tick;
+            const auto method = API::VR::get_aim_method();
+            if (method != API::VR::AimMethod::GAME) {
+                API::VR::set_aim_method(API::VR::AimMethod::GAME);
+                API::get()->log_info("[Halo-CampE-UEVR] AIMMETHOD: UEVR's aim method was %d -- set back to Game (holding "
+                                     "both sticks with UEVR's menu open switches it)", (int)method);
+            }
+        }
+    }
+
     features_stale_rig_guard();
 
     features_game_tick_before_leash();
@@ -9445,6 +9467,8 @@ void update() {
     // same physical pointing direction means a different game direction, and the reference is
     // stale by exactly the turn. Both the rig frame AND this mapping need the correction;
     // correcting only one leaves the other breaking the same way.
+    // The recenter turn first, exactly as derive_ctrl_angles applies it.
+    fwd = halo::room_turned(fwd);
     float ctrl_yaw   = wrap180(std::atan2(fwd.x, -fwd.z) * RAD2DEG
                                + g_cfg.aim_turn * g_turn_offset.load());
     float ctrl_pitch = std::asin(clampf(fwd.y, -1.0f, 1.0f)) * RAD2DEG;
@@ -9740,6 +9764,7 @@ void update() {
         Vec3 hpos{}; Quat hq{};
         const auto hidx = API::VR::get_hmd_index();
         if (hidx >= 0 && get_pose(hidx, &hpos, &hq, /*use_aim=*/false)) {
+            hq = quat_mul(halo::uevr_rotation_offset(), hq);   // the recenter turn, which the drawn view has
             float hp, hy, hr;
             const float ux = -hq.z, uy = hq.x, uz = hq.y, uw = -hq.w;   // VR -> UE
             quat_to_rotator(ux, uy, uz, uw, &hp, &hy, &hr);
@@ -14697,6 +14722,17 @@ public:
             *retval = ERROR_SUCCESS;
         }
 
+#if HALO_VR_DEV
+        {
+            // vehpadtest: the test rig's press, taken as a physical one (ConfigFields.inl).
+            static int s_pt_last = 0; static ULONGLONG s_pt_until = 0;
+            if (g_cfg.veh_pad_test != s_pt_last) {
+                s_pt_last = g_cfg.veh_pad_test;
+                if (s_pt_last != 0) s_pt_until = GetTickCount64() + 150;
+            }
+            if (GetTickCount64() < s_pt_until) state->Gamepad.wButtons |= (WORD)(s_pt_last & 0xFFFF);
+        }
+#endif
         // Sample the player's own stick BEFORE we overwrite it -- this is the turn input.
         g_raw_stick_x = (float)state->Gamepad.sThumbRX / 32767.0f;
 
@@ -15039,7 +15075,17 @@ public:
                 // menu looks like from here whenever the left click landed a poll early. The tap therefore waits
                 // kTapGraceMs, and is dropped if the menu opens or the other stick click shows up in that time
                 // (UEVR passes the still-held clicks through again on the polls after its toggle).
-                if (g_cfg.bind_gswitch != 0 && !veh_controls_live(in_menu)) {
+                //
+                // THE LEFT STICK CLICK GIVES WAY. It is free only while the right stick sprints: with stick up as the
+                // d-pad shift, or not bound, the click is the game's only sprint. It also gives way to any other
+                // action bound to the same click, which a player chose and this binding did not.
+                const bool gswitch_yields = g_cfg.bind_gswitch == XINPUT_GAMEPAD_LEFT_THUMB
+                    && (g_cfg.map_rstick_up == 0 || stick_up_shift
+                        || g_cfg.bind_crouch == g_cfg.bind_gswitch || g_cfg.bind_melee == g_cfg.bind_gswitch
+                        || g_cfg.bind_reload == g_cfg.bind_gswitch || g_cfg.bind_equip == g_cfg.bind_gswitch
+                        || g_cfg.bind_scope == g_cfg.bind_gswitch || g_cfg.map_from == g_cfg.bind_gswitch
+                        || g_cfg.grenade_from == g_cfg.bind_gswitch);
+                if (g_cfg.bind_gswitch != 0 && !gswitch_yields && !veh_controls_live(in_menu)) {
                     static bool s_down = false, s_chord = false;
                     static ULONGLONG s_down_at = 0;
                     const WORD src = (WORD)g_cfg.bind_gswitch;
@@ -15441,6 +15487,41 @@ public:
                 else s_until = 0;
                 if (lt != 0 || state->Gamepad.wButtons != before) state->dwPacketNumber++;
                 state->Gamepad.bLeftTrigger = 0;                         // not the game's zoom in this seat
+            }
+        }
+        // ---- A VEHICLE WITH TWO WEAPONS: RIGHT STICK CLICK -> SWITCH WEAPON (vehweaponswitch). The Seraph has a
+        // cannon and a bomb launcher, and the game switches them on left Y, which our cameras read as the next
+        // camera. So the switch goes where the Banshee drops its bomb, the right stick click, and left Y is kept
+        // from the game there. The stick click's own action is kept from it too: on the Seraph's bomb launcher it
+        // is a second trigger, so a click that only switched would also fire. Left X needs nothing here: the seat
+        // grip lane above already keeps it, and with that lane off (vehseatgrip=0) it is the game's by choice.
+        //
+        // On RELEASE of a click that started seated, like the left stick's: both sticks together open UEVR's
+        // menu, and that must not also switch. The press sent is a timed pulse, like the holster's swap.
+        {
+            static bool s_armed = false, s_chord = false;
+            static ULONGLONG s_until = 0;
+            const WORD m = (WORD)g_cfg.veh_pass_swap_mask;
+            if (m == 0 || !g_cfg.veh_weapon_switch || !veh_in_seraph() || !veh_controls_live(g_in_menu.load())) {
+                s_armed = false; s_until = 0;
+            } else {
+                const ULONGLONG t = GetTickCount64();
+                const bool r3 = (raw_btn & XINPUT_GAMEPAD_RIGHT_THUMB) != 0;
+                if ((seat_btn_down & XINPUT_GAMEPAD_RIGHT_THUMB) != 0) { s_armed = true; s_chord = false; }
+                if (s_armed && (raw_btn & XINPUT_GAMEPAD_LEFT_THUMB) != 0) s_chord = true;
+                if (s_armed && !r3) {
+                    s_armed = false;
+                    if (!s_chord) {
+                        s_until = t + (ULONGLONG)(g_cfg.holster_press_ms > 0 ? g_cfg.holster_press_ms : 1);
+                        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: right stick click -- switch weapon (0x%04X for %d ms)",
+                                             (unsigned)m, g_cfg.holster_press_ms);
+                    }
+                }
+                const WORD before = state->Gamepad.wButtons;
+                state->Gamepad.wButtons &= (WORD)~(m | XINPUT_GAMEPAD_RIGHT_THUMB);
+                if (s_until != 0 && t < s_until) state->Gamepad.wButtons |= m;
+                else s_until = 0;
+                if (state->Gamepad.wButtons != before) state->dwPacketNumber++;
             }
         }
         // ---- HOLSTERS: TAKE THE BUTTONS WE SYNTHESISE, BEFORE WE SYNTHESISE THEM.
@@ -15911,6 +15992,7 @@ public:
                                       mlx * mlx + mly * mly > 0.25f,
                                       g_cfg.reload_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.reload_mask) != 0,
                                       halo::melee_press_active());   // a swing's melee, not a button's
+            halo::melee_note_sent(g_cfg.melee_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.melee_mask) != 0);
         }
 
         // ---- THE PLAYER'S CONTROLLER LAYOUT (core/ControlsLayout, MCC VR parity). Everything above

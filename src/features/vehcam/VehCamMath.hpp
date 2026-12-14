@@ -207,4 +207,26 @@ inline double recenter_turn_deg(const double target[3], const double F0[3], cons
     return t;
 }
 
+// WHICH SHIP A RAY POINTS AT, one candidate at a time (veh_target_range). o, d = the ray, d unit length; at = the
+// candidate. Nearer to the ray's direction than best_cos (a cosine: start it at the cone's) and inside max_along
+// wins: best_cos becomes its own and along the distance at which the ray passes nearest to it.
+inline bool pointed_at(const float o[3], const float d[3], const float at[3], float max_along, float* best_cos, float* along) {
+    const float x = at[0] - o[0], y = at[1] - o[1], z = at[2] - o[2];
+    const float far2 = x * x + y * y + z * z;
+    const float a = x * d[0] + y * d[1] + z * d[2];
+    if (!(a > 2000.0f) || a > max_along) return false;   // behind you, or the hull you sit in; a NaN fails too
+    const float c = a / std::sqrt(far2);
+    if (!(c > *best_cos)) return false;
+    *best_cos = c; *along = a;
+    return true;
+}
+
+// The distance the guns cross your line at, eased. Eased as 1/distance because that is what the aim angle follows: the
+// step from 600 m to 300 m turns the ship as little as the one from 100 m to 86 m. prev <= 0 = the first of a ride.
+inline float ease_range(float prev, float now, float dt_s, float tau_s) {
+    if (!(prev > 1.0f) || !(now > 1.0f)) return now;
+    const float k = 1.0f - std::exp(-dt_s / tau_s);
+    return 1.0f / (1.0f / prev + (1.0f / now - 1.0f / prev) * k);
+}
+
 } // namespace halo::vehcammath

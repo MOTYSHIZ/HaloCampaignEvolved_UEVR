@@ -53,6 +53,7 @@ Vec3 s_origin{};               // the room base as we set it...
 Quat s_rot{0, 0, 0, 1};
 Vec3 s_origin_was{};           // ...and as it was
 Quat s_rot_was{0, 0, 0, 1};
+bool s_was_good = false;       // that base was set where the head is: fit to hand back
 char s_marker[MAX_PATH]{};
 
 bool is_bool_text(const char* t) { return std::strcmp(t, "true") == 0 || std::strcmp(t, "false") == 0; }
@@ -101,16 +102,22 @@ bool hold() {
         }
     }
     for (const Held& h : s_held) write_value(h.key, "false");
-    const auto so = API::VR::get_standing_origin();
-    const auto ro = API::VR::get_rotation_offset();
-    s_origin_was = Vec3{so.x, so.y, so.z};
-    s_rot_was = Quat{ro.x, ro.y, ro.z, ro.w};
     s_holding = true;
     s_save_pending = false;
     s_placed = false;
     s_away = 0;
     API::get()->log_info("%s the main menu's screen stays in the room (UI_FollowView was %s)", kTag, s_held[0].was);
     return true;
+}
+
+float apart(const Vec3& a, const Vec3& b) {
+    const Vec3 d{a.x - b.x, a.y - b.y, a.z - b.z};
+    return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+}
+
+// UEVR's room base is still the one place() set: nothing has recentred since.
+bool base_is_ours(const Vec3& origin, const Quat& rot) {
+    return apart(origin, s_origin) < 0.005f && std::fabs(quat_dot(rot, s_rot)) > 0.9999f;
 }
 
 // The room base at the head, turned to face the way the head faces: level, so the screen stands upright.
@@ -121,6 +128,15 @@ void place(const Vec3& hp, const Quat& hq) {
     const Quat rot = quat_conj(Quat{0.0f, std::sin(half), 0.0f, std::cos(half)});
     {
         const auto origin_lock = features_standing_origin_lock();
+        // What gameplay gets back is read here, where the head is known to be tracked, and read again when something
+        // has recentred since the last placing. A base that is nowhere near the head was set before the headset was
+        // on, or before the player moved or recentred the headset itself: that one is not handed back.
+        const auto so = API::VR::get_standing_origin();
+        const auto ro = API::VR::get_rotation_offset();
+        const Vec3 origin{so.x, so.y, so.z};
+        const Quat rot_now{ro.x, ro.y, ro.z, ro.w};
+        if (!s_placed || !base_is_ours(origin, rot_now)) { s_origin_was = origin; s_rot_was = rot_now; }
+        s_was_good = apart(hp, s_origin_was) <= kMovedAway;
         API::VR::set_standing_origin(UEVR_Vector3f{hp.x, hp.y, hp.z});
         API::VR::set_rotation_offset(UEVR_Quaternionf{rot.w, rot.x, rot.y, rot.z});
     }
@@ -139,13 +155,12 @@ void release(const char* why) {
         if (read_value(h.key, cur, sizeof(cur)) && std::strcmp(cur, "false") == 0) write_value(h.key, h.was);
     }
     if (s_placed) {
-        // Gameplay starts from the room base it would have had, unless something recentred since.
+        // Gameplay starts from the room base it would have had, unless something recentred since or that base was
+        // not set where the head is: then it starts from the one the menu's screen stood on.
         const auto origin_lock = features_standing_origin_lock();
         const auto so = API::VR::get_standing_origin();
         const auto ro = API::VR::get_rotation_offset();
-        const bool origin_ours = std::fabs(so.x - s_origin.x) + std::fabs(so.y - s_origin.y) + std::fabs(so.z - s_origin.z) < 0.005f;
-        const float d = ro.x * s_rot.x + ro.y * s_rot.y + ro.z * s_rot.z + ro.w * s_rot.w;
-        if (origin_ours && std::fabs(d) > 0.9999f) {
+        if (s_was_good && base_is_ours(Vec3{so.x, so.y, so.z}, Quat{ro.x, ro.y, ro.z, ro.w})) {
             API::VR::set_standing_origin(UEVR_Vector3f{s_origin_was.x, s_origin_was.y, s_origin_was.z});
             API::VR::set_rotation_offset(UEVR_Quaternionf{s_rot_was.w, s_rot_was.x, s_rot_was.y, s_rot_was.z});
         }
@@ -203,8 +218,7 @@ void menuscreen_tick() {
     if (hi < 0 || !get_pose(hi, &hp, &hq, /*use_aim=*/false) || !features_hmd_pose_plausible(hp)) return;
     if (hp.x == 0.0f && hp.y == 0.0f && hp.z == 0.0f) return;   // no tracking yet: an empty pose
     if (!s_placed) { place(hp, hq); return; }
-    const Vec3 d{hp.x - s_origin.x, hp.y - s_origin.y, hp.z - s_origin.z};
-    s_away = d.x * d.x + d.y * d.y + d.z * d.z > kMovedAway * kMovedAway ? s_away + 1 : 0;
+    s_away = apart(hp, s_origin) > kMovedAway ? s_away + 1 : 0;
     if (s_away >= kMovedAwayTicks) place(hp, hq);
 }
 

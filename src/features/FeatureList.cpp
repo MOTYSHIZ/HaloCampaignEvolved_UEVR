@@ -63,6 +63,7 @@ extern const FeatureHooks kSlideVrHooks;
 extern const FeatureHooks kPaletteWpnHooks;
 extern const FeatureHooks kAimBoreHooks;
 extern const FeatureHooks kAimReticuleStampHooks;
+extern const FeatureHooks kCameraOffsetHooks;
 extern const FeatureHooks kStabilityFixesHooks;
 extern const FeatureHooks kWorldScaleFollowHooks;
 extern const FeatureHooks kGrenadeGunHoldHooks;
@@ -93,6 +94,7 @@ const FeatureHooks* const kFeatureListStorage[] = {
     &kPaletteWpnHooks,
     &kAimBoreHooks,
     &kAimReticuleStampHooks,
+    &kCameraOffsetHooks,
     &kStabilityFixesHooks,
     &kWorldScaleFollowHooks,
     &kGrenadeGunHoldHooks,
@@ -459,7 +461,7 @@ unsigned short features_steal_dead_mask() { return stability_steal_dead_mask(); 
 // "mounted" for the rest of the session and stand the steal down for good. Inactive service = not
 // mounted = his line behaves exactly as it does with every feature of ours off.
 bool features_holster_steal_mounted() {
-    return service_active(SVC_UNIT_STATE) && g_unit_mounted.load(std::memory_order_relaxed);
+    return service_active(SVC_UNIT_STATE) && unit_seated();
 }
 void features_stick_mode_want(bool want) { stability_stick_mode_want(want); }
 bool features_stick_exit_after_death() { return stability_stick_exit_after_death(); }

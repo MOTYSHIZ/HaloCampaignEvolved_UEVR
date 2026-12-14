@@ -73,10 +73,12 @@ appropriately.
 - **Head-relative movement** — push the stick where you look, walk where you look, independent of
   where the gun points. Snap turn supported.
 - **Roomscale** — walk around your play space and Chief walks with you, through the game's own
-  movement, so walls and collision still hold him. Your view height follows your real height, ducking
-  in the room crouches him, and your head is kept out of walls. If your view ends up beside Chief, it
-  slides back over him when you jump, start walking or walk with the stick. Calibrate height from the
-  in-game menu; each part can be switched off there.
+  movement, so walls and collision still hold him. Standing straight, you see from Chief's eyes, and
+  your view follows your head down from there. Ducking in the room crouches him, and your head is kept
+  out of walls. If your view ends up beside Chief, it slides back over him when you jump, start walking
+  or walk with the stick. Each part can be switched off in the in-game menu. Its **Height** page has
+  **Calibrate height**, and **Highest view** if you want to stand taller than him (`heightcap=-1` for
+  your full real height).
 - **Vehicles in VR** — your own cameras in every vehicle seat and turret (at your seat, at the
   Chief's head, or behind the vehicle; held level or turning with it), and you aim the vehicle with
   your hand. Every camera is yours to edit in `halo_vr_vehcams.json`. See
@@ -88,7 +90,7 @@ appropriately.
 - **Cutscenes and sound that work in VR** — pre-rendered cutscenes play on a single flat screen in
   front of you (size adjustable), and positional audio follows your head rather than your gun.
 - **Pose-match calibration** — optional per-hardware tuning: line your controller up with the visual
-  weapon to calibrate grip, record where a weapon's front handle is, and place the older zoom lens
+  weapon to calibrate grip, and record where a weapon's front handle is
   — all armed from the in-game menu and persisting across sessions, with per-weapon adjustments on
   top (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
 - **In-game settings** — a settings menu in the UEVR overlay (its own **Halo VR** page) edits your personal
@@ -296,7 +298,7 @@ first time the layer loads into the game.
 | Right controller aim | Weapon aim (the game's aim follows it) |
 | Left stick | Move, relative to where you look |
 | Right stick **up** | Sprint (`mapdpadshift=1` makes right stick up the d-pad shift on the left stick again) |
-| Left stick **click** (tap) | Switch grenade, frag or plasma. Rebind it under Controls > Action buttons; `bindgswitch=0` makes the click sprint again |
+| Left stick **click** (tap) | Switch grenade, frag or plasma. Rebind it under Controls > Action buttons; `bindgswitch=0` makes the click sprint again. The click also stays sprint while right stick up is not (the "Fewer gestures" preset) |
 | Right stick left/right | Snap turn |
 | Hand **near your head** | Right stick becomes the d-pad (turning, crouch and sprint pause until you lower the hand):<br>**D-pad up** — Flashlight<br>**D-pad right** — Switch grenade<br>**D-pad left** — Equipment<br>**D-pad down (hold)** — Drop weapon |
 | Right stick **down** | Crouch |
@@ -346,7 +348,8 @@ while held** (`zoomtaphold=0`) to zoom only while the trigger is held, as the fl
 the frame can't take the zoom, a magnified lens rises on the gun instead, while you hold the
 trigger. Untick **Aim Frame Zoom** (`scopeframe=0`) to always use the lens. Only the lens uses
 **How the zoom trigger works** (`scopehold=0` taps it open and shut), **Zoom with the left
-trigger** (`scope`) and the **Old lens zoom** settings under Advanced, such as `scopezoom`.
+trigger** (`scope`) and the **Old lens zoom** settings under Advanced, such as `scopezoom`. The menu
+shows those only while the lens is what zooms.
 
 If zooming never works, check that **Two-handed aiming** is on (`twohand=1`, the default) on the
 **Weapons** page of the **Halo VR** menu (see [Configuration](#configuration)). An older
@@ -383,6 +386,7 @@ Getting into a vehicle seat or a mounted turret gives you **the mod's own vehicl
 | Right A | Banshee trick — flip/roll (still the hard brake in ground vehicles) |
 | Left trigger (hold) | Handbrake — the sharp, quick turn. **In passenger seats: switch weapon** |
 | Right trigger | Fire |
+| Right stick click | Banshee: drop the bomb. **Seraph: switch between its cannon and its bombs** (the right trigger fires both) |
 | Head | Free look, as always. Left Y with a controller near your head, or left Y + right B, still pauses |
 
 Good to know:
@@ -394,6 +398,8 @@ Good to know:
   setting), and the view stays where you leave it. `vehstick=2` gives the stick back to the game.
 - **In a passenger seat** you keep your own weapons, so the left trigger switches weapon there
   (left Y is the camera). `vehpassswap=0` gives both back to the game.
+- **In the Seraph** the game switches weapons on left Y, which is the camera here, so the switch is on
+  the right stick click. `vehweaponswitch=0` gives both back to the game.
 - **The left grip and the passenger trigger must be let go once after you sit down** before they
   act, so one held while boarding does nothing.
 - **The opening Pelican ride** is left to the game's own camera.
@@ -412,7 +418,9 @@ Good to know:
 The cameras live in `halo_vr_vehcams.json`, next to your settings file. It is yours: the mod writes
 it once, from its built-in cameras, and never touches it again. Edit it while you sit in a vehicle
 and a saved change applies within a couple of seconds; a mistake leaves the cameras you had and
-tells you what is wrong. The file opens with its own guide to every setting, and
+tells you what is wrong. A vehicle whose built-in cameras came in a later release than your file (the
+Seraph) uses them without your file being changed; an entry of your own for it takes over. The file
+opens with its own guide to every setting, and
 `halo_vr_vehicle_mesh_reference.txt` beside it lists each vehicle's part names for hiding parts of
 the vehicle (`hideMeshes`) and its bone and socket names for placing a camera on a moving part
 (`origin`). **Delete `halo_vr_vehcams.json` to get the built-in cameras back.**
@@ -473,8 +481,11 @@ change — which is also what makes it the one file worth keeping a copy of acro
 the next launch), and that is a perfectly good place to be.
 
 **Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press both
-thumbsticks). With the UEVR build that comes with the mod, it opens on the **Halo VR** page. With any
-other UEVR, or if you have moved to another page, pick **Halo VR** at the bottom of the overlay's left
+thumbsticks). With the UEVR build that comes with the mod, one quick press of both thumbsticks opens it
+at once, and the next press closes it. Each press also recenters your view to the way you are looking.
+Both can be changed on the menu's **Controls** page, under **This menu**: hold the sticks to open it
+instead, or leave your view alone. With that build it opens on the **Halo VR** page. With any other
+UEVR, or if you have moved to another page, pick **Halo VR** at the bottom of the overlay's left
 column (under LuaLoader; if it isn't listed, tick **Show Advanced Options**). The menu also shows
 on your monitor while it is open, so you can use it there with the mouse and keyboard.
 
@@ -494,13 +505,15 @@ on your monitor while it is open, so you can use it there with the mouse and key
   **Default**, **Seated** (roomscale and physical crouch off, view raised to Chief's height) or
   **Fewer gestures** (buttons instead of swing melee, holsters and manual reload, and the d-pad on
   the left stick while you hold right stick up, instead of reaching for your head). Change anything
-  and the menu says so, with **Undo changes**. Save your own as a preset: each is a file in the
-  profile's `data\Controls Presets` folder, so you can share it (copy your presets out before a fresh
-  install). A preset holds your whole control scheme: turning, roomscale, crouching and every button
-  (all on the Controls page), the two-handed, zoom, melee and holster settings (Weapons), the manual
-  reload switches and vibration, and the vehicle seat controls. Never your calibration, crosshair or
-  graphics. A saved preset keeps the values you saved even when an update changes a default.
-- **Action buttons** (Controls page): put crouch, melee, reload, the older lens's zoom, equipment,
+  and the menu says so, with **Undo changes**. Choosing one of these three, or undoing back to it,
+  replaces your rebinds and gesture tuning but leaves your holster and belt spots where you put them.
+  Save your own as a preset: each is a file in the profile's `data\Controls Presets` folder, so you can
+  share it (copy your presets out before a fresh install). A preset holds your whole control scheme:
+  turning, roomscale, crouching and every button (all on the Controls page), the two-handed, zoom,
+  melee and holster settings (Weapons), your holster and belt spots, the manual reload switches and
+  vibration, and the vehicle seat controls. Never your calibration, crosshair or graphics. A saved
+  preset keeps the values you saved even when an update changes a default.
+- **Action buttons** (Controls page): put crouch, melee, reload, equipment,
   grenade or the d-pad shift on a button of your choice. Press **Rebind**, close the menu, then press
   the button: it records what your controller actually sends.
 - **Manual reload**: its switches and a few basics, then **Calibration**, numbered in the order you
@@ -510,8 +523,8 @@ on your monitor while it is open, so you can use it there with the mouse and key
 - **Calibration**: the calibration gestures as buttons, no keyboard needed. Arm one, close the
   menu (controllers don't reach the game while it's open), line your controller up, then **right
   trigger saves & finishes** or **left trigger saves & re-arms** for another pass. Triggers won't
-  fire your weapon while a calibration is armed. The older lens's placement is armed from here too,
-  and the resets back to the shipped fit are at the foot of the page.
+  fire your weapon while a calibration is armed. With the older lens in use, its placement is armed from
+  here too. The resets back to the shipped fit are at the foot of the page.
 - **Experimental**: early previews, every one off until you switch it on: a wrist HUD with the
   motion tracker, a grenade throw on grip release, ForceTube gunstock kicks, a vehicle seat camera
   and more, contributed by [blindcowboy24](https://github.com/blindcowboy24). They are works in
@@ -563,7 +576,7 @@ thing to suspect.
 | **Calibrate weapon pose** | **Pose-match** (grip) | Line your controller up with the frozen on-screen weapon, then save. This aligns the weapon's grip to how you actually hold your controller. |
 | **Calibrate weapon pose — THIS WEAPON only** | **Per-weapon pose** | The same gesture, stored as an adjustment for the weapon in your hands. Every other weapon keeps the global fit. |
 | **Calibrate weapon grip (off-centre handles)** | **Front handle** | Click it and the weapon freezes. Put your support hand where that weapon's front handle really is, then click **SAVE grip**. Only the two-handed hold changes. |
-| **Arm per-weapon scope trim** / **Arm BASE scope calibration** | **Lens placement** (the older lens, `scopeframe=0`) | The lens stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
+| **Place the zoom lens: this weapon only** / **every weapon** | **Lens placement** (the older lens; the buttons show with `scopeframe=0`) | The lens stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
 
 **Aim needs no calibration.** Shots follow the weapon's own barrel. If a particular weapon still
 shoots off its barrel for you, hold it steady where it should point and tap `Page Down` to capture

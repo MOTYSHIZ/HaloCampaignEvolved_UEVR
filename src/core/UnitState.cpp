@@ -27,6 +27,8 @@ std::atomic<float> g_veh_fx{1.0f}, g_veh_fy{0.0f};
 std::atomic<bool>  g_veh_fvalid{false};
 std::atomic<float> g_vehpx{0.0f}, g_vehpy{0.0f}, g_vehpz{0.0f};
 std::atomic<bool> g_unit_mounted{false};
+std::atomic<bool> g_seat_vouched{false};
+std::atomic<uint32_t> g_unit_datum{0};
 std::atomic<uint32_t> g_seat_pub_seq{0}, g_seat_pub_calls{0}, g_seat_norec{0}, g_seat_reresolve{0},
                       g_seat_direct_reads{0};
 std::atomic<uintptr_t> g_seat_obj{0}, g_seat_vobj{0};
@@ -166,12 +168,34 @@ static void publish_seat_state(uintptr_t obj) {
     } else g_veh_fvalid.store(false, std::memory_order_relaxed);
 }
 
+#if HALO_VR_DEV
+// WHY THE MOUNT FLAG IS WHAT IT IS, whenever it changes in stick mode (vehlog): the record, the unit datum,
+// its object and the parent datum. A flag that drops because the record or the datum went away reads
+// differently here from one whose parent really was cleared. SIM THREAD.
+static void mount_flag_report(uintptr_t rec_base, uint32_t datum, uintptr_t obj) {
+    if (!g_cfg.veh_log) return;
+    static uint64_t s_last = ~0ull;
+    const bool readable = obj != 0 && !IsBadReadPtr((const void*)(obj + 0x0C), 4);
+    const uint32_t parent = readable ? *(const uint32_t*)(obj + 0x0C) : 0xFFFFFFFFu;
+    const uint64_t key = ((uint64_t)datum << 32) | parent;
+    if (key == s_last) return;
+    s_last = key;
+    API::get()->log_info("[Halo-CampE-UEVR] MOUNTFLAG: rec 0x%llX datum 0x%08X obj 0x%llX%s parent 0x%08X -> %s",
+                         (unsigned long long)rec_base, datum, (unsigned long long)obj, readable ? "" : " (unreadable)",
+                         parent, (obj != 0 && (datum & 0xFFFFu) != 0 && parent != 0xFFFFFFFFu) ? "mounted" : "not mounted");
+}
+#else
+static void mount_flag_report(uintptr_t, uint32_t, uintptr_t) {}
+#endif
+
 // Stick-mode publish (vehicle seats, cutscenes, death): the mounted flag and the seat half only.
 // Everything else publish_unit_state does (grenade state and writes, throw probes, radar scan,
 // roomscale throttle) stays behind the stick-mode hold exactly as before.
 static void publish_seated_unit_state(uintptr_t rec_base) {
     uint32_t datum = 0;
     const uintptr_t obj = resolve_unit_object(rec_base, &datum);
+    g_unit_datum.store(obj != 0 ? datum : 0u, std::memory_order_relaxed);
+    mount_flag_report(rec_base, datum, obj);
     if (obj == 0 || datum == 0 || (datum & 0xFFFFu) == 0) {
         g_unit_mounted.store(false, std::memory_order_relaxed);
         g_unit_pvalid.store(false, std::memory_order_relaxed);
@@ -189,6 +213,7 @@ void publish_unit_state(uintptr_t rec_base) {
     CFG_HOOK_READ;   // off the game thread: see core/config/CfgRead.hpp
     uint32_t datum = 0;
     const uintptr_t obj = resolve_unit_object(rec_base, &datum);
+    g_unit_datum.store(obj != 0 ? datum : 0u, std::memory_order_relaxed);
     {
         static uint32_t s_last_datum = 0xDEADBEEFu;
         if ((g_cfg.veh_log || g_cfg.holster_throw_log) && datum != s_last_datum && !IsBadReadPtr((const void*)(rec_base + 0x70), 0x20)) {

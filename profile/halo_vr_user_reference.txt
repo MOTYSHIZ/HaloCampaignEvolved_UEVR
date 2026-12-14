@@ -128,7 +128,8 @@
 # since sprint moved to right stick up. The button is taken from the game, and the game's own
 # Switch grenade is sent when you let go. Holding it, or pressing it together with the other
 # stick click (that opens the UEVR menu), sends nothing. Set to 0 to give the click back to the
-# game (sprint).
+# game (sprint). On the left stick click it also steps aside while right stick up is not sprint
+# (mapdpadshift=1 or maprstickup=0), and when another action uses that click.
 #bindgswitch=0x0040
 # Hold to turn the left stick into the d-pad. 0 = no button (reach for your head instead, or set
 # mapdpadshift=1 for right stick UP). A bound button works on its own, and while one is bound right
@@ -827,6 +828,11 @@
 # camera readout says so when you sit down. 0 = the trigger and left Y are the game's, as it ships. Driver and
 # gunner seats are never affected.
 #vehpassswap=1
+# Seraph: switch weapon on the right stick click. The Seraph (the space fighter) has a cannon and a bomb
+# launcher, and the game switches them on left Y, which steps the vehicle camera. 1 = clicking the right
+# stick switches them, the same click that drops the Banshee's bomb, and left Y only steps the camera.
+# 0 = left Y and the click are the game's, as it ships. Other vehicles are not affected.
+#vehweaponswitch=1
 # Vehicle aim ring. A ring where the vehicle itself is aiming, beside your crosshair; once the vehicle
 # has caught up with your hand it sits around the crosshair. 0 hides it everywhere (each vehicle can
 # also turn it off with "aimMarker" in halo_vr_vehcams.json, and so can each camera and tethering
@@ -1143,8 +1149,9 @@
 
 # ---------------------------------------------------------------- THE GRAB GUIDE
 #
-# A marker at your support hand telling you the two-handed grip is available: the word "Grip" by
-# default, or a beam to the spot on the weapon it would grab (see grabguidemode below).
+# A marker at your support hand telling you the two-handed grip is available: the word "Grip", or a
+# beam to the spot on the weapon it would grab. Pick which with grabguidemode below: it ships at none,
+# so nothing is drawn until you choose one.
 #
 # It appears ONLY when squeezing the grip would actually take hold -- so it is a promise, not a
 # hint. If you can see it, the two-handed grip works right now. It vanishes the moment you take
@@ -1198,6 +1205,7 @@
 # and reach tests as the aim hand, and the strike goes the way the punch went.
 # It stays out of the way while that hand is busy: reloading, holding the gun
 # two-handed, or working a grenade pouch. 0 = only the aim hand melees.
+# It also waits while a manual reload is loading, because a punch would cancel it.
 #meleeleft=1
 
 # Only strike while the GRIP of the swinging hand is held -- make a fist to punch.
@@ -1614,8 +1622,8 @@
 # differ from your global scope fit WITHOUT re-fitting everything: each entry is a DELTA, and a
 # weapon with no entry sits exactly where the global fit puts it.
 #
-# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Arm per-weapon scope
-# trim", then do the ordinary scope calibration while holding that weapon: raise the scope, hold
+# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Place the zoom lens:
+# this weapon only" (it shows while Aim Frame Zoom is off), then do the ordinary scope calibration while holding that weapon: raise the scope, hold
 # the scope calibration key, move the pane where you want it, release. The result is stored for
 # that weapon alone and written to halo_vr_weapons.cfg.
 #

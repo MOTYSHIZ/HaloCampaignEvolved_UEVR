@@ -1,6 +1,7 @@
 #include "features/vehcam/VehCam.hpp"
 #include "core/config/CfgRead.hpp"
 
+#include "AimFrame.hpp"           // aimframe_shot_probe (dev builds)
 #include "BlamDrive.hpp"          // blam_control_record(): the VEHSEAT line's record flag
 #include "Config.hpp"
 #include "core/Services.hpp"
@@ -14,6 +15,7 @@
 #include "features/vehcam/VehCamMath.hpp"      // rotator <-> axes, the per-ride vehicle frame (tested out of tree)
 #include "features/vehcam/VehCamPresets.hpp"   // the camera file's types (CamType, Origin, Rides)
 #include "features/vehcam/VehCamSelect.hpp"    // the selected camera: veh_active_cam()
+#include "features/vehcam/VehTargets.hpp"      // veh_target_range: the ship you point at
 #include "features/vehcam/VehMeshes.hpp"       // vehmesh_tick: the vehicle's own parts ("hideMeshes")
 #include "features/hooks/PluginHooks.hpp"      // features_standing_origin_lock: the origin's writers share it
 #include "Rig.hpp"
@@ -884,6 +886,7 @@ struct SeatRefl {
     int32_t actor_off = -1; int actor_kind = 0;
     int32_t soft_str_off = -1;                 // the SubPathString within a seat; -1 = layout not proven
     bool    soft_str_utf8 = false;             // FUtf8String rather than FString
+    int32_t datum_off = -1;                    // SeatedUnitDatumIndex: the occupant's Blam object datum
     int32_t occ_off = -1, drv_off = -1, gun_off = -1;       // bOccupied / bIsDriver / bIsGunner: the byte...
     uint8_t occ_mask = 0, drv_mask = 0, gun_mask = 0;       // ...and its bit
 };
@@ -919,6 +922,8 @@ bool seat_refl_ready() {
                 s_sr.actor_kind = (ty == L"ObjectProperty" || ty == L"ObjectPtrProperty") ? 1
                                 : (ty == L"WeakObjectProperty") ? 2
                                 : (ty == L"SoftObjectProperty") ? 3 : 0;
+            } else if (n == L"SeatedUnitDatumIndex" && (ty == L"IntProperty" || ty == L"UInt32Property")) {
+                s_sr.datum_off = p->get_offset();
             } else if (ty == L"BoolProperty" && (n == L"bOccupied" || n == L"bIsDriver" || n == L"bIsGunner")) {
                 auto* b = reinterpret_cast<API::FBoolProperty*>(f);
                 const int32_t off = p->get_offset() + static_cast<int32_t>(b->get_byte_offset());
@@ -973,6 +978,7 @@ bool seat_refl_ready() {
 struct SeatRow {
     API::UObject* occupant;   // resolved from the pointer (or a soft/weak pointer's weak half); only compared
     std::wstring  path;       // a soft pointer's SubPathString ("PersistentLevel.<actor>"); the fallback witness
+    uint32_t datum;           // SeatedUnitDatumIndex, 0 when this build has none
     bool occupied, driver, gunner;
 };
 
@@ -1000,6 +1006,8 @@ int read_seats(API::UObject* unit, SeatRow* rows, int max) {
             SeatRow& r = rows[i];
             r.occupant = nullptr;
             r.path.clear();
+            r.datum = (s_sr.datum_off >= 0 && s_sr.datum_off + 4 <= s_sr.elem)
+                    ? *reinterpret_cast<const uint32_t*>(e + s_sr.datum_off) : 0u;
             if (s_sr.actor_kind == 1) {
                 r.occupant = *reinterpret_cast<API::UObject* const*>(e + s_sr.actor_off);
             } else {
@@ -1071,6 +1079,7 @@ struct SeatFix {
     int seat = -1, nseats = 0;
     uint8_t bits = 0;
     bool by_path = false;   // matched on the soft pointer's path rather than its weak half
+    API::UObject* me = nullptr;   // which actor of yours the seat named; may be gone, so check its slot first
 };
 SeatFix s_seat;
 // Once the game's seats have named your seat this session, they are the authority: a ride they do not
@@ -1081,8 +1090,45 @@ bool s_seats_proven = false;
 API::UObject* s_seat_others[8];
 int s_seat_other_n = 0;
 
-// Ask the vehicles within 15 m, nearest first, which one lists YOU in a seat. me = the actors that are
-// you (the pawn, and the Spartan biped the body hider picks). Nearest wins if more than one does.
+// Which of these seats is YOURS; -1 = none. The occupant's Blam datum first -- our own unit's, so a second
+// player's ship can never answer for ours -- then the actors that are you, by pointer and by path.
+int my_seat(const SeatRow* rows, int n, API::UObject* const* me, int nme, bool* via_path, API::UObject** who) {
+    const uint32_t mine = g_unit_datum.load(std::memory_order_relaxed);
+    if (mine != 0 && mine != 0xFFFFFFFFu)
+        for (int i = 0; i < n; ++i)
+            if (rows[i].datum == mine) { *who = rows[i].occupant; return i; }
+    // With no mount flag the datum is the only proof. Dead you have none, and the Spartan nearest the camera may
+    // then be a co-op partner in a seat of their own, or your own body still listed in the wreck.
+    if (s_sr.datum_off >= 0 && !halo::g_unit_mounted.load(std::memory_order_relaxed)
+        && halo::g_seat_pub_seq.load(std::memory_order_relaxed) != 0) return -1;
+    for (int i = 0; i < n; ++i)
+        for (int m = 0; m < nme; ++m) {
+            if (me[m] == nullptr) continue;
+            if (rows[i].occupant == me[m]) { *who = me[m]; return i; }
+            if (path_names(rows[i].path, me[m])) { *who = me[m]; *via_path = true; return i; }
+        }
+    return -1;
+}
+
+// Your chosen seat, asked again on its own: is it still yours? One reflected call, on the unit the last
+// resolve named, re-validated through the object array first.
+bool seat_still_mine() {
+    if (!s_seat.valid || s_seat.unit == nullptr || !seat_refl_ready()) return false;
+    auto* objs = API::get()->get_uobject_array();
+    if (objs == nullptr || s_seat.unit_idx < 0 || s_seat.unit_idx >= objs->get_object_count()
+        || objs->get_object(s_seat.unit_idx) != s_seat.unit || IsBadReadPtr(s_seat.unit, sizeof(void*))) return false;
+    SeatRow rows[16];
+    const int n = (std::min)(read_seats(s_seat.unit, rows, 16), 16);
+    API::UObject* me[2] = { uobject_slot_valid(s_seat.me) ? s_seat.me : nullptr, API::get()->get_local_pawn(0) };
+    bool via_path = false;
+    API::UObject* who = nullptr;
+    return my_seat(rows, n, me, 2, &via_path, &who) >= 0;
+}
+
+// Ask the vehicles near you, nearest first, which one lists YOU in a seat. me = the actors that are you (the
+// pawn, and the Spartan biped the body hider picks). Nearest wins if more than one does. NEAR IS MEASURED
+// FROM BOTH OF THEM: the pawn is the game's camera carrier, and behind a ship the size of the Seraph it
+// trails 14 m back, where a boost could take it past the limit while your body is still in the seat.
 bool seat_resolve(API::UObject* const* me, int nme, const double p[3], SeatFix* out) {
 #if HALO_VR_DEV
     const SeatFix prev = s_seat;   // for the seat table's log-on-change; taken before `out` (maybe s_seat) is cleared
@@ -1092,12 +1138,18 @@ bool seat_resolve(API::UObject* const* me, int nme, const double p[3], SeatFix* 
     if (!seat_refl_ready()) return false;
     constexpr int kMax = 12;
     const ScanHit* cand[kMax]; double cd[kMax]; int nc = 0;
+    Vec3 body{};
+    const bool have_body = nme > 1 && me[1] != nullptr && call_ret_vec3(me[1], L"K2_GetActorLocation", &body);
     for (const ScanHit& h : s_res_units) {
         if (h.owner == nullptr || !scan_hit_live(h)) continue;
         Vec3 w{};
         if (!call_ret_vec3(h.owner, L"K2_GetActorLocation", &w)) continue;
-        const double d = std::sqrt(((double)w.x - p[0]) * ((double)w.x - p[0]) + ((double)w.y - p[1]) * ((double)w.y - p[1])
-                                 + ((double)w.z - p[2]) * ((double)w.z - p[2]));
+        double d = std::sqrt(((double)w.x - p[0]) * ((double)w.x - p[0]) + ((double)w.y - p[1]) * ((double)w.y - p[1])
+                           + ((double)w.z - p[2]) * ((double)w.z - p[2]));
+        if (have_body) {
+            const double bx = (double)w.x - body.x, by = (double)w.y - body.y, bz = (double)w.z - body.z;
+            d = (std::min)(d, std::sqrt(bx * bx + by * by + bz * bz));
+        }
         if (d > 1500.0) continue;
         if (nc == kMax && d >= cd[kMax - 1]) continue;       // full, and farther than the farthest kept
         int at = (nc < kMax) ? nc++ : kMax - 1;               // append, or replace the farthest
@@ -1109,14 +1161,9 @@ bool seat_resolve(API::UObject* const* me, int nme, const double p[3], SeatFix* 
     for (int k = 0; k < nc; ++k) {
         const int n = read_seats(cand[k]->o, rows, 16);
         if (n <= 0) continue;
-        int mine = -1;
         bool via_path = false;
-        for (int i = 0; i < n && i < 16 && mine < 0; ++i)
-            for (int m = 0; m < nme; ++m) {
-                if (me[m] == nullptr) continue;
-                if (rows[i].occupant == me[m]) { mine = i; break; }
-                if (path_names(rows[i].path, me[m])) { mine = i; via_path = true; break; }
-            }
+        API::UObject* who = nullptr;
+        const int mine = my_seat(rows, (std::min)(n, 16), me, nme, &via_path, &who);
         if (mine < 0) {
             if (s_seat_other_n < 8) s_seat_others[s_seat_other_n++] = cand[k]->owner;
             continue;
@@ -1136,13 +1183,15 @@ bool seat_resolve(API::UObject* const* me, int nme, const double p[3], SeatFix* 
         out->bits = (s_sr.drv_off >= 0 && s_sr.gun_off >= 0)
                   ? vehcampresets::seat_bits(rows[mine].driver, rows[mine].gunner) : static_cast<uint8_t>(0);
         out->by_path = via_path;
+        out->me = who;
         s_seats_proven = true;
 #if HALO_VR_DEV
         // The seat table, when the answer is new: the ~2 s re-check asks again all ride long, and a table
         // repeated every time it agrees says nothing (it filled the log at four lines every 2 s).
         if (!prev.valid || prev.actor != out->actor || prev.seat != out->seat || prev.bits != out->bits)
             for (int i = 0; i < n && i < 16; ++i)
-                API::get()->log_info("[Halo-CampE-UEVR] VEHSEAT   seat %d: %s%s%s occupant=%ls path=%ls%s", i,
+                API::get()->log_info("[Halo-CampE-UEVR] VEHSEAT   seat %d: datum 0x%08X (ours 0x%08X) %s%s%s occupant=%ls path=%ls%s", i,
+                                     rows[i].datum, g_unit_datum.load(std::memory_order_relaxed),
                                      rows[i].driver ? "driver " : "", rows[i].gunner ? "gunner " : "",
                                      rows[i].occupied ? "occupied" : "empty",
                                      rows[i].occupant != nullptr ? rows[i].occupant->get_full_name().c_str() : L"none",
@@ -1775,6 +1824,39 @@ std::atomic<float> g_vmk_fx{1.0f}, g_vmk_fy{0.0f}, g_vmk_fz{0.0f};
 std::atomic<bool>  g_vmk_ray_valid{false};
 std::atomic<float> g_vmk_range{0.0f};
 
+#if HALO_VR_DEV
+// WHERE A VEHICLE'S SHOTS REALLY GO, against where you point (vehprobe): each round's own start and direction,
+// from the game's spawn call (AimFrame.cpp's shot probe), measured against the pointing ray. The number that
+// matters is how far the round's line passes from the point under the crosshair. Written by the tick, read on
+// the sim thread; a torn read costs one wrong log line.
+std::atomic<float> s_shot_ray[10];   // ray start xyz, direction xyz, range (<= 0 = nothing hit), aim origin xyz
+std::atomic<bool>  s_shot_ray_ok{false};
+void veh_shot_probe_aim(const Vec3& o, const Vec3& d, float range, const Vec3& aim_from) {
+    const float v[10] = {o.x, o.y, o.z, d.x, d.y, d.z, range, aim_from.x, aim_from.y, aim_from.z};
+    for (int i = 0; i < 10; ++i) s_shot_ray[i].store(v[i], std::memory_order_relaxed);
+    s_shot_ray_ok.store(true, std::memory_order_relaxed);
+}
+void veh_shot_probe(const float* start_cm, const float* dir) {
+    if (!g_cfg.veh_probe || !veh_tp_motion_aim_active() || !s_shot_ray_ok.load(std::memory_order_relaxed)) return;
+    float v[10];
+    for (int i = 0; i < 10; ++i) v[i] = s_shot_ray[i].load(std::memory_order_relaxed);
+    const float cosine = dir[0] * v[3] + dir[1] * v[4] + dir[2] * v[5];
+    const float bx = start_cm[0] - v[7], by = start_cm[1] - v[8], bz = start_cm[2] - v[9];
+    if (cosine < 0.5f || bx * bx + by * by + bz * bz > 6000.0f * 6000.0f) return;   // someone else's round
+    // The round's line against the point you point at: at the hit, or at 300 m along the ray when it hits nothing.
+    const float r = v[6] > 0.0f ? v[6] : 30000.0f;
+    const float to[3] = {v[0] + v[3] * r - start_cm[0], v[1] + v[4] * r - start_cm[1], v[2] + v[5] * r - start_cm[2]};
+    const float along = to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2];
+    const float off[3] = {dir[0] * along - to[0], dir[1] * along - to[1], dir[2] * along - to[2]};
+    static std::atomic<uint32_t> s_n{0};
+    API::get()->log_info("[Halo-CampE-UEVR] VEHSHOT #%u: %s at %.0f cm; the round passes %.0f cm from it (off %.0f %.0f %.0f), "
+                         "%.2f deg off your ray; it starts at (%.0f %.0f %.0f) from the game camera, dir (%.4f %.4f %.4f)",
+                         s_n.fetch_add(1, std::memory_order_relaxed) + 1, v[6] > 0.0f ? "pointing at something" : "nothing hit, measured",
+                         r, std::sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]), off[0], off[1], off[2],
+                         std::acos(clampf(cosine, -1.0f, 1.0f)) * RAD2DEG, bx, by, bz, dir[0], dir[1], dir[2]);
+}
+#endif
+
 bool veh_aim_ray_angles(float* yaw, float* pitch) {
     if (!veh_tp_motion_aim_active() || !g_cfg.veh_aim_ray) return false;
     if (!g_veh_aim_valid.load(std::memory_order_relaxed)) return false;
@@ -1990,7 +2072,7 @@ bool pick_tp_chassis(const SeatFix* known = nullptr) {
         }
         return n == L"hull" || n == L"body";
     };
-    // pass 0: your seat's own vehicle (up to 30 m: it IS yours); 1: the nearest within 8 m, skipping other
+    // pass 0: your seat's own vehicle (up to 100 m: it IS yours); 1: the nearest within 8 m, skipping other
     // seated vehicles; 2: the nearest within 8 m. Within a pass a preferred name wins, then distance.
     static const wchar_t* const kWhy[] = { L"your seat's vehicle (the game)", L"nearest, skipping other seated vehicles",
                                            L"nearest" };
@@ -2009,7 +2091,7 @@ bool pick_tp_chassis(const SeatFix* known = nullptr) {
             const double dist = std::sqrt(((double)w.x - px) * ((double)w.x - px)
                                         + ((double)w.y - py) * ((double)w.y - py)
                                         + ((double)w.z - pz) * ((double)w.z - pz));
-            if (dist >= (pass == 0 ? 3000.0 : 800.0)) continue;   // within 8 m of the pawn = the vehicle it is in
+            if (dist >= (pass == 0 ? 10000.0 : 800.0)) continue;   // within 8 m of the pawn = the vehicle it is in
             const double d = dist + (preferred(h.o) ? 0.0 : kUnnamed);
             for (int k = 0; k < 3; ++k) {
                 if (d < nd[k]) {
@@ -2068,8 +2150,42 @@ bool pick_tp_chassis(const SeatFix* known = nullptr) {
 // rider position); on a build where the unit record never resolves, this falls back to stick mode
 // minus cutscenes rather than to nothing. Leaving waits ~0.5 s of unmounted readings, so a flicker
 // mid-ride never drops the camera; stick mode ending or a cutscene starting ends it at once.
+//
+// THE GAME'S SEATS ARE THE SECOND WITNESS, and either one is enough. A ride can run with no mount flag: the
+// Seraph's flight in E30 lost it about three seconds after boarding and never got it back, with you in the
+// seat and flying throughout, so the flag alone took the cameras and the hand aim away for the whole flight.
+// So when the flag goes, the seat you were in is asked whether it is still yours, about seven times a second,
+// and the ride lasts as long as it says so. And when stick mode runs on with neither flag nor ride -- a
+// checkpoint loaded into a flight -- the vehicles near you are asked: from one walk of the object array a
+// second in, then from fresh ones at a few growing waits, never one per tick. A death, a load or a scripted
+// scene has no seat naming you, so it still gets no camera.
 // GAME THREAD (the cutscene flags are the tick's own).
 bool s_in_ride = false;
+
+// The unflagged search: asks whether any vehicle near you lists you. True = one does (s_seat holds it).
+// `ticks` = ticks of stick mode without the flag. The wait between asks is 64 ticks, and a new walk is
+// spent only on the asks listed below: vehicles can stream in after the first.
+bool unflagged_seat_search(uint32_t ticks) {
+    static uint32_t s_wait = 0;
+    if (ticks < 64) { s_wait = 0; return false; }
+    if ((ticks % 64u) == 0u) {
+        const uint32_t ask = ticks / 64u;
+        if (ask == 1) s_wait = ride_scan_request(/*force_new=*/false);
+        else if (ask == 4 || ask == 12 || ask == 30) s_wait = ride_scan_request(/*force_new=*/true);
+    }
+    if (s_wait != 0) {
+        if (ride_scan_done() < s_wait) return false;
+        s_wait = 0;
+    } else if ((ticks % 64u) != 0u) {
+        return false;
+    }
+    API::UObject* me[2] = {};
+    double pp[3] = {};
+    SeatFix now;
+    if (seat_me(me, pp) == 0 || !seat_resolve(me, 2, pp, &now)) return false;
+    s_seat = now;
+    return true;
+}
 
 bool veh_ride_update(bool stick) {
     static bool     s_proven = false;
@@ -2078,25 +2194,49 @@ bool veh_ride_update(bool stick) {
     if (!s_proven && halo::g_seat_pub_seq.load(std::memory_order_relaxed) != 0) s_proven = true;
     const auto& ps = host::g_plugin_state;
     const bool cine = *ps.cine_answering && *ps.cine_active;
+    static bool     s_vouched = false;         // the seat's last answer while the flag is off
+    auto vouch = [](bool v) { s_vouched = v; halo::g_seat_vouched.store(v, std::memory_order_relaxed); };
     if (!stick || cine) {
         s_unmounted = 0; s_said = false;
         s_in_ride = false;
+        vouch(false);
         return false;
     }
     if (!s_proven || halo::g_unit_mounted.load(std::memory_order_relaxed)) {
         s_unmounted = 0;
         s_in_ride = true;
+        vouch(false);
         return true;
     }
     ++s_unmounted;
-    if (s_in_ride && s_unmounted < 16) return true;          // a flicker mid-ride
-    s_in_ride = false;
+    if (s_in_ride) {
+        if ((s_unmounted % 8u) == 4u) {
+            const bool was = s_vouched;
+            vouch(seat_still_mine());
+            if (s_vouched && !was)
+                API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: the mount flag is off but the game still lists you in "
+                                     "your seat -- the ride goes on");
+        }
+        if (s_unmounted < 16 || s_vouched) return true;      // a flicker mid-ride, or the seat says yes
+        s_in_ride = false;
+        s_unmounted = 16;                                    // the search below counts from the ride's end
+        return false;
+    }
+    // Dead: no seat can be yours, so nothing is searched and the waits count from the respawn.
+    if (s_sr.datum_off >= 0 && halo::g_unit_datum.load(std::memory_order_relaxed) == 0) { s_unmounted = 0; return false; }
+    if (g_cfg.veh_tp && g_cfg.enabled && unflagged_seat_search(s_unmounted)) {
+        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: no mount flag, but the game lists you in a vehicle's seat -- a ride");
+        s_in_ride = true;
+        s_unmounted = 0;
+        vouch(true);
+        return true;
+    }
     // ~2 s: say once why nothing is searched. Only with our cameras on: with them off nothing is searched
     // anyway and the seat publish does not run, so the line would print in a real ride and mean nothing.
     if (s_unmounted == 64 && !s_said && g_cfg.veh_tp) {
         s_said = true;
-        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: stick mode without the mount flag -- not a vehicle seat "
-                             "(a death, a load or a scripted scene), so no vehicle search");
+        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: stick mode without the mount flag (a load or a scripted "
+                             "scene) -- no vehicle camera unless a vehicle near you lists you in a seat");
     }
     return false;
 }
@@ -2410,6 +2550,7 @@ static bool parse_veh_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "vehcamsrc")      == 0) { g_cfg.veh_cam_src = (int)v; return true; }
     if (_stricmp(key, "vehanchor")      == 0) { g_cfg.veh_anchor = (int)v; return true; }
     if (_stricmp(key, "vehprobe")       == 0) { g_cfg.veh_probe = (v != 0.0); return true; }
+    if (_stricmp(key, "vehpadtest")     == 0) { if (std::isfinite(v)) g_cfg.veh_pad_test = (int)clampf((float)v, 0.0f, 16000000.0f); return true; }
     if (_stricmp(key, "vehmeshdump")    == 0) { g_cfg.veh_mesh_dump = (v != 0.0); return true; }
     if (_stricmp(key, "vehtp")          == 0) { g_cfg.veh_tp = (v != 0.0); return true; }
     if (_stricmp(key, "vehaim")         == 0) { g_cfg.veh_aim = (v != 0.0); return true; }
@@ -2423,6 +2564,7 @@ static bool parse_veh_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "vehctrlclick")   == 0) { g_cfg.veh_ctrl_click = (int)v; return true; }
     if (_stricmp(key, "vehseatgrip")    == 0) { g_cfg.veh_seat_grip = (int)v; return true; }
     if (_stricmp(key, "vehseatmask")    == 0) { g_cfg.veh_seat_mask = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "vehweaponswitch") == 0) { g_cfg.veh_weapon_switch = (v != 0.0); return true; }
     if (_stricmp(key, "vehpassswap")    == 0) { g_cfg.veh_pass_swap = (int)v; return true; }
     if (_stricmp(key, "vehpassswapmask") == 0) { g_cfg.veh_pass_swap_mask = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "vehcamrecenter") == 0) { g_cfg.veh_cam_recenter = (v != 0.0); return true; }
@@ -2446,6 +2588,7 @@ static bool parse_veh_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "vehmarkeralpha") == 0) { g_cfg.veh_marker_alpha = clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "vehaimray")      == 0) { g_cfg.veh_aim_ray = (v != 0.0); return true; }
     // An infinite far end made the traced point infinite and the aim pitch NaN, written into Blam's aim record.
+    if (_stricmp(key, "vehaimships")    == 0) { g_cfg.veh_aim_ships = (v != 0.0); return true; }
     if (_stricmp(key, "vehaimfar")      == 0) { if (std::isfinite(v)) g_cfg.veh_aim_far = clampf((float)v, 100.0f, 1000000.0f); return true; }
     if (_stricmp(key, "vehaimpivotz")   == 0) { g_cfg.veh_aim_pivot_z = (float)v; return true; }
     if (_stricmp(key, "vehcamanchor")   == 0) { g_cfg.veh_cam_anchor = (int)v; return true; }
@@ -2753,9 +2896,10 @@ void vehcam_game_tick_vehicle() {
                 // THE HULL CHECK (bc24's anchor validation): you sit IN the vehicle, so you are never far from
                 // its mesh. More than 8 m for half a second means this mesh is not the one carrying you -- a
                 // wrong pick, or a vehicle swapped under you -- so the vehicle is chosen again, at most 5
-                // times a ride, and said.
+                // times a ride, and said. Only for a mesh chosen by DISTANCE: one the game named by your seat
+                // is yours however far back the pawn (its camera carrier) rides, 14 m behind a Seraph.
                 const double apart = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);   // not `far`: a Windows.h macro
-                if (apart > 800.0) {
+                if (apart > 800.0 && !(s_seat.valid && ch->get_outer() == s_seat.actor)) {
                     if (++s_far_ticks == 16 && s_far_repicks < 5) {
                         ++s_far_repicks;
                         API::get()->log_info("[Halo-CampE-UEVR] VEHTP: you are %.0f cm from the vehicle's mesh -- it is not "
@@ -3140,7 +3284,29 @@ void vehcam_game_tick_vehicle() {
                     Vec3 hit{};
                     float range = veh_aim_range_eff();   // held, or the far end before any hit this ride
                     const bool hitok = far_cm > 1.0f && hit_trace(o, e, ignore, ni, &hit);
-                    if (hitok) {
+                    // THE SERAPH'S GUNS ALWAYS CROSS THE HAND'S LINE AT A REAL DISTANCE. Its game camera sits 33 m back and
+                    // 11 m up, so an aim that merely runs parallel passes 11 m from where you point. The distance is the
+                    // ship's or turret's you point at (the trace sees neither), else the surface's the trace hit, else
+                    // 300 m: nearer than parallel all the way out to 600 m, and a fight is inside that. Eased, so moving
+                    // from one target to the next does not jerk the ship; the reticle sits at the same distance.
+                    const bool seraph = veh_in_seraph();
+                    float ship_r = 0.0f;
+                    if (seraph) {
+                        ship_r = g_cfg.veh_aim_ships ? veh_target_range(o, d, ch != nullptr ? ch->get_outer() : nullptr) : 0.0f;
+                        float want_r = 30000.0f;
+                        if (hitok) {
+                            const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
+                            want_r = std::sqrt(hx * hx + hy * hy + hz * hz);
+                        }
+                        if (ship_r > 0.0f && (!hitok || ship_r < want_r)) want_r = ship_r;
+                        else ship_r = 0.0f;
+                        static ULONGLONG s_eased = 0;
+                        const ULONGLONG now_ms = GetTickCount64();
+                        const float prev = g_veh_aim_range.load(std::memory_order_relaxed);
+                        range = vehcammath::ease_range(now_ms - s_eased < 500 ? prev : 0.0f, want_r, (float)(now_ms - s_eased) * 0.001f, 0.1f);
+                        s_eased = now_ms;
+                        g_veh_aim_range.store(range, std::memory_order_relaxed);
+                    } else if (hitok) {
                         const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
                         range = std::sqrt(hx * hx + hy * hy + hz * hz);
                         g_veh_aim_range.store(range, std::memory_order_relaxed);
@@ -3157,8 +3323,12 @@ void vehcam_game_tick_vehicle() {
                     // round lands short of anything past it. On foot the same rule is harmless because
                     // the offset is only head-to-hand. So with no surface the aim runs PARALLEL to the
                     // hand's ray (a point 10 km out along it); with one, through the impact point as ever.
-                    const float aim_r = hitok ? range : 1000000.0f;
+                    const float aim_r = (hitok || seraph) ? range : 1000000.0f;
                     const Vec3 ta{o.x + d.x * aim_r, o.y + d.y * aim_r, o.z + d.z * aim_r};
+#if HALO_VR_DEV
+                    if (g_cfg.veh_probe) aimframe_shot_probe();
+                    veh_shot_probe_aim(o, d, (hitok || ship_r > 0.0f) ? aim_r : -1.0f, c);
+#endif
                     const float ax = ta.x - c.x, ay = ta.y - c.y, az = ta.z - c.z;
                     const float al = std::sqrt(ax * ax + ay * ay + az * az);
                     const float aim_y = std::atan2(ay, ax) * RAD2DEG;
@@ -3189,9 +3359,12 @@ void vehcam_game_tick_vehicle() {
                                 "o=(%.0f %.0f %.0f) t=(%.0f %.0f %.0f) pivot=(%.0f %.0f %.0f) org=%s "
                                 "aim(y=%.1f p=%.1f) des(y=%.1f p=%.1f ok%d) ok=%d",
                                 ry, rp, wrap180(ry - halo::g_view_base_yaw.load(std::memory_order_relaxed)),
-                                hitok ? "HIT" : "miss", range, o.x, o.y, o.z, t.x, t.y, t.z, c.x, c.y, c.z,
+                                ship_r > 0.0f ? "SHIP" : hitok ? "HIT" : "miss", range, o.x, o.y, o.z, t.x, t.y, t.z, c.x, c.y, c.z,
                                 from_cam ? "cam" : "seat",
                                 g_veh_aim_yaw.load(), g_veh_aim_pitch.load(), dy, dp, (int)hd, (int)ok);
+                            auto* hc = hitok ? hit_trace_last_component() : nullptr;
+                            if (hc != nullptr)
+                                API::get()->log_info("[Halo-CampE-UEVR] VEHAIM hit: %p %ls", (void*)hc, hc->get_full_name().c_str());
                         }
                     }
 #endif

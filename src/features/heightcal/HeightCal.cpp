@@ -1485,7 +1485,7 @@ bool heightcal_leash_vertical(const Vec3& hp, const UEVR_Vector3f& so, float& ny
                 // the tick's kill return, where the menu and stick-mode gates stop updating, and physical
                 // crouch would keep pressing B against them. Holding releases the button.
                 const bool hc_active = g_cfg.enabled && !g_in_menu.load() && !g_cut2d_engaged.load()
-                                    && !halo::g_unit_mounted.load(std::memory_order_relaxed)
+                                    && !halo::unit_seated()
                                     && !stick;
                 static bool s_stick_logged = false;
                 if (stick != s_stick_logged) {
@@ -1516,7 +1516,7 @@ void heightcal_xinput_before_brake(_XINPUT_STATE* state) {
     // B is "back" in every menu and a vehicle may give it an action: never there, whatever the tick
     // last said. The tick releases on these too; this is the half that cannot lag behind it.
     const bool gated = !g_cfg.enabled || g_in_menu.load() || g_stick_mode.load() ||
-                       halo::g_unit_mounted.load(std::memory_order_relaxed);
+                       halo::unit_seated();
 
     // THE PLAYER'S OWN CROUCH INPUT, for heightstickcrouch -- read FIRST, before physical crouch adds
     // its press below, so this can never be us. This slot runs after the rebind and after the

@@ -429,6 +429,9 @@ struct Config {
     // at parse. A metres/cm mismatch here already cost a test -- hmdleashlat=50 was entered meaning
     // 50 cm, was obeyed as 50 METRES, and the setting looked broken while working perfectly.
     bool  hmd_leash      = false;   // OFF since 2026-09-27: see the top of this note
+    // cameraoffset: 0 = UEVR's own camera offset is held at zero, because the hands, the gun and the body do
+    // not follow it; 1 = it is left to UEVR. See features/cameraoffset/CameraOffset.hpp.
+    int   camera_offset  = 0;
     float hmd_leash_lat  = 0.0f;    // stored m; CONFIG KEY IS CM. 0 = fully negated
     float hmd_leash_vert = 0.0f;    // stored m; CONFIG KEY IS CM. 0 = fully negated
     // WHICH HAND AIMS. false = right (default), true = left.

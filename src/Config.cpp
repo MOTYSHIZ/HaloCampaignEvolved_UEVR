@@ -2,6 +2,7 @@
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hooks: key-seen note, tier apply, menu publish
 #include "features/hooks/ConfigHooks.hpp"
 #include "features/supportlinks/SupportLinks.hpp"   // `open:<name>` menu command: the Support page links
+#include "features/report/Report.hpp"               // `report:` menu commands: Support > Report a problem
 #include "Math.hpp"
 // wpn_calib_load(): captured per-weapon deltas are a third source feeding the same table.
 #include "WeaponCalib.hpp"
@@ -558,6 +559,8 @@ int menu_bridge_tick() {
             if (features_menu_command(line)) { ++applied; continue; }
             // `open:<name>`: a Support page link. Only the compiled list in SupportLinks.cpp opens.
             if (support_links_menu_command(line)) { ++applied; continue; }
+            // `report:create` / `report:open`: pack the logs and settings into one file for a problem report.
+            if (report_menu_command(line, g_user_cfg_path)) { ++applied; continue; }
             if (line == "calibreset:all")  { DeleteFileA(g_calib_path); ++applied; continue; }
             if (line == "calibreset:pose") { strip_calib_keys(POSE_CALIB_KEYS, _countof(POSE_CALIB_KEYS)); ++applied; continue; }
             if (line == "calibreset:aim")  { strip_calib_keys(AIM_CALIB_KEYS,  _countof(AIM_CALIB_KEYS));  ++applied; continue; }

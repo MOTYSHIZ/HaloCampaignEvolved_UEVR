@@ -411,6 +411,35 @@ bool is_push_zone(API::UObject* comp) {
     return zone;
 }
 
+// ---- LOOKING PAST A SOFT CEILING (tracepassthrough) ---------------------------------------------
+//
+// The invisible limit of a flying level: huge hidden meshes (E30's space battle is inside two capsules) that turn a
+// ship back and stop nothing else. They carry the level tools' own "+soft_ceiling" material, which is what names
+// them here. A ship at the limit has one a few metres ahead, and a vehicle aimed at that point fires far off the
+// line the player points along. Unlike the shapes above, the vehicle cameras look past it too (hit_trace_solid): the
+// camera hangs behind the ship and may be on the far side of it.
+//
+// The verdict is cached per component, keyed with its owner's name so a reused address is judged afresh.
+bool is_soft_ceiling(API::UObject* comp, API::UObject* owner) {
+    const API::FName* on = owner->get_fname();
+    if (on == nullptr) return false;
+    struct Known { const void* comp = nullptr; int32_t name_idx = -1, name_num = 0; bool soft = false; };
+    static Known known[16];
+    static int   next = 0;
+    for (const Known& k : known)
+        if (k.comp == comp && k.name_idx == (int32_t)on->comparison_index && k.name_num == (int32_t)on->number) return k.soft;
+    struct FRawArray { API::UObject** data; int32_t num; int32_t max; };
+    bool soft = false;
+    const auto* mats = comp->get_property_data<FRawArray>(L"OverrideMaterials");
+    if (mats != nullptr && mats->data != nullptr && mats->num > 0 && mats->num <= 64 && mats->data[0] != nullptr) {
+        const API::FName* mn = mats->data[0]->get_fname();
+        soft = mn != nullptr && mn->to_string().find(L"soft_ceiling") != std::wstring::npos;
+    }
+    known[next] = Known{comp, (int32_t)on->comparison_index, (int32_t)on->number, soft};
+    next = (next + 1) % 16;
+    return soft;
+}
+
 // Once per component class + owner class + reason, at most 24 lines a session, in every build: this
 // is how a player's log names the volume the reticule used to stop on.
 void note_undrawn(API::UObject* comp, API::UObject* owner, const char* what) {
@@ -446,6 +475,15 @@ bool hit_trace_undrawn(API::UObject* comp, API::UObject** out_owner) {
         return false;
     }
     note_undrawn(comp, owner, zone ? "looking past gravity lift push zone" : "looking past collision shape");
+    *out_owner = owner;
+    return true;
+}
+
+bool hit_trace_soft_ceiling(API::UObject* comp, API::UObject** out_owner) {
+    if (comp == nullptr || !g_cfg.trace_pass_through) return false;
+    API::UObject* owner = comp->get_outer();
+    if (owner == nullptr || !is_soft_ceiling(comp, owner) || !class_verdict(owner).actor) return false;
+    note_undrawn(comp, owner, "looking past soft ceiling");
     *out_owner = owner;
     return true;
 }
@@ -491,6 +529,7 @@ static bool hit_trace_impl(const Vec3& start, const Vec3& end,
         if (!trace_once(start, end, ig, n, out_hit)) { g_last_hit_component = nullptr; return false; }
         API::UObject* owner = nullptr;
         if (!hit_trace_passable(g_last_hit_component, &owner) &&
+            !hit_trace_soft_ceiling(g_last_hit_component, &owner) &&
             !(undrawn && hit_trace_undrawn(g_last_hit_component, &owner))) return true;
         // Out of look-past budget and STILL on something passable: no hit, exactly as EyeTrace's
         // run_trace answers the same case. Reporting it as a surface put the reticule and the scope

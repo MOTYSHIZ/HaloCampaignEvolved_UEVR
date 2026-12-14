@@ -114,6 +114,11 @@ void veh_cam_mode_next();
 // only when vehicle motion aim is active, vehaimray is on and a fresh solution exists; the caller
 // then uses these angles INSTEAD of desired_aim_now() + aim_converge_apply(). Any thread.
 bool veh_aim_ray_angles(float* yaw, float* pitch);
+#if defined(HALO_VR_DEV) && HALO_VR_DEV
+// Dev builds, sim thread: one round as the game spawned it (start in world cm, unit direction), logged against
+// the point your controller points at while you aim a vehicle (vehprobe).
+void veh_shot_probe(const float* start_cm, const float* dir);
+#endif
 
 // Third-person placement for the vehicle reticules on the TICK. Aiming with the controller
 // (vehaimray): the point the pointing ray reaches, which the vehicle is aimed through -- the infantry

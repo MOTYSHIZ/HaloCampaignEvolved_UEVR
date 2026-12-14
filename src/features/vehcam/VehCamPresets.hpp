@@ -189,6 +189,12 @@ constexpr int kMaxHideMeshes = 32;   // names in one "hideMeshes" list: every pa
 // The built-in table: what a missing file gives, and what a first run writes out -- a CHECKPOINT
 // CANONIZATION of a player's tuned file (VehCamDefaults.inc, written by Scripts\VehCams-Tool.ps1 canonize).
 Table default_table();
+// Built-in entries that came after the first release that wrote the file. A player's file is written once and
+// never rewritten, so one from before them has no entry for that vehicle and it would ride in "default" for
+// good. Each is added to the table IN MEMORY unless the file already names that vehicle in an entry of its
+// own (by name, or by a "match" that covers it), so nothing the player wrote is changed or overruled.
+// Returns the names added.
+std::vector<std::string> add_later_entries(Table& t);
 // The programmatic starter set default_table() falls back to if the canonized table ever failed to read
 // (a guard, never the expected path: the standalone test proves the canonized one reads).
 Table starter_table();

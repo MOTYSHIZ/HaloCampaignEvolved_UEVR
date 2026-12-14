@@ -40,6 +40,7 @@
 #include "AimDirect.hpp"
 #include "AimConverge.hpp"
 #include "DevTools.hpp"
+#include "core/RoomTurn.hpp"           // room_turned: UEVR's recenter turn
 #include "core/EyeTrace.hpp"           // eye_clamped_standing_origin: rendered_standing_origin
 
 #include <atomic>
@@ -492,6 +493,10 @@ bool derive_ctrl_angles(float* out_yaw, float* out_pitch, int32_t ridx_override,
         const float len = std::sqrt(t.x * t.x + t.y * t.y + t.z * t.z);
         if (len > 1e-3f) { fwd = Vec3{t.x / len, t.y / len, t.z / len}; }
     }
+
+    // The recenter turn, last: everything above is raw room space. Without it this path aims off the drawn hand by
+    // whatever the player recentered, while the shot-point path above carries the turn already.
+    fwd = room_turned(fwd);
 
     *out_yaw   = wrap180(std::atan2(fwd.x, -fwd.z) * RAD2DEG + g_cfg.aim_turn * g_turn_offset.load());
     *out_pitch = std::asin(clampf(fwd.y, -1.0f, 1.0f)) * RAD2DEG;
