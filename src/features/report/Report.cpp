@@ -19,6 +19,9 @@
 #include <thread>
 #include <vector>
 
+#pragma comment(lib, "advapi32.lib")   // the registry reads
+#pragma comment(lib, "user32.lib")     // EnumDisplayDevices
+
 using namespace uevr;
 
 namespace {
