@@ -1200,6 +1200,7 @@
 # and reach tests as the aim hand, and the strike goes the way the punch went.
 # It stays out of the way while that hand is busy: reloading, holding the gun
 # two-handed, or working a grenade pouch. 0 = only the aim hand melees.
+# It also waits while a manual reload is loading, because a punch would cancel it.
 #meleeleft=1
 
 # Only strike while the GRIP of the swinging hand is held -- make a fist to punch.
