@@ -1079,7 +1079,7 @@ struct SeatFix {
     int seat = -1, nseats = 0;
     uint8_t bits = 0;
     bool by_path = false;   // matched on the soft pointer's path rather than its weak half
-    API::UObject* me = nullptr;   // which actor of yours the seat named; compared, never followed
+    API::UObject* me = nullptr;   // which actor of yours the seat named; may be gone, so check its slot first
 };
 SeatFix s_seat;
 // Once the game's seats have named your seat this session, they are the authority: a ride they do not
@@ -1097,6 +1097,10 @@ int my_seat(const SeatRow* rows, int n, API::UObject* const* me, int nme, bool* 
     if (mine != 0 && mine != 0xFFFFFFFFu)
         for (int i = 0; i < n; ++i)
             if (rows[i].datum == mine) { *who = rows[i].occupant; return i; }
+    // With no mount flag the datum is the only proof. Dead you have none, and the Spartan nearest the camera may
+    // then be a co-op partner in a seat of their own, or your own body still listed in the wreck.
+    if (s_sr.datum_off >= 0 && !halo::g_unit_mounted.load(std::memory_order_relaxed)
+        && halo::g_seat_pub_seq.load(std::memory_order_relaxed) != 0) return -1;
     for (int i = 0; i < n; ++i)
         for (int m = 0; m < nme; ++m) {
             if (me[m] == nullptr) continue;
@@ -1115,7 +1119,7 @@ bool seat_still_mine() {
         || objs->get_object(s_seat.unit_idx) != s_seat.unit || IsBadReadPtr(s_seat.unit, sizeof(void*))) return false;
     SeatRow rows[16];
     const int n = (std::min)(read_seats(s_seat.unit, rows, 16), 16);
-    API::UObject* me[2] = { s_seat.me, API::get()->get_local_pawn(0) };
+    API::UObject* me[2] = { uobject_slot_valid(s_seat.me) ? s_seat.me : nullptr, API::get()->get_local_pawn(0) };
     bool via_path = false;
     API::UObject* who = nullptr;
     return my_seat(rows, n, me, 2, &via_path, &who) >= 0;
@@ -2218,6 +2222,8 @@ bool veh_ride_update(bool stick) {
         s_unmounted = 16;                                    // the search below counts from the ride's end
         return false;
     }
+    // Dead: no seat can be yours, so nothing is searched and the waits count from the respawn.
+    if (s_sr.datum_off >= 0 && halo::g_unit_datum.load(std::memory_order_relaxed) == 0) { s_unmounted = 0; return false; }
     if (g_cfg.veh_tp && g_cfg.enabled && unflagged_seat_search(s_unmounted)) {
         API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: no mount flag, but the game lists you in a vehicle's seat -- a ride");
         s_in_ride = true;
@@ -2229,7 +2235,7 @@ bool veh_ride_update(bool stick) {
     // anyway and the seat publish does not run, so the line would print in a real ride and mean nothing.
     if (s_unmounted == 64 && !s_said && g_cfg.veh_tp) {
         s_said = true;
-        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: stick mode without the mount flag (a death, a load or a scripted "
+        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: stick mode without the mount flag (a load or a scripted "
                              "scene) -- no vehicle camera unless a vehicle near you lists you in a seat");
     }
     return false;
