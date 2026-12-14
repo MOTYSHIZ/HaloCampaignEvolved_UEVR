@@ -437,10 +437,7 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
                 const float ex = (eye.x - s_rs_prev_eye.x) * cm_to_room, ey = (eye.y - s_rs_prev_eye.y) * cm_to_room;
                 // World -> room: undo the view-lock yaw, then UE (x fwd, y right) -> VR (x right, z back), then
                 // take UEVR's recenter turn back out: the origin this is credited to is a raw play-area point.
-                const float vy = halo::g_view_base_yaw.load() * DEG2RAD;
-                const float rx =  ex * std::cos(vy) + ey * std::sin(vy);
-                const float ry = -ex * std::sin(vy) + ey * std::cos(vy);
-                const Vec3 er = room_unturned(Vec3{ry, 0.0f, -rx});
+                const Vec3 er = room_map_in(Vec3{ex, ey, 0.0f}, uevr_rotation_offset(), halo::g_view_base_yaw.load(), 1.0f);
                 eye_room_x = er.x; eye_room_z = er.z;
                 // CREDIT = THIS TICK'S EYE DELTA, SIGNED AND MAGNITUDE-CAPPED. Two wrong versions
                 // preceded this: a zero-floored projection counted only jitter's positive half and
@@ -568,11 +565,8 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
                     }
                     // Room (x right, z back) -> UEVR's recenter turn -> UE room (x fwd = -z, y right = x) -> world by
                     // view yaw -> aim frame. Without the turn the body walks off at the recentered angle to the head.
-                    const float vy2 = halo::g_view_base_yaw.load() * DEG2RAD;
-                    const Vec3 ud = room_turned(Vec3{ux_r_f, 0.0f, uz_r_f});
-                    const float ux = -ud.z, uy = ud.x;
-                    const float wx = ux * std::cos(vy2) - uy * std::sin(vy2);
-                    const float wy = ux * std::sin(vy2) + uy * std::cos(vy2);
+                    const Vec3 wd = room_map_out(Vec3{ux_r_f, 0.0f, uz_r_f}, uevr_rotation_offset(), halo::g_view_base_yaw.load(), 1.0f);
+                    const float wx = wd.x, wy = wd.y;
                     const float ay2 = (float)cy_ * DEG2RAD;
                     const float sf = wx * std::cos(ay2) + wy * std::sin(ay2);
                     const float sr = -wx * std::sin(ay2) + wy * std::cos(ay2);

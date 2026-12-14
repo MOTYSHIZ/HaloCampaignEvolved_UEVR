@@ -16,6 +16,7 @@
 // ANY THREAD: UEVR guards the value with its own lock.
 
 #include "Math.hpp"
+#include "core/RoomMap.hpp"   // the whole transform, as arithmetic
 
 #include "uevr/API.hpp"
 
@@ -31,7 +32,11 @@ inline Quat uevr_rotation_offset() {
 // A room offset or direction (VR axes, any unit) as UEVR draws it: apply BEFORE the (-z, x, y) swap and the view base.
 inline Vec3 room_turned(const Vec3& room) { return quat_rotate(uevr_rotation_offset(), room); }
 
-// The inverse: apply AFTER the view base and the swap are undone.
-inline Vec3 room_unturned(const Vec3& drawn) { return quat_rotate(quat_conj(uevr_rotation_offset()), drawn); }
+// How many game ticks world positions read from the engine may still belong to the turn before: the gun and its
+// parts are placed on a tick and read back on a later one. Anything that compares one with a hand waits this out.
+constexpr int kRoomTurnSettleTicks = 3;
+
+// True when two turns differ by more than about half a degree: a recenter, not float noise.
+inline bool room_turn_differs(const Quat& a, const Quat& b) { return std::fabs(quat_dot(a, b)) < 0.99999f; }
 
 } // namespace halo

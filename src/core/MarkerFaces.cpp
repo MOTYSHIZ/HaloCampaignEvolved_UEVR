@@ -50,11 +50,8 @@ Vec3 room_to_world_at(const Vec3& room, const Vec3& hmd_room, const Vec3& cam) {
     const Vec3 anchor = marker_anchor(hmd_room);
     // 100 x VR_WorldScale cm per real metre, not a bare 100 -- see Markers.cpp's room_to_world, which
     // had the same fault. _cached: markers_render_place() calls this off the game thread.
-    const float cm = uevr_cm_per_metre_cached();
-    const Vec3 d = room_turned(Vec3{room.x - anchor.x, room.y - anchor.y, room.z - anchor.z});
-    const Vec3 rel_ue{-d.z * cm, d.x * cm, d.y * cm};
-    const Quat yawq = rotator_to_quat(0.0f, g_view_base_yaw.load(std::memory_order_relaxed), 0.0f);
-    const Vec3 w = quat_rotate(yawq, rel_ue);
+    const Vec3 w = room_map_out(Vec3{room.x - anchor.x, room.y - anchor.y, room.z - anchor.z}, uevr_rotation_offset(),
+                                g_view_base_yaw.load(std::memory_order_relaxed), uevr_cm_per_metre_cached());
     return Vec3{cam.x + w.x, cam.y + w.y, cam.z + w.z};
 }
 
@@ -101,14 +98,10 @@ void marker_sweep_result(const void* mf) { if (mf == nullptr) ++s_mk_fails; else
 // The inverse: UE world cm -> room metres, the same yaw, swizzle and recenter turn undone in that order.
 Vec3 holster_world_to_room_at(const Vec3& world, const Vec3& hmd_room, const Vec3& cam) {
     const Vec3 anchor = marker_anchor(hmd_room);   // the forward map's own rule -- see marker_anchor
-    const Vec3 w{world.x - cam.x, world.y - cam.y, world.z - cam.z};
-    const Quat yawq = rotator_to_quat(0.0f, g_view_base_yaw.load(std::memory_order_relaxed), 0.0f);
-    const Vec3 rel_ue = quat_rotate(quat_conj(yawq), w);
-    // rel_ue = (-(dz), dx, dy) * cm  ->  dx = rel_ue.y/cm, dy = rel_ue.z/cm, dz = -rel_ue.x/cm. The SAME
-    // cm and the SAME anchor as the forward map, so a round trip through both is exact at any world
-    // scale and whichever features are on.
-    const float inv = 1.0f / uevr_cm_per_metre_cached();
-    const Vec3 d = room_unturned(Vec3{rel_ue.y * inv, rel_ue.z * inv, -rel_ue.x * inv});
+    // The forward map's inverse: the same cm (100 x world scale, not 100) and the SAME anchor, so a round trip
+    // through both is exact at any world scale and whichever features are on.
+    const Vec3 d = room_map_in(Vec3{world.x - cam.x, world.y - cam.y, world.z - cam.z}, uevr_rotation_offset(),
+                               g_view_base_yaw.load(std::memory_order_relaxed), uevr_cm_per_metre_cached());
     return Vec3{anchor.x + d.x, anchor.y + d.y, anchor.z + d.z};
 }
 Vec3 holster_world_to_room(const Vec3& world, const Vec3& hmd_room) {
