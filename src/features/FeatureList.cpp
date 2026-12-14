@@ -63,6 +63,7 @@ extern const FeatureHooks kSlideVrHooks;
 extern const FeatureHooks kPaletteWpnHooks;
 extern const FeatureHooks kAimBoreHooks;
 extern const FeatureHooks kAimReticuleStampHooks;
+extern const FeatureHooks kCameraOffsetHooks;
 extern const FeatureHooks kStabilityFixesHooks;
 extern const FeatureHooks kWorldScaleFollowHooks;
 extern const FeatureHooks kGrenadeGunHoldHooks;
@@ -91,6 +92,7 @@ const FeatureHooks* const kFeatureListStorage[] = {
     &kPaletteWpnHooks,
     &kAimBoreHooks,
     &kAimReticuleStampHooks,
+    &kCameraOffsetHooks,
     &kStabilityFixesHooks,
     &kWorldScaleFollowHooks,
     &kGrenadeGunHoldHooks,
