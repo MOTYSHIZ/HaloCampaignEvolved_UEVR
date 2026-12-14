@@ -203,9 +203,9 @@
 # 1 = point your weapon hand at the game's own menus (main menu, pause menu, settings, mission select) and a
 # ring shows where you point. Pull that hand's trigger to click, hold it to drag, and push the right stick up
 # or down to scroll. The left stick, the d-pad and the buttons still work: whichever you used last has the menu.
-# The game's window does not need to be in front on your desktop.
-# 0 = the menus use the stick and buttons only (default).
-#menupointer=0
+# The game's window does not need to be in front on your desktop. 1 is the default.
+# 0 = the menus use the stick and buttons only (as in 0.9).
+#menupointer=1
 
 
 # ==================================== RETICULE (world-space) ====================================
@@ -1275,6 +1275,17 @@
 # falls back to 1 by itself. Switching is live. Both routes place the gun the
 # same way, so your calibration and per-weapon fits apply to either.
 #armdriver=2
+
+# ---------------------------------------------------------------- YOUR BODY
+# 1 = look down and see your whole body below the neck: chest, hips and legs, facing the way your head
+# does (default). Only your own view changes.
+# 0 = the game's own legs, with no chest (as in 0.9).
+#tpbody=1
+# How far behind your head your hips and legs stand, in real centimetres (-30 to 30). Higher moves them
+# back, out of the way when you look down; negative brings them forward.
+#tpbodybehindhead=10
+# The same while you crouch (-30 to 60).
+#tpbodybehindheadcrouch=40
 
 # ---------------------------------------------------------------- TWO-ARM RECON
 # Dumps the first-person skeleton -- every bone with its parent -- and reports

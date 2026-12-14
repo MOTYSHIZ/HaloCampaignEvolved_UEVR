@@ -3858,7 +3858,7 @@ struct Config {
     int   menu_screen     = 1;
     // menupointer: 1 = point at the game's own menus with the aiming hand and click with its trigger. 0 = off.
     // See features/menupointer/MenuPointer.hpp.
-    int   menu_pointer    = 0;
+    int   menu_pointer    = 1;
     // menupointerbehind (dev): 1 = it also works while another window is in front of the game. 0 = only with the
     // game in front.
     bool  menu_pointer_behind = true;

@@ -1368,7 +1368,7 @@
     // Chief whole, in the game's pose, turned with the aim; the shown body casts none. 1 = it casts too. 2 = your shadow
     // comes from what you see: the shown body, the first-person arms and the invisible helmet cast, and the game's
     // shadow body stops. tpbodyshell 1 = the body's own shield shell is shown, so the overshield covers it.
-    int   tp_body = 0;
+    int   tp_body = 1;
     float tp_body_aim_fwd_offset = 0.0f;
     int   tp_body_shadow = 0;
     // tpbodyhelmetback / tpbodyhelmetdown: the middle of the helmet that casts your head's shadow (tpbodyshadow=2), UE cm
@@ -1416,7 +1416,7 @@
     float tp_body_feet_walk = 50.0f;
     // While tpbody is on, roomscale starts walking only once the head is tpbodyroomstart ROOM metres off the body
     // (instead of roomscaledead), and ramps its speed in over tpbodyroomease seconds. Both 0 = roomscale as shipped.
-    float tp_body_room_start = 0.15f;
+    float tp_body_room_start = 0.01f;
     float tp_body_room_ease = 0.3f;
     // tpbodytgt: the chest meets shoulders built from the rendered head (1) -- Player IK's own shoulder offsets and neck
     // pivot, but not its clavicle slide, which pulls one shoulder up to paclavicle toward an out-of-reach hand -- or the
@@ -1428,7 +1428,7 @@
     // tpbodytgtfwd: the head-built shoulders moved forward along the head's level forward, room metres. The arms hang
     // their shoulders from the first-person model's root, not from the eye: measured 12-14 UE cm in front of the eye at
     // world scale 1.312 (2026-12-08, standing, no shoulder slide), so 0.10 puts the chest where the arms start.
-    float tp_body_tgt_fwd = 0.10f;
+    float tp_body_tgt_fwd = -0.02f;
     // tpbodyikkeep: keep the capped chest turn and lean on the side they were on last frame. Past a cap, the fit is cut
     // back along the shortest arc, and that arc changes sides when the wanted rotation passes half a turn, so the chest
     // would jump across the cap in one frame. A guard: not seen to fire in normal walking. 0 = the shortest arc always.
@@ -1438,19 +1438,19 @@
     // crouched animation is too far from the head-built chest for the fit (a pop into the view every stride while
     // crouch-walking), and a crouched player looks at the legs, not the chest. Measured on Steam at world
     // scale 1.312: crouched 115-120, standing 150-210.
-    float tp_body_hide_below = 135.0f;
+    float tp_body_hide_below = 0.0f;
     // tpbodybehindhead: how much further behind your head the pelvis and legs sit, real cm (scaled by world scale),
     // along the body's head-leashed facing; negative brings them forward. The chest still meets the arms.
-    float tp_body_behind_head = 0.0f;
+    float tp_body_behind_head = 10.0f;
     // tpbodybehindheadcrouch: while crouched low enough for the game's first-person legs (tpbodyhidebelow), how far back
     // those legs sit, real cm (scaled by world scale), along the camera pawn's forward. They hang on the pawn, not on
     // our body, so tpbodybehindhead never moves them. 0 = where the game puts them. With tpbodyhidebelow=0 (no swap) it
     // places the third-person body instead, blended in from tpbodybehindhead as the eye goes down.
-    float tp_body_behind_head_crouch = 0.0f;
+    float tp_body_behind_head_crouch = 40.0f;
     // tpbodyclips (DEV BUILDS ONLY): 1 = while walking, the legs play the game's own third-person walk clips chosen by
     // the body's velocity in its head-leashed frame, not the aim's. Needs halo_vr_tplegs2_dev.bin in the profile, made
     // from the player's own install; the clips are the game's data and never ship.
-    int   tp_body_clips = 0;
+    int   tp_body_clips = 1;
     // tpbodygauge (DEV BUILDS ONLY): 1 = measure where the shown chest and feet sit against the eye on every rendered
     // frame, log a summary every 10 s and append the frames to data\tpbody_jitter.csv. Costs about a sixth of the
     // body's frame work, and a few ms on the game thread at each write.

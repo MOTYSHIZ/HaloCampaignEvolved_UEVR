@@ -271,14 +271,14 @@ const FeatureRow kFeatures[] = {
       "",
       "grenadecode,grenadeswallowlog",
       "", FEATURE_INT(grenade_swallow) },
-    // The third-person body below the neck (features/tpbody). DevExperimental: a first test of whether the
-    // game's full body can stand in for its first-person legs stub, which has no chest.
-    { "tpbody", 1, Tier::DevExperimental, "Arms", "Third-person body",
-      "Shows the game's full third-person body below your neck instead of the first-person legs, so you see a chest when you look down. Its head and arms stay hidden.",
-      "",
+    // The third-person body below the neck (features/tpbody), in place of the game's first-person legs stub,
+    // which has no chest.
+    { "tpbody", 1, Tier::Stable, "", "Full body",
+      "Shows your whole body below the neck, chest included, instead of only a pair of legs.",
+      "tpbodybehindhead,tpbodybehindheadcrouch",
       "tpbodyaimfwdoffset,tpbodyshadow,tpbodyhelmetback,tpbodyhelmetdown,tpbodyshell,tpbodyik,tpbodyikmax,tpbodyiklean,tpbodyikwaist,tpbodyikfade,tpbodyikrot,tpbodyikpos,"
       "tpbodyikturn,tpbodyiksmooth,tpbodyneck,tpbodyyaw,tpbodyyawdead,tpbodyyawcatch,tpbodyiksmoothpos,"
-      "tpbodyfeet,tpbodyfeetstep,tpbodyfeetturn,tpbodyfeettime,tpbodyfeetlift,tpbodyfeetwalk,tpbodyroomstart,tpbodyroomease,tpbodytgt,tpbodytgtfwd,tpbodyrender,tpbodyikkeep,tpbodylegs,tpbodyhidebelow,tpbodybehindhead,tpbodybehindheadcrouch,tpbodyclips,tpbodygauge,tpbodyikstretch,tpbodyturnat",
+      "tpbodyfeet,tpbodyfeetstep,tpbodyfeetturn,tpbodyfeettime,tpbodyfeetlift,tpbodyfeetwalk,tpbodyroomstart,tpbodyroomease,tpbodytgt,tpbodytgtfwd,tpbodyrender,tpbodyikkeep,tpbodylegs,tpbodyhidebelow,tpbodyclips,tpbodygauge,tpbodyikstretch,tpbodyturnat",
       "", FEATURE_INT(tp_body) },
     { "holsterpollthrow", 1, Tier::Experimental, "Melee and grenades", "Grenade throw on release",
       "A grenade leaves your hand the instant you open your grip, and the pouches show your real grenade counts.",
