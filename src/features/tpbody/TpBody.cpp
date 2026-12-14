@@ -1008,9 +1008,10 @@ struct JitterGauge {
 // frame: fwd right up, left then right; 0 when either is missing), tgt, render.
 // Then the last fit (degrees, cm): wanted turn, turn taken, wanted lean, lean taken, reach past the bend, fade applied,
 // the cap kept on its long side (turn, lean), the body's turn off the game's facing, and the animation's chest from its
-// pelvis (world).
+// pelvis (world). Last the shown legs, world cm: left ankle, right ankle, left knee, right knee, pelvis; and which way the
+// shown shoulder line and the hips face, degrees.
 struct JitRow { double t, e[3], c[3], r[3], dl[3], dr[3]; int tgt, render;
-                double tw, tu, lw, le, reach, fade, yaw, cp[3]; int tl, ll; };
+                double tw, tu, lw, le, reach, fade, yaw, cp[3]; int tl, ll; double leg[15], shy, hipy; };
 JitRow g_jrows[2048]; int g_jn = 0;
 
 double level_yaw_off(const D3& a, const D3& b, const D3& rt) {   // degrees from rt to the level line a->b
@@ -1057,6 +1058,12 @@ void jitter_sample(const D3& eye) {
         row.reach = s.dbg.reach; row.fade = s.dbg.fade_s; row.yaw = s.dbg.yaw_fix;
         row.cp[0] = s.dbg.chest_pel.x; row.cp[1] = s.dbg.chest_pel.y; row.cp[2] = s.dbg.chest_pel.z;
         row.tl = s.dbg.turn_long; row.ll = s.dbg.lean_long;
+        static const wchar_t* const kLeg[7] = {L"Ankle_L", L"Ankle_R", L"Knee_L", L"Knee_R", L"Root_M", L"Hip_L", L"Hip_R"};
+        D3 lp[7], a, b;
+        for (int i = 0; i < 7; ++i) { if (!socket_loc(w, kLeg[i], &lp[i])) lp[i] = D3{}; }
+        for (int i = 0; i < 5; ++i) { row.leg[3 * i] = lp[i].x; row.leg[3 * i + 1] = lp[i].y; row.leg[3 * i + 2] = lp[i].z; }
+        row.hipy = std::atan2(lp[6].y - lp[5].y, lp[6].x - lp[5].x) * 57.29577951308232;
+        row.shy = socket_loc(w, L"Shoulder_L", &a) && socket_loc(w, L"Shoulder_R", &b) ? std::atan2(b.y - a.y, b.x - a.x) * 57.29577951308232 : 0.0;
     }
     j.turn_long += (uint32_t)s.dbg.turn_long; j.lean_long += (uint32_t)s.dbg.lean_long;
     if (s.dbg.turn_want > j.turn_want_max) j.turn_want_max = s.dbg.turn_want;
@@ -1100,10 +1107,12 @@ void jitter_report() {
                 for (int i = 0; i < g_jn; ++i) {
                     const JitRow& w = g_jrows[i];
                     std::fprintf(f, "%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,"
-                                    "%.1f,%.1f,%.1f,%.1f,%.2f,%.3f,%.1f,%.2f,%.2f,%.2f,%d,%d\n", w.t,
+                                    "%.1f,%.1f,%.1f,%.1f,%.2f,%.3f,%.1f,%.2f,%.2f,%.2f,%d,%d", w.t,
                                  w.e[0], w.e[1], w.e[2], w.c[0], w.c[1], w.c[2], w.r[0], w.r[1], w.r[2],
                                  w.dl[0], w.dl[1], w.dl[2], w.dr[0], w.dr[1], w.dr[2], w.tgt, w.render,
                                  w.tw, w.tu, w.lw, w.le, w.reach, w.fade, w.yaw, w.cp[0], w.cp[1], w.cp[2], w.tl, w.ll);
+                    for (double v : w.leg) std::fprintf(f, ",%.2f", v);
+                    std::fprintf(f, ",%.2f,%.2f\n", w.shy, w.hipy);
                 }
                 std::fclose(f);
             }
