@@ -659,6 +659,8 @@ void vehcam_presets_poll() {
             xrtext_show("# Camera file not applied\n" + r.error + "\n*The cameras you had stay in use until it reads cleanly*\n");
         return;
     }
+    std::string later;
+    for (const std::string& k : vcp::add_later_entries(t)) { if (!later.empty()) later += ", "; later += k; }
     s_table = std::move(t);
     s_table_changed = true;
     std::string ign;
@@ -666,6 +668,9 @@ void vehcam_presets_poll() {
     API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: loaded %d vehicle(s), %d camera(s) from %s%s%s",
                          r.vehicles, r.cameras, s_path,
                          ign.empty() ? "" : " -- IGNORED (no such setting): ", ign.c_str());
+    if (!later.empty())
+        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: your file has no entry for %s, so the built-in cameras are used "
+                             "there (the file is not changed; an entry of your own takes over)", later.c_str());
 }
 
 std::vector<std::string> vehcam_chassis_hint(const std::wstring& vehicle_name, int seat) {

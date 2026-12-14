@@ -415,7 +415,9 @@ Good to know:
 The cameras live in `halo_vr_vehcams.json`, next to your settings file. It is yours: the mod writes
 it once, from its built-in cameras, and never touches it again. Edit it while you sit in a vehicle
 and a saved change applies within a couple of seconds; a mistake leaves the cameras you had and
-tells you what is wrong. The file opens with its own guide to every setting, and
+tells you what is wrong. A vehicle whose built-in cameras came in a later release than your file (the
+Seraph) uses them without your file being changed; an entry of your own for it takes over. The file
+opens with its own guide to every setting, and
 `halo_vr_vehicle_mesh_reference.txt` beside it lists each vehicle's part names for hiding parts of
 the vehicle (`hideMeshes`) and its bone and socket names for placing a camera on a moving part
 (`origin`). **Delete `halo_vr_vehcams.json` to get the built-in cameras back.**
