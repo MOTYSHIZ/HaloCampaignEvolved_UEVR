@@ -2539,6 +2539,15 @@ bool body_current() {
     return now < 0 || now == s.body.index;
 }
 
+// The first-person legs layer we scaled away is no longer on the pawn: a restart or a checkpoint can rebuild it there with
+// pawn and biped unchanged, and the new one would show over our body. A destroyed one stays an object until the next
+// garbage collection, off its parent.
+bool fp_legs_gone() {
+    if (s.legs.empty()) return false;
+    auto* l = s.legs.get();
+    return l == nullptr || attach_parent(l) == nullptr;
+}
+
 // Every tick while applied, two reads a part and a call only when the game changed one. A part it hid again (a scope's
 // zoom does) is shown in the same tick, not up to half a second later; one it pointed back at the Body, whose own head
 // is shown for the shadow, would draw Chief's head in front of the eyes.
@@ -2546,8 +2555,8 @@ void shown_guard() {
     auto* pc = s.pose.get();
     if (!s.pose.empty() && (pc == nullptr || attach_parent(pc) != s.body.get())) {
         // The game took our pose off the Body (a restart or a checkpoint destroys what it did not make). The object stays
-        // until the next garbage collection, so both are asked: gone, or no longer on the Body. Everything goes home, then onto a new pose; a second
-        // one lost within a second waits for keep().
+        // until the next garbage collection, so both are asked: gone, or no longer on the Body. Everything goes home, then
+        // onto a new pose; a second one lost within a second waits for keep().
         const ULONGLONG t = GetTickCount64();
         const bool again = t - s.pose_lost_at < 1000;
         s.pose_lost_at = t;
@@ -2831,6 +2840,7 @@ void tpbody_game_tick_late() {
         if (pawn == nullptr || s.pawn.get() != pawn || !body_current()) {
             restore("the pawn or the biped changed", false); return;
         }
+        if (fp_legs_gone()) { restore("the first-person legs were rebuilt", true); return; }           // re-applies next tick
         if (g_cfg.tp_body_shell != s.shell_applied) { restore("tpbodyshell changed", true); return; }   // re-applies next tick
         const ULONGLONG t = GetTickCount64();
         shown_guard();
