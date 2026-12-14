@@ -14701,6 +14701,16 @@ public:
         // reload strip/re-inject pair above; this snapshot is the general answer to it.
         const WORD raw_btn = state->Gamepad.wButtons;
 
+        // Switch grenade on a tap (bindgswitch). The tap is decided in the on-foot binds below; its press is
+        // written after the holster steal, which would otherwise remove it.
+        // The game's Switch grenade on its default controller layout is d-pad right (read from the game's own
+        // default mapping; controls_layout_apply re-expresses it for a player on another layout).
+        constexpr WORD kSwitchGrenadeMask = XINPUT_GAMEPAD_DPAD_RIGHT;
+        static ULONGLONG s_gswitch_tap_until = 0;
+        // A tap waiting out its grace time (below); 0 = none.
+        static ULONGLONG s_gswitch_tap_wait = 0;
+        constexpr ULONGLONG kTapGraceMs = 120;
+
         // ---- BUTTON MASK LOGGER. Reports the RAW mask before any remapping, on change only.
         // This is how the controller->XInput mapping gets established instead of guessed: press
         // one button, read one line. A guessed mapping can silently unbind a combat action.
@@ -14975,6 +14985,47 @@ public:
                 // All shipped as 0 = unbound, so this is inert until a player opts in and the
                 // stick/swing gestures stay the designed default experience.
                 WORD bind_inject = 0;
+                // SWITCH GRENADE ON A TAP. The source is taken from the game either way. The press goes out after
+                // the button is let go, and only if it was a tap on its own: not held, and not together with the
+                // other stick click (both together are UEVR's menu). Not in a vehicle seat with its own controls,
+                // where the left stick click switches hand and stick aiming.
+                //
+                // A LET-GO IS NOT YET A TAP. UEVR runs before this hook and removes BOTH stick clicks from the
+                // poll on which they toggle its menu, so "left click down, then both gone" is what opening the
+                // menu looks like from here whenever the left click landed a poll early. The tap therefore waits
+                // kTapGraceMs, and is dropped if the menu opens or the other stick click shows up in that time
+                // (UEVR passes the still-held clicks through again on the polls after its toggle).
+                if (g_cfg.bind_gswitch != 0 && !veh_controls_live(in_menu)) {
+                    static bool s_down = false, s_chord = false;
+                    static ULONGLONG s_down_at = 0;
+                    const WORD src = (WORD)g_cfg.bind_gswitch;
+                    const WORD sticks = (WORD)(XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB);
+                    const bool down = (state->Gamepad.wButtons & src) != 0;
+                    const bool chord = (src & sticks) != 0 && (raw_btn & (WORD)(sticks & ~src)) != 0;
+                    const bool overlay = uevr_overlay_open();
+                    const ULONGLONG now_ms = GetTickCount64();
+                    if (down) {
+                        if (!s_down) { s_down_at = now_ms; s_chord = false; }
+                        if (chord) s_chord = true;
+                    } else if (s_down && !s_chord && !overlay && now_ms - s_down_at <= 600) {
+                        s_gswitch_tap_wait = now_ms;
+                    }
+                    s_down = down;
+                    if (s_gswitch_tap_wait != 0) {
+                        if (chord || overlay || down) {
+                            s_gswitch_tap_wait = 0;
+                        } else if (now_ms - s_gswitch_tap_wait >= kTapGraceMs) {
+                            s_gswitch_tap_wait = 0;
+                            s_gswitch_tap_until = now_ms + (ULONGLONG)(g_cfg.holster_press_ms > 0 ? g_cfg.holster_press_ms : 1);
+                            if (g_cfg.map_btn_log)
+                                API::get()->log_info("[Halo-CampE-UEVR] BIND: switch grenade tap (0x%04X) -> 0x%04X for %d ms",
+                                                     (unsigned)src, (unsigned)kSwitchGrenadeMask, g_cfg.holster_press_ms);
+                        }
+                    }
+                    state->Gamepad.wButtons &= (WORD)~src;
+                } else {
+                    s_gswitch_tap_wait = 0;
+                }
                 {
                     const struct { int src; int dst; } binds[] = {
                         { g_cfg.bind_crouch, g_cfg.map_rstick_down },
@@ -15411,6 +15462,12 @@ public:
             state->Gamepad.wButtons |= (WORD)g_cfg.holster_throw_mask;
         if (g_cfg.holster_gswitch_mask != 0 && holster_gswitch_press_active())
             state->Gamepad.wButtons |= (WORD)g_cfg.holster_gswitch_mask;
+        if (s_gswitch_tap_until != 0) {
+            if (GetTickCount64() < s_gswitch_tap_until && !g_stick_mode.load() && !g_in_menu.load())
+                state->Gamepad.wButtons |= kSwitchGrenadeMask;
+            else
+                s_gswitch_tap_until = 0;
+        }
 
         // ---- THE TRIGGER'S GRENADE, landing here rather than at the edge that decided it.
         //

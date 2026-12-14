@@ -543,7 +543,7 @@ for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 local MORE_LABELS = {
     dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause", pausechord = "Press Y+B together to pause",
     maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
-    bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
+    bindgswitch = "Switch grenade button", bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
     xrlayernav = "Sharp waypoints (drawn by the headset)", cutsceneup = "Cutscene screen height",
     cutscenepitch = "Cutscene screen tilt", reloadvr = "Manual reload",
     holster = "Holsters: reach over a shoulder to switch or stow", holstergren = "Grab grenades from chest pouches",
@@ -3113,6 +3113,10 @@ local BIND_ROWS = {
     { key = "bindequip",     name = "Equipment",        def = "0x0004",
       builtin = "Left X only (through the swap above)",
       note = "Overshield or active camo. Also on left X. Unbound = left X only." },
+    { key = "bindgswitch",   name = "Switch grenade",   def = "0x0040",
+      builtin = "D-pad right (reach for your head)",
+      note = "Tap it to switch between frag and plasma grenades. Sprint is on right stick up.\n" ..
+             "Unbound = the left stick click is the game's own again (sprint)." },
     { key = "grenadefrom",   name = "Grenade",          def = "0x0000",
       builtin = "Left trigger, when one-handed",
       note = "The left grip belongs to the mod (the two-handed hold), so grenades moved.\n" ..
@@ -3363,7 +3367,7 @@ local SCHEME = {
     "turnmode", "snapdeg", "smoothdps", "turndz",
     -- Buttons: remaps, the mod's action buttons, and which button each action sends.
     "vrmapping", "maprstickup", "mapdpadshift", "maprstickdown", "mapfrom", "mapto", "rgripswallow", "rgripmask",
-    "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "binddpadshift",
+    "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "bindgswitch", "binddpadshift",
     "mapmenuback", "grenadefrom", "grenadeaction", "gripexclusive", "meleemask", "holsterswapmask", "holsterthrowmask",
     "holstergswitchmask", "reloadmask", "reloadgrip",
     -- Reaching for your head: the d-pad and the pause.

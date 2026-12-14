@@ -124,6 +124,12 @@
 # second home alongside left X now that the right grip is reserved for weapon switching.
 # Set to 0 to hand d-pad left back to whatever the game does with it.
 #bindequip=0x0004
+# Switch grenade (frag / plasma) on a TAP of this button. 0x0040 is the left stick click, free
+# since sprint moved to right stick up. The button is taken from the game, and the game's own
+# Switch grenade is sent when you let go. Holding it, or pressing it together with the other
+# stick click (that opens the UEVR menu), sends nothing. Set to 0 to give the click back to the
+# game (sprint).
+#bindgswitch=0x0040
 # Hold to turn the left stick into the d-pad. 0 = no button (reach for your head instead, or set
 # mapdpadshift=1 for right stick UP). A bound button works on its own, and while one is bound right
 # stick UP stays sprint even with mapdpadshift=1.

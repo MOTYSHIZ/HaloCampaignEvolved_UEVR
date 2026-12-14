@@ -2516,6 +2516,13 @@ struct Config {
     int   bind_equip      = 0x0004;   // -> injects mapto's mask       (0 = no d-pad binding)
     int   bind_dpad_shift = 0x0000;   // -> holds the d-pad shift      (0 = right stick up)
 
+    // SWITCH GRENADE on a TAP of the left stick click (0x0040). Sprint is on right stick up
+    // (map_rstick_up), so the click itself is free; it is taken from the game and a short press of
+    // the game's Switch grenade button is sent when it is let go. A tap, not a press, because both
+    // stick clicks together open UEVR's menu: a press that was part of that chord, or that was held
+    // (longer than 600 ms), sends nothing. 0 = the click is the game's own again (sprint).
+    int   bind_gswitch    = 0x0040;   // -> a press of kSwitchGrenadeMask (0 = no binding)
+
     // How long an armed capture waits for a press before giving up, milliseconds.
     //
     // A capture EATS the press it records, so an arm that never expires is a booby trap: the

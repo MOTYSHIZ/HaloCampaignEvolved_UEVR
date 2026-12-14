@@ -385,7 +385,7 @@ char g_bind_capture_key[32] = {0};
 // cannot inject an arbitrary key into the player's cfg and leave them with a file whose stray
 // line survives every update and never does anything.
 static const char* const BIND_KEYS[] = {
-    "bindcrouch", "bindmelee", "bindreload", "bindscope", "binddpadshift", "bindequip",
+    "bindcrouch", "bindmelee", "bindreload", "bindscope", "binddpadshift", "bindequip", "bindgswitch",
     "mapfrom", "mapto", "maprstickdown", "maprstickup", "mapmenuback", "grenadefrom", "grenadeaction",
     "rgripmask",
 };
@@ -1535,6 +1535,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "bindreload")     == 0) { g_cfg.bind_reload     = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "bindscope")      == 0) { g_cfg.bind_scope      = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "bindequip")      == 0) { g_cfg.bind_equip      = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "bindgswitch")    == 0) { g_cfg.bind_gswitch    = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "binddpadshift")  == 0) { g_cfg.bind_dpad_shift = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "bindcapturems")  == 0) { g_cfg.bind_capture_ms = (int)clampf((float)v, 2000.0f, 120000.0f); return true; }
     if (_stricmp(key, "bonedump")       == 0) { g_cfg.bone_dump      = (v != 0.0); return true; }
