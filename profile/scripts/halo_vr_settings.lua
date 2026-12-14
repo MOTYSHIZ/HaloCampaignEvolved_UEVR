@@ -4281,30 +4281,11 @@ local PAGES = {
                    { name = "Draw distance", items = { "cullfix", { key = "culldist", show = when_on("cullfix") } } } } },
     { id = "quick", title = "Quick setup", no_index = true, no_reset = true, issues = true,
       blurb = "The settings most players change first. Each one is also on its own page.",
-      sections = { { items = { ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
-                               { key = "smoothdps", show = when_turn(2) }, "heightmode", "roomscale", "heightcrouch",
+      sections = { { items = { ACT.uevr_method, ACT.presets_quick, "turnmode", { key = "snapdeg", show = when_turn(1) },
+                               { key = "smoothdps", show = when_turn(2) }, "handsmooth", "heightmode", "roomscale", "heightcrouch",
                                "aimwidgetscale", { key = "scopehold", show = when_off("scopeframe") },
                                { key = "zoomtaphold", show = when_on("scopeframe") }, "reloadvr", "vehaim", ACT.height,
                                ACT.recenter } } } },
-    { id = "comfort", title = "Comfort",
-      blurb = "Your view, steady hands, walls and cutscenes.",
-      sections = {
-          { name = "Your view", items = { ACT.recenter, ACT.uevr_world } },
-          { name = "Steady hands", items = { "handsmooth" } },
-          { name = "Walls", items = { "headblock" } },
-          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
-      advanced = {
-          { "Walls", { "headblockradius" } },
-          { "Hand smoothing", { "handsmoothhands", "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
-                                "handsmoothdcut", "handsmoothmelee" } },
-          { "Cutscenes", { "cutscenepitch" } },
-          { "Main menu", { "menuscreen" } },
-} },
-    { id = "height", title = "Height",
-      blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
-      sections = {
-          { name = "Height", items = { ACT.height, "heightmode", "heighttrim" } } },
-      advanced = { { "Height", { "heightcal", "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
     -- As MCC VR's Controls page: the preset first, then the scheme's movement settings (turning, roomscale, crouch),
     -- then the buttons. The gestures' own settings stay on Weapons, Manual reload and Vehicles, and the preset says so.
     { id = "controls", title = "Controls",
@@ -4333,6 +4314,20 @@ local PAGES = {
           { "Which button each action sends", { "rgripmask", "grenadeaction", "bindcapturems", "meleemask", "holsterswapmask",
                               "holsterthrowmask", "holstergswitchmask", "reloadmask", "reloadgrip" } },
           { "Keyboard keys", { "calibkey", "aimcalibkey", "scopecalibkey", "wpncalibkey" } } } },
+    { id = "comfort", title = "Comfort",
+      blurb = "Your view, steady hands, walls and cutscenes.",
+      sections = {
+          { name = "Your view", items = { ACT.recenter, ACT.uevr_world } },
+          { name = "Steady hands", items = { "handsmooth" } },
+          { name = "Walls", items = { "headblock" } },
+          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
+      advanced = {
+          { "Walls", { "headblockradius" } },
+          { "Hand smoothing", { "handsmoothhands", "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
+                                "handsmoothdcut", "handsmoothmelee" } },
+          { "Cutscenes", { "cutscenepitch" } },
+          { "Main menu", { "menuscreen" } },
+} },
     { id = "weapons", title = "Weapons",
       blurb = "Holding, two-handed steadiness, zooming, melee, holsters and grenades.",
       sections = {
@@ -4407,6 +4402,11 @@ local PAGES = {
           { "Vehicle aim ring", { "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
                                   "vehmarkercg", "vehmarkercb", "vehmarkeralpha" } },
           { "Crosshair in vehicles", { "aimreticuledistveh", "aimreticulescaleveh" } } } },
+    { id = "height", title = "Height",
+      blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
+      sections = {
+          { name = "Height", items = { ACT.height, "heightmode", "heighttrim" } } },
+      advanced = { { "Height", { "heightcal", "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
     { id = "calib", title = "Calibration",
       blurb = "Fit the weapon to your hand, place the zoom, and set the two-handed grip.",
       draw = function() draw_calib() end },
@@ -4766,9 +4766,10 @@ end
 -- Found like its name, never shown. (MCC VR has no such list; a player typing what they want is the point.)
 local KEYWORDS = {
     ["act:credits"] = "credits thanks contributors contributor authors author people who made made by",
-    ["act:thanks"] = "discord flat2vr feedback bug report bugs report a bug help contact developer",
-    turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy", snapdeg = "rotate rotation smaller steps",
-    smoothdps = "rotate rotation faster slower",
+    ["act:thanks"] = "discord flat2vr feedback bug report bugs report a bug help contact developer logs log file where",
+    turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy smooth turning snap turn speed right stick " ..
+               "speed turning speed turn sensitivity", snapdeg = "rotate rotation smaller steps snap turn speed angle",
+    smoothdps = "rotate rotation faster slower smooth turning speed right stick speed turn sensitivity snap turn speed",
     ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
                        "godlike ultra quality resolution afw alternate frame warping mono rendering method ssw " ..
                        "synchronous spacewarp space warp reprojection motion smoothing steamvr judder jitter " ..
@@ -4776,11 +4777,16 @@ local KEYWORDS = {
                        "frozen inject injection one eye black eye controllers not working hands frozen log logs " ..
                        "bug report resolution scale steam link alvr no headset nothing in headset blank black screen " ..
                        "openxr runtime default runtime meta oculus horizon link quest link air link microsoft store " ..
-                       "game pass xbox app",
+                       "game pass xbox app dlss frame gen frame generation lumen nanite graphics card gpu foveated flicker " ..
+                       "flickering shimmer shimmering low res lower res administrator admin 6dof arms not moving " ..
+                       "arm fixed which uevr",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
     headblock = "clip clipping lean wall",
-    hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing",
-    handsmoothposmin = "shake shaky jitter wobble", handsmoothrotmin = "shake shaky jitter wobble",
+    hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing aim sensitivity " ..
+                                         "sensitive overshoot unstable hover hovers hovering steadier precise",
+    handsmoothposmin = "shake shaky jitter wobble sensitivity sensitive overshoot unstable hovers",
+    handsmoothrotmin = "shake shaky jitter wobble aim sensitivity sensitive overshoot unstable hovers",
+    handsmoothlinestrength = "aim sensitivity sensitive overshoot unstable hovers shaky wobble two hands",
     cutscenesize = "movie video cinema far away distance close big huge", cutsceneup = "movie video",
     menuscreen = "main menu title screen follow head locked fixed still virtual screen", heightcal = "tall short floor",
     heightmode = "sit sitting chair couch sofa standing stand wheelchair", heighttrim = "taller shorter offset raise lower too low too high view height",
@@ -4795,8 +4801,10 @@ local KEYWORDS = {
     vehaim = "steer drive turret warthog thumbstick stick", vehorbitrate = "faster slower camera",
     vehseatgrip = "switch seat change seat", vehcamhidebody = "chief body master",
     cullfix = "pop popping pop-in popin disappear vanish lod fps performance cull",
-    culldist = "view distance fps performance lod", perflog = "stutter lag fps choppy slow framerate frame rate performance hitch", mapbtnlog = "controller buttons report",
-    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run",
+    culldist = "view distance fps performance lod", perflog = "stutter lag fps choppy slow framerate frame rate performance hitch logs log file where",
+    mapbtnlog = "controller buttons report logs log file where",
+    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run sprint invert inverted pitch look up down aim up",
+    maprstickdown = "crouch invert inverted pitch look up down aim down",
     gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
     ["act:equipanim"] = "equip draw ready take out pull out put away switch weapon animation",
     ["act:presets"] = "layout scheme profile default defaults restore reset factory couch sofa load share friend",
@@ -4812,8 +4820,10 @@ local KEYWORDS = {
     meleegrip = "fist", meleeleft = "left hand punch", reloadvr = "magazine mag ammo manual",
     ["act:recenter"] = "recentre re-center center centre face forward straight crooked sideways turned reset view uevr",
     ["uevr:VR_RenderingMethod"] = "fps frame rate framerate performance slow lag stutter afw alternate frame warping mono " ..
-                                  "native stereo synchronized sequential afr uevr",
-    ["uevr:OpenXR_ResolutionScale"] = "fps frame rate framerate performance blurry sharp sharper pixels supersampling render uevr",
+                                  "native stereo synchronized sequential afr uevr flicker flickering shimmer double doubled reticle " ..
+                                  "dlss graphics card gpu",
+    ["uevr:OpenXR_ResolutionScale"] = "fps frame rate framerate performance blurry sharp sharper pixels supersampling render uevr " ..
+                                      "low res lower res sharpness image quality clarity",
     ["uevr:VR_GhostingFix"] = "ghost ghosting smear smearing trails squares blocky artifacts afw uevr",
     ["uevr:VR_NativeStereoFix"] = "one eye black eye blank eye single eye native stereo fix uevr",
     ["uevr:VR_WorldScale"] = "world scale size giant tiny small big tall short too big too small uevr",
