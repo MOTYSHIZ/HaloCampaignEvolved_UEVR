@@ -2303,13 +2303,11 @@ uint32_t g_ret_ensure_seen_tick = 0;
 // ticks to finish, and 3.8 ms of a 25 ms frame did not need it. retsweepms=0 restores the old
 // single-tick behaviour for A/B, the same way rigfast=0 A/Bs resolve_rig's fast path.
 //
-// STILL OPEN, and visible in the same log: resolve_rig's fallback sweep is 22-25 ms and fires in
-// the same bursts, so it is a dropped frame in its own right. It cannot be sliced the same way --
-// it has to return a rig THIS tick -- so it needs its own answer. And the burst is armed by
-// `g_fp_weapon.get() != obj`, which is true whenever the tracked handle merely failed to
-// revalidate, not only when the weapon genuinely changed; tightening that would cut how often
-// the burst starts. Left alone deliberately: a missed HUD rebuild puts two crosshairs on the
-// player's screen, and that trade needs a headset to judge, not an argument.
+// resolve_rig's own 22-25 ms sweep used to fire in the same bursts; it now reads the weapon off the pawn's
+// rig instead (Rig.cpp). STILL OPEN: the burst is armed by `g_fp_weapon.get() != weapon`, which is true
+// whenever the tracked handle merely failed to revalidate, not only when the weapon genuinely changed;
+// tightening that would cut how often the burst starts. Left alone deliberately: a missed HUD rebuild
+// puts two crosshairs on the player's screen, and that trade needs a headset to judge, not an argument.
 //
 // Results are published ATOMICALLY at the end of a pass, into shadow arrays, so no consumer ever
 // sees a half-built list. Every published handle has its class RE-CHECKED at publish time (~20

@@ -1845,8 +1845,8 @@ void veh_shot_probe(const float* start_cm, const float* dir) {
     const float cosine = dir[0] * v[3] + dir[1] * v[4] + dir[2] * v[5];
     const float bx = start_cm[0] - v[7], by = start_cm[1] - v[8], bz = start_cm[2] - v[9];
     if (cosine < 0.5f || bx * bx + by * by + bz * bz > 6000.0f * 6000.0f) return;   // someone else's round
-    // The round's line against the point you point at: at the hit, or at 300 m along the ray when it hits nothing.
-    const float r = v[6] > 0.0f ? v[6] : 30000.0f;
+    // The round's line against the point you point at: at the hit, or where the guns cross it when it hits nothing.
+    const float r = v[6] > 0.0f ? v[6] : vehcammath::kOpenCrossCm;
     const float to[3] = {v[0] + v[3] * r - start_cm[0], v[1] + v[4] * r - start_cm[1], v[2] + v[5] * r - start_cm[2]};
     const float along = to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2];
     const float off[3] = {dir[0] * along - to[0], dir[1] * along - to[1], dir[2] * along - to[2]};
@@ -3294,15 +3294,15 @@ void vehcam_game_tick_vehicle() {
                     // THE SERAPH'S GUNS ALWAYS CROSS THE HAND'S LINE AT A REAL DISTANCE. Its game camera sits 33 m back and
                     // 11 m up, so an aim that merely runs parallel passes 11 m from where you point. The distance is the
                     // ship's or turret's you point at (the trace sees neither), else the surface's the trace hit, else
-                    // 300 m: nearer than parallel all the way out to 600 m, and a fight is inside that. Eased, so moving
-                    // from one target to the next does not jerk the ship; the reticle sits at the same distance.
+                    // 1 km (kOpenCrossCm), the scale this ship fights at. Eased, so moving from one target to the next does
+                    // not jerk the ship; the reticle sits at the same distance.
                     const bool seraph = veh_in_seraph();
                     float ship_r = 0.0f;
                     if (seraph) {
                         // With a surface under the crosshair a ship must be nearly on the line to win: 8 degrees is
                         // 14 m at 100 m, and a passing fighter would pull the shots off the hull you point at.
                         ship_r = g_cfg.veh_aim_ships ? veh_target_range(o, d, ch != nullptr ? ch->get_outer() : nullptr, hitok ? 4.0f : 8.0f) : 0.0f;
-                        float want_r = 30000.0f;
+                        float want_r = vehcammath::kOpenCrossCm;
                         if (hitok) {
                             const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
                             want_r = std::sqrt(hx * hx + hy * hy + hz * hz);
