@@ -1563,6 +1563,9 @@
     // to decide whether a vehicle exposes a weapon aim distinct from the chase-camera value.
     // Read-only. See docs\VEHICLE_AIM_DECOUPLE_PROBE.md.
     bool  veh_probe = false;
+    // A PRESS FOR THE TEST RIG (dev, vehpadtest). The simulated headset has no stick click. Each new value presses
+    // its low 16 bits (XInput mask) for 150 ms where the physical buttons are read; the high bits only make it new.
+    int   veh_pad_test = 0;
     // VEHICLE PARTS LISTING (dev, vehmeshdump). Seated + dev build only: lists every part of the vehicle you
     // sit in when you get in -- class, name, mesh, where it hangs, shown or not -- and watches them while you
     // ride, logging a part that appears, goes, shows, hides or changes mesh (a damage state) and writing the

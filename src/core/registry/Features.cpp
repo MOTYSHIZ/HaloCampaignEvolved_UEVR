@@ -323,7 +323,7 @@ const FeatureRow kFeatures[] = {
       "vehmarkercr,vehmarkerdot,vehmarkerradius,vehmarkersize,vehmarkerthick,"
       "xrtext,xrtextbg,xrtextdist,xrtextfadein,xrtextfadeout,"
       "xrtexthold,xrtextright,xrtextscale,xrtextup,xrtextwidth",
-      "vehmeshdump,vehprobe,xrlayertexth,xrlayertextw",
+      "vehmeshdump,vehpadtest,vehprobe,xrlayertexth,xrlayertextw",
       "", FEATURE_BOOL(veh_tp) },
     { "vehaim",       1, Tier::Stable, "", "Aim vehicles with your hand",
       "In the vehicle cameras the vehicle aims where your controller points, and the right stick turns your view. Clicking the left stick switches a seat between this and aiming with the stick.",

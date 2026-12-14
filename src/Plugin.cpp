@@ -14722,6 +14722,17 @@ public:
             *retval = ERROR_SUCCESS;
         }
 
+#if HALO_VR_DEV
+        {
+            // vehpadtest: the test rig's press, taken as a physical one (ConfigFields.inl).
+            static int s_pt_last = 0; static ULONGLONG s_pt_until = 0;
+            if (g_cfg.veh_pad_test != s_pt_last) {
+                s_pt_last = g_cfg.veh_pad_test;
+                if (s_pt_last != 0) s_pt_until = GetTickCount64() + 150;
+            }
+            if (GetTickCount64() < s_pt_until) state->Gamepad.wButtons |= (WORD)(s_pt_last & 0xFFFF);
+        }
+#endif
         // Sample the player's own stick BEFORE we overwrite it -- this is the turn input.
         g_raw_stick_x = (float)state->Gamepad.sThumbRX / 32767.0f;
 

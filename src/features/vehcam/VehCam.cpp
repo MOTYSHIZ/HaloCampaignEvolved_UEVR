@@ -1837,7 +1837,7 @@ void veh_shot_probe(const float* start_cm, const float* dir) {
     for (int i = 0; i < 10; ++i) v[i] = s_shot_ray[i].load(std::memory_order_relaxed);
     const float cosine = dir[0] * v[3] + dir[1] * v[4] + dir[2] * v[5];
     const float bx = start_cm[0] - v[7], by = start_cm[1] - v[8], bz = start_cm[2] - v[9];
-    if (cosine < 0.9f || bx * bx + by * by + bz * bz > 6000.0f * 6000.0f) return;   // someone else's round
+    if (cosine < 0.5f || bx * bx + by * by + bz * bz > 6000.0f * 6000.0f) return;   // someone else's round
     // The round's line against the point you point at: at the hit, or at 300 m along the ray when it hits nothing.
     const float r = v[6] > 0.0f ? v[6] : 30000.0f;
     const float to[3] = {v[0] + v[3] * r - start_cm[0], v[1] + v[4] * r - start_cm[1], v[2] + v[5] * r - start_cm[2]};
@@ -2543,6 +2543,7 @@ static bool parse_veh_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "vehcamsrc")      == 0) { g_cfg.veh_cam_src = (int)v; return true; }
     if (_stricmp(key, "vehanchor")      == 0) { g_cfg.veh_anchor = (int)v; return true; }
     if (_stricmp(key, "vehprobe")       == 0) { g_cfg.veh_probe = (v != 0.0); return true; }
+    if (_stricmp(key, "vehpadtest")     == 0) { if (std::isfinite(v)) g_cfg.veh_pad_test = (int)clampf((float)v, 0.0f, 16000000.0f); return true; }
     if (_stricmp(key, "vehmeshdump")    == 0) { g_cfg.veh_mesh_dump = (v != 0.0); return true; }
     if (_stricmp(key, "vehtp")          == 0) { g_cfg.veh_tp = (v != 0.0); return true; }
     if (_stricmp(key, "vehaim")         == 0) { g_cfg.veh_aim = (v != 0.0); return true; }
@@ -3331,6 +3332,9 @@ void vehcam_game_tick_vehicle() {
                                 hitok ? "HIT" : "miss", range, o.x, o.y, o.z, t.x, t.y, t.z, c.x, c.y, c.z,
                                 from_cam ? "cam" : "seat",
                                 g_veh_aim_yaw.load(), g_veh_aim_pitch.load(), dy, dp, (int)hd, (int)ok);
+                            auto* hc = hitok ? hit_trace_last_component() : nullptr;
+                            if (hc != nullptr)
+                                API::get()->log_info("[Halo-CampE-UEVR] VEHAIM hit: %p %ls", (void*)hc, hc->get_full_name().c_str());
                         }
                     }
 #endif
