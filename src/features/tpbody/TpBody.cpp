@@ -2859,7 +2859,7 @@ void tpbody_game_tick_late() {
     rshift_undo();
     if (s.pose.empty()) leaders_heal(false);   // with a pose up, shown_guard keeps them on it
     // The game owns its third-person body in every state where the game camera owns the view.
-    const bool game_owned = halo::g_unit_mounted.load(std::memory_order_relaxed)
+    const bool game_owned = halo::unit_seated()
                          || g_view_seat_always.load(std::memory_order_relaxed)
                          || g_stick_mode.load() || g_cut2d_engaged.load();
     if (s.applied) {

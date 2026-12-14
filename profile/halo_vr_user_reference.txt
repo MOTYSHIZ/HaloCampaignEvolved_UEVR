@@ -828,6 +828,11 @@
 # camera readout says so when you sit down. 0 = the trigger and left Y are the game's, as it ships. Driver and
 # gunner seats are never affected.
 #vehpassswap=1
+# Seraph: switch weapon on the right stick click. The Seraph (the space fighter) has a cannon and a bomb
+# launcher, and the game switches them on left Y, which steps the vehicle camera. 1 = clicking the right
+# stick switches them, the same click that drops the Banshee's bomb, and left Y only steps the camera.
+# 0 = left Y and the click are the game's, as it ships. Other vehicles are not affected.
+#vehweaponswitch=1
 # Vehicle aim ring. A ring where the vehicle itself is aiming, beside your crosshair; once the vehicle
 # has caught up with your hand it sits around the crosshair. 0 hides it everywhere (each vehicle can
 # also turn it off with "aimMarker" in halo_vr_vehcams.json, and so can each camera and tethering

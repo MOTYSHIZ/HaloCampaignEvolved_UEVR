@@ -1563,6 +1563,9 @@
     // to decide whether a vehicle exposes a weapon aim distinct from the chase-camera value.
     // Read-only. See docs\VEHICLE_AIM_DECOUPLE_PROBE.md.
     bool  veh_probe = false;
+    // A PRESS FOR THE TEST RIG (dev, vehpadtest). The simulated headset has no stick click. Each new value presses
+    // its low 16 bits (XInput mask) for 150 ms where the physical buttons are read; the high bits only make it new.
+    int   veh_pad_test = 0;
     // VEHICLE PARTS LISTING (dev, vehmeshdump). Seated + dev build only: lists every part of the vehicle you
     // sit in when you get in -- class, name, mesh, where it hangs, shown or not -- and watches them while you
     // ride, logging a part that appears, goes, shows, hides or changes mesh (a damage state) and writing the
@@ -1613,6 +1616,9 @@
     // aim can only run parallel to the hand -- right at infinity, off by the game camera's offset over the
     // range at any real distance. A tank engages well past 100 m, so reach them as hits.
     float veh_aim_far = 100000.0f;
+    // vehaimships: the Seraph's guns cross your line at the ship or turret you point at (VehTargets.hpp). 0 = only
+    // at what the trace hits, else at 300 m.
+    bool  veh_aim_ships = true;
     // vehcamreadout: 1 = a short readout on the text panel whenever the vehicle camera changes (you get
     // in, step with left Y / X, or the camera file is saved): the vehicle, the camera's number and name,
     // its tethering mode, and its settings -- the rotation tracking in yellow. Placed and timed by the xrtext* defaults below.
@@ -1645,6 +1651,9 @@
     // the game's, as before. Only while our vehicle cameras run (vehtp), since that is when left Y is taken
     // and how the seat is known; a trigger held as you sit down does nothing until it has been let go.
     int   veh_pass_swap = 1;
+    // THE SERAPH'S WEAPON SWITCH (vehweaponswitch): on the right stick click, where the Banshee drops its bomb,
+    // with left Y left to the cameras. False = left Y and the click are the game's own. Same pad bit as above.
+    bool  veh_weapon_switch = true;
     // vehpassswapmask: the pad bit the game's SWITCH WEAPON is on -- 0x8000, XInput's Y, which is how left
     // Y reaches the game (Plugin.cpp's head-tap pause reads the same bit). Dev key.
     int   veh_pass_swap_mask = 0x8000;

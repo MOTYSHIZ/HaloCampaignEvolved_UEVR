@@ -287,7 +287,7 @@ void headblock_game_tick_after_leash() {
     {
         // g_cfg.enabled: the kill switch (Ctrl+Home) hands the view back to UEVR unclamped.
         const bool hb_active = g_cfg.enabled && (g_cfg.head_block != 0) && !g_in_menu.load() && !g_cut2d_engaged.load()
-                            && !halo::g_unit_mounted.load(std::memory_order_relaxed)
+                            && !halo::unit_seated()
                             && !g_view_seat_always.load(std::memory_order_relaxed)
                             && !g_stick_mode.load();
         // THE AIM RAY'S OWN LIST (player_trace_ignore): the pawn and the gun. This ignored the arms

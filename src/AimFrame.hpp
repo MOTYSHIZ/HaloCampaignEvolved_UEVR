@@ -38,6 +38,10 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick);
 
 // Game thread, every tick.
 void aimframe_tick(uint32_t tick);
+#if defined(HALO_VR_DEV) && HALO_VR_DEV
+// Dev builds: hook the game's projectile spawn (once, read only) and log what each shot fires along.
+void aimframe_shot_probe();
+#endif
 
 // THE LEFT TRIGGER'S ZOOM, tap or hold (zoomtaphold). Input hook, every poll. `routed`: the trigger is
 // the zoom's this poll (the frame owns the zoom, the support grip is held, no menu, not in stick mode);

@@ -231,7 +231,7 @@ void roomscale_render_frame() {
     // atomics set as they begin, so the frame a seat is taken refuses at once. The admission alone
     // would still read "on foot" until it went stale, and a slide in that window would move the origin
     // after the vehicle camera had captured the head's offset from it.
-    const bool on_foot_now = !halo::g_unit_mounted.load(std::memory_order_relaxed)
+    const bool on_foot_now = !halo::unit_seated()
                           && !host::g_plugin_state.cut2d_engaged->load()
                           && !host::g_plugin_state.stick_mode->load();
     const Refusal blocked = !rs_cmd_fresh() || !admit_fresh ? Refusal::NoFollow
@@ -358,7 +358,7 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
             // And never under the kill switch (Ctrl+Home: "the game plays stock"): this block runs
             // above the tick's kill return, where the menu and stick-mode gates it reads stop updating.
             const bool rs_ok = g_cfg.enabled && g_cfg.roomscale && !g_stick_mode.load() && !g_in_menu.load()
-                            && !halo::g_unit_mounted.load(std::memory_order_relaxed)
+                            && !halo::unit_seated()
                             && !g_cut2d_engaged.load()
                             && g_rig_parent != nullptr;
             if (rs_ok && rs_thr_want && !rs_thr) rs_thr_guard_note_wanted();
