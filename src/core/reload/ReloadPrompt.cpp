@@ -8,6 +8,7 @@
 #include "GameFont.hpp"
 #include "XrLayer.hpp"
 #include "XrText.hpp"
+#include "core/RoomTurn.hpp"     // UEVR's recenter turn: the belt prompt's offset is in the room
 #include "core/WorldScale.hpp"   // uevr_world_scale(): the width and lift are real cm
 
 #include "uevr/API.hpp"
@@ -82,9 +83,11 @@ void prompt_pose(const ReloadPromptSpot& spot, float up, float width_cm) {
     } else {
         xrlayer_set_quad_device_relative(XRLAYER_SLOT_PROMPT, false, -1, false, Vec3{}, 0.0f);
         xrlayer_set_quad_view_relative(XRLAYER_SLOT_PROMPT, true);
-        // The room's axes as room_to_world turns them: forward = -room z, right = room x, up = room y, UE cm.
+        // The room's axes as room_to_world turns them: UEVR's recenter turn, then forward = -room z, right = room x,
+        // up = room y, UE cm.
         const float cm = uevr_cm_per_metre();
-        const Vec3 room_cm{-spot.room_m.z * cm, spot.room_m.x * cm, spot.room_m.y * cm + up};
+        const Vec3 at = room_turned(spot.room_m);
+        const Vec3 room_cm{-at.z * cm, at.x * cm, at.y * cm + up};
         // TWO-CLOCKS: room / view base (an offset from the head in room space, rebuilt at render) -- the body (walking, turning) moves the belt
         xrlayer_notice_quad(XRLAYER_SLOT_PROMPT, room_cm, w_cm, 0.0f, /*priority=*/1, h_cm);
     }
