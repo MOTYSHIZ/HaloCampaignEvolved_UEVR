@@ -31,6 +31,7 @@
 #include "core/WorldScale.hpp"     // the rack zone's reach, shown at the player's world scale
 #include "core/host/GestureState.hpp"
 #include "core/host/HolsterState.hpp"
+#include "core/host/PluginState.hpp"     // in_menu: nothing is pressed again into a menu
 #include "Math.hpp"
 #include "MotionAimControl.hpp"
 #include "Rig.hpp"                // fp_weapon_actor -- the mag hide walks its components
@@ -524,7 +525,11 @@ void reload_engine_tick_begin(float dt, bool active) {
     // weapon, for the rest of the session after the first load made with the grip still closed. A dev build hid it: the
     // support grip zone's tube asks every tick there, so the block always cleared.
     if (s_load_grip_block && !holster_grip_held(g_cfg.aim_left_hand)) s_load_grip_block = false;
-    if (!active) { g_reload_weapon_off.store(false, std::memory_order_relaxed); return; }
+    if (!active) {
+        g_reload_weapon_off.store(false, std::memory_order_relaxed);
+        g_am_reload_busy.store(false, std::memory_order_relaxed);   // nobody else lowers it once am_tick stops running
+        return;
+    }
     // MANUAL RELOAD PER WEAPON, for the XInput hook: a weapon whose reload is the game's gets its button untouched.
     g_reload_weapon_off.store(reload_manual_available() && rw_manual_off(), std::memory_order_relaxed);
     // THE SNAPSHOT, FIRST (zonesnap). Before the reload state machine, before the rack, before

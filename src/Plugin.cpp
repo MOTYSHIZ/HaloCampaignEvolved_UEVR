@@ -15992,7 +15992,8 @@ public:
                                       mlx * mlx + mly * mly > 0.25f,
                                       g_cfg.reload_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.reload_mask) != 0,
                                       halo::melee_press_active());   // a swing's melee, not a button's
-            halo::melee_note_sent(g_cfg.melee_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.melee_mask) != 0);
+            // The Aim Frame's next-zoom press is the same button and no melee.
+            halo::melee_note_sent(!zoom_step_pending && g_cfg.melee_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.melee_mask) != 0);
         }
 
         // ---- THE PLAYER'S CONTROLLER LAYOUT (core/ControlsLayout, MCC VR parity). Everything above

@@ -470,6 +470,10 @@ int  am_chamber() { return s_am_have ? s_am.chamber() : -1; }
 int  am_loaded()  { return s_am_have ? s_am.loaded() : -1; }
 bool am_mag_this_tick(MagazineRead* out) { if (!s_am_have) return false; *out = s_am_mag; return true; }
 
+// THE WHOLE HIDDEN RELOAD, from the press to the game's reload ending: a melee would cut it off, so the off hand's punch
+// stands down for it (Gesture.cpp).
+std::atomic<bool> g_am_reload_busy{false};
+
 void am_forget_all(const char* why) {
     s_am.forget_all();
     s_am_have = false; s_am_datum = -1; s_am_mismatch = 0; s_shell_pending = 0;
@@ -478,6 +482,7 @@ void am_forget_all(const char* why) {
     s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0;
     s_am_shown_loaded = -1; s_am_shown_reserve = -1;
     g_am_block.store(false, std::memory_order_relaxed);
+    g_am_reload_busy.store(false, std::memory_order_relaxed);
     rg_show(-1.0f);
     // The counters go back to the game's count with it: this is also the path that runs when both
     // reload features are switched off, after which nothing would ever turn the presentation off.
@@ -541,10 +546,6 @@ void am_note_press() { s_am_press_at = now_ticks(); ++s_am_press_tries; }
 
 // The trigger, as the count sees it. Any thread.
 bool am_blocks() { return g_am_block.load(std::memory_order_relaxed); }
-
-// THE WHOLE HIDDEN RELOAD, from the press to the game's reload ending: a melee would cut it off, so the off hand's punch
-// stands down for it (Gesture.cpp).
-std::atomic<bool> g_am_reload_busy{false};
 
 void am_tick() {
     if (!reload_manual_available()) {
@@ -629,6 +630,8 @@ void am_tick() {
     // run its course (the Needle Rifle: refused at 1.98 s, taken at 2.02 s), while its magazine already says it can fire.
     // Two presses and a wait put the reload ~3.8 s late, into the player's next shots. So nothing is sent while the melee
     // plays, and then the press repeats until the game takes it.
+    // Nothing is repeated into a menu: the reload button means something else there.
+    const bool in_menu = host::g_plugin_state.in_menu->load(std::memory_order_relaxed);
     const long long melee_at = g_melee_sent_at.load(std::memory_order_relaxed);
     const bool melee_busy  = melee_at != 0 && nowt - melee_at < ms_to_ticks(700);
     const bool after_melee = melee_at != 0 && nowt - melee_at < ms_to_ticks(3500);
@@ -636,7 +639,7 @@ void am_tick() {
     const int  press_gap   = after_melee ? (std::max)(300, (net_is_coop() ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms) + 150) : 400;
     if (s_am_press_at != 0) {
         if (m.reloading) { s_am_press_at = 0; s_am_press_tries = 0; }
-        else if (!melee_busy && nowt - s_am_press_at > ms_to_ticks(press_gap) && !reload_press_active() && (m.can_fire || nowt - s_am_press_at > ms_to_ticks(2500))) {
+        else if (!in_menu && !melee_busy && nowt - s_am_press_at > ms_to_ticks(press_gap) && !reload_press_active() && (m.can_fire || nowt - s_am_press_at > ms_to_ticks(2500))) {
             // Not while the weapon is still coming up (a draw after a swap): the game takes no reload
             // until it can fire, so a press then is wasted (measured: the catch-up on a swap back).
             if (s_am_press_tries < press_tries && s_am.game_can_reload() && m.can_fire) {
@@ -656,8 +659,9 @@ void am_tick() {
     // (the rack sends the press), or a press waiting for the grab or the chambered shot.
     const bool press_due = reload_gestures_busy() || s_sl_press_pending || s_sl_press_due_at != 0 || reload_press_active();
     if (s_am.behind() == 0) s_am_catchups = 0;
-    else if (!press_due && !m.reloading && m.can_fire && s_am_press_at == 0 && !melee_busy &&
+    else if (!in_menu && !press_due && !m.reloading && m.can_fire && s_am_press_at == 0 && !melee_busy &&
              (nowt - s_am_catchup_at > ms_to_ticks(1500) || melee_at > s_am_catchup_at)) {
+        if (melee_at > s_am_catchup_at) s_am_catchups = 0;   // a melee cut the last one off: it was not refused
         s_am_catchup_at = nowt;
         if (s_am.game_can_reload() && s_am_catchups < 3) {
             ++s_am_catchups;
