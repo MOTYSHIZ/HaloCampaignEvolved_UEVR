@@ -519,8 +519,9 @@ local MORE_HINTS = {
     smoothdps      = { t = "slider", min = 30, max = 360, int = true },
     turnmode       = { t = "enum", items = { "Off (head only)", "Snap turn", "Smooth turn" }, values = { 0, 1, 2 } },
     heighttrim     = { t = "slider", min = -30, max = 30, needs = { "heightcal" } },
+    heightcap      = { t = "slider", min = -1, max = 60, int = true, needs = { "heightcal" } },
     heightmode     = { t = "choice", items = { "absolute", "seated", "eyes" },
-                       names = { "Standing: your real height", "Seated", "Eyes at Chief's eye height" }, needs = { "heightcal" } },
+                       names = { "Standing", "Seated", "Eyes at Chief's eye height" }, needs = { "heightcal" } },
     vehorbitrate   = { t = "slider", min = 30, max = 360, needs = { "vehaim" } },
     vehtp          = { t = "bool" },
     xrtextscale    = { t = "slider", min = 0.5, max = 2, needs = { "xrtext" } },
@@ -568,6 +569,7 @@ local MORE_LABELS = {
     roomscalerecenterwalkspeed = "Walking catch-up speed (cm per second)", aimwidgetscale = "Crosshair size", aimwidgetgain = "Crosshair brightness",
     snapdeg = "Snap turn angle (degrees)", smoothdps = "Smooth turn speed (degrees a second)",
     heightmode = "How you play", heighttrim = "Nudge your view height (cm)",
+    heightcap = "Highest view (cm above Chief's eyes)",
     heightcrouch = "Physical crouch: duck to crouch", heightstickcrouch = "Stick crouch lowers your view too",
     heightcrouchfrac = "Crouch line (share of your height; 0 = automatic)",
     vehaim = "Aim vehicles with your hand", vehtp = "Vehicle cameras", vehstick = "Right stick in a vehicle",
@@ -694,7 +696,7 @@ local TIPS = {
     handsmooth = "Your headset is never smoothed. Melee reads your hands unsmoothed unless you change that under Advanced.",
     cutscenesize = "It changes the screen's size only; a smaller screen looks further away, though it sits in the same place.",
     heightcal = "Calibrate height measures you again. In a seat, a ride or a cutscene your on-foot height is kept.",
-    heightmode = "Standing uses your real height above the floor. Seated lifts your view to Chief's height while you sit. "
+    heightmode = "Standing measures your head above the real floor. Seated lifts your view to Chief's height while you sit. "
               .. "Eyes at Chief's eye height uses the headset alone, for setups that report no floor.",
     heightcrouch = "Your standing height is measured while you stand still. Crouching with the stick pauses it until you stand up.",
     heightcrouchfrac = "0.8 crouches Chief at 80% of your standing height, or a little sooner (up to 85%) if heightcap lowers your view.",
@@ -762,6 +764,7 @@ local HELP = {
     heightcal = "Your view height follows your real head height, so ducking lowers it.",
     heightmode = "Seated raises your view to Chief's height. The Seated controls preset sets this, with roomscale and physical crouch off.",
     heighttrim = "Raise your view if it feels too low, or lower it if it feels too high.",
+    heightcap = "At 0, standing straight puts you at Chief's eyes, not above. View too low? Raise it, or set -1 for no limit: your own full height.",
     heightcrouch = "Duck in your room and Chief crouches, so he fits under things.",
     heightcrouchfrac = "How far you duck before Chief crouches.",
     heightstickcrouch = "When you crouch with the stick, your view goes down with Chief.",
@@ -1917,8 +1920,8 @@ local function draw_height_calibration()
                                 :gsub("^eyes head", "eye height mode, head")
                                 :gsub("needs absolute %+ a floor", "needs Standing and a floor")
                                 :gsub("held by heightleash", "kept above Chief's eyes (Lowest view, under Advanced)")
-                                :gsub("held by heightcap", "kept at Chief's eyes (Highest view, under Advanced)")
-                                :gsub("lowered (%d+) cm by heightcap", "lowered %1 cm to Chief's eyes (Highest view, under Advanced)")
+                                :gsub("held by heightcap", "kept at Chief's eyes (Highest view, on the Height page)")
+                                :gsub("lowered (%d+) cm by heightcap", "lowered %1 cm to Chief's eyes (Highest view, on the Height page)")
         print_text_block("Height: " .. hs)
     else
         print_text_block("Height: no reading yet (this version of the mod may not support the button yet)")
@@ -3637,7 +3640,7 @@ local function draw_presets(full)
     imgui.pop_id()
 end
 
-return { draw = draw_presets, num_of = num_of }
+return { draw = draw_presets, num_of = num_of, value = user_value }
 end)()
 local num_of = Presets.num_of
 
@@ -3699,6 +3702,18 @@ local function when_off(key)
     JUMP.why[f] = { key = key, on = false }
     return f
 end
+-- The two view height settings each work in one mode only: the nudge with the eye height mode, the highest view with
+-- Standing. Where the headset reports no floor, the plugin runs Standing as the eye height mode, and its status line
+-- says so; the row that works there is then the nudge.
+function JUMP.height_eyes()
+    if (height_status or ""):find("^eyes") ~= nil then return true end
+    return trim(tostring(Presets.value("heightmode") or "")):lower() == "eyes"
+end
+function JUMP.height_standing()
+    return not JUMP.height_eyes() and trim(tostring(Presets.value("heightmode") or "absolute")):lower() == "absolute"
+end
+JUMP.why[JUMP.height_eyes] = { key = "heightmode", value = 2 }
+JUMP.why[JUMP.height_standing] = { key = "heightmode", value = 0 }
 -- The dependency a condition tests, worded for the middle of a sentence: 'when "Turn style" is Smooth turn'.
 -- Fields of JUMP rather than locals of the chunk: the main chunk is at Lua's 200-local limit.
 function JUMP.why_clause(fn)
@@ -3708,7 +3723,8 @@ function JUMP.why_clause(fn)
     local name = e ~= nil and label_for(e) or w.key
     if w.value ~= nil then
         local h = HINTS[w.key]
-        local choice = h ~= nil and h.items ~= nil and h.items[w.value + 1] or tostring(w.value)
+        local names = h ~= nil and (h.names or h.items) or nil
+        local choice = names ~= nil and names[w.value + 1] or tostring(w.value)
         choice = tostring(choice):gsub("^%d+%s*%-%s*", "")
         return 'when "' .. name .. '" is ' .. choice
     end
@@ -4497,8 +4513,9 @@ local PAGES = {
     { id = "height", title = "Height",
       blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
       sections = {
-          { name = "Height", items = { ACT.height, "heightmode", "heighttrim" } } },
-      advanced = { { "Height", { "heightcal", "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
+          { name = "Height", items = { ACT.height, "heightmode", { key = "heightcap", show = JUMP.height_standing },
+                                       { key = "heighttrim", show = JUMP.height_eyes } } } },
+      advanced = { { "Height", { "heightcal", "heightsrc", "heightsample", "heightleash", "heightkey" } } } },
     { id = "weapons", title = "Weapons",
       blurb = "Holding, two-handed steadiness, zooming, melee, holsters and grenades.",
       sections = {
@@ -4975,6 +4992,7 @@ local KEYWORDS = {
     cutscenestay = "movie video cinema locked to headset follows my head decouple fixed still stay in place look around stuck to face",
     heightcal = "tall short floor",
     heightmode = "sit sitting chair couch sofa standing stand wheelchair", heighttrim = "taller shorter offset raise lower too low too high view height",
+    heightcap = "taller shorter too short too low raise lower view height eye level real height limit tall",
     heightcrouch = "duck ducking", aimwidgetscale = "bigger smaller larger reticle reticule dot",
     aimwidgetgain = "bright dim dark visible see glow reticle", aimreticule = "crosshair reticle dot",
     xrlayer = "crisp sharp blurry dim crosshair reticle", hudhide = "hud screen reticle",
