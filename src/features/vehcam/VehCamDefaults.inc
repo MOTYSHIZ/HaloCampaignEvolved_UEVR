@@ -231,20 +231,20 @@ R"vehcams(        { "name": "Cockpit", "type": "chase", "origin": "playerhead", 
       "defaultCamera": 0,
       "aimMarker": true,
       "cameras": [
-        { "name": "Follow", "type": "chase", "origin": "vehicle", "offset": [-1500, 0, 500], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
-          "tethering": [
-            { "name": "Untethered", "aimMarker": false },
-            { "name": "Tethered", "rotationTracking": ["yaw"] }
-          ] },
-        { "name": "Close Follow", "type": "chase", "origin": "vehicle", "offset": [-900, 0, 400], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
-          "tethering": [
-            { "name": "Untethered", "aimMarker": false },
-            { "name": "Tethered", "rotationTracking": ["yaw"] }
-          ] },
-        { "name": "Nose", "type": "chase", "origin": "vehicle", "offset": [900, 0, 0], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
+        { "name": "Cockpit", "type": "chase", "origin": "seat", "offset": [160, 0, 10], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
           "tethering": [
             { "name": "Untethered", "aimMarker": false },
             { "name": "Tethered", "rotationTracking": ["yaw", "pitch", "roll"] }
+          ] },
+        { "name": "Follow", "type": "chase", "origin": "vehicle", "offset": [-3000, 0, 900], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
+          "tethering": [
+            { "name": "Untethered", "aimMarker": false },
+            { "name": "Tethered", "rotationTracking": ["yaw"] }
+          ] },
+        { "name": "Close Follow", "type": "chase", "origin": "vehicle", "offset": [-2000, 0, 900], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
+          "tethering": [
+            { "name": "Untethered", "aimMarker": false },
+            { "name": "Tethered", "rotationTracking": ["yaw"] }
           ] }
       ]
     },
