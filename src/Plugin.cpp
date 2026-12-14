@@ -168,6 +168,10 @@
 #include "Hands.hpp"
 // The alternative arm driver. ArmDriver.hpp decides which of the two runs; only one ever does.
 #include "palettearm/PaletteArm.hpp"
+#include "palettearm/PaletteHook.hpp"
+#include "features/palettewpn/BlamPalette.hpp"
+#include "features/forcetube/ForceTube.hpp"
+#include "core/WeaponObject.hpp"
 #include "BlamAim.hpp"
 #include "BlamDrive.hpp"
 #include "HitTrace.hpp"
@@ -13076,6 +13080,15 @@ public:
         // The head-culling detours run on the game's own threads too: pass-through first, then out.
         stage("headcull_shutdown");
         headcull_shutdown();
+        // Every other detour of ours in the game's simulation DLL. The game unloads that DLL during process exit, and
+        // UEVR removes whatever hooks are still registered later than that: it then writes into memory that is gone.
+        stage("simulation DLL hooks");
+        halo::palettearm::palettehook_uninstall();
+        halo::blam_palette_release("teardown", nullptr, 0);
+        g_cfg.slide_hook = false;
+        halo::blam_capture_hook_tick();
+        g_cfg.force_tube = false;
+        halo::forcetube_tick();
         // The fault-name lookup thread only reads the exe; wait for it so no thread of ours outlives teardown.
         stage("fault_names_shutdown");
         fault_names_shutdown();
