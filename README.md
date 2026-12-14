@@ -73,10 +73,12 @@ appropriately.
 - **Head-relative movement** — push the stick where you look, walk where you look, independent of
   where the gun points. Snap turn supported.
 - **Roomscale** — walk around your play space and Chief walks with you, through the game's own
-  movement, so walls and collision still hold him. Your view height follows your real height, ducking
-  in the room crouches him, and your head is kept out of walls. If your view ends up beside Chief, it
-  slides back over him when you jump, start walking or walk with the stick. Calibrate height from the
-  in-game menu; each part can be switched off there.
+  movement, so walls and collision still hold him. Standing straight, you see from Chief's eyes, and
+  your view follows your head down from there. Ducking in the room crouches him, and your head is kept
+  out of walls. If your view ends up beside Chief, it slides back over him when you jump, start walking
+  or walk with the stick. Each part can be switched off in the in-game menu. Its **Height** page has
+  **Calibrate height**, and **Highest view** if you want to stand taller than him (`heightcap=-1` for
+  your full real height).
 - **Vehicles in VR** — your own cameras in every vehicle seat and turret (at your seat, at the
   Chief's head, or behind the vehicle; held level or turning with it), and you aim the vehicle with
   your hand. Every camera is yours to edit in `halo_vr_vehcams.json`. See
@@ -473,8 +475,11 @@ change — which is also what makes it the one file worth keeping a copy of acro
 the next launch), and that is a perfectly good place to be.
 
 **Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press both
-thumbsticks). With the UEVR build that comes with the mod, it opens on the **Halo VR** page. With any
-other UEVR, or if you have moved to another page, pick **Halo VR** at the bottom of the overlay's left
+thumbsticks). With the UEVR build that comes with the mod, one quick press of both thumbsticks opens it
+at once, and the next press closes it. Each press also recenters your view to the way you are looking.
+Both can be changed on the menu's **Controls** page, under **This menu**: hold the sticks to open it
+instead, or leave your view alone. With that build it opens on the **Halo VR** page. With any other
+UEVR, or if you have moved to another page, pick **Halo VR** at the bottom of the overlay's left
 column (under LuaLoader; if it isn't listed, tick **Show Advanced Options**). The menu also shows
 on your monitor while it is open, so you can use it there with the mouse and keyboard.
 

@@ -185,15 +185,20 @@ Three known causes:
    missing), so this is a known trade-off rather than a reason to switch.
 
 **My view is at the wrong height, or Chief crouches when I sit down.**
-Auto height (on by default) puts your view at your real head height above your real floor, and
-physical crouch crouches Chief whenever your head drops below about 80 to 85% of your standing
+Auto height (on by default) measures your head above your real floor. Standing straight puts your view
+at Chief's eyes, never above them, and your view follows your head down from there. Earlier releases
+used your full real height, which put most players above his eyes, so your view can be lower than you
+remember. Physical crouch crouches Chief whenever your head drops below about 80 to 85% of your standing
 height. Both assume you play standing, so sitting down reads as a crouch.
 
 - **Playing seated:** on the **Halo VR** menu, pick the **Seated** controls preset, or set **How you
   play** to **Seated** on the **Height** page (`heightmode=seated`), or untick **Physical
   crouch: duck to crouch** (`heightcrouch=0`).
-- **The height feels off:** press **Calibrate height** (beside the Auto height switch), close the
+- **The height feels off:** press **Calibrate height** (at the top of the **Height** page), close the
   menu, and stand up straight for a moment.
+- **The view is too low:** on the **Height** page, raise **Highest view** (`heightcap`, in game
+  centimetres above Chief's eyes). `heightcap=-1` takes the limit off and gives you your full real
+  height, as in earlier releases. It works while **How you play** is **Standing**.
 - **Switching between standing and seated mid-session:** change **How you play** to match, then
   calibrate again. Your standing height is only ever raised, never lowered, so a standing
   measurement still applies after you sit.
