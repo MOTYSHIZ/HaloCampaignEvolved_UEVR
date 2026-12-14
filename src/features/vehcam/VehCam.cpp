@@ -3293,7 +3293,11 @@ void vehcam_game_tick_vehicle() {
                     // round lands short of anything past it. On foot the same rule is harmless because
                     // the offset is only head-to-hand. So with no surface the aim runs PARALLEL to the
                     // hand's ray (a point 10 km out along it); with one, through the impact point as ever.
-                    const float aim_r = hitok ? range : 1000000.0f;
+                    // THE SERAPH MEETS THE HAND'S LINE AT 300 M INSTEAD. Its game camera sits 33 m back and 11 m up, so a
+                    // parallel aim passes 11 m from where you point at every distance, and leading a fighter is
+                    // exactly this case: the ray ahead of it hits nothing. Meeting at 300 m is nearer than parallel all
+                    // the way out to 600 m, and a fight is inside that.
+                    const float aim_r = hitok ? range : (veh_in_seraph() ? 30000.0f : 1000000.0f);
                     const Vec3 ta{o.x + d.x * aim_r, o.y + d.y * aim_r, o.z + d.z * aim_r};
 #if HALO_VR_DEV
                     if (g_cfg.veh_probe) aimframe_shot_probe();
