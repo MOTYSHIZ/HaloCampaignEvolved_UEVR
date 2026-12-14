@@ -186,6 +186,11 @@
 # centred on your forward gaze. Take effect live.
 #cutsceneup=-15
 #cutscenepitch=0
+# 1 = the cutscene screen is placed in front of you when a cutscene begins and then stays there, so
+# you can look around it. If you move well away from that spot, it comes back in front of you.
+# While UEVR's menu is open it follows your head.
+# 0 = it follows your head (default).
+#cutscenestay=0
 
 # ---- Main menu.
 # 1 = the main menu's screen stands still in front of where you were looking when it appeared, so you

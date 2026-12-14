@@ -8937,6 +8937,35 @@ void update() {
                 }
             }
 
+            // CUTSCENE SCREEN STAYS IN THE ROOM (cutscenestay) -> the layer, ON CHANGE. The layer does
+            // the placing (XrLayerAbi.h, set_mono_stay); this only says whether. Off while UEVR's own
+            // menu is open: UEVR aims its pointer at that menu from where it placed the quad itself,
+            // so the menu must be where UEVR thinks it is. A layer that cannot take the call (not up
+            // yet, or older than it) is asked again on the ~2 s poll and reported once.
+            {
+                static int  s_stay_sent   = -1;
+                static bool s_stay_warned = false;
+                const int want_stay = (g_cfg.cutscene_stay != 0 && !uevr_overlay_open()) ? 1 : 0;
+                if (tick > 300 && want_stay != s_stay_sent && (s_stay_sent >= 0 || (tick % 64) == 5)) {
+                    if (halo::xrbridge_set_mono_stay(want_stay != 0)) {
+                        // The overlay opening and closing flips this often; only the setting is news.
+                        static int s_stay_logged = -1;
+                        if (g_cfg.cutscene_stay != s_stay_logged) {
+                            s_stay_logged = g_cfg.cutscene_stay;
+                            API::get()->log_info("[Halo-CampE-UEVR] CUTSCENE screen %s -- applied by the API layer",
+                                                 g_cfg.cutscene_stay != 0 ? "STAYS in the room where a cutscene begins"
+                                                                          : "follows the head");
+                        }
+                        s_stay_sent = want_stay;
+                    } else if (g_cfg.cutscene_stay != 0 && !s_stay_warned) {
+                        s_stay_warned = true;
+                        API::get()->log_info("[Halo-CampE-UEVR] CUTSCENE screen cannot stay in the room (cutscenestay=1): "
+                                             "the layer is absent, gated off, or older than set_mono_stay -- it "
+                                             "follows the head");
+                    }
+                }
+            }
+
             // Comfort backstop, independent of the logic above: a VR-VISIBLE ACTUATOR MUST NEVER
             // BE ALLOWED TO OSCILLATE, whatever the upstream signal does. Engage is rate-limited
             // after any transition (release never is -- being stuck flat is far better than

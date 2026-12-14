@@ -79,6 +79,10 @@ bool xrbridge_set_mono_screen(float meters, float size);
 // The mode-6 quad placement: vertical shift (metres, head-local up; - lowers) and pitch (radians,
 // local right; - top toward viewer). Both 0 = shipped placement. Same append-and-size-check story.
 bool xrbridge_set_mono_place(float up_m, float pitch_rad);
+// The mode-6 screen stays in the room where it was placed when the cutscene began (true), or follows
+// the head (false); see HaloVrLayerApi::set_mono_stay. false returned = layer absent, gated off, or
+// too old to know the call: the screen follows the head.
+bool xrbridge_set_mono_stay(bool on);
 // One of the application's swapchains: its created size, the release count at its last release, and the
 // count when the previous xrEndFrame returned (see HaloVrLayerApi::swapchain_info). false = layer absent,
 // too old to know the call, or the swapchain is not in its table. Callable from the end-frame callback.
