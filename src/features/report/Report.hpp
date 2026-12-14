@@ -15,7 +15,8 @@
 //   state=busy | done | failed, then file=, path=, size=, why=
 //
 // Privacy, which the menu states before the button: every text file has the Windows user folder
-// (C:\Users\<name>) replaced by %USERPROFILE%. crash.dmp is a memory snapshot and cannot be cleaned,
+// (C:\Users\<name>) replaced by %USERPROFILE%, and the user name, the computer name and Steam or Xbox
+// account numbers replaced where they can be found. crash.dmp is a memory snapshot and cannot be cleaned,
 // which is why it is a separate tick.
 //
 // The packing runs on its own thread (it reads several megabytes of log): the game thread only

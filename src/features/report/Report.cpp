@@ -95,29 +95,182 @@ void replace_nocase(std::string& text, const std::string& what, const char* with
     text.swap(out);
 }
 
-// The Windows user folder, in every spelling a log or settings file writes it: with backslashes, with
-// forward slashes, with doubled backslashes (JSON), in UTF-8 and in the system code page.
+bool is_alnum_ascii(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+// Replace `what` wherever it stands as a whole word (no letter or digit on either side), without regard to
+// ASCII case. A name inside a longer word is left alone.
+void replace_word_nocase(std::string& text, const std::string& what, const char* with) {
+    if (what.size() < 4 || text.size() < what.size()) return;
+    std::string low_what = what;
+    for (char& c : low_what) c = lower_ascii(c);
+    const size_t with_len = strlen(with);
+    std::string out;
+    size_t i = 0, copied = 0;
+    const size_t last = text.size() - what.size();
+    while (i <= last) {
+        bool hit = lower_ascii(text[i]) == low_what[0];
+        for (size_t k = 1; hit && k < what.size(); ++k) hit = lower_ascii(text[i + k]) == low_what[k];
+        hit = hit && (i == 0 || !is_alnum_ascii(text[i - 1])) &&
+              (i + what.size() >= text.size() || !is_alnum_ascii(text[i + what.size()]));
+        if (!hit) { ++i; continue; }
+        out.append(text, copied, i - copied);
+        out.append(with, with_len);
+        i += what.size();
+        copied = i;
+    }
+    if (copied == 0) return;
+    out.append(text, copied, std::string::npos);
+    text.swap(out);
+}
+
+// Replace the folder name after "<drive>:\Users\" (any slash, single or doubled) with %USER%: another program's
+// path to a user folder, which may not be the profile this process runs under. Only where a slash ends the name
+// on the same line, so a sentence about "C:\Users" is not cut up.
+void replace_users_paths(std::string& text) {
+    static const char* const k_shared[] = { "public", "default", "default user", "all users", "%user%" };
+    std::string out;
+    size_t copied = 0;
+    for (size_t i = 2; i + 6 < text.size(); ++i) {
+        if ((text[i] != '\\' && text[i] != '/') || text[i - 1] != ':') continue;
+        size_t j = i;
+        while (j < text.size() && (text[j] == '\\' || text[j] == '/')) ++j;
+        if (j + 5 >= text.size()) break;
+        static const char k_users[] = "users";
+        bool is_users = true;
+        for (size_t k = 0; is_users && k < 5; ++k) is_users = lower_ascii(text[j + k]) == k_users[k];
+        if (!is_users || (text[j + 5] != '\\' && text[j + 5] != '/')) continue;
+        size_t name = j + 5;
+        while (name < text.size() && (text[name] == '\\' || text[name] == '/')) ++name;
+        size_t end = name;
+        while (end < text.size() && end - name <= 64 && text[end] != '\\' && text[end] != '/' && text[end] != '\r' &&
+               text[end] != '\n' && text[end] != '"' && text[end] != '<' && text[end] != '>' && text[end] != '|' &&
+               text[end] != '*' && text[end] != '?' && text[end] != ':')
+            ++end;
+        if (end >= text.size() || end == name || (text[end] != '\\' && text[end] != '/')) continue;
+        std::string low(text, name, end - name);
+        for (char& c : low) c = lower_ascii(c);
+        bool shared = false;
+        for (const char* s : k_shared) shared = shared || low == s;
+        if (shared) continue;
+        out.append(text, copied, name - copied);
+        out.append("%USER%");
+        copied = end;
+        i = end;
+    }
+    if (copied == 0) return;
+    out.append(text, copied, std::string::npos);
+    text.swap(out);
+}
+
+// Replace a run of exactly `total` digits that starts with `prefix` and has no digit on either side.
+void replace_id_digits(std::string& text, const char* prefix, size_t total, const char* with) {
+    const size_t plen = strlen(prefix);
+    if (text.size() < total) return;
+    std::string out;
+    size_t copied = 0;
+    for (size_t i = 0; i + total <= text.size(); ++i) {
+        if (text[i] != prefix[0] || (i > 0 && text[i - 1] >= '0' && text[i - 1] <= '9')) continue;
+        if (text.compare(i, plen, prefix) != 0) continue;
+        size_t n = 0;
+        while (i + n < text.size() && text[i + n] >= '0' && text[i + n] <= '9') ++n;
+        if (n != total) { i += n - 1; continue; }
+        out.append(text, copied, i - copied);
+        out.append(with);
+        copied = i + total;
+        i = copied - 1;
+    }
+    if (copied == 0) return;
+    out.append(text, copied, std::string::npos);
+    text.swap(out);
+}
+
+// A name that is safe to replace wherever it stands as a word: long enough, and not an everyday word that a log
+// would also use for something else.
+bool distinctive(const std::string& name) {
+    static const char* const k_common[] = { "user", "users", "admin", "administrator", "owner", "default", "public",
+        "guest", "desktop", "laptop", "windows", "steam", "xbox", "halo", "game", "games", "gamer", "gaming", "home",
+        "test", "player", "local", "system", "unknown", "none", "null", "true", "false" };
+    if (name.size() < 4) return false;
+    std::string low = name;
+    for (char& c : low) c = lower_ascii(c);
+    for (const char* c : k_common) if (low == c) return false;
+    return true;
+}
+
+// What is taken out of every text file in the report:
+//  - the Windows user folder, in every spelling a log or settings file writes it (backslashes, forward slashes,
+//    doubled backslashes as in JSON; UTF-8 and the system code page) -> %USERPROFILE%
+//  - the name after "<drive>:\Users\" in any other path -> %USER%
+//  - the Windows user name and the computer name as whole words, where distinctive -> %USERNAME%, %COMPUTERNAME%
+//  - the names of the game's per-account settings folders -> %ACCOUNT%
+//  - Steam account numbers (17 digits from 7656119) and Xbox account numbers (16 digits from 2533 or 2535)
+// A name written some other way (a nickname, a file name the player chose) is not found.
 struct Redactor {
-    std::vector<std::string> forms;
-    Redactor() {
-        wchar_t prof[MAX_PATH] = {};
-        if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH) == 0) return;
-        const std::wstring w = prof;
+    std::vector<std::string> forms;      // the user folder
+    std::vector<std::string> users;      // the user name
+    std::vector<std::string> computers;  // the computer name
+    std::vector<std::string> accounts;   // the game's per-account settings folders
+
+    static void add_once(std::vector<std::string>& list, const std::string& s) {
+        for (const std::string& e : list) if (e == s) return;
+        list.push_back(s);
+    }
+    static void add_name(std::vector<std::string>& list, const std::wstring& w) {
         for (const UINT cp : { (UINT)CP_UTF8, (UINT)CP_ACP }) {
             const std::string a = narrow(w, cp);
-            if (a.size() < 4) continue;
-            std::string fwd = a, dbl;
-            for (char& c : fwd) if (c == '\\') c = '/';
-            for (char c : a) { dbl.push_back(c); if (c == '\\') dbl.push_back('\\'); }
-            for (const std::string& f : { dbl, a, fwd }) {
-                bool have = false;
-                for (const std::string& e : forms) have = have || e == f;
-                if (!have) forms.push_back(f);
+            if (distinctive(a)) add_once(list, a);
+        }
+    }
+
+    Redactor() {
+        wchar_t prof[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH) != 0) {
+            const std::wstring w = prof;
+            for (const UINT cp : { (UINT)CP_UTF8, (UINT)CP_ACP }) {
+                const std::string a = narrow(w, cp);
+                if (a.size() < 4) continue;
+                std::string fwd = a, dbl;
+                for (char& c : fwd) if (c == '\\') c = '/';
+                for (char c : a) { dbl.push_back(c); if (c == '\\') dbl.push_back('\\'); }
+                for (const std::string& f : { dbl, a, fwd }) add_once(forms, f);
+            }
+            // The folder's own name: it can differ from the sign-in name.
+            const size_t slash = w.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) add_name(users, w.substr(slash + 1));
+        }
+        wchar_t name[256] = {};
+        if (GetEnvironmentVariableW(L"USERNAME", name, 256) != 0) add_name(users, name);
+        if (GetEnvironmentVariableW(L"COMPUTERNAME", name, 256) != 0) add_name(computers, name);
+
+        wchar_t local[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) != 0) {
+            WIN32_FIND_DATAW dir{};
+            const HANDLE h = FindFirstFileW((std::wstring(local) + L"\\Meteorite\\Saved\\Config\\*").c_str(), &dir);
+            if (h != INVALID_HANDLE_VALUE) {
+                do {
+                    if ((dir.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || dir.cFileName[0] == L'.') continue;
+                    // An account folder is a long id; the game's own folders beside it are short words.
+                    const std::string a = narrow(dir.cFileName);
+                    bool digit = false;
+                    for (char c : a) digit = digit || (c >= '0' && c <= '9');
+                    if (a.size() >= 8 && digit) add_once(accounts, a);
+                } while (FindNextFileW(h, &dir));
+                FindClose(h);
             }
         }
     }
+
     void clean(std::string& text) const {
         for (const std::string& f : forms) replace_nocase(text, f, "%USERPROFILE%");
+        replace_users_paths(text);
+        for (const std::string& a : accounts) replace_word_nocase(text, a, "%ACCOUNT%");
+        for (const std::string& u : users) replace_word_nocase(text, u, "%USERNAME%");
+        for (const std::string& c : computers) replace_word_nocase(text, c, "%COMPUTERNAME%");
+        replace_id_digits(text, "7656119", 17, "%STEAMID%");
+        replace_id_digits(text, "2533", 16, "%XBOXID%");
+        replace_id_digits(text, "2535", 16, "%XBOXID%");
     }
 };
 
@@ -558,7 +711,8 @@ void worker(Job job) {
     red.clean(facts);
     report += facts;
     report += "\r\nFILES IN THIS REPORT\r\n--------------------\r\n";
-    report += "The Windows user folder is written as %USERPROFILE% in every text file.\r\n";
+    report += "In every text file the Windows user folder is written as %USERPROFILE%, and the user name, the\r\n"
+              "computer name and Steam or Xbox account numbers are replaced where they could be found.\r\n";
     report += notes;
     report += "  modules.txt: every module loaded into the game\r\n";
     zip.add("report.txt", report);

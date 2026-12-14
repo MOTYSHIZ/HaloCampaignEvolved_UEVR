@@ -4306,8 +4306,9 @@ ACT.report = (function() local me; me = { id = "act:report", label = "Report a p
             dim_block("The game's own settings file (graphics and controls).")
             dim_block("A short description of this PC: Windows version, processor, memory, graphics card and driver, " ..
                       "the OpenXR runtime and layers, and the program files loaded into the game.")
-            dim_block("In every text file the path of your Windows user folder is written as %USERPROFILE%. " ..
-                      "No save games are included.")
+            dim_block("Taken out of every text file where it can be found: your Windows user folder and user " ..
+                      "name, your PC's name, and Steam or Xbox account numbers. A name written some other way " ..
+                      "can remain. No save games are included.")
             imgui.tree_pop()
         end
         local st = me.st
