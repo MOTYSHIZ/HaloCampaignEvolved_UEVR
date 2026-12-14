@@ -15041,7 +15041,17 @@ public:
                 // menu looks like from here whenever the left click landed a poll early. The tap therefore waits
                 // kTapGraceMs, and is dropped if the menu opens or the other stick click shows up in that time
                 // (UEVR passes the still-held clicks through again on the polls after its toggle).
-                if (g_cfg.bind_gswitch != 0 && !veh_controls_live(in_menu)) {
+                //
+                // THE LEFT STICK CLICK GIVES WAY. It is free only while the right stick sprints: with stick up as the
+                // d-pad shift, or not bound, the click is the game's only sprint. It also gives way to any other
+                // action bound to the same click, which a player chose and this binding did not.
+                const bool gswitch_yields = g_cfg.bind_gswitch == XINPUT_GAMEPAD_LEFT_THUMB
+                    && (g_cfg.map_rstick_up == 0 || stick_up_shift
+                        || g_cfg.bind_crouch == g_cfg.bind_gswitch || g_cfg.bind_melee == g_cfg.bind_gswitch
+                        || g_cfg.bind_reload == g_cfg.bind_gswitch || g_cfg.bind_equip == g_cfg.bind_gswitch
+                        || g_cfg.bind_scope == g_cfg.bind_gswitch || g_cfg.map_from == g_cfg.bind_gswitch
+                        || g_cfg.grenade_from == g_cfg.bind_gswitch);
+                if (g_cfg.bind_gswitch != 0 && !gswitch_yields && !veh_controls_live(in_menu)) {
                     static bool s_down = false, s_chord = false;
                     static ULONGLONG s_down_at = 0;
                     const WORD src = (WORD)g_cfg.bind_gswitch;

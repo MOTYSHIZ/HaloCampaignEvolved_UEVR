@@ -296,7 +296,7 @@ first time the layer loads into the game.
 | Right controller aim | Weapon aim (the game's aim follows it) |
 | Left stick | Move, relative to where you look |
 | Right stick **up** | Sprint (`mapdpadshift=1` makes right stick up the d-pad shift on the left stick again) |
-| Left stick **click** (tap) | Switch grenade, frag or plasma. Rebind it under Controls > Action buttons; `bindgswitch=0` makes the click sprint again |
+| Left stick **click** (tap) | Switch grenade, frag or plasma. Rebind it under Controls > Action buttons; `bindgswitch=0` makes the click sprint again. The click also stays sprint while right stick up is not (the "Fewer gestures" preset) |
 | Right stick left/right | Snap turn |
 | Hand **near your head** | Right stick becomes the d-pad (turning, crouch and sprint pause until you lower the hand):<br>**D-pad up** — Flashlight<br>**D-pad right** — Switch grenade<br>**D-pad left** — Equipment<br>**D-pad down (hold)** — Drop weapon |
 | Right stick **down** | Crouch |

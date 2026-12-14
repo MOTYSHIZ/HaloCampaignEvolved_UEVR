@@ -128,7 +128,8 @@
 # since sprint moved to right stick up. The button is taken from the game, and the game's own
 # Switch grenade is sent when you let go. Holding it, or pressing it together with the other
 # stick click (that opens the UEVR menu), sends nothing. Set to 0 to give the click back to the
-# game (sprint).
+# game (sprint). On the left stick click it also steps aside while right stick up is not sprint
+# (mapdpadshift=1 or maprstickup=0), and when another action uses that click.
 #bindgswitch=0x0040
 # Hold to turn the left stick into the d-pad. 0 = no button (reach for your head instead, or set
 # mapdpadshift=1 for right stick UP). A bound button works on its own, and while one is bound right
