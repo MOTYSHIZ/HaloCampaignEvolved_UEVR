@@ -543,7 +543,7 @@ for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 local MORE_LABELS = {
     dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause", pausechord = "Press Y+B together to pause",
     maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
-    bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
+    bindgswitch = "Switch grenade button", bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
     xrlayernav = "Sharp waypoints (drawn by the headset)", cutsceneup = "Cutscene screen height",
     cutscenepitch = "Cutscene screen tilt", reloadvr = "Manual reload",
     holster = "Holsters: reach over a shoulder to switch or stow", holstergren = "Grab grenades from chest pouches",
@@ -685,7 +685,7 @@ local TIPS = {
     reloadpresspartial = "Only matters when you drop a magazine with a round still in the chamber. At the seat, that round still fires while the magazine is out. At the drop, the wait after the seat is shortest.",
     reloadhintstyle = "With the outline alone, the words still show for anything that has nothing to outline.",
     zoomtaphold = "Off: the game's own zoom, zoomed only while the trigger is held. How short a tap is: Advanced, Tap length.",
-    handsmoothline = "Still shaky zoomed in? Raise the steadiness for that zoom level just below. A fast swing always gets through.",
+    handsmoothline = "Off: the line between your hands gets no steadying of its own, and the three steadiness values on the Weapons page do nothing. A fast swing always gets through.",
     roomscale = "Pushing your own stick always wins while you push it. Turn it off if you play seated or in a small space.",
     headblock = "\"With a sphere\" feels for walls all round your head; \"Only limit how far you lean\" never looks for walls.",
     hmdleash = "How far you can move freely before it follows is under Advanced.",
@@ -787,7 +787,7 @@ local HELP = {
     reloadring = "A thin ring round the crosshair fills while the game finishes its reload, so you know when you can fire.",
     reloadhaptic = "A buzz as the magazine drops out and as the new one goes home.",
     reloadhapticamp = "1 as designed, 2 doubles it, 0 turns it off.",
-    reloadholdfire = "The trigger does nothing until the new magazine is in. To still fire the round in the chamber, set the choice just below to At the seat. Off makes the reload for show only.",
+    reloadholdfire = "The trigger does nothing until the new magazine is in. To still fire the round in the chamber, set \"When the game's own reload starts\" (under Advanced) to At the seat. Off makes the reload for show only.",
     reloadpresspartial = "Only matters when you drop a magazine with a round still in the chamber.",
     reloadhidearms = "With the default arms your hands stay to hold the magazine until you pick a choice here yourself. Pick Never to keep them for good.",
     slidemarker = "Shows every grab zone (slide, magazine, the gun's well) as a see-through sphere, to set them by eye.",
@@ -1818,7 +1818,11 @@ local function draw_entry(entry, layer, opts)
         local tip = entry.desc
         if tip == nil or tip == "" then tip = lbl end
         if layer == "user" then tip = tidy_tip(plain_text(tip)) end
-        if layer == "user" and HELP[key] ~= nil then tip = TIPS[key] or "" end
+        if layer == "user" and HELP[key] ~= nil then
+            tip = TIPS[key] or ""
+            -- Under Advanced the help line is not drawn beneath the row, so the tooltip carries it.
+            if opts and opts.no_help then tip = HELP[key] .. ((tip ~= "") and (" " .. tip) or "") end
+        end
         -- A tooltip is a few lines to read in a headset, not the reference: past ~600 characters it stops at a
         -- sentence and points at the full text.
         if #tip > 600 then
@@ -1903,7 +1907,7 @@ end
 -- ADVANCED grouped by what each setting is about. Every key listed here, and every other setting the plugin lists
 -- under either feature, is drawn there and nowhere else; a setting of theirs not listed lands in Advanced > Other,
 -- so a key added later is never lost from the menu.
-local RELOAD_BASICS  = { "reloadring", "reloadringscale", "reloadringthick", "reloadhaptic", "reloadhapticamp", "reloadholdfire", "reloadpresspartial", "rackeject", "rackejectlose", "reloadprompts", "reloadhintstyle", "reloadhintturn", "reloadhidearms" }
+local RELOAD_BASICS  = { "reloadring", "reloadhaptic", "reloadholdfire", "rackeject", "rackejectlose", "reloadprompts", "reloadhintstyle", "reloadhidearms" }
 local RELOAD_MARKERS = { "slidemarker", "gripzonemarker", "slidemarkeralpha" }
 local RELOAD_ADVANCED = {
     { "Magazine", { "reloadseat", "reloadalign", "reloadlift", "reloadslidems", "reloadslidekeep", "reloadmagpick",
@@ -1911,10 +1915,11 @@ local RELOAD_ADVANCED = {
     { "Belt", { "reloadmagbelt", "reloadmagbeltrot", "reloadmagoffw", "reloadmagrad", "reloadroomanchor" } },
     { "Charge handle (slide, pump, cover)", { "chargehandleradius", "slidetravel", "shotpumpwait", "coverbuttonhand", "slideoff",
                     "slidezoneback", "slidepartrotaxis", "slidefire", "slidefireback", "slidefireentry" } },
-    { "Prompts", { "reloadpromptdelay", "reloadinsertdelay", "reloadpromptwidth", "reloadpromptlift", "reloadpromptalpha", "reloadpromptfade",
+    { "Prompts", { "reloadhintturn", "reloadpromptdelay", "reloadinsertdelay", "reloadpromptwidth", "reloadpromptlift", "reloadpromptalpha", "reloadpromptfade",
                    "reloadpromptfont", "reloadhintthick", "reloadhintalpha", "reloadhintglow", "reloadhintcolor" } },
-    { "Feel and sound", { "shotkick", "reloadhapticms", "reloadpumphapticms", "reloadrumblemute", "reloadringalpha", "reloadakmute", "reloadakmimic" } },
-    { "The game's reload underneath", { "reloadposefreeze", "reloadgunhold", "reloadgunholdms",
+    { "Reload ring", { "reloadringscale", "reloadringthick" } },
+    { "Feel and sound", { "reloadhapticamp", "shotkick", "reloadhapticms", "reloadpumphapticms", "reloadrumblemute", "reloadringalpha", "reloadakmute", "reloadakmimic" } },
+    { "The game's reload underneath", { "reloadpresspartial", "reloadposefreeze", "reloadgunhold", "reloadgunholdms",
                     "reloadgunholdramp", "reloadanimrate", "reloadresetholds" } },
     { "Each weapon's reload state", { "reloadstate", "reloadstatesave", "reloadstatehide", "reloadstatewaitms",
                     "reloadstatedrop", "reloadstatedeath", "reloadstatelevel" } },
@@ -3108,6 +3113,10 @@ local BIND_ROWS = {
     { key = "bindequip",     name = "Equipment",        def = "0x0004",
       builtin = "Left X only (through the swap above)",
       note = "Overshield or active camo. Also on left X. Unbound = left X only." },
+    { key = "bindgswitch",   name = "Switch grenade",   def = "0x0040",
+      builtin = "D-pad right (reach for your head)",
+      note = "Tap it to switch between frag and plasma grenades. Sprint is on right stick up.\n" ..
+             "Unbound = the left stick click is the game's own again (sprint)." },
     { key = "grenadefrom",   name = "Grenade",          def = "0x0000",
       builtin = "Left trigger, when one-handed",
       note = "The left grip belongs to the mod (the two-handed hold), so grenades moved.\n" ..
@@ -3358,7 +3367,7 @@ local SCHEME = {
     "turnmode", "snapdeg", "smoothdps", "turndz",
     -- Buttons: remaps, the mod's action buttons, and which button each action sends.
     "vrmapping", "maprstickup", "mapdpadshift", "maprstickdown", "mapfrom", "mapto", "rgripswallow", "rgripmask",
-    "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "binddpadshift",
+    "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "bindgswitch", "binddpadshift",
     "mapmenuback", "grenadefrom", "grenadeaction", "gripexclusive", "meleemask", "holsterswapmask", "holsterthrowmask",
     "holstergswitchmask", "reloadmask", "reloadgrip",
     -- Reaching for your head: the d-pad and the pause.
@@ -3551,7 +3560,8 @@ local function draw_presets(full)
             preset_ui.name = (active ~= nil and not active.builtin) and active.name or next_user_name()
             preset_ui.desc = (active ~= nil and not active.builtin) and active.desc or ""
         end
-        imgui.text("Save your controls as a preset")
+        -- Saving a preset is a rare job: its form stays folded until asked for, so the page opens on the controls.
+        if imgui.tree_node("Save your controls as a preset") then
         imgui.set_next_item_width(math.max(80, avail_w()))
         local c1, nv = imgui.input_text("##presetname", preset_ui.name, 0)
         if c1 then preset_ui.name = nv; preset_ui.confirm_delete = false end
@@ -3590,6 +3600,8 @@ local function draw_presets(full)
                   "on Vehicles. Never your calibration, crosshair or graphics. A saved preset keeps its values when " ..
                   "an update changes a default. Saved presets are files in the profile's data\\Controls Presets " ..
                   "folder: copy one to share it, and copy them out before a fresh install.")
+        imgui.tree_pop()
+        end
     end
     imgui.pop_id()
 end
@@ -4184,10 +4196,21 @@ ACT.uevr_win_screen = { id = "uevr:FrameworkConfig_MenuScreenScale", label = "Th
 ACT.uevr_hold = { id = "uevr:FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu",
                   notes = "Off: a quick press of both sticks opens this menu.",
                   draw = function()
-                      UI.uevr.toggle({ key = "FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu", ship = "true",
+                      UI.uevr.toggle({ key = "FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu", ship = "false",
                                        where = "on its FrameworkConfig page",
-                                       help = "On: press and hold both thumbsticks for a second to open this menu, so it " ..
-                                              "does not open by accident in a fight. Off: a quick press opens it." })
+                                       help = "Off (the default): a quick press of both thumbsticks opens and closes " ..
+                                              "this menu. On: hold them for a second to open it, if it opens by " ..
+                                              "accident in a fight." })
+                  end }
+-- Only the mod's own UEVR build recenters on the both-sticks press, so only there is there a switch for it.
+ACT.uevr_l3r3_recenter = { id = "uevr:FrameworkConfig_L3R3RecenterView", label = "Both sticks also recenter your view",
+                  notes = "Pressing both sticks to open or close this menu faces the game the way you are looking.",
+                  show = function() return UI.uevr.get("FrameworkConfig_L3R3RecenterView") ~= "" end,
+                  draw = function()
+                      UI.uevr.toggle({ key = "FrameworkConfig_L3R3RecenterView", label = "Both sticks also recenter your view", ship = "true",
+                                       where = "on its FrameworkConfig page",
+                                       help = "Pressing both thumbsticks to open or close this menu also faces the game " ..
+                                              "the way you are looking, so you never need the Recenter view button." })
                   end }
 -- Only the mod's own UEVR build folds its pages away, so only there is there anything to show.
 ACT.uevr_pages = { id = "uevr:FrameworkConfig_ShowUEVRSettings", label = "Show UEVR's own settings pages",
@@ -4264,24 +4287,24 @@ local PAGES = {
                                { key = "zoomtaphold", show = when_on("scopeframe") }, "reloadvr", "vehaim", ACT.height,
                                ACT.recenter } } } },
     { id = "comfort", title = "Comfort",
-      blurb = "Walls, steady hands, cutscenes and the main menu.",
+      blurb = "Your view, steady hands, walls and cutscenes.",
       sections = {
+          { name = "Your view", items = { ACT.recenter, ACT.uevr_world } },
+          { name = "Steady hands", items = { "handsmooth" } },
           { name = "Walls", items = { "headblock" } },
-          { name = "Steady hands", items = { "handsmooth", { key = "handsmoothhands", show = when_on("handsmooth") } } },
-          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } },
-          { name = "Main menu", items = { "menuscreen" } },
-          { name = "Your view", items = { ACT.recenter, ACT.uevr_world } } },
+          { name = "Cutscenes", items = { "cutscenesize", "cutsceneup" } } },
       advanced = {
           { "Walls", { "headblockradius" } },
-          { "Hand smoothing", { "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
+          { "Hand smoothing", { "handsmoothhands", "handsmoothposmin", "handsmoothposbeta", "handsmoothrotmin", "handsmoothrotbeta",
                                 "handsmoothdcut", "handsmoothmelee" } },
           { "Cutscenes", { "cutscenepitch" } },
+          { "Main menu", { "menuscreen" } },
 } },
     { id = "height", title = "Height",
       blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
       sections = {
-          { name = "Height", items = { "heightcal", ACT.height, "heightmode", "heighttrim" } } },
-      advanced = { { "Height", { "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
+          { name = "Height", items = { ACT.height, "heightmode", "heighttrim" } } },
+      advanced = { { "Height", { "heightcal", "heightsrc", "heightsample", "heightleash", "heightcap", "heightkey" } } } },
     -- As MCC VR's Controls page: the preset first, then the scheme's movement settings (turning, roomscale, crouch),
     -- then the buttons. The gestures' own settings stay on Weapons, Manual reload and Vehicles, and the preset says so.
     { id = "controls", title = "Controls",
@@ -4291,21 +4314,18 @@ local PAGES = {
           { name = "Turning", items = { "turnmode", { key = "snapdeg", show = when_turn(1) },
                                         { key = "smoothdps", show = when_turn(2) } } },
           { name = "Moving in your room", items = { "roomscale",
-                                                    { key = "hmdleash", show = function() return num_of("roomscale") == 0 end },
-                                                    { key = "roomscalerecenterjump", show = when_on("roomscale") },
-                                                    { key = "roomscalerecenterjumptime", show = function() return when_on("roomscale")() and when_on("roomscalerecenterjump")() end },
-                                                    { key = "roomscalerecenterstart", show = when_on("roomscale") },
-                                                    { key = "roomscalerecenterstarttime", show = function() return when_on("roomscale")() and when_on("roomscalerecenterstart")() end },
-                                                    { key = "roomscalerecenterwalk", show = when_on("roomscale") },
-                                                    { key = "roomscalerecenterwalkspeed", show = function() return when_on("roomscale")() and when_on("roomscalerecenterwalk")() end } } },
-          { name = "Crouching", items = { "heightcrouch", { key = "heightcrouchfrac", show = when_on("heightcrouch") },
-                                          "heightstickcrouch" } },
+                                                    { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
+          { name = "Crouching", items = { "heightcrouch" } },
           { name = "Action buttons", items = { ACT.binds } },
-          { name = "Buttons and gestures", items = { "maprstickup", "mapdpadshift", "dpadhead", "pausehead", "pausechord",
-                                                     "rgripswallow", "gripexclusive", "vrmapping" } },
-          { name = "This menu", items = { ACT.uevr_hold } } },
+          { name = "Buttons and gestures", items = { "maprstickup", "dpadhead", "pausehead", "pausechord" } },
+          { name = "This menu", items = { ACT.uevr_hold, ACT.uevr_l3r3_recenter } } },
       advanced = {
           { "Turning", { "turndz" } },
+          { "Roomscale: bringing your view back over Chief", { "roomscalerecenterjump", "roomscalerecenterjumptime",
+                              "roomscalerecenterstart", "roomscalerecenterstarttime", "roomscalerecenterwalk",
+                              "roomscalerecenterwalkspeed" } },
+          { "Crouching", { "heightcrouchfrac", "heightstickcrouch" } },
+          { "Buttons and gestures", { "rgripswallow", "gripexclusive", "vrmapping", "mapdpadshift" } },
           { "Roomscale", { "roomscalethrottle", "roomscalegain", "roomscalemin", "roomscaledz", "roomscalethrottleysign" } },
           { "The game camera when roomscale is off", { "hmdleashlat", "hmdleashvert" } },
           { "The d-pad by your head", { "dpadheadcm", "dpadheadhyst", "dpadheaddwell" } },
@@ -4319,15 +4339,14 @@ local PAGES = {
           { name = "Two-handed aiming", items = { "twohand", "grabguide" } },
           -- The per-zoom strengths show while hand smoothing and the two-handed line are both on (no new local:
           -- the chunk is at Lua's 200-local limit).
-          { name = "Two-handed steadiness", items = { "handsmoothline",
+          { name = "Two-handed steadiness", items = {
                 { key = "handsmoothlinestrength", show = function() return when_on("handsmooth")() and when_on("handsmoothline")() end },
                 { key = "handsmoothlinezoom1strength", show = function() return when_on("handsmooth")() and when_on("handsmoothline")() end },
                 { key = "handsmoothlinezoom2strength", show = function() return when_on("handsmooth")() and when_on("handsmoothline")() end } } },
           { name = "Zoom", items = { "scope", { key = "scopehold", show = when_off("scopeframe") }, "scopeframe",
                                      { key = "zoomtaphold", show = when_on("scopeframe") },
                                      { key = "scopeframesize", show = when_on("scopeframe") },
-                                     { key = "scopeframestrength", show = when_on("scopeframe") },
-                                     { key = "scopeframemono", show = when_on("scopeframe") } } },
+                                     { key = "scopeframestrength", show = when_on("scopeframe") } } },
           { name = "Melee", items = { "meleeswing", { key = "meleegrip", show = when_on("meleeswing") },
                                       { key = "meleeleft", show = when_on("meleeswing") } } },
           { name = "Holsters and grenades", items = { "holster", "holstergren",
@@ -4335,10 +4354,11 @@ local PAGES = {
           { name = "Taking out a weapon", items = { ACT.equipanim } } },
       advanced = {
           { "Two-handed aiming", { "twohandgrabms", "twohanddeny", "gripoffsets", "gripfixaim" } },
+          { "Two-handed steadiness", { "handsmoothline" } },
           { "Two-handed steadiness: let-go speed", { "handsmoothlinebeta", "handsmoothlinezoom1beta", "handsmoothlinezoom2beta" } },
           { "Grip guide", { "grabguidemode", "grabguider", "grabguideg", "grabguideb", "grabguidelabelcm",
                             "grabguidethick", "grabguidemin" } },
-          { "Zoom", { "zoomtapms", "scopeframehudwidth", "scopethresh", "xrlayerhidescope" } },
+          { "Zoom", { "scopeframemono", "zoomtapms", "scopeframehudwidth", "scopethresh", "xrlayerhidescope" } },
           { "Old lens zoom (only with Aim Frame Zoom off)", { "scopezoom", "scoperes", "scopediv", "scopeshape", "scopebright",
                             "scopecamroll", "scopecamlock", "scopeparent", "scopefpdepth", "xrlayerscopereticle",
                             "xrlayerscopereticlesize", "xrlayerscopereticledepth", "scopedist", "scopesize",
@@ -4356,15 +4376,15 @@ local PAGES = {
       blurb = "Drop the magazine, fetch a fresh one, rack the slide. Calibrate each weapon here.",
       draw = function() draw_reload_panel() end },
     { id = "reticle", title = "Crosshair and HUD",
-      blurb = "The crosshair, waypoints and text notes in front of you.",
+      blurb = "The crosshair, the game's HUD and menus, the notes in front of you, and this window.",
       sections = {
-          { name = "Crosshair", items = { "aimreticule", "xrlayer", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
-          { name = "Weapon display", items = { "hudreservescale" } },
-          { name = "Waypoints", items = { "xrlayernav" } },
-          { name = "Notes in front of you", items = { "xrtext", { key = "xrtextscale", show = when_on("xrtext") } } },
+          { name = "Crosshair", items = { "aimreticule", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
           { name = "The game's HUD and menus", items = { ACT.uevr_hud_dist, ACT.uevr_hud_size } },
+          { name = "Notes in front of you", items = { { key = "xrtextscale", show = when_on("xrtext") } } },
           { name = "This settings window", items = { ACT.uevr_win_dist, ACT.uevr_win_size, ACT.uevr_win_screen } } },
       advanced = {
+          { "Drawn by the headset", { "xrlayer", "xrlayernav" } },
+          { "Weapon display", { "hudreservescale" } },
           { "Crosshair placement", { "aimreticuletrace", "aimreticulemaxdist", "aimreticulesurfaceoff", "aimreticuledist" } },
           { "Crosshair size", { "aimreticuleminscale", "aimreticuleminscaledist", "aimreticulemaxscale" } },
           { "Crosshair steadiness", { "aimreticulesmoothms", "aimreticulesmoothctrlms" } },
@@ -4372,15 +4392,17 @@ local PAGES = {
           { "Stand-in ring (when the game's crosshair art cannot be read)", { "xrlayerringradius", "xrlayerringthick",
                                                                             "xrlayerringdot" } },
           { "Aim ring around the crosshair", { "aimmesh", "aimmeshscale", "aimmeshcr", "aimmeshcg", "aimmeshcb", "aimtexfile" } },
-          { "Notes", { "xrtextdist", "xrtextup", "xrtextright", "xrtextwidth", "xrtextfadein", "xrtexthold",
+          { "Notes", { "xrtext", "xrtextdist", "xrtextup", "xrtextright", "xrtextwidth", "xrtextfadein", "xrtexthold",
                        "xrtextfadeout", "xrtextbg" } } } },
     { id = "vehicles", title = "Vehicles",
       blurb = "Cameras, aiming and buttons in vehicle seats.",
       sections = {
-          { name = "Cameras", items = { "vehtp", "vehcamreadout", "vehcamhidebody" } },
+          { name = "Cameras", items = { "vehtp", "vehcamhidebody" } },
           { name = "Aiming", items = { "vehaim", "vehstick", "vehorbitrate", "vehmarker" } },
-          { name = "Seat buttons", items = { "vehseatgrip", "vehpassswap", "vehctrlclick" } } },
+          { name = "Seat buttons", items = { "vehseatgrip", "vehctrlclick" } } },
       advanced = {
+          { "Cameras", { "vehcamreadout" } },
+          { "Seat buttons", { "vehpassswap" } },
           { "View", { "vehorbitreturn", "vehcamrecenter", "vehcamrecenterpos", "vehcamresethold" } },
           { "Vehicle aim ring", { "vehmarkersize", "vehmarkerradius", "vehmarkerthick", "vehmarkerdot", "vehmarkercr",
                                   "vehmarkercg", "vehmarkercb", "vehmarkeralpha" } },
@@ -4798,6 +4820,7 @@ local KEYWORDS = {
     ["uevr:UI_Distance"] = "hud menu pause menu too close far near distance ui uevr",
     ["uevr:UI_Size"] = "hud menu pause menu too big too small bigger smaller ui uevr",
     ["uevr:UI_Framework_Distance"] = "settings window menu too close far near uevr overlay",
+    ["uevr:FrameworkConfig_L3R3RecenterView"] = "recenter recentre reset view facing forward thumbsticks l3 r3 menu open",
     ["uevr:UI_Framework_Size"] = "settings window menu too small bigger smaller text uevr overlay",
     ["uevr:FrameworkConfig_MenuScreenScale"] = "settings window menu too small tiny hard to read bigger text font monitor " ..
                                                "flat screen desktop 4k 1440p dpi scale uevr",
