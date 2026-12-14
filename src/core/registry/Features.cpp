@@ -319,7 +319,7 @@ const FeatureRow kFeatures[] = {
     // because the camera readout is the panel's main user.
     { "vehtp",        1, Tier::Stable, "", "Vehicle cameras",
       "Your own cameras in vehicles, listed per vehicle in halo_vr_vehcams.json: at your seat or behind the vehicle, level or turning and tilting with it. Left Y steps to the next camera, left X through its tethering modes (held still, or turning with the vehicle), and a short note in front of you says which.",
-      "vehcamhidebody,vehcamreadout,vehcamrecenter,vehcamrecenterpos,vehcamresethold,vehctrlclick,vehseatgrip,vehpassswap,vehmarker,vehmarkeralpha,vehmarkercb,vehmarkercg,"
+      "vehcamhidebody,vehcamreadout,vehcamrecenter,vehcamrecenterpos,vehcamresethold,vehctrlclick,vehseatgrip,vehpassswap,vehweaponswitch,vehmarker,vehmarkeralpha,vehmarkercb,vehmarkercg,"
       "vehmarkercr,vehmarkerdot,vehmarkerradius,vehmarkersize,vehmarkerthick,"
       "xrtext,xrtextbg,xrtextdist,xrtextfadein,xrtextfadeout,"
       "xrtexthold,xrtextright,xrtextscale,xrtextup,xrtextwidth",

@@ -112,11 +112,11 @@ void list_ships(const Vec3& o, const API::UObject* own) {
 
 } // namespace
 
-float veh_target_range(const Vec3& o, const Vec3& d, const API::UObject* own) {
+float veh_target_range(const Vec3& o, const Vec3& d, const API::UObject* own, float cone_deg) {
     static ULONGLONG s_listed = 0;
     const ULONGLONG now = GetTickCount64();
     if (s_listed == 0 || now - s_listed >= 1000) { s_listed = now; list_ships(o, own); }
-    float best_cos = std::cos(8.0f * 3.14159265f / 180.0f), range = 0.0f;
+    float best_cos = std::cos(cone_deg * 3.14159265f / 180.0f), range = 0.0f;
     const float of[3] = {o.x, o.y, o.z}, df[3] = {d.x, d.y, d.z};
     for (int i = 0; i < s_ship_n; ++i) {
         auto* w = s_ship[i].get();

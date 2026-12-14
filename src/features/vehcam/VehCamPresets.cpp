@@ -583,8 +583,8 @@ std::vector<std::string> add_later_entries(Table& t) {
             if (v.is_default) continue;
             if (lower(v.name) == lower(name)) named = true;
             for (const std::string& m : v.match)
-                for (const std::string& ours : src->match)
-                    if (!m.empty() && (ours.find(m) != std::string::npos || m.find(ours) != std::string::npos)) named = true;
+                for (const std::string& ours : src->match)   // against the whole actor name: "bp_seraph" matches it too
+                    if (!m.empty() && (("bp_" + ours + "_c").find(m) != std::string::npos || m.find(ours) != std::string::npos)) named = true;
         }
         if (named) continue;
         t.vehicles.push_back(*src);   // the order is free: the longest match wins, and "default" is a fallback

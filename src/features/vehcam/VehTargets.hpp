@@ -13,9 +13,9 @@
 namespace halo {
 
 // GAME thread. The distance along the ray (o, d; d unit length) at which it passes nearest to the ship or
-// turret you point most directly at; 0 = none within the cannon's own 8-degree assist cone and a kilometre. own =
-// the vehicle you fly, never answered. Lists the vehicles once a second through the engine's own class lookup (no walk
+// turret you point most directly at; 0 = none within cone_deg of the ray (the cannon's own assist cone is 8) and a
+// kilometre. own = the vehicle you fly, never answered. Lists the vehicles once a second through the engine's own class lookup (no walk
 // of the object array) and reads where each one is on every call.
-float veh_target_range(const Vec3& o, const Vec3& d, const uevr::API::UObject* own);
+float veh_target_range(const Vec3& o, const Vec3& d, const uevr::API::UObject* own, float cone_deg);
 
 } // namespace halo

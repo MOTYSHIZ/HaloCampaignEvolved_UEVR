@@ -1117,6 +1117,8 @@ bool seat_still_mine() {
     auto* objs = API::get()->get_uobject_array();
     if (objs == nullptr || s_seat.unit_idx < 0 || s_seat.unit_idx >= objs->get_object_count()
         || objs->get_object(s_seat.unit_idx) != s_seat.unit || IsBadReadPtr(s_seat.unit, sizeof(void*))) return false;
+    auto* uc = unit_class();   // a recycled slot can hold something else at the same address
+    if (uc == nullptr || !s_seat.unit->is_a(uc)) return false;
     SeatRow rows[16];
     const int n = (std::min)(read_seats(s_seat.unit, rows, 16), 16);
     API::UObject* me[2] = { uobject_slot_valid(s_seat.me) ? s_seat.me : nullptr, API::get()->get_local_pawn(0) };
@@ -2165,6 +2167,7 @@ bool s_in_ride = false;
 // The unflagged search: asks whether any vehicle near you lists you. True = one does (s_seat holds it).
 // `ticks` = ticks of stick mode without the flag. The wait between asks is 64 ticks, and a new walk is
 // spent only on the asks listed below: vehicles can stream in after the first.
+bool s_search_walked = false;   // the last walk was the search's: too old for a ride that starts with the flag
 bool unflagged_seat_search(uint32_t ticks) {
     static uint32_t s_wait = 0;
     if (ticks < 64) { s_wait = 0; return false; }
@@ -2172,6 +2175,7 @@ bool unflagged_seat_search(uint32_t ticks) {
         const uint32_t ask = ticks / 64u;
         if (ask == 1) s_wait = ride_scan_request(/*force_new=*/false);
         else if (ask == 4 || ask == 12 || ask == 30) s_wait = ride_scan_request(/*force_new=*/true);
+        if (s_wait != 0) s_search_walked = true;
     }
     if (s_wait != 0) {
         if (ride_scan_done() < s_wait) return false;
@@ -2807,7 +2811,10 @@ void vehcam_game_tick_vehicle() {
             g_tp_chassis_idx.store(-1, std::memory_order_relaxed);
             s_ch_tries = 1; s_ch_retry = 0; s_ch_seat_tries = 0;
             s_far_ticks = 0; s_far_repicks = 0;
-            s_ch_wait = ride_scan_request(/*force_new=*/false);
+            // A walk the search made answers the ride the search found. One that starts with the flag, after a scene,
+            // gets a walk of its own: its vehicle may have streamed in since.
+            s_ch_wait = ride_scan_request(/*force_new=*/s_search_walked && !halo::g_seat_vouched.load(std::memory_order_relaxed));
+            s_search_walked = false;
             g_veh_turn_yaw.store(0.0f, std::memory_order_relaxed);    // each ride starts facing its heading
         }
         if (sys && g_tp_chassis_ptr.load(std::memory_order_relaxed) == 0) {
@@ -3292,7 +3299,9 @@ void vehcam_game_tick_vehicle() {
                     const bool seraph = veh_in_seraph();
                     float ship_r = 0.0f;
                     if (seraph) {
-                        ship_r = g_cfg.veh_aim_ships ? veh_target_range(o, d, ch != nullptr ? ch->get_outer() : nullptr) : 0.0f;
+                        // With a surface under the crosshair a ship must be nearly on the line to win: 8 degrees is
+                        // 14 m at 100 m, and a passing fighter would pull the shots off the hull you point at.
+                        ship_r = g_cfg.veh_aim_ships ? veh_target_range(o, d, ch != nullptr ? ch->get_outer() : nullptr, hitok ? 4.0f : 8.0f) : 0.0f;
                         float want_r = 30000.0f;
                         if (hitok) {
                             const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
