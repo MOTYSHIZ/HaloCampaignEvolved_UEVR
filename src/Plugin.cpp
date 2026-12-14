@@ -187,6 +187,16 @@
 // BUMP THIS WITH THE RELEASE TAG -- CI publishes on `v*`, and the two are not linked automatically.
 #define HALO_VR_VERSION "0.9.0"
 
+// THE VERSION A PLAYER IS SHOWN (the menu window's title). Only the build CI makes from a release tag knows which
+// release it is: scripts\build.ps1 defines HALO_VR_TAGGED_BUILD there. Every other build sits somewhere between two
+// releases and must not claim to be one, so it shows no version at all.
+#ifndef HALO_VR_TAGGED_BUILD
+#define HALO_VR_TAGGED_BUILD 0
+#endif
+namespace halo {
+const char* shown_version() { return HALO_VR_TAGGED_BUILD ? HALO_VR_VERSION : ""; }
+} // namespace halo
+
 using namespace uevr;
 
 namespace {
