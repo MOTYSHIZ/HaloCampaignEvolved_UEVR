@@ -203,6 +203,30 @@ constexpr int XRLAYER_SLOT_PROMPT   = 14;
 
 constexpr int XRLAYER_SLOTS         = 15;
 
+// ---- POINTING AT THE GAME'S MENU SCREEN (features/menupointer) -----------------------------------
+//
+// The game's menus reach the player as a flat or curved layer UEVR submits. While asked to, the submit thread
+// finds that layer in the frame, meets it with a controller's aim pose at the frame's own display time, and
+// draws a ring where they meet: screen and hand from the same instant, so the ring never trails either.
+// The game thread only says which hand and whether to draw, and reads where the ring is.
+
+// GAME THREAD, every tick while wanted. `hand` is the physical one, 0 left, 1 right; below 0 = off. It lapses
+// by itself when it stops being said.
+void xrlayer_menu_point_want(int hand);
+
+// ANY THREAD. The ring: hidden, following the hand, or held at a place on the screen; `pressed` draws it smaller.
+enum class MenuRing : int { Hidden = 0, Follow = 1, Held = 2 };
+void xrlayer_menu_point_draw(MenuRing ring, float u, float v, bool pressed);
+
+// ANY THREAD. The newest answer. False = none in the last quarter second (no such layer, the controller is not
+// tracked, or this runtime cannot do it).
+struct XrMenuPoint {
+    bool  on_screen = false;
+    float u = 0.5f, v = 0.5f;   // 0..1, left to right and top to bottom
+    float aspect = 1.7778f;     // the screen's width over its height
+};
+bool xrlayer_menu_point(XrMenuPoint* out);
+
 // GAME THREAD. The reload ring's fill, 0..1, or below 0 to hide it. Atomics only; call it every tick
 // or on change. Drawn only while the reticule is noticed (it rides xrlayer_notice_reticule).
 void xrlayer_reload_ring(float fill);

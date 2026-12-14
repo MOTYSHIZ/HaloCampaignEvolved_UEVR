@@ -64,7 +64,9 @@
 #include "core/RoomTurn.hpp"        // UEVR's recenter turn: a device-relative quad goes room -> world here
 #include "core/WorldScale.hpp"      // cm per metre at the player's own scale, collapse-proof
 #include "core/XrDisplayTime.hpp"
+#include "core/MenuPointMath.hpp"   // pointing at the game's menu screen
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -635,6 +637,7 @@ struct Cell {
 };
 inline int32_t cell_h(const Cell& c) { return (c.h > 0) ? c.h : c.dim; }
 Cell g_cell[XRLAYER_SLOTS]{};
+Cell g_point_cell{};   // the menu pointer's ring: not a slot, since no tick poses it (menu_point_step)
 
 // ---- THE TEXT PANEL (slot 11) ---------------------------------------------------------------------
 //
@@ -1332,6 +1335,26 @@ void generate_ring(uint8_t* out, int dim, size_t stride, float r, float g, float
     }
 }
 
+// The menu pointer: a white ring with a dot in it, each edged in black so it reads on a bright menu as well as a
+// dark one. Greys only, so the swapchain's channel order does not matter. Premultiplied, like every cell.
+void generate_pointer(uint8_t* out, int dim, size_t stride) {
+    const float c = (float)dim * 0.5f - 0.5f;
+    const float ring = (float)dim * 0.36f, half = (float)dim * 0.045f, dot = (float)dim * 0.07f;
+    const float edge = (float)dim * 0.045f;
+    const auto cover = [](float outside) { return outside <= -0.5f ? 1.0f : (outside >= 0.5f ? 0.0f : 0.5f - outside); };
+    for (int y = 0; y < dim; ++y) {
+        for (int x = 0; x < dim; ++x) {
+            const float d = std::sqrt(((float)x - c) * ((float)x - c) + ((float)y - c) * ((float)y - c));
+            const float outside = (std::min)(std::fabs(d - ring) - half, d - dot);   // px outside the white
+            const uint8_t white = (uint8_t)(cover(outside) * 255.0f + 0.5f);
+            const uint8_t alpha = (uint8_t)(cover(outside - edge) * 255.0f + 0.5f);
+            uint8_t* p = out + (size_t)y * stride + (size_t)x * 4;
+            p[0] = p[1] = p[2] = (std::min)(white, alpha);
+            p[3] = alpha;
+        }
+    }
+}
+
 // The reticule's FALLBACK ring: thickness and dot are PLAYER-TUNABLE. This ring is what the player
 // looks through whenever the game's own crosshair art cannot be resolved, so a fat band hides a lot of
 // scene (reported 2026-09-19: "this ring blocks so much of the view"). A dot of 0 still draws the faint
@@ -1650,6 +1673,10 @@ bool fill_upload(float r, float g, float b, float a) {
         generate_ring(tex.data() + ((size_t)cv.y * g_sc_w + cv.x) * 4, cv.dim, (size_t)g_sc_w * 4,
                       g_cfg.veh_marker_cr, g_cfg.veh_marker_cg, g_cfg.veh_marker_cb, g_cfg.veh_marker_alpha,
                       g_is_bgra, g_cfg.veh_marker_radius, g_cfg.veh_marker_thick, g_cfg.veh_marker_dot);
+    }
+    if (g_point_cell.dim > 0) {
+        generate_pointer(tex.data() + ((size_t)g_point_cell.y * g_sc_w + g_point_cell.x) * 4, g_point_cell.dim,
+                         (size_t)g_sc_w * 4);
     }
     // THE GUIDE'S CELL, filled from the same staging pass. It is a generated shape like the
     // fallback ring, not captured art, so it belongs here rather than anywhere near XrSource --
@@ -2016,7 +2043,7 @@ constexpr D3D12_RESOURCE_STATES ENGINE_SRC_COLOR =
 // Every upstream instrument said "healthy", because every upstream stage WAS healthy. The one
 // question none of them asked is whether the pixels the quad points at survived the frame.
 bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool guide_cell, bool text_cell,
-               bool vehaim_cell, bool reload_cell, bool prompt_cell) {
+               bool vehaim_cell, bool reload_cell, bool prompt_cell, bool point_cell) {
     if (dst == nullptr || g_list == nullptr || g_queue == nullptr) return false;
 
     // Pick this frame's allocator and wait ONLY if the GPU has not finished what that allocator
@@ -2079,7 +2106,8 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
     // vehicle-facing marker's while it is posed, the reload ring's and the reload prompt's while they show.
     // Every generated cell that can be posed must be a term here: the CopyResource above has just written
     // the captured atlas, in which that cell is empty, so a cell left out is submitted as a clear quad.
-    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell || reload_cell || prompt_cell) {
+    if (src == nullptr || ring_cell0 || guide_cell || text_cell || vehaim_cell || reload_cell || prompt_cell ||
+        point_cell) {
         const UINT row_pitch = (g_sc_w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
                                ~(UINT)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
 
@@ -2136,6 +2164,8 @@ bool blit_into(ID3D12Resource* dst, ID3D12Resource* src, bool ring_cell0, bool g
             if (reload_cell) lay_back(g_cell[XRLAYER_SLOT_RELOAD]);
             // The reload prompt, on the text panel's terms: only while one is posed.
             if (prompt_cell) lay_back(g_cell[XRLAYER_SLOT_PROMPT]);
+            // The menu pointer's ring: only while it is drawn.
+            if (point_cell) lay_back(g_point_cell);
         }
     }
 
@@ -2718,6 +2748,7 @@ bool compute_pose(const Vec3& world_pos, const Vec3& cam_pos,
 // cells get submitted, never the atlas shape. Nothing a live key does reshapes this now.
 void build_atlas_layout() {
     for (auto& c : g_cell) c = Cell{};
+    g_point_cell = Cell{};
 
     // Cell 0 -- the reticule, at the widget's own draw size so its render target can be presented
     // 1:1. Same read as before slots existed.
@@ -2853,6 +2884,20 @@ void build_atlas_layout() {
             break;
         }
         if (g_cell[XRLAYER_SLOT_RELOAD].dim <= 0) logf("no slack in the atlas for the reload ring's cell -- it will not present.");
+    }
+
+    // THE MENU POINTER'S CELL: the same slack once more, the first free 64 px square of it. No room = no pointer.
+    {
+        constexpr int PD = 64;
+        for (int y = 0; y + PD <= g_ret_dim && g_point_cell.dim <= 0; y += PD) {
+            for (int x = g_ret_dim; x + PD <= w && g_point_cell.dim <= 0; x += PD) {
+                bool clear = true;
+                for (const Cell& a : g_cell)
+                    clear = clear && (a.dim <= 0 || x >= a.x + a.dim || a.x >= x + PD || y >= a.y + cell_h(a) || a.y >= y + PD);
+                if (clear) g_point_cell = Cell{(int32_t)x, (int32_t)y, (int32_t)PD};
+            }
+        }
+        if (g_point_cell.dim <= 0) logf("no slack in the atlas for the menu pointer's ring -- no pointing at menus.");
     }
 
     // THE TEXT PANEL'S ROW (slot 11), laid UNDER everything above -- so every existing cell keeps its
@@ -3838,6 +3883,133 @@ void dev_list_note(const XrFrameEndInfo* info, const XrCompositionLayerBaseHeade
 }
 #endif
 
+// ============================================================================================
+// Pointing at the game's menu screen (XrLayer.hpp, xrlayer_menu_point_*)
+// ============================================================================================
+//
+// Two words cross between the threads, each written whole: what the game thread wants, and where the hand
+// points. Times are GetTickCount64, and an answer or a wish that stops being renewed lapses on its own, so
+// neither side can be left acting on the other's last word.
+std::atomic<int>      g_point_hand{-1};
+std::atomic<uint64_t> g_point_hand_ms{0};
+std::atomic<uint64_t> g_point_ring{0};   // u16 v16 | pressed << 32 | MenuRing << 33
+std::atomic<uint64_t> g_point_at{0};     // u16 v16 | on_screen << 32 | (ms & 0x7fffffff) << 33; 0 = never
+std::atomic<float>    g_point_aspect{1.7778f};
+constexpr uint64_t kPointWishMs = 1000, kPointAnswerMs = 250;
+
+uint64_t point_pack(float u, float v) {
+    const auto f = [](float x) { return (uint64_t)(menupoint::clamp01(x) * 65535.0f + 0.5f); };
+    return f(u) | (f(v) << 16);
+}
+menupoint::Uv point_unpack(uint64_t w) {
+    return {(float)(w & 0xffff) / 65535.0f, (float)((w >> 16) & 0xffff) / 65535.0f};
+}
+
+// The game's screen in this frame's list. The first quad or cylinder is UEVR's layer for the game's own UI; its
+// overlay, when there is one, comes after it, and nothing is wanted while that is open.
+bool point_find_screen(const XrFrameEndInfo* info, menupoint::Screen* out, XrSpace* space) {
+    const auto pose = [out](const XrPosef& p) {
+        out->pos = {p.position.x, p.position.y, p.position.z};
+        out->rot = {p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w};
+    };
+    for (uint32_t i = 0; i < info->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr) continue;
+        if (base->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            const auto* q = reinterpret_cast<const XrCompositionLayerQuad*>(base);
+            pose(q->pose);
+            out->curved = false;
+            out->width  = q->size.width;
+            out->height = q->size.height;
+        } else if (base->type == XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {
+            const auto* c = reinterpret_cast<const XrCompositionLayerCylinderKHR*>(base);
+            pose(c->pose);
+            out->curved = true;
+            out->radius = c->radius;
+            out->angle  = c->centralAngle;
+            out->height = c->aspectRatio > 0.01f ? c->radius * c->centralAngle / c->aspectRatio : 0.0f;
+        } else {
+            continue;
+        }
+        *space = base->space;
+        return base->space != XR_NULL_HANDLE && menupoint::usable(*out);
+    }
+    return false;
+}
+
+XrCompositionLayerQuad g_point_quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+
+// SUBMIT THREAD, every frame. One atomic load while nothing is wanted. True = g_point_quad is to be submitted.
+bool menu_point_step(const XrFrameEndInfo* info) {
+    const int hand = g_point_hand.load(std::memory_order_relaxed);
+    static menupoint::Steady s_steady;
+    static int64_t s_last_time = 0;
+    if (hand < 0) { s_last_time = 0; return false; }
+    const uint64_t now = GetTickCount64();
+    if (now - g_point_hand_ms.load(std::memory_order_relaxed) > kPointWishMs) { s_last_time = 0; return false; }
+
+    static bool s_said_hand = false, s_said_screen = false;
+    const XrSpace ray = xrbridge_hand_space((uint32_t)hand, /*kind=aim*/ 0u);
+    if (g_point_cell.dim <= 0 || g_xr.locate_space == nullptr || ray == XR_NULL_HANDLE) {
+        if (!s_said_hand) {
+            s_said_hand = true;
+            logf("menu pointer: cannot point here yet (ring cell %d px, xrLocateSpace %s, %s controller %s)",
+                 g_point_cell.dim, g_xr.locate_space != nullptr ? "ok" : "missing", hand == 0 ? "left" : "right",
+                 ray != XR_NULL_HANDLE ? "ok" : "missing");
+        }
+        return false;
+    }
+    menupoint::Screen screen;
+    XrSpace space = XR_NULL_HANDLE;
+    if (!point_find_screen(info, &screen, &space)) return false;
+    if (!s_said_screen) {
+        s_said_screen = true;
+        logf("menu pointer: the game's screen is a %s layer, %.2f m high, %.2f wide for its height",
+             screen.curved ? "curved" : "flat", screen.height, menupoint::aspect(screen));
+    }
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    constexpr XrSpaceLocationFlags kNeed = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(g_xr.locate_space(ray, space, info->displayTime, &loc)) || (loc.locationFlags & kNeed) != kNeed) return false;
+
+    const menupoint::Qt q{loc.pose.orientation.x, loc.pose.orientation.y, loc.pose.orientation.z, loc.pose.orientation.w};
+    menupoint::Uv at;
+    const bool on = menupoint::hit(screen, {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z},
+                                   menupoint::rotate(q, {0.0f, 0.0f, -1.0f}), 0.03f, &at);
+    const float shape = menupoint::aspect(screen);
+    if (on) {
+        const float dt = s_last_time != 0 ? (float)((double)(info->displayTime - s_last_time) * 1.0e-9) : 0.0f;
+        s_last_time = info->displayTime;
+        at = s_steady.step(at, dt, shape);
+        g_point_aspect.store(shape, std::memory_order_relaxed);
+    } else {
+        s_last_time = 0;
+    }
+    g_point_at.store(point_pack(at.u, at.v) | ((uint64_t)(on ? 1 : 0) << 32) | ((now & 0x7fffffffull) << 33),
+                     std::memory_order_release);
+
+    const uint64_t ring = g_point_ring.load(std::memory_order_acquire);
+    const auto kind = (MenuRing)((ring >> 33) & 3);
+    if (kind == MenuRing::Hidden || (kind == MenuRing::Follow && !on)) return false;
+    if (kind == MenuRing::Held) at = point_unpack(ring);
+    const bool pressed = ((ring >> 32) & 1) != 0;
+
+    menupoint::V3 pos;
+    menupoint::Qt rot;
+    menupoint::place(screen, at, 0.01f, &pos, &rot);   // 1 cm proud of the screen, as UEVR stacks its own
+    const float size = screen.height * (pressed ? 0.034f : 0.045f);
+    g_point_quad = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    g_point_quad.layerFlags    = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    g_point_quad.space         = space;
+    g_point_quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    g_point_quad.subImage.swapchain        = g_swapchain;
+    g_point_quad.subImage.imageRect.offset = {g_point_cell.x, g_point_cell.y};
+    g_point_quad.subImage.imageRect.extent = {g_point_cell.dim, g_point_cell.dim};
+    g_point_quad.pose.position    = {pos.x, pos.y, pos.z};
+    g_point_quad.pose.orientation = {rot.x, rot.y, rot.z, rot.w};
+    g_point_quad.size = {size, size};
+    return true;
+}
+
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
     if (info == nullptr || out == nullptr) return 0;
@@ -4068,6 +4240,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     }
 #endif
 
+    // The menu pointer is worked out here, with nothing of ours needing to be up: at the main menu it is alone.
+    const bool point_ring = !eye_frame && menu_point_step(info);
+
     struct Draw { int slot; float ang; int prio; };
     Draw draw[XRLAYER_SLOTS];
     int  n_draw = 0;
@@ -4157,7 +4332,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         draw[n_draw].prio = sn.prio;
         ++n_draw;
     }
-    if (n_draw == 0) return 0;
+    if (n_draw == 0 && !point_ring) return 0;
 
     // ---- the ring fall-back counter, on the EDGE only ----
     //
@@ -4165,7 +4340,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // lost it" are different events and only the second is a fall-back. Counting the first would
     // put ringfalls=1 in the state line of every session where the source simply never resolved --
     // a number that means "the crosshair flickered" reporting something else entirely.
-    if (from_atlas) {
+    if (from_atlas && n_draw > 0) {
         static bool was_stale = false;
         if (ret_stale && !was_stale) {
             g_ring_falls.fetch_add(1, std::memory_order_relaxed);
@@ -4195,7 +4370,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         }
         was_stale = ret_stale;
     }
-    g_showing_ring.store(ret_stale || !from_atlas, std::memory_order_relaxed);
+    if (n_draw > 0) g_showing_ring.store(ret_stale || !from_atlas, std::memory_order_relaxed);
 
     // ---- THE LAYER BUDGET. Queried, never assumed; UEVR's own usage read from the frame ----
     //
@@ -4218,6 +4393,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     uint32_t budget = our_layer_budget(info->layerCount, m.budget);
     if (budget > out_capacity) budget = out_capacity;
     if (budget == 0) return 0;   // nothing acquired, so nothing to release
+    if (point_ring) --budget;    // its place is taken first: it is what the player is steering by
 
     // DROP ORDER: priority first (0 = the reticule, never dropped), then LARGEST APPARENT SIZE
     // first, so what goes is the furthest/smallest -- one comparison expressing both. Insertion
@@ -4250,7 +4426,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // budget: a frame without room for its parked quads submits the list as before.
     bool keep = false;
     XrSwapchainSubImage keep_sub{};
-    if (owns_mode && g_frame_keep_places.load(std::memory_order_relaxed)) {
+    if (owns_mode && n_draw > 0 && g_frame_keep_places.load(std::memory_order_relaxed)) {
         bool pane_listed = false;
         for (uint32_t k = 0; k < n_use; ++k) pane_listed = pane_listed || draw[k].slot == XRLAYER_SLOT_PANE;
         const uint32_t n_app = app_quad_count(info);
@@ -4367,7 +4543,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                              g_cell[XRLAYER_SLOT_PROMPT].dim > 0;
     const bool need_copy  = from_atlas || (idx < g_image_dirty.size() && g_image_dirty[idx]);
     if (need_copy && idx < g_images.size()) {
-        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell, reload_cell, prompt_cell) &&
+        if (blit_into(g_images[idx], atlas, ring_cell0, guide_cell, text_cell, vehaim_cell, reload_cell, prompt_cell,
+                      from_atlas && point_ring) &&
             idx < g_image_dirty.size()) {
             g_image_dirty[idx] = false;
         }
@@ -4771,6 +4948,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         }
     }
 
+    // The menu pointer, over everything: it lies on the game's screen, which may cover any of the above.
+    if (point_ring && n_ours < out_capacity) out[n_ours++] = (const XrCompositionLayerBaseHeader*)&g_point_quad;
+
 #if HALO_VR_DEV
     if (g_dev_list_track) dev_list_note(info, out, n_ours, presented.frame, fv_eye_frame);
 #endif
@@ -5052,6 +5232,27 @@ bool xrlayer_text_set(const uint8_t* rgba, int w, int h, uint64_t t0_ms,
     g_text_t0.store(t0_ms != 0 ? t0_ms : 1, std::memory_order_relaxed);
     // RELEASE LAST: the submit thread reads the generation first, then the timing and the pixels.
     g_text_gen.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
+void xrlayer_menu_point_want(int hand) {
+    g_point_hand_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    g_point_hand.store(hand, std::memory_order_relaxed);
+}
+
+void xrlayer_menu_point_draw(MenuRing ring, float u, float v, bool pressed) {
+    g_point_ring.store(point_pack(u, v) | ((uint64_t)(pressed ? 1 : 0) << 32) | ((uint64_t)ring << 33),
+                       std::memory_order_release);
+}
+
+bool xrlayer_menu_point(XrMenuPoint* out) {
+    const uint64_t w = g_point_at.load(std::memory_order_acquire);
+    if (w == 0 || ((GetTickCount64() - (w >> 33)) & 0x7fffffffull) > kPointAnswerMs) return false;
+    const menupoint::Uv at = point_unpack(w);
+    out->on_screen = ((w >> 32) & 1) != 0;
+    out->u = at.u;
+    out->v = at.v;
+    out->aspect = g_point_aspect.load(std::memory_order_relaxed);
     return true;
 }
 
@@ -7034,6 +7235,7 @@ void xrlayer_shutdown() {
     // The atlas layout goes with the swapchain it sized. Leaving stale cells behind would let a
     // slot accept a source against a rectangle of an image that no longer exists.
     for (auto& c : g_cell) c = Cell{};
+    g_point_cell = Cell{};
     g_sc_w = g_sc_h = 0;
     g_ret_dim = g_nav_dim = 0;
     g_max_layers = 0;

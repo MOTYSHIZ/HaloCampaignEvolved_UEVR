@@ -142,6 +142,7 @@
 #include "features/vehcam/VehCam.hpp"   // veh_cam_next_prev() / veh_cam_mode_next(): left Y / left X in a vehicle
 #include "features/vehcam/VehCamSelect.hpp"   // vehcam_presets_init/poll: halo_vr_vehcams.json
 #include "features/menuscreen/MenuScreen.hpp"   // menuscreen_init, menuscreen_holding
+#include "features/menupointer/MenuPointer.hpp"   // menupointer_on_message
 #include "core/reload/ReloadEngine.hpp"         // reload_weapons_init/poll: halo_vr_reloads.json
 #include "core/reload/ReloadPrompt.hpp"         // reload_prompt_frame: a hint riding the drawn gun, re-placed per frame
 #include "AimTrace.hpp"
@@ -13160,6 +13161,7 @@ public:
         if (msg == WM_CLOSE || msg == WM_QUIT || msg == WM_DESTROY) {
             plugin_teardown(msg == WM_CLOSE ? "WM_CLOSE" : (msg == WM_QUIT ? "WM_QUIT" : "WM_DESTROY"));
         }
+        halo::menupointer_on_message(hwnd, msg, wparam);
         return true;   // never swallow: the game must still process its own exit
     }
 
