@@ -10,6 +10,7 @@
 #include "Config.hpp"
 #include "core/Services.hpp"
 #include "Markers.hpp"                 // g_view_base_yaw
+#include "core/RoomTurn.hpp"           // UEVR's recenter turn: the walk and the credit cross room <-> world
 #include "Math.hpp"
 #include "MotionAimControl.hpp"        // read_control_rotation, g_stick_mode_active
 #include "Rig.hpp"                     // g_rig_parent, call_ret_vec3
@@ -434,11 +435,13 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
             if (have_eye && s_rs_have_prev && rs_drove && s_rs_cmd_mag > 0.0f && dt > 0.0f) {
                 // UE cm -> ROOM metres: this delta is credited to the origin, which lives in the room.
                 const float ex = (eye.x - s_rs_prev_eye.x) * cm_to_room, ey = (eye.y - s_rs_prev_eye.y) * cm_to_room;
-                // World -> room: undo the view-lock yaw, then UE (x fwd, y right) -> VR (x right, z back).
+                // World -> room: undo the view-lock yaw, then UE (x fwd, y right) -> VR (x right, z back), then
+                // take UEVR's recenter turn back out: the origin this is credited to is a raw play-area point.
                 const float vy = halo::g_view_base_yaw.load() * DEG2RAD;
                 const float rx =  ex * std::cos(vy) + ey * std::sin(vy);
                 const float ry = -ex * std::sin(vy) + ey * std::cos(vy);
-                eye_room_x = ry; eye_room_z = -rx;
+                const Vec3 er = room_unturned(Vec3{ry, 0.0f, -rx});
+                eye_room_x = er.x; eye_room_z = er.z;
                 // CREDIT = THIS TICK'S EYE DELTA, SIGNED AND MAGNITUDE-CAPPED. Two wrong versions
                 // preceded this: a zero-floored projection counted only jitter's positive half and
                 // credited 5-10x the real travel (the origin slid toward the head while the body
@@ -563,9 +566,11 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
                         if (fm > 1.0e-4f) { mag = (fm > 1.0f) ? 1.0f : fm; ux_r_f = s_fx / fm; uz_r_f = s_fz / fm; }
                         else { ux_r_f = ux_r; uz_r_f = uz_r; }
                     }
-                    // Room (x right, z back) -> UE room (x fwd = -z, y right = x) -> world by view yaw -> aim frame.
+                    // Room (x right, z back) -> UEVR's recenter turn -> UE room (x fwd = -z, y right = x) -> world by
+                    // view yaw -> aim frame. Without the turn the body walks off at the recentered angle to the head.
                     const float vy2 = halo::g_view_base_yaw.load() * DEG2RAD;
-                    const float ux = -uz_r_f, uy = ux_r_f;
+                    const Vec3 ud = room_turned(Vec3{ux_r_f, 0.0f, uz_r_f});
+                    const float ux = -ud.z, uy = ud.x;
                     const float wx = ux * std::cos(vy2) - uy * std::sin(vy2);
                     const float wy = ux * std::sin(vy2) + uy * std::cos(vy2);
                     const float ay2 = (float)cy_ * DEG2RAD;

@@ -61,6 +61,7 @@
 #include "FrameView.hpp"         // which frame is being presented, on our UEVR build
 #include "core/dev/SwitchTiming.hpp"
 #include "core/config/CfgRead.hpp"
+#include "core/RoomTurn.hpp"        // UEVR's recenter turn: a device-relative quad goes room -> world here
 #include "core/WorldScale.hpp"      // cm per metre at the player's own scale, collapse-proof
 #include "core/XrDisplayTime.hpp"
 
@@ -5777,8 +5778,9 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
         // DEVICE-RELATIVE: the point rides a tracked device (a controller), rebuilt from that device's pose READ NOW.
         // A frame anchored to anything the game tick moves (the rig: posed from the hand only on the tick) steps at the
         // tick rate while the hand moves; the controller's own pose is as fresh as this frame. The point goes from the
-        // device's frame into the room, then from the head into the world exactly as room_to_world does it (forward =
-        // -room z, right = room x, up = room y, turned by the view base), so walking and turning cancel as well.
+        // device's frame into the room, then from the head into the world exactly as room_to_world does it (UEVR's
+        // recenter turn, then forward = -room z, right = room x, up = room y, turned by the view base), so walking and
+        // turning cancel as well.
         if (g_tgt_devrel[s].load(std::memory_order_acquire)) {
             Vec3 dp{}, hp{};
             Quat dq{}, hq{};
@@ -5804,9 +5806,10 @@ void xrlayer_note_eye(int eye_index, const Vec3& eye_pos, const Vec3& mono_view_
                     }
                 }
                 const double cm = (double)uevr_cm_per_metre_cached();
-                const double lx = -((double)dp.z + rl.z - hp.z) * cm;
-                const double ly = ((double)dp.x + rl.x - hp.x) * cm;
-                const double lz = ((double)dp.y + rl.y - hp.y) * cm + (double)g_dev_up[s].load(std::memory_order_relaxed);
+                const Vec3 rd = room_turned(Vec3{dp.x + rl.x - hp.x, dp.y + rl.y - hp.y, dp.z + rl.z - hp.z});
+                const double lx = -(double)rd.z * cm;
+                const double ly = (double)rd.x * cm;
+                const double lz = (double)rd.y * cm + (double)g_dev_up[s].load(std::memory_order_relaxed);
                 const double D2R = 0.01745329252;
                 const double p = (double)g_vb_pitch.load(std::memory_order_relaxed) * D2R;
                 const double y = (double)g_vb_yaw.load(std::memory_order_relaxed) * D2R;
