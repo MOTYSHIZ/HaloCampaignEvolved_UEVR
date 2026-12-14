@@ -7937,6 +7937,27 @@ void update() {
         }
     }
 
+    // ---- UEVR'S AIM METHOD STAYS ON GAME: the mod steers the game's own aim, and any other method steers it too.
+    //
+    // Stock UEVR switches Game and Head when both sticks are held for a second with its menu open, unless
+    // FrameworkConfig_L3R3LongPress is on, and saves the result with its other settings. The profile ships that off so
+    // a short press opens the menu, which leaves the switch live for anyone who keeps holding.
+    // Looked at once a second, written only when it is not Game. Not under the kill switch.
+    if (g_cfg.enabled) {
+        static uint32_t s_last_look = 0;
+        static bool s_looked = false;
+        if (!s_looked || tick - s_last_look >= 32) {
+            s_looked = true;
+            s_last_look = tick;
+            const auto method = API::VR::get_aim_method();
+            if (method != API::VR::AimMethod::GAME) {
+                API::VR::set_aim_method(API::VR::AimMethod::GAME);
+                API::get()->log_info("[Halo-CampE-UEVR] AIMMETHOD: UEVR's aim method was %d -- set back to Game (holding "
+                                     "both sticks with UEVR's menu open switches it)", (int)method);
+            }
+        }
+    }
+
     features_stale_rig_guard();
 
     features_game_tick_before_leash();
