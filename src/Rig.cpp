@@ -5,6 +5,7 @@
 #include "MotionAimControl.hpp"  // get_pose(), g_turn_offset -- the frozen bore capture works in the aim frame
 #include "TwoHandAim.hpp"        // two_hand_bend_orientation -- the aim frame must swing with the rig
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -167,6 +168,41 @@ static void note_resolved_rig(API::UObject* rig) {
     if (rig != nullptr && g_rig_track.ptr != rig) g_rig_track.set(rig);
 }
 
+static bool is_fp_weapon_class(const std::wstring& cn) {
+    return cn.find(L"_FP_") != std::wstring::npos && cn.find(L"WeaponActor") != std::wstring::npos;
+}
+
+// The first-person weapon hanging off `rig`, read from the rig's own list of attached components: each
+// child's outer is the actor that made it. A handful of entries, against ~296k in the object array.
+// false = the list could not be read, which says nothing about the weapon. true with *weapon null = the
+// hands are empty.
+static bool weapon_on_rig(API::UObject* rig, API::UObject** weapon) {
+    *weapon = nullptr;
+    auto* kids = rig->get_property_data<FRawArrayRO>(L"AttachChildren");
+    if (kids == nullptr || IsBadReadPtr(kids, sizeof(FRawArrayRO))) return false;
+    if (kids->num < 0 || kids->num > 4096) return false;
+    if (kids->num == 0) return true;
+    auto** elems = reinterpret_cast<API::UObject**>(kids->data);
+    if (elems == nullptr || IsBadReadPtr(elems, sizeof(void*) * (size_t)kids->num)) return false;
+    for (int32_t i = 0; i < kids->num; ++i) {
+        if (!uobject_slot_valid(elems[i])) continue;
+        auto* actor = elems[i]->get_outer();
+        if (!uobject_slot_valid(actor) || !is_fp_weapon_class(class_name_of(actor))) continue;
+        if (rig_through_weapon(actor) == rig) { *weapon = actor; return true; }
+    }
+    return true;
+}
+
+static void note_fp_weapon(API::UObject* weapon, int32_t index) {
+    // A DIFFERENT weapon actor means the HUD has been rebuilt around it -- a swap, a respawn, a pickup.
+    // That rebuild makes the game a FRESH flat crosshair while we are still hosting the old widget, so
+    // both end up on screen. Nothing else re-checks for that: the hosting window is armed once when a
+    // widget is taken and has long expired by the time a weapon changes. Arming here rather than polling
+    // keeps the reticle's object-array pass event-driven.
+    if (g_fp_weapon.get() != weapon) reticle_arm_stray_check();
+    g_fp_weapon.set_at(weapon, index);
+}
+
 // Stick mode's core signal (see Rig.hpp). Read-only walk; a live g_fp_weapon is left untouched.
 bool fp_weapon_route_alive() {
     auto* w = g_fp_weapon.get();
@@ -221,35 +257,51 @@ API::UObject* rig_tracked_component() {
 }
 
 API::UObject* resolve_rig() {
-    // ---- FAST PATH. The sweep below is a full object-array walk with a class-name string built
-    // per object, and it ran unconditionally every ~2 s even with a perfectly good rig already
-    // resolved -- one of the periodic-microstutter suspects. Re-deriving through the cached weapon
-    // actor is O(1) and reaches the SAME rig by the SAME attachment walk.
+    // ---- FAST PATH. Re-deriving through the cached weapon actor is O(1) and reaches the SAME rig by
+    // the SAME attachment walk as the full object-array sweep at the bottom.
     //
     // Safe against a weapon swap, which creates a new actor: if the old one is gone, recycled, or
-    // no longer attached to the rig, every check below fails and we fall through to the sweep.
+    // no longer attached to the rig, every check below fails and the pawn's rig is asked instead.
     // Safe against a stale-but-attached one too -- the rig is the PAWN's component and does not
     // change when the gun does, so the derived answer is still correct. Pawn changes (level load,
     // respawn) clear g_rig_component and re-resolve from scratch on the next tick.
+    static ULONGLONG s_sweep_at = 0, s_sweep_wait = 0;
     if (g_cfg.rig_fast) {
         if (auto* w = g_fp_weapon.get()) {
-            const std::wstring cn = class_name_of(w);
-            if (cn.find(L"_FP_")       != std::wstring::npos &&
-                cn.find(L"WeaponActor") != std::wstring::npos) {
-                if (auto* rig = rig_through_weapon(w)) { note_resolved_rig(rig); return rig; }
+            if (is_fp_weapon_class(class_name_of(w))) {
+                if (auto* rig = rig_through_weapon(w)) { note_resolved_rig(rig); s_sweep_wait = 0; return rig; }
             }
         }
-        g_fp_weapon.reset();   // handle is no good; the sweep re-establishes it
+        g_fp_weapon.reset();   // handle is no good; the lookup below re-establishes it
+
+        // ---- NO KNOWN WEAPON: ask the pawn's own rig what hangs from it. A swap finds the new gun here,
+        // and empty hands -- a vehicle seat, the campaign's opening -- are answered for good. The sweep
+        // finds nothing in that state however often it runs, and it cost ~26 ms about once a second for
+        // the whole ride. Scoped to the live local pawn's component list, so a pooled corpse from a
+        // previous life is not reachable.
+        if (auto* rig = component_on_pawn(kRigClass)) {
+            API::UObject* weapon = nullptr;
+            if (weapon_on_rig(rig, &weapon)) {
+                if (weapon != nullptr) note_fp_weapon(weapon, uobject_slot_index(weapon));
+                note_resolved_rig(rig);
+                s_sweep_wait = 0;
+                return rig;
+            }
+        }
+
+        // What is left is a pawn with no rig (the main menu, a level load) or a build whose lists cannot be
+        // read. The sweep below stays for those, backing off from 1 s to 16 s: it may find nothing for
+        // minutes, and each go is a dropped frame. The pawn is still asked on every call.
+        const ULONGLONG now = GetTickCount64();
+        if (s_sweep_wait != 0 && now < s_sweep_at) return nullptr;
+        s_sweep_wait = s_sweep_wait == 0 ? 1000 : (std::min)(s_sweep_wait * 2, (ULONGLONG)16000);
+        s_sweep_at = now + s_sweep_wait;
     }
 
     auto* arr = API::get()->get_uobject_array();
     if (arr == nullptr) return nullptr;
 
-    // The fast path above is O(1) and handles steady play. This is the fallback, and during a
-    // LEVEL LOAD it is what runs: there is no weapon actor to derive from yet, so every attempt
-    // falls through here. Measured at 65-78 ms a sweep, 12-14 sweeps per 600-tick window --
-    // 406 ms and 443 ms of game-thread stall in two consecutive windows, the largest single
-    // contributor to load-time hitching.
+    // THE FALLBACK SWEEP, and all there is with rigfast=0. 22-78 ms each, the most during a level load.
     std::unordered_map<const void*, std::wstring> name_of_class;
 
     const int32_t n = arr->get_object_count();
@@ -273,19 +325,9 @@ API::UObject* resolve_rig() {
         if (cls != nullptr && obj == cls->get_class_default_object()) continue;
 
         if (auto* par = rig_through_weapon(obj)) {
-            // A DIFFERENT weapon actor means the HUD has been rebuilt around it -- a swap, a
-            // respawn, a pickup. That rebuild makes the game a FRESH flat crosshair while we are
-            // still hosting the old widget, so both end up on screen. Nothing else re-checks for
-            // that: the hosting window is armed once when a widget is taken and has long expired
-            // by the time a weapon changes.
-            //
-            // Arming here rather than polling keeps the object-array sweep event-driven. It costs
-            // one extra sweep per weapon change, not a standing 100-125 ms poll.
-            if (g_fp_weapon.get() != obj) reticle_arm_stray_check();
-
-            // Remember the ROUTE, with its array slot, so the next call can skip this sweep.
-            g_fp_weapon.set_at(obj, i);
+            note_fp_weapon(obj, i);   // the ROUTE, with its array slot, so the next call can skip this sweep
             note_resolved_rig(par);
+            s_sweep_wait = 0;
             return par;
         }
     }
@@ -303,10 +345,9 @@ API::UObject* resolve_rig() {
     // reachable at all -- the same property that makes the weapon walk trustworthy, obtained a
     // different way.
     //
-    // Deliberately AFTER the sweep, never before it. The sweep is what establishes g_fp_weapon,
-    // and that handle is what the fast path, the pivot derivation and the reticle re-arm all run
-    // on. Short-circuiting to the pawn would leave the weapon handle permanently unset, so picking
-    // a gun up would never be noticed and the unarmed state would never end.
+    // Reached only when the rig's own list could not be read (or rigfast=0), so it must stay AFTER the
+    // sweep: taking the pawn's rig without having looked for a weapon would leave the weapon handle
+    // permanently unset, picking a gun up would never be noticed and the unarmed state would never end.
     if (auto* rig = component_on_pawn(kRigClass)) {
         note_resolved_rig(rig);
         return rig;

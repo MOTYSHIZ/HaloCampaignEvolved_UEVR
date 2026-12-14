@@ -3074,8 +3074,8 @@ struct Config {
     float stick_dz    = 0.0f;   // software deadzone re-imposed in stick mode; 0 = none
 
     // ---- RIG RESOLUTION FAST PATH ----------------------------------------------------------
-    // 1 = re-derive the rig through a CACHED first-person weapon actor, falling back to the full
-    //     object-array sweep whenever that handle fails to produce a rig.
+    // 1 = re-derive the rig through a CACHED first-person weapon actor, else read the weapon off the
+    //     pawn's own rig; the full object-array sweep is left for a pawn without one, and backs off.
     // 0 = full sweep every time (the original behaviour, kept for A/B).
     //
     // The invariant from Rig.cpp is preserved either way: the rig is still reached THROUGH a live
