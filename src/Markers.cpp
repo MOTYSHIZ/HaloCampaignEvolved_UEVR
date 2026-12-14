@@ -181,11 +181,8 @@ void marker_show(API::UObject* comp, bool show) {
 // _cached read, because the render pass (markers_render_place) calls this off the game thread.
 Vec3 room_to_world(const Vec3& room, const Vec3& hmd_room) {
     if (Vec3 anchored{}; features_room_to_world(room, hmd_room, &anchored)) return anchored;
-    const float cm = uevr_cm_per_metre_cached();
-    const Vec3 d = room_turned(Vec3{room.x - hmd_room.x, room.y - hmd_room.y, room.z - hmd_room.z});
-    const Vec3 rel_ue{-d.z * cm, d.x * cm, d.y * cm};
-    const Quat yawq = rotator_to_quat(0.0f, g_view_base_yaw.load(std::memory_order_relaxed), 0.0f);
-    const Vec3 w = quat_rotate(yawq, rel_ue);
+    const Vec3 w = room_map_out(Vec3{room.x - hmd_room.x, room.y - hmd_room.y, room.z - hmd_room.z}, uevr_rotation_offset(),
+                                g_view_base_yaw.load(std::memory_order_relaxed), uevr_cm_per_metre_cached());
     return Vec3{g_cam_x.load(std::memory_order_relaxed) + w.x,
                 g_cam_y.load(std::memory_order_relaxed) + w.y,
                 g_cam_z.load(std::memory_order_relaxed) + w.z};
