@@ -4196,10 +4196,21 @@ ACT.uevr_win_screen = { id = "uevr:FrameworkConfig_MenuScreenScale", label = "Th
 ACT.uevr_hold = { id = "uevr:FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu",
                   notes = "Off: a quick press of both sticks opens this menu.",
                   draw = function()
-                      UI.uevr.toggle({ key = "FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu", ship = "true",
+                      UI.uevr.toggle({ key = "FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu", ship = "false",
                                        where = "on its FrameworkConfig page",
-                                       help = "On: press and hold both thumbsticks for a second to open this menu, so it " ..
-                                              "does not open by accident in a fight. Off: a quick press opens it." })
+                                       help = "Off (the default): a quick press of both thumbsticks opens and closes " ..
+                                              "this menu. On: hold them for a second to open it, if it opens by " ..
+                                              "accident in a fight." })
+                  end }
+-- Only the mod's own UEVR build recenters on the both-sticks press, so only there is there a switch for it.
+ACT.uevr_l3r3_recenter = { id = "uevr:FrameworkConfig_L3R3RecenterView", label = "Both sticks also recenter your view",
+                  notes = "Pressing both sticks to open or close this menu faces the game the way you are looking.",
+                  show = function() return UI.uevr.get("FrameworkConfig_L3R3RecenterView") ~= "" end,
+                  draw = function()
+                      UI.uevr.toggle({ key = "FrameworkConfig_L3R3RecenterView", label = "Both sticks also recenter your view", ship = "true",
+                                       where = "on its FrameworkConfig page",
+                                       help = "Pressing both thumbsticks to open or close this menu also faces the game " ..
+                                              "the way you are looking, so you never need the Recenter view button." })
                   end }
 -- Only the mod's own UEVR build folds its pages away, so only there is there anything to show.
 ACT.uevr_pages = { id = "uevr:FrameworkConfig_ShowUEVRSettings", label = "Show UEVR's own settings pages",
@@ -4307,7 +4318,7 @@ local PAGES = {
           { name = "Crouching", items = { "heightcrouch" } },
           { name = "Action buttons", items = { ACT.binds } },
           { name = "Buttons and gestures", items = { "maprstickup", "dpadhead", "pausehead", "pausechord" } },
-          { name = "This menu", items = { ACT.uevr_hold } } },
+          { name = "This menu", items = { ACT.uevr_hold, ACT.uevr_l3r3_recenter } } },
       advanced = {
           { "Turning", { "turndz" } },
           { "Roomscale: bringing your view back over Chief", { "roomscalerecenterjump", "roomscalerecenterjumptime",
@@ -4809,6 +4820,7 @@ local KEYWORDS = {
     ["uevr:UI_Distance"] = "hud menu pause menu too close far near distance ui uevr",
     ["uevr:UI_Size"] = "hud menu pause menu too big too small bigger smaller ui uevr",
     ["uevr:UI_Framework_Distance"] = "settings window menu too close far near uevr overlay",
+    ["uevr:FrameworkConfig_L3R3RecenterView"] = "recenter recentre reset view facing forward thumbsticks l3 r3 menu open",
     ["uevr:UI_Framework_Size"] = "settings window menu too small bigger smaller text uevr overlay",
     ["uevr:FrameworkConfig_MenuScreenScale"] = "settings window menu too small tiny hard to read bigger text font monitor " ..
                                                "flat screen desktop 4k 1440p dpi scale uevr",

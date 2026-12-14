@@ -472,7 +472,7 @@ change — which is also what makes it the one file worth keeping a copy of acro
 **Deleting it resets every setting to the built-in defaults** (a fresh template regenerates on
 the next launch), and that is a perfectly good place to be.
 
-**Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press and hold both
+**Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press both
 thumbsticks). With the UEVR build that comes with the mod, it opens on the **Halo VR** page. With any
 other UEVR, or if you have moved to another page, pick **Halo VR** at the bottom of the overlay's left
 column (under LuaLoader; if it isn't listed, tick **Show Advanced Options**). The menu also shows
