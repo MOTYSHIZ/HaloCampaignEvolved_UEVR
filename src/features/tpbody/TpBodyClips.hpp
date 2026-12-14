@@ -151,6 +151,17 @@ inline double clips_pick(const ClipSet& cs, const ClipSet::Family& f, double v_f
     return cyc / tot;
 }
 
+// What to show while crouched: below which eye height (UE cm, 0 = never) the body gives way to the game's first-person
+// legs, and how far back the crouched legs sit (real cm). The shipped values suit the crouched clips. Without those the
+// body would play the game's own crouched walk, which pops into view on every stride, so it gives way instead, with
+// those legs where the game puts them. A value the player set always stands.
+struct CrouchView { double hide_below, behind; };
+constexpr double kHideBelowNoClips = 135.0;
+inline CrouchView crouch_view(bool clips_play, double hide_below, bool hide_below_set, double behind, bool behind_set) {
+    if (clips_play || hide_below_set) return {hide_below, behind};
+    return {kHideBelowNoClips, behind_set ? behind : 0.0};
+}
+
 struct ClipLocal { DQ rot; D3 loc; };
 
 // Every bone's local transform at phase (0..1, 0 = the left foot's plant) under the weights; out holds nb() entries.

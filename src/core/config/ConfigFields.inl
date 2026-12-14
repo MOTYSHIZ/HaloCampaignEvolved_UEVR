@@ -1465,6 +1465,10 @@
     // tpbodyikstretch: how far the waist may also stretch straight UP, cm, so a head carried higher than the body's
     // (a tall player) keeps the chest on the arms instead of fading the fit out. 0 = fade as before.
     float tp_body_ik_stretch = 60.0f;
+    // Whether a cfg file sets these two: the player's value then stands where the body would pick another for want of
+    // the crouched clips (tpbody::crouch_view). Reset with everything else on a reload.
+    bool  tp_body_hide_below_set = false;
+    bool  tp_body_behind_head_crouch_set = false;
     // tpbodyturnat (DEV, with tpbodyclips): standing or crouched, the feet step round to face the head once it is
     // this many degrees from where they face.
     float tp_body_turn_at = 50.0f;

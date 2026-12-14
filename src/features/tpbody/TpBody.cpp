@@ -49,7 +49,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbody")       == 0) { g_cfg.tp_body        = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "tpbodyaimfwdoffset") == 0) { g_cfg.tp_body_aim_fwd_offset = clampf((float)v, -60.0f, 60.0f); return true; }
     if (_stricmp(key, "tpbodybehindhead") == 0)   { g_cfg.tp_body_behind_head = clampf((float)v, -30.0f, 30.0f); return true; }
-    if (_stricmp(key, "tpbodybehindheadcrouch") == 0) { g_cfg.tp_body_behind_head_crouch = clampf((float)v, -30.0f, 60.0f); return true; }
+    if (_stricmp(key, "tpbodybehindheadcrouch") == 0) { g_cfg.tp_body_behind_head_crouch = clampf((float)v, -30.0f, 60.0f); g_cfg.tp_body_behind_head_crouch_set = true; return true; }
     if (_stricmp(key, "tpbodygauge") == 0)        { g_cfg.tp_body_gauge = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyclips") == 0)        { g_cfg.tp_body_clips = v == 0.0 ? 0 : (HALO_VR_DEV && v == 2.0) ? 2 : 1; return true; }
     if (_stricmp(key, "tpbodyhelmetback") == 0) { g_cfg.tp_body_helmet_back = clampf((float)v, -10.0f, 40.0f); return true; }
@@ -85,7 +85,7 @@ bool tpbody_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "tpbodyrender") == 0)    { g_cfg.tp_body_render = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodyikkeep") == 0)    { g_cfg.tp_body_ik_keep = (v != 0.0) ? 1 : 0; return true; }
     if (_stricmp(key, "tpbodylegs") == 0)      { g_cfg.tp_body_legs = (v != 0.0) ? 1 : 0; return true; }
-    if (_stricmp(key, "tpbodyhidebelow") == 0) { g_cfg.tp_body_hide_below = clampf((float)v, 0.0f, 250.0f); return true; }
+    if (_stricmp(key, "tpbodyhidebelow") == 0) { g_cfg.tp_body_hide_below = clampf((float)v, 0.0f, 250.0f); g_cfg.tp_body_hide_below_set = true; return true; }
     return false;
 }
 
@@ -1510,8 +1510,18 @@ bool clips_ready() {
     if (C.ok) g_game_clips = C.set;
 #endif
     if (C.ok) clips_say(("the installed game in " + note).c_str());
-    else API::get()->log_info("%s clips: the game's walk clips could not be read, so its own legs stay: %s", kTag, note.c_str());
+    else API::get()->log_info("%s clips: the game's walk clips could not be read, so its own legs stay, and crouched the first-person ones: %s", kTag, note.c_str());
     return C.ok;
+}
+
+// The crouch settings in force now. Clips still being read count as playing: they are there before the first crouch, and
+// the view must not change twice. With the pose or the legs turned off they never play.
+tpbody::CrouchView crouch_now() {
+    const bool wanted = g_cfg.tp_body_clips != 0 && g_cfg.tp_body_ik != 0 && g_cfg.tp_body_legs != 0;
+    if (wanted) clips_ready();
+    const bool play = wanted && (g_clip.src != g_cfg.tp_body_clips || (g_clip.ok && g_clip.crouch_ok));
+    return tpbody::crouch_view(play, g_cfg.tp_body_hide_below, g_cfg.tp_body_hide_below_set, g_cfg.tp_body_behind_head_crouch,
+                               g_cfg.tp_body_behind_head_crouch_set);
 }
 
 void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn* in) {
@@ -1792,9 +1802,10 @@ bool eye_over_root(double* h) {
 // standing: tpbodybehindhead. With it off (tpbodyhidebelow=0), blended by eye height from tpbodybehindhead (standing, 150
 // cm and up) to tpbodybehindheadcrouch (crouched, 120 and below), so it slides with the crouch instead of stepping.
 double behind_head_now() {
-    const double stand = g_cfg.tp_body_behind_head, low = g_cfg.tp_body_behind_head_crouch;
+    const tpbody::CrouchView cv = crouch_now();
+    const double stand = g_cfg.tp_body_behind_head, low = cv.behind;
     double h = 0.0;
-    if (g_cfg.tp_body_hide_below > 0.0f || stand == low || !eye_over_root(&h)) return stand;
+    if (cv.hide_below > 0.0 || stand == low || !eye_over_root(&h)) return stand;
     constexpr double kStandEye = 150.0, kCrouchEye = 120.0;
     const double w = (std::max)(0.0, (std::min)(1.0, (kStandEye - h) / (kStandEye - kCrouchEye)));
     return stand + (low - stand) * w * w * (3.0 - 2.0 * w);
@@ -2131,7 +2142,7 @@ void crouch_legs_back(double back) {
 }
 bool shadow_while_hidden() { return s.sp_mode >= 2 && s.pose.get() != nullptr; }
 double crouch_back_wanted() {
-    return (double)g_cfg.tp_body_behind_head_crouch * 0.01 * (double)uevr_cm_per_metre();
+    return crouch_now().behind * 0.01 * (double)uevr_cm_per_metre();
 }
 
 void shadow_part_add(State& n, API::UObject* c, ShadowKind kind);
@@ -2808,11 +2819,11 @@ void probe_run() {
 
 // tpbodyhidebelow: is the view low enough over the biped for the first-person legs? Hysteresis of 10 cm. Unknown = as it is.
 bool crouch_low() {
-    const float lim = g_cfg.tp_body_hide_below;
-    if (!(lim > 0.0f)) return false;
+    const double lim = crouch_now().hide_below;
+    if (!(lim > 0.0)) return false;
     double h = 0.0;
     if (!eye_over_root(&h)) return s.crouch_swapped;
-    return h < (double)lim + (s.crouch_swapped ? 10.0 : 0.0);
+    return h < lim + (s.crouch_swapped ? 10.0 : 0.0);
 }
 
 // The crouch swap: the game's first-person legs layer back at its own scale and our parts hidden (swap), or the
