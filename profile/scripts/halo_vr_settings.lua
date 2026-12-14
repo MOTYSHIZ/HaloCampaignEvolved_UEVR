@@ -3432,6 +3432,11 @@ local SCHEME = {
     "vehpassswap" }
 local SCHEME_SET = {}
 for _, k in ipairs(SCHEME) do SCHEME_SET[k] = true end
+-- Fitted to the player's body, often by hand. A saved preset carries them; a built-in one knows no one's body, so
+-- choosing it or undoing back to it leaves them as they are, and changing them does not count as changing it.
+local BODY_FIT = {}
+for _, k in ipairs({ "holsterradius", "holstergradius", "holsterrs", "holsterls", "holsterrh", "holsterlc", "holsterrc",
+                     "holsterneckdown", "holsterneckback", "reloadbeltdrop", "reloadbeltrad" }) do BODY_FIT[k] = true end
 
 local BUILTIN_PRESETS = {
     { name = "Default", builtin = true, values = {},
@@ -3484,11 +3489,12 @@ local function find_preset(name)
     for _, p in ipairs(saved_presets) do if p.name == name then return p end end
     return nil
 end
--- What a preset sets a key to; nil = it leaves that key as it is (a saved file that does not name it).
+-- What a preset sets a key to; nil = it leaves that key as it is (a saved file that does not name it, or a built-in
+-- and the player's body fit).
 local function preset_target(p, key)
     local v = p.values[key]
     if v ~= nil then return v end
-    if p.builtin then return catalog_default(key) end
+    if p.builtin and not BODY_FIT[key] then return catalog_default(key) end
     return nil
 end
 local function preset_modified(p)
@@ -3573,7 +3579,11 @@ local function draw_presets(full)
         local p = find_preset(names[sel])
         if p ~= nil then apply_preset(p); active = p end
     end
-    if full then dim_block("Choosing a preset sets all your controls at once, rebinds included. Calibration and other settings stay.") end
+    if full then
+        dim_block("Choosing a preset sets all your controls at once: your rebinds and gesture tuning (such as melee " ..
+                  "swing speed) are replaced. Default, Seated and Fewer gestures leave your holster and belt spots " ..
+                  "as they are; a saved preset sets those too. Calibration always stays.")
+    end
     if mstate.preset ~= nil and active == nil then
         warn_block("This preset's file is gone. Your settings stay as they are.")
     elseif active ~= nil and active.desc ~= nil and active.desc ~= "" then
@@ -3584,7 +3594,9 @@ local function draw_presets(full)
         imgui.text_colored("Changed since you chose this preset.", C.warn)
         imgui.same_line()
         if imgui.button("Undo changes") then apply_preset(active) end
-        if imgui.is_item_hovered() then imgui.set_tooltip("Set the preset's controls again.") end
+        if imgui.is_item_hovered() then imgui.set_tooltip(active.builtin
+            and "Sets the preset's controls again: your rebinds and gesture tuning go back to it.\nYour holster and belt spots and your calibration stay."
+            or "Sets everything saved in this preset again, its holster and belt spots too.\nYour calibration stays.") end
     end
     if full then
         imgui.spacing()
@@ -3628,7 +3640,7 @@ local function draw_presets(full)
             warn_block("A name uses letters, digits, spaces, - and _, and is not a built-in's.")
         end
         dim_block("A preset holds your whole control scheme: everything on this page, the two-handed, zoom, melee " ..
-                  "and holster settings on Weapons, the Manual reload switches and vibration, and the seat controls " ..
+                  "and holster settings on Weapons (where your holsters sit too), the Manual reload switches and vibration, and the seat controls " ..
                   "on Vehicles. Never your calibration, crosshair or graphics. A saved preset keeps its values when " ..
                   "an update changes a default. Saved presets are files in the profile's data\\Controls Presets " ..
                   "folder: copy one to share it, and copy them out before a fresh install.")

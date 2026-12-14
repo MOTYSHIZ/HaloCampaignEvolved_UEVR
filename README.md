@@ -500,12 +500,14 @@ on your monitor while it is open, so you can use it there with the mouse and key
   **Default**, **Seated** (roomscale and physical crouch off, view raised to Chief's height) or
   **Fewer gestures** (buttons instead of swing melee, holsters and manual reload, and the d-pad on
   the left stick while you hold right stick up, instead of reaching for your head). Change anything
-  and the menu says so, with **Undo changes**. Save your own as a preset: each is a file in the
-  profile's `data\Controls Presets` folder, so you can share it (copy your presets out before a fresh
-  install). A preset holds your whole control scheme: turning, roomscale, crouching and every button
-  (all on the Controls page), the two-handed, zoom, melee and holster settings (Weapons), the manual
-  reload switches and vibration, and the vehicle seat controls. Never your calibration, crosshair or
-  graphics. A saved preset keeps the values you saved even when an update changes a default.
+  and the menu says so, with **Undo changes**. Choosing one of these three, or undoing back to it,
+  replaces your rebinds and gesture tuning but leaves your holster and belt spots where you put them.
+  Save your own as a preset: each is a file in the profile's `data\Controls Presets` folder, so you can
+  share it (copy your presets out before a fresh install). A preset holds your whole control scheme:
+  turning, roomscale, crouching and every button (all on the Controls page), the two-handed, zoom,
+  melee and holster settings (Weapons), your holster and belt spots, the manual reload switches and
+  vibration, and the vehicle seat controls. Never your calibration, crosshair or graphics. A saved
+  preset keeps the values you saved even when an update changes a default.
 - **Action buttons** (Controls page): put crouch, melee, reload, equipment,
   grenade or the d-pad shift on a button of your choice. Press **Rebind**, close the menu, then press
   the button: it records what your controller actually sends.
