@@ -302,6 +302,10 @@ void set_scale(API::UObject* c, const double s[3]) {
 void set_rel_loc(API::UObject* c, const double l[3]) {
     Call k(c, L"K2_SetRelativeLocation"); k.put(L"NewLocation", l, sizeof(double) * 3); k.run(c);   // no sweep, no teleport
 }
+void set_rel_loc_rot(API::UObject* c, const double l[3], const double r[3]) {   // r: pitch, yaw, roll, degrees
+    Call k(c, L"K2_SetRelativeLocationAndRotation");
+    k.put(L"NewLocation", l, sizeof(double) * 3); k.put(L"NewRotation", r, sizeof(double) * 3); k.run(c);   // no sweep, no teleport
+}
 // -1 = no readback on this build.
 int bone_hidden(API::UObject* c, const wchar_t* bone) {
     Call k(c, L"IsBoneHiddenByName"); k.set_name(L"BoneName", bone);
@@ -424,15 +428,16 @@ struct State {
     // constant offset from the head-built ones (head's level frame: x forward, y right, z up; cm), learned.
     bool fit_ok = false;                                     // this tick fitted the pose: one render carry may follow
     tpbody::D3 fit_e[2]; bool fit_have[2] = {false, false};  // each eye as that fit saw it
-    tpbody::D3 fit_root;                                     // the biped actor's place at that fit
+    tpbody::D3 fit_root; double fit_yaw = 0.0;               // the biped actor's place and facing at that fit
     bool have_root_yaw = false; double root_fwd_yaw = 0.0;
     // The carry as written, to undo exactly: each moved component (-1 = the Body, else a shown part), its place before
     // and the place we put it.
-    bool rshift_on = false; int rshift_n = 0;
+    bool rshift_on = false, rshift_turned = false; int rshift_n = 0;
     tpbody::D3 carry_now, carry_last;         // this frame's carry and the one before it, world cm
     bool head_due = false;   // a tick has posed the body: the next drawn view places the head's casters (helmet_place)
     int rshift_idx[kMaxParts + 1] = {};
     double rshift_base[kMaxParts + 1][3] = {}, rshift_put[kMaxParts + 1][3] = {};
+    double rshift_rbase[kMaxParts + 1][3] = {}, rshift_rput[kMaxParts + 1][3] = {};   // their relative rotation, degrees
     struct {
         uint32_t frames = 0, posed = 0, no_arms = 0, faded = 0, off = 0, degenerate = 0, failed = 0, witness_bad = 0, pelvis_moved = 0;
         uint32_t yawed = 0, moving = 0;
@@ -441,6 +446,7 @@ struct State {
         uint32_t legs = 0, legs_clamped = 0, steps = 0;   // tpbodyfeet: frames the feet were ours, reach clamps, steps
         double yaw_fix = 0, yaw_fix_max = 0, head_lead = 0;   // degrees: the body turned off the game's facing; head vs body
         uint32_t tgt_seen = 0, tgt_head = 0, rshift = 0, rshift_skip = 0;   // head-built targets: seen, used; render carries
+        double rshift_yaw = 0;   // degrees: the most the biped turned between a fit and its draw
         double tgt_dev = 0, tgt_dev_max = 0, rshift_sum = 0, rshift_max = 0;  // cm: arms' shoulders off the head-built ones; carry
         uint32_t off_n = 0; double off_x = 0, off_y = 0, off_z = 0;   // their common part (head's level frame), symmetric frames
     } st;
@@ -942,9 +948,12 @@ void rshift_undo() {
     for (int k = 0; k < s.rshift_n; ++k) {
         const int i = s.rshift_idx[k];
         API::UObject* c = i < 0 ? s.body.get() : s.shown[i].o.get();
-        double cur[3];
-        if (c != nullptr && read_vec(c, L"RelativeLocation", cur) && near3(cur, s.rshift_put[k], 0.05))
-            set_rel_loc(c, s.rshift_base[k]);
+        double cur[3], rot[3];
+        if (c == nullptr || !read_vec(c, L"RelativeLocation", cur) || !near3(cur, s.rshift_put[k], 0.05)) continue;
+        if (s.rshift_turned && read_vec(c, L"RelativeRotation", rot)
+            && std::fabs(tpbody::wrap_pi((rot[1] - s.rshift_rput[k][1]) * 0.017453292519943)) < 0.001)
+            set_rel_loc_rot(c, s.rshift_base[k], s.rshift_rbase[k]);
+        else set_rel_loc(c, s.rshift_base[k]);
     }
     s.rshift_on = false;
     s.rshift_n = 0;
@@ -957,6 +966,9 @@ void rshift_undo() {
 // component and every part hung on it -- is carried by what that eye moved RELATIVE TO THE BIPED since the fit: the
 // engine tick in between moved the biped and the camera by the same step, which the Body already took. Both ends are
 // the same eye as UEVR rendered it, so the eye offset cancels. The next tick takes the carry off before fitting again.
+// THE FACING TOO: that engine tick also turns the biped toward the aim, and what hangs on its root turns with it -- the
+// planted feet and the fitted chest swing about the biped by one tick of the gun's turn. The fit is a place in the world,
+// so the turn since is taken off again.
 void render_shift(int index, const D3& e_now) {
     if (s.crouch_swapped) return;   // only its shadow shows, and the first-person legs' plates hang on the Body
     if (g_cfg.tp_body_render == 0 || !s.applied || !s.fit_ok || !s.fit_have[index] || !s.have_root_yaw) return;
@@ -970,18 +982,32 @@ void render_shift(int index, const D3& e_now) {
     const double m = tpbody::len3(d);
     if (!std::isfinite(m)) return;
     if (m > 15.0) { ++s.st.rshift_skip; return; }   // not a head move (a teleport, a recentre): leave it to the tick
-    if (m < 0.05) return;                            // a still head: nothing to carry
-    // RelativeLocation is in the biped root's frame: undo its facing.
-    const D3 loc = tpbody::qrot(tpbody::q_yaw(-s.root_fwd_yaw), d);
+    double turn = 0.0;   // the biped's, since the fit
+    if (g_cfg.tp_body_yaw != 0) {
+        D3 rv; double yaw = 0.0;
+        Call k(actor, L"GetActorRightVector");
+        if (vec_ret(actor, k, &rv) && tpbody::yaw_of(rv, &yaw)) turn = tpbody::wrap_pi(yaw - s.fit_yaw);
+    }
+    s.rshift_turned = std::fabs(turn) > 0.0003;
+    if (m < 0.05 && !s.rshift_turned) return;        // a still head and biped: nothing to carry
+    // RelativeLocation is in the biped root's frame: undo its facing, as it is now.
+    const DQ back = tpbody::q_yaw(-turn);
+    const D3 loc = tpbody::qrot(tpbody::q_yaw(-s.root_fwd_yaw - turn), d);
     s.rshift_n = 0;
     auto carry = [&](API::UObject* c, int idx) {
         double cur[3];
         if (c == nullptr || !read_vec(c, L"RelativeLocation", cur)) return;
+        double rot[3] = {};
+        if (s.rshift_turned && !read_vec(c, L"RelativeRotation", rot)) return;
         const int k = s.rshift_n++;
         s.rshift_idx[k] = idx;
         for (int a = 0; a < 3; ++a) s.rshift_base[k][a] = cur[a];
-        s.rshift_put[k][0] = cur[0] + loc.x; s.rshift_put[k][1] = cur[1] + loc.y; s.rshift_put[k][2] = cur[2] + loc.z;
-        set_rel_loc(c, s.rshift_put[k]);
+        const D3 at = (s.rshift_turned ? tpbody::qrot(back, D3{cur[0], cur[1], cur[2]}) : D3{cur[0], cur[1], cur[2]}) + loc;
+        s.rshift_put[k][0] = at.x; s.rshift_put[k][1] = at.y; s.rshift_put[k][2] = at.z;
+        if (!s.rshift_turned) { set_rel_loc(c, s.rshift_put[k]); return; }
+        for (int a = 0; a < 3; ++a) s.rshift_rbase[k][a] = s.rshift_rput[k][a] = rot[a];
+        s.rshift_rput[k][1] = tpbody::wrap_pi((rot[1] - turn * 57.29577951308232) * 0.017453292519943) * 57.29577951308232;
+        set_rel_loc_rot(c, s.rshift_put[k], s.rshift_rput[k]);
     };
     carry(b, -1);
     for (int i = 0; i < s.ns; ++i)
@@ -991,6 +1017,7 @@ void render_shift(int index, const D3& e_now) {
     ++s.st.rshift;
     s.st.rshift_sum += m;
     if (m > s.st.rshift_max) s.st.rshift_max = m;
+    if (std::fabs(turn) * 57.29577951308232 > s.st.rshift_yaw) s.st.rshift_yaw = std::fabs(turn) * 57.29577951308232;
 }
 
 #if HALO_VR_DEV
@@ -1814,7 +1841,7 @@ void pose_frame() {
     s.have_root_yaw = have_base;
     if (have_base) s.root_fwd_yaw = tpbody::fwd_yaw(base_yaw);
     // One render carry may follow this fit: it needs the eyes the fit used and the biped's place at the fit.
-    if (head_refs && have_base && s.have_at) { s.fit_root = s.at; s.fit_ok = true; }
+    if (head_refs && have_base && s.have_at) { s.fit_root = s.at; s.fit_yaw = s.base_yaw; s.fit_ok = true; }
     if (g_cfg.tp_body_yaw != 0) {
         double head_yaw = 0.0;
         if (have_base) {
@@ -1988,7 +2015,7 @@ void pose_keep() {
                              "head %.1f deg off the body; feet planted in %u (%u reach-clamped), %u step(s); "
                              "chest targets from the head in %u (the arms' shoulders, seen in %u, off them by mean %.1f cm, most "
                              "%.1f; common part %.1f fwd %.1f right %.1f up cm over %u matched frames); render carry in %u "
-                             "(mean %.2f cm, most %.2f, %u skipped)",
+                             "(mean %.2f cm, most %.2f, %u skipped; the biped turned most %.1f deg under it)",
                              kTag, st.frames, st.posed, st.no_arms, st.degenerate, st.failed, st.faded, st.off, st.reach_max,
                              st.lean / n, st.turn / n, st.turn_want / n, st.waist / n, st.stretch / n, st.stretch_max, st.pelvis_moved, st.pelvis_h / n,
                              st.pelvis_v / n, st.shift_max, st.width_tp / n, st.width_arms / n, st.witness_bad,
@@ -1997,7 +2024,7 @@ void pose_keep() {
                              st.tgt_head, st.tgt_seen, st.tgt_dev / (st.tgt_seen ? st.tgt_seen : 1), st.tgt_dev_max,
                              st.off_x / (st.off_n ? st.off_n : 1), st.off_y / (st.off_n ? st.off_n : 1),
                              st.off_z / (st.off_n ? st.off_n : 1), st.off_n, st.rshift,
-                             st.rshift_sum / (st.rshift ? st.rshift : 1), st.rshift_max, st.rshift_skip);
+                             st.rshift_sum / (st.rshift ? st.rshift : 1), st.rshift_max, st.rshift_skip, st.rshift_yaw);
         st = {};
         jitter_report();
     }
