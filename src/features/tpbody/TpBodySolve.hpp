@@ -429,4 +429,21 @@ inline BoneXf turn_about(const BoneXf& b, DQ q, D3 pivot) {
     return o;
 }
 
+// The upper body put onto another pelvis: the spine's base turned about the vertical by `hip` (how far that pelvis is
+// turned from this one), the chest and shoulders by `chest`, the spine between them by a third and two thirds of the way.
+// Bone lengths kept. Radians.
+inline void spine_onto(ChestIn* in, const BoneXf& root, double hip, double chest) {
+    const DQ q0 = q_yaw(hip), q1 = q_yaw(hip + (chest - hip) / 3.0), q2 = q_yaw(hip + (chest - hip) * 2.0 / 3.0), qc = q_yaw(chest);
+    const D3 r = in->root.loc, s1 = in->spine1.loc, s2 = in->spine2.loc, ch = in->chest.loc;
+    in->root = root;
+    in->spine1.loc = root.loc + qrot(q0, s1 - r);
+    in->spine2.loc = in->spine1.loc + qrot(q1, s2 - s1);
+    in->chest.loc = in->spine2.loc + qrot(q2, ch - s2);
+    in->sh_l = in->chest.loc + qrot(qc, in->sh_l - ch);
+    in->sh_r = in->chest.loc + qrot(qc, in->sh_r - ch);
+    in->spine1.rot = qnorm(qmul(q1, in->spine1.rot));
+    in->spine2.rot = qnorm(qmul(q2, in->spine2.rot));
+    in->chest.rot = qnorm(qmul(qc, in->chest.rot));
+}
+
 }  // namespace halo::tpbody

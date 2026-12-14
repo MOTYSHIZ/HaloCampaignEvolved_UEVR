@@ -68,7 +68,7 @@ struct FeetCfg {
 };
 struct Foot { bool have = false; D3 pos; DQ rot; double yaw_at = 0.0; bool stepping = false; double t = 0.0;
               D3 from; DQ from_rot; bool have_stance = false; D3 stance; };
-struct Feet { Foot f[2]; bool standing = false; double still = 0.0; double w = 0.0; uint32_t steps = 0; };
+struct Feet { Foot f[2]; bool standing = false; bool turning = false; double still = 0.0; double w = 0.0; uint32_t steps = 0; };
 
 // body_yaw is the yaw of the body's RIGHT vector (as yaw_of reads it); its forward is a quarter turn back.
 inline double fwd_yaw(double body_yaw) { return body_yaw - 1.5707963267948966; }
@@ -149,6 +149,107 @@ inline void feet_step(Feet* F, const FeetCfg& c, const BoneXf anim[2], D3 root, 
         // Blend between the animation's foot and ours.
         out[i].pos = anim[i].loc + (p - anim[i].loc) * F->w;
         out[i].rot = qslerp(anim[i].rot, r, F->w);
+    }
+    *w_out = F->w;
+}
+
+// A turn in place toward the head, standing or crouched: two steps, the foot on the side turned to first, while the
+// hips turn at an even, eased pace. The game's own turn clips are endless stepping loops, not one turn from rest to
+// rest, so a turn cut to any one angle ends with a foot in the air and snaps. Yaws are a RIGHT vector's.
+struct TurnStep {
+    bool on = false; double t = 0.0, time = 0.5, from = 0.0, by = 0.0; int lead = 0;
+    double p[2] = {0.0, 0.0};          // how far along each foot is (0 = where it stood, 1 = its new place)
+    double goal() const { return wrap_pi(from + by); }
+    // How far the hips dip on the way, cm: a foot reaching for its new place would pull a nearly straight leg taut, and
+    // the knee snaps as it locks.
+    double dip() const { return on ? 4.0 * clamp01(t) * (1.0 - clamp01(t)) * (2.0 + 4.0 * std::fabs(by)) : 0.0; }
+};
+// One frame. *stand_yaw is where the feet face at rest (moved when a turn ends); returns the hips' facing now.
+inline double turn_step(TurnStep* T, double* stand_yaw, bool have_head, double head_yaw, double at_rad, double dt, bool* began) {
+    if (began != nullptr) *began = false;
+    if (!T->on && have_head) {
+        const double need = wrap_pi(head_yaw - *stand_yaw);
+        if (std::fabs(need) > at_rad) {
+            *T = TurnStep{};
+            T->on = true; T->from = *stand_yaw; T->by = need; T->lead = need > 0.0 ? 1 : 0;   // UE yaw: positive = to the right
+            if (began != nullptr) *began = true;
+        }
+    }
+    if (!T->on) return *stand_yaw;
+    // The head is usually still turning when the turn starts: follow it until the first foot is coming down.
+    if (have_head && T->t < 0.4) {
+        const double d = wrap_pi(head_yaw - T->from);
+        if (std::fabs(d - T->by) < 1.5) T->by = d;
+    }
+    T->time = 0.4 + 0.3 * std::fabs(T->by);
+    T->t += dt / T->time;
+    T->p[T->lead]     = smooth01(T->t / 0.55);
+    T->p[1 - T->lead] = smooth01((T->t - 0.45) / 0.55);
+    if (T->t >= 1.0) { *stand_yaw = T->goal(); T->on = false; return *stand_yaw; }
+    return wrap_pi(T->from + T->by * smooth01(T->t));
+}
+
+// The feet under a body whose legs come from the clips: as feet_step, but the pose's own stance is known (no learning),
+// the ground is the clip's (the pelvis may ride up and down on the chest fit without taking the feet along), and a turn
+// in place carries each foot to its new place in its own time.
+struct PlantIn {
+    bool walk = false;                 // the walk clips have the legs
+    BoneXf anim[2];                    // the posed ankles, left then right
+    double z[2] = {0.0, 0.0};          // the ankles' height standing on the ground
+    D3 stance[2];                      // each ankle from the pelvis at rest, in the body's facing (x forward, y right), level
+    D3 root; double yaw = 0.0;         // the pelvis and the body's facing now
+    bool turning = false; double p[2] = {0.0, 0.0}; D3 root_goal; double yaw_goal = 0.0;   // the turn under way and its end
+};
+inline void plant_step(Feet* F, const FeetCfg& c, const PlantIn& in, double dt, FootOut out[2], double* w_out) {
+    if (in.walk) { F->standing = false; F->still = 0.0; }
+    else { F->still += dt; if (F->still >= c.settle) F->standing = true; }
+    F->w = clamp01(F->w + (F->standing ? 1.0 : -1.0) * (c.blend > 1e-4 ? dt / c.blend : 1.0));
+    auto rest_at = [&](int i, const D3& root, double yaw) {
+        const D3 o = qrot(q_yaw(fwd_yaw(yaw)), in.stance[i]);
+        return D3{root.x + o.x, root.y + o.y, in.z[i]};
+    };
+    auto off_of = [](const D3& a, const D3& b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); };
+    const bool began = in.turning && !F->turning;
+    F->turning = in.turning;
+    for (int i = 0; i < 2; ++i) {
+        Foot& ft = F->f[i];
+        if (!ft.have || (!F->standing && F->w <= 0.0)) { ft = Foot{}; ft.have = true; ft.pos = ft.from = in.anim[i].loc; ft.rot = ft.from_rot = in.anim[i].rot; }
+        if (began) { ft.from = ft.pos; ft.from_rot = ft.rot; ft.stepping = false; }
+    }
+    if (F->standing && !in.turning) {
+        int pick = -1; double worst = 1.0;
+        const bool busy = F->f[0].stepping || F->f[1].stepping;
+        for (int i = 0; i < 2; ++i) {
+            Foot& ft = F->f[i];
+            const D3 rest = rest_at(i, in.root, in.yaw);
+            const double off = off_of(rest, ft.pos);
+            if (off > c.snap) { ft.pos = rest; ft.rot = in.anim[i].rot; ft.stepping = false; continue; }
+            if (!busy && off / c.step_dist > worst) { worst = off / c.step_dist; pick = i; }
+        }
+        if (pick >= 0) { Foot& ft = F->f[pick]; ft.stepping = true; ft.t = 0.0; ft.from = ft.pos; ft.from_rot = ft.rot; ++F->steps; }
+    }
+    for (int i = 0; i < 2; ++i) {
+        Foot& ft = F->f[i];
+        double up = 0.0;
+        if (in.turning) {
+            const double p = clamp01(in.p[i]);
+            ft.pos = ft.from + (rest_at(i, in.root_goal, in.yaw_goal) - ft.from) * p;
+            ft.rot = qslerp(ft.from_rot, qnorm(qmul(q_yaw(wrap_pi(in.yaw_goal - in.yaw)), in.anim[i].rot)), p);
+            up = 4.0 * p * (1.0 - p);
+        } else if (ft.stepping) {
+            ft.t += (c.step_time > 1e-4) ? dt / c.step_time : 1.0;
+            const double p = smooth01(ft.t);
+            ft.pos = ft.from + (rest_at(i, in.root, in.yaw) - ft.from) * p;
+            ft.rot = qslerp(ft.from_rot, in.anim[i].rot, p);
+            up = 4.0 * p * (1.0 - p);
+            if (ft.t >= 1.0) ft.stepping = false;
+        } else if (dt > 0.0) {
+            // Standing up or crouching changes how the foot sits (a raised heel), not where it stands.
+            ft.rot = qslerp(ft.rot, in.anim[i].rot, 1.0 - std::exp(-dt / 0.12));
+        }
+        ft.pos.z = in.z[i] + c.lift * up;
+        out[i].pos = in.anim[i].loc + (ft.pos - in.anim[i].loc) * F->w;
+        out[i].rot = qslerp(in.anim[i].rot, ft.rot, F->w);
     }
     *w_out = F->w;
 }

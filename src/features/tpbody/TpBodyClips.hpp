@@ -4,7 +4,8 @@
 // body's own head-leashed frame: the four cardinal clips blended by direction, slow and fast blended by speed, one
 // shared phase advanced by distance so the feet stay planted at any pace. The clips are the game's data: they come from
 // a file made from the player's own install, never from this repository.
-// Standing, the game's idle plays by time and the game's turn-in-place clip turns the legs toward the head.
+// Standing, the game's idle plays by time; the turn toward the head is stepped by TpBodyLegs.hpp. Crouched, the same from
+// the crouched set, when the file has it.
 // File: "TPLG", u32 version (1 or 2), u32 bone count; per bone u8 name length, i32 parent (-1 = Pedestal, else an
 // earlier bone), name; u32 clip count; per clip u8 name length, name, u32 frames, f32 cycle cm, f32 rate, i32
 // left-plant frame, [v2: u8 kind: 0 walk cycle, 1 loop, 2 one-shot], then frames x bones x (quat x y z w, loc x y z),
@@ -26,16 +27,17 @@ struct ClipSet {
         std::string name; int frames = 0; double cycle = 0.0; double speed = 0.0; int plant = 0; double rate = 30.0;
         int kind = kCycle;
         std::vector<float> xf;
-        std::vector<float> ped;        // v2: the Pedestal per frame, relative to frame 0 (empty in v1)
-        std::vector<double> yaw_at;    // v2: the Pedestal's turn about Z per frame, radians, unwrapped (empty in v1)
     };
     std::vector<std::string> bones;
     std::vector<int> parent;
     std::vector<Clip> clips;
-    // The cardinal set, by name; -1 = absent.
-    int front_slow = -1, front_fast = -1, back_slow = -1, back = -1, left = -1, right = -1;
-    // Standing (v2): the idle loop and the two turns in place; -1 = absent.
-    int idle = -1, turn_l = -1, turn_r = -1;
+    // The cardinal walks and the idle (v2), by name; -1 = absent. fam[0] standing, fam[1] crouched.
+    struct Family {
+        int front_slow = -1, front = -1, back_slow = -1, back = -1, left_slow = -1, left = -1, right_slow = -1, right = -1;
+        int idle = -1;
+        bool complete() const { return idle >= 0 && (front_slow >= 0 || front >= 0); }
+    };
+    Family fam[2];
     int nb() const { return (int)bones.size(); }
 };
 
@@ -84,45 +86,35 @@ inline bool clips_parse(const uint8_t* p, size_t n, ClipSet* cs, std::string* wh
         if (ver >= 2) {
             const size_t np = (size_t)cl.frames * 7;
             if (!need(np * 4)) { *why = "truncated in a clip's Pedestal"; return false; }
-            cl.ped.resize(np);
-            std::memcpy(cl.ped.data(), p + at, np * 4); at += np * 4;
-            for (float v : cl.ped) if (!std::isfinite(v)) { *why = "a clip's Pedestal holds a non-finite value"; return false; }
-            // The turn so far at each frame: the yaw of the Pedestal's +X, unwrapped frame to frame.
-            cl.yaw_at.resize((size_t)cl.frames);
-            double prev = 0.0, acc = 0.0;
-            for (int f = 0; f < cl.frames; ++f) {
-                const float* x = &cl.ped[(size_t)f * 7];
-                const D3 ax = qrot(qnorm(DQ{x[0], x[1], x[2], x[3]}), D3{1.0, 0.0, 0.0});
-                const double y = std::atan2(ax.y, ax.x);
-                if (f > 0) acc += wrap_pi(y - prev);
-                prev = y;
-                cl.yaw_at[(size_t)f] = acc;
-            }
+            at += np * 4;   // the Pedestal's own move: nothing here needs it
         }
         cs->clips.push_back(std::move(cl));
     }
     for (int i = 0; i < (int)cs->clips.size(); ++i) {
         const std::string& m = cs->clips[i].name;
         auto is = [&](const char* tail) { return m.size() >= std::strlen(tail) && m.compare(m.size() - std::strlen(tail), std::string::npos, tail) == 0; };
-        if (is(":move_front_slow")) cs->front_slow = i;
-        else if (is(":move_front_fast")) cs->front_fast = i;
-        else if (is(":move_back_slow")) cs->back_slow = i;
-        else if (is(":move_back")) cs->back = i;
-        else if (is(":move_left")) cs->left = i;
-        else if (is(":move_right")) cs->right = i;
-        else if (is(":idle") && cs->clips[i].kind == ClipSet::kLoop) cs->idle = i;
-        else if (is(":turn_left") && cs->clips[i].kind == ClipSet::kOneShot) cs->turn_l = i;
-        else if (is(":turn_right") && cs->clips[i].kind == ClipSet::kOneShot) cs->turn_r = i;
+        const bool low = m.compare(0, 7, "crouch:") == 0;
+        ClipSet::Family& f = cs->fam[low ? 1 : 0];
+        if (is(":idle")) { if (cs->clips[i].kind == ClipSet::kLoop) f.idle = i; }
+        else if (cs->clips[i].kind != ClipSet::kCycle) continue;
+        else if (is(":move_front_slow") || is(":walk_front")) f.front_slow = i;
+        else if (is(":move_front_fast") || is(":move_front")) f.front = i;
+        else if (is(":move_back_slow") || is(":walk_back")) f.back_slow = i;
+        else if (is(":move_back")) f.back = i;
+        else if (is(":walk_left")) f.left_slow = i;
+        else if (is(":move_left")) f.left = i;
+        else if (is(":walk_right")) f.right_slow = i;
+        else if (is(":move_right")) f.right = i;
     }
     if (cs->bones.empty() || cs->bones[0] != "Root_M" || cs->parent[0] != -1) { *why = "the first bone is not Root_M on the Pedestal"; return false; }
-    if (cs->front_slow < 0 && cs->front_fast < 0) { *why = "no forward clip"; return false; }
+    if (cs->fam[0].front_slow < 0 && cs->fam[0].front < 0) { *why = "no forward clip"; return false; }
     return true;
 }
 
 // The clip weights for a velocity in the body's frame (forward, left; cm/s). Direction blends the two neighbouring
 // cardinal clips by angle; slow and fast blend by speed between the two clips' own speeds. Missing clips hand their
 // share to a neighbour that exists. Returns the blended cycle length (cm), 0 when no clip applies.
-inline double clips_pick(const ClipSet& cs, double v_fwd, double v_left, std::vector<double>* w) {
+inline double clips_pick(const ClipSet& cs, const ClipSet::Family& f, double v_fwd, double v_left, std::vector<double>* w) {
     w->assign(cs.clips.size(), 0.0);
     const double sp = std::sqrt(v_fwd * v_fwd + v_left * v_left);
     const double th = std::atan2(v_left, v_fwd);
@@ -136,15 +128,15 @@ inline double clips_pick(const ClipSet& cs, double v_fwd, double v_left, std::ve
         const double t = b > a ? clamp01((sp - a) / (b - a)) : 0.0;
         (*w)[slow] += share * (1.0 - t); (*w)[fast] += share * t;
     };
-    auto one = [&](int c, double share, int fs, int ff) { if (c >= 0) (*w)[c] += share; else pair(fs, ff, share); };
-    double front = 0, side = 0, back = 0; int side_clip = -1;
-    if (th >= 0.0 && th <= q)        { side = th / q;            front = 1.0 - side; side_clip = cs.left; }
-    else if (th > q)                 { back = (th - q) / q;       side = 1.0 - back; side_clip = cs.left; }
-    else if (th < 0.0 && th >= -q)   { side = -th / q;           front = 1.0 - side; side_clip = cs.right; }
-    else                             { back = (-th - q) / q;      side = 1.0 - back; side_clip = cs.right; }
-    pair(cs.front_slow, cs.front_fast, front);
-    if (cs.back_slow >= 0 || cs.back >= 0) pair(cs.back_slow, cs.back, back); else pair(cs.front_slow, cs.front_fast, back);
-    one(side_clip, side, cs.front_slow, cs.front_fast);
+    auto or_front = [&](int slow, int fast, double share) {
+        if (slow >= 0 || fast >= 0) pair(slow, fast, share); else pair(f.front_slow, f.front, share);
+    };
+    const double a = std::fabs(th);
+    double front = 0, side = 0, back = 0;
+    if (a <= q) { side = a / q; front = 1.0 - side; } else { back = (a - q) / q; side = 1.0 - back; }
+    pair(f.front_slow, f.front, front);
+    or_front(f.back_slow, f.back, back);
+    if (th >= 0.0) or_front(f.left_slow, f.left, side); else or_front(f.right_slow, f.right, side);
     double tot = 0.0, cyc = 0.0;
     for (size_t i = 0; i < w->size(); ++i) { tot += (*w)[i]; cyc += (*w)[i] * cs.clips[i].cycle; }
     if (!(tot > 1e-6)) return 0.0;
@@ -191,9 +183,8 @@ inline bool clips_sample(const ClipSet& cs, const std::vector<double>& w, double
     return true;
 }
 
-// One clip at a frame position fp (frames, fractional): a loop wraps, a one-shot holds its ends. out holds nb()
-// entries; ped (optional) gets the Pedestal relative to the clip's first frame (identity in a v1 file).
-inline bool clip_sample_at(const ClipSet& cs, int c, double fp, ClipLocal* out, ClipLocal* ped = nullptr) {
+// One clip at a frame position fp (frames, fractional): a loop wraps, a one-shot holds its ends. out holds nb() entries.
+inline bool clip_sample_at(const ClipSet& cs, int c, double fp, ClipLocal* out) {
     if (c < 0 || c >= (int)cs.clips.size()) return false;
     const ClipSet::Clip& cl = cs.clips[(size_t)c];
     const int n = cl.frames, nb = cs.nb();
@@ -213,23 +204,6 @@ inline bool clip_sample_at(const ClipSet& cs, int c, double fp, ClipLocal* out, 
         o->loc = D3{x0[4] + (x1[4] - x0[4]) * a, x0[5] + (x1[5] - x0[5]) * a, x0[6] + (x1[6] - x0[6]) * a};
     };
     for (int b = 0; b < nb; ++b) lerp7(&cl.xf[((size_t)f0 * nb + b) * 7], &cl.xf[((size_t)f1 * nb + b) * 7], &out[b]);
-    if (ped != nullptr) {
-        if (cl.ped.empty()) *ped = ClipLocal{};
-        else lerp7(&cl.ped[(size_t)f0 * 7], &cl.ped[(size_t)f1 * 7], ped);
-    }
     return true;
 }
-// A one-shot's turn so far at frame position fp (radians; 0 without a Pedestal track).
-inline double clip_yaw_at(const ClipSet& cs, int c, double fp) {
-    if (c < 0 || c >= (int)cs.clips.size()) return 0.0;
-    const ClipSet::Clip& cl = cs.clips[(size_t)c];
-    if (cl.yaw_at.empty()) return 0.0;
-    const int n = cl.frames;
-    if (!(fp > 0.0)) fp = 0.0;
-    if (fp > n - 1) fp = n - 1;
-    const int f0 = (int)fp, f1 = f0 + 1 < n ? f0 + 1 : f0;
-    const double a = fp - f0;
-    return cl.yaw_at[(size_t)f0] + (cl.yaw_at[(size_t)f1] - cl.yaw_at[(size_t)f0]) * a;
-}
-
 }  // namespace halo::tpbody
