@@ -4121,7 +4121,7 @@ ACT.uevr_world = { id = "uevr:VR_WorldScale", label = "World scale",
 ACT.uevr_hud_dist = { id = "uevr:UI_Distance", label = "HUD and menu distance",
                       notes = "How far away the game's HUD, menus and cutscene screen sit.",
                       draw = function()
-                          UI.uevr.slider({ key = "UI_Distance", label = "HUD and menu distance (metres)", min = 1.0, max = 2.9, ship = 2.43,
+                          UI.uevr.slider({ key = "UI_Distance", label = "HUD and menu distance (metres)", min = 1.0, max = 5.0, ship = 2.43,
                                            where = "on its Runtime page, under Overlay Options",
                                            help = "How far away the game's HUD, its menus and the cutscene screen sit." })
                       end }
@@ -4347,7 +4347,7 @@ local PAGES = {
     -- the Discord link (ACT.thanks), so "ask here" is one click away.
     { id = "perftips", title = "Troubleshooting", no_reset = true, issues = true,
       blurb = "Frame rate, injection, motion controls, and what to send with a bug report.",
-      sections = { { name = "Quick fixes", items = { ACT.uevr_oneeye, ACT.recenter } },
+      sections = { { name = "Quick fixes", items = { ACT.uevr_oneeye } },
                    { items = { ACT.perftips } }, { name = "Questions and feedback", items = { ACT.thanks } } } },
     { id = "exp", title = "Experimental", blurb_list_only = true,
       blurb = "Features still being tested, each off until you switch it on.",
