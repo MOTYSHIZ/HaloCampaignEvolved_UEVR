@@ -2869,7 +2869,14 @@ void tpbody_game_tick_late() {
         if (pawn == nullptr || s.pawn.get() != pawn || !body_current()) {
             restore("the pawn or the biped changed", false); return;
         }
-        if (fp_legs_gone()) { restore("the first-person legs were rebuilt", true); return; }           // re-applies next tick
+        if (fp_legs_gone()) {
+            // Death takes the first-person legs away in the same tick as it shows the third-person body, and stick mode
+            // only notices later in that tick. Asked here, or the parts just shown for the ragdoll would be hidden again.
+            const bool first_person = fp_presentation_state(false) == 1;
+            restore(first_person ? "the first-person legs were rebuilt"   // re-applies next tick
+                                 : "the first-person legs went and the game left first person (death)", first_person);
+            return;
+        }
         if (g_cfg.tp_body_shell != s.shell_applied) { restore("tpbodyshell changed", true); return; }   // re-applies next tick
         const ULONGLONG t = GetTickCount64();
         shown_guard();
