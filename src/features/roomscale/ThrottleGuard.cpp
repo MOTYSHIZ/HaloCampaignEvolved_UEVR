@@ -164,7 +164,7 @@ void rs_thr_guard_sample(uintptr_t obj) {
     if (g_state.load(std::memory_order_relaxed) != kUnverified) return;   // decided for this session
     if (!g_cfg.roomscale || g_cfg.roomscale_throttle != 3 || o1 == 0 || g_cfg.roomscale_thr_guard == 0) return;
     if (g_cfg.roomscale_thr_probe != 0) return;   // the probe is driving the field
-    if (g_stick_mode_active.load(std::memory_order_relaxed) || g_unit_mounted.load(std::memory_order_relaxed)) return;
+    if (g_stick_mode_active.load(std::memory_order_relaxed) || unit_seated()) return;
 
     const long long now = now_ms();
     static long long s_last = 0;

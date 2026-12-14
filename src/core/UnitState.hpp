@@ -15,6 +15,17 @@ namespace halo {
 // grenade type (0 frag / 1 plasma), pouch counts, whether the read is live, and whether the unit
 // has a parent object (vehicle seat / turret). Consumed by the holsters.
 extern std::atomic<bool> g_unit_mounted;
+// A RIDE THE GAME'S OWN SEATS VOUCH FOR while the flag above says nothing. The flag is the biped's parent
+// datum, and a flight can run without one (the Seraph in E30). VehCam asks the vehicles' reflected seats and
+// sets this while one of them still lists you; game thread writes, any thread reads.
+extern std::atomic<bool> g_seat_vouched;
+// Our unit's own object datum as the last sim publish read it (0 = none): what a seat's occupant datum is
+// compared with.
+extern std::atomic<uint32_t> g_unit_datum;
+// IN A VEHICLE SEAT, by either witness: what "stand down while mounted" means everywhere.
+inline bool unit_seated() {
+    return g_unit_mounted.load(std::memory_order_relaxed) || g_seat_vouched.load(std::memory_order_relaxed);
+}
 // The unit's WORLD POSITION (+0x20, Blam world units) and FACING (+0x50, unit vector, Blam
 // frame), published beside the grenade state for the seat camera and the in-vehicle view.
 // Measured: over 972 samples the large-motion delta ratios against the camera are +308/-306/+332,
