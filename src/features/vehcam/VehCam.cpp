@@ -1,6 +1,7 @@
 #include "features/vehcam/VehCam.hpp"
 #include "core/config/CfgRead.hpp"
 
+#include "AimFrame.hpp"           // aimframe_shot_probe (dev builds)
 #include "BlamDrive.hpp"          // blam_control_record(): the VEHSEAT line's record flag
 #include "Config.hpp"
 #include "core/Services.hpp"
@@ -1818,6 +1819,39 @@ std::atomic<float> g_vmk_fx{1.0f}, g_vmk_fy{0.0f}, g_vmk_fz{0.0f};
 std::atomic<bool>  g_vmk_ray_valid{false};
 std::atomic<float> g_vmk_range{0.0f};
 
+#if HALO_VR_DEV
+// WHERE A VEHICLE'S SHOTS REALLY GO, against where you point (vehprobe): each round's own start and direction,
+// from the game's spawn call (AimFrame.cpp's shot probe), measured against the pointing ray. The number that
+// matters is how far the round's line passes from the point under the crosshair. Written by the tick, read on
+// the sim thread; a torn read costs one wrong log line.
+std::atomic<float> s_shot_ray[10];   // ray start xyz, direction xyz, range (<= 0 = nothing hit), aim origin xyz
+std::atomic<bool>  s_shot_ray_ok{false};
+void veh_shot_probe_aim(const Vec3& o, const Vec3& d, float range, const Vec3& aim_from) {
+    const float v[10] = {o.x, o.y, o.z, d.x, d.y, d.z, range, aim_from.x, aim_from.y, aim_from.z};
+    for (int i = 0; i < 10; ++i) s_shot_ray[i].store(v[i], std::memory_order_relaxed);
+    s_shot_ray_ok.store(true, std::memory_order_relaxed);
+}
+void veh_shot_probe(const float* start_cm, const float* dir) {
+    if (!g_cfg.veh_probe || !veh_tp_motion_aim_active() || !s_shot_ray_ok.load(std::memory_order_relaxed)) return;
+    float v[10];
+    for (int i = 0; i < 10; ++i) v[i] = s_shot_ray[i].load(std::memory_order_relaxed);
+    const float cosine = dir[0] * v[3] + dir[1] * v[4] + dir[2] * v[5];
+    const float bx = start_cm[0] - v[7], by = start_cm[1] - v[8], bz = start_cm[2] - v[9];
+    if (cosine < 0.9f || bx * bx + by * by + bz * bz > 6000.0f * 6000.0f) return;   // someone else's round
+    // The round's line against the point you point at: at the hit, or at 300 m along the ray when it hits nothing.
+    const float r = v[6] > 0.0f ? v[6] : 30000.0f;
+    const float to[3] = {v[0] + v[3] * r - start_cm[0], v[1] + v[4] * r - start_cm[1], v[2] + v[5] * r - start_cm[2]};
+    const float along = to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2];
+    const float off[3] = {dir[0] * along - to[0], dir[1] * along - to[1], dir[2] * along - to[2]};
+    static std::atomic<uint32_t> s_n{0};
+    API::get()->log_info("[Halo-CampE-UEVR] VEHSHOT #%u: %s at %.0f cm; the round passes %.0f cm from it (off %.0f %.0f %.0f), "
+                         "%.2f deg off your ray; it starts at (%.0f %.0f %.0f) from the game camera, dir (%.4f %.4f %.4f)",
+                         s_n.fetch_add(1, std::memory_order_relaxed) + 1, v[6] > 0.0f ? "pointing at something" : "nothing hit, measured",
+                         r, std::sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]), off[0], off[1], off[2],
+                         std::acos(clampf(cosine, -1.0f, 1.0f)) * RAD2DEG, bx, by, bz, dir[0], dir[1], dir[2]);
+}
+#endif
+
 bool veh_aim_ray_angles(float* yaw, float* pitch) {
     if (!veh_tp_motion_aim_active() || !g_cfg.veh_aim_ray) return false;
     if (!g_veh_aim_valid.load(std::memory_order_relaxed)) return false;
@@ -3259,6 +3293,10 @@ void vehcam_game_tick_vehicle() {
                     // hand's ray (a point 10 km out along it); with one, through the impact point as ever.
                     const float aim_r = hitok ? range : 1000000.0f;
                     const Vec3 ta{o.x + d.x * aim_r, o.y + d.y * aim_r, o.z + d.z * aim_r};
+#if HALO_VR_DEV
+                    if (g_cfg.veh_probe) aimframe_shot_probe();
+                    veh_shot_probe_aim(o, d, hitok ? range : -1.0f, c);
+#endif
                     const float ax = ta.x - c.x, ay = ta.y - c.y, az = ta.z - c.z;
                     const float al = std::sqrt(ax * ax + ay * ay + az * az);
                     const float aim_y = std::atan2(ay, ax) * RAD2DEG;
