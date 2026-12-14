@@ -1353,6 +1353,8 @@ local function refresh()
     dev_missing = tonumber(status:match("devmissing=(%d+)") or "0") or 0
     -- Absent (an older plugin, or the API layer not running) reads 0: no box, rather than a guess.
     issues.vdfix = tonumber(status:match("issue_vdfix=(%d+)") or "0") or 0
+    -- Written only by a build made from a release tag. Any other build names no version, and neither does the menu.
+    UI.modversion = status:match("modversion=([%w%.%-_]+)") or ""
     height_status = status:match("height=([^\r\n]*)")
     -- The plugin owns it: a save from the trigger ends the calibration while this menu is closed.
     reload_cal = tonumber(status:match("reloadcal=(%d+)") or "0") or 0
@@ -4153,6 +4155,32 @@ ACT.uevr_win_size = { id = "uevr:UI_Framework_Size", label = "This window: size"
                                            where = "on its Runtime page, under Overlay Options",
                                            help = "How big this settings window is drawn." })
                       end }
+-- How large the menu is drawn on a monitor. The mod's own UEVR build sizes it by the screen's height (twice as large
+-- at 4K as at 1080p) and keeps its size in the headset; this picks a fixed size instead. No other UEVR has the setting.
+ACT.uevr_win_screen = { id = "uevr:FrameworkConfig_MenuScreenScale", label = "This window: size on a monitor",
+                        notes = "How large this window and its text are on your monitor.",
+                        show = function() return UI.uevr.get("FrameworkConfig_MenuScreenScale") ~= "" end,
+                        draw = function()
+                            local key = "FrameworkConfig_MenuScreenScale"
+                            local v = tonumber(UI.uevr.get(key))
+                            if v == nil then return end
+                            local names = { "Auto: fits your screen", "100%", "125%", "150%", "200%", "250%", "300%" }
+                            local values = { 0, 1, 1.25, 1.5, 2, 2.5, 3 }
+                            local idx = 1
+                            if v >= 0.5 then
+                                for i = 2, #values do
+                                    if math.abs(values[i] - v) < math.abs(values[idx] - v) or idx == 1 then idx = i end
+                                end
+                            end
+                            imgui.text("This window: size on a monitor")
+                            imgui.set_next_item_width(math.max(80, avail_w() - imgui.calc_text_size("Reset").x - UI.pad_x * 2 - UI.gap_x))
+                            local changed, sel = imgui.combo("##uevr_" .. key, idx, names)
+                            if changed and values[sel] ~= nil then UI.uevr.set(key, string.format("%.3f", values[sel])) end
+                            if idx ~= 1 then UI.uevr.reset(key, "0.000", "Auto") end
+                            dim_block("How large this window and its text are on your monitor. Auto follows your " ..
+                                      "screen: twice as large at 4K as at 1080p. It never grows past what fits. " ..
+                                      "Its size in the headset does not change; that is the row above.")
+                        end }
 ACT.uevr_hold = { id = "uevr:FrameworkConfig_L3R3LongPress", label = "Hold both sticks to open this menu",
                   notes = "Off: a quick press of both sticks opens this menu.",
                   draw = function()
@@ -4211,6 +4239,16 @@ ACT.reset_all = { id = "act:resetall", label = "Reset all Halo VR settings",
 -- page that list has selected, and asks UEVR when a search or a link goes to another page. On any other UEVR the
 -- calls do not exist, and the page keeps its own list. The functions are filled in below, where the page state is.
 UI.host = { on = false, tried = false, sent = nil, go = function() end, sync = function() end }
+-- The menu window's title: the mod's name, and its version when the plugin knows which release it is. Only the
+-- mod's own UEVR build takes a title from a script; any other keeps its own.
+UI.host.title = function()
+    local t = "Halo Campaign Evolved VR"
+    if (UI.modversion or "") ~= "" then t = t .. " v" .. UI.modversion end
+    if UI.host.title_sent ~= t then
+        UI.host.title_sent = t
+        pcall(function() uevr.lua.set_menu_title(t) end)
+    end
+end
 
 
 local PAGES = {
@@ -4325,7 +4363,7 @@ local PAGES = {
           { name = "Waypoints", items = { "xrlayernav" } },
           { name = "Notes in front of you", items = { "xrtext", { key = "xrtextscale", show = when_on("xrtext") } } },
           { name = "The game's HUD and menus", items = { ACT.uevr_hud_dist, ACT.uevr_hud_size } },
-          { name = "This settings window", items = { ACT.uevr_win_dist, ACT.uevr_win_size } } },
+          { name = "This settings window", items = { ACT.uevr_win_dist, ACT.uevr_win_size, ACT.uevr_win_screen } } },
       advanced = {
           { "Crosshair placement", { "aimreticuletrace", "aimreticulemaxdist", "aimreticulesurfaceoff", "aimreticuledist" } },
           { "Crosshair size", { "aimreticuleminscale", "aimreticuleminscaledist", "aimreticulemaxscale" } },
@@ -4761,6 +4799,8 @@ local KEYWORDS = {
     ["uevr:UI_Size"] = "hud menu pause menu too big too small bigger smaller ui uevr",
     ["uevr:UI_Framework_Distance"] = "settings window menu too close far near uevr overlay",
     ["uevr:UI_Framework_Size"] = "settings window menu too small bigger smaller text uevr overlay",
+    ["uevr:FrameworkConfig_MenuScreenScale"] = "settings window menu too small tiny hard to read bigger text font monitor " ..
+                                               "flat screen desktop 4k 1440p dpi scale uevr",
     ["uevr:FrameworkConfig_L3R3LongPress"] = "open menu by accident accidentally thumbsticks sticks l3 r3 long press hold toggle",
     ["uevr:FrameworkConfig_ShowUEVRSettings"] = "uevr advanced power user own menu pages cvars console compatibility",
     ["act:resetall"] = "reset everything all defaults factory restore start over start again undo",
@@ -5225,6 +5265,7 @@ local function draw_page(body_h)
         push_font(fonts and fonts.body)   -- the whole page and the credits panel; ui_unwind pops it
         if body_h == 0 then UI.credits.window() else UI.credits.shown = false end   -- beside UEVR's window: our own page only
         UI.host.page = (body_h == 0)   -- UEVR's left column can list our pages only for our own page, not in Script UI
+        UI.host.title()
         UI.uevr.flush()
         local w = avail_w() + UI.scroll_w   -- the header never scrolls
         push_col(COL.ChildBg, C.panel)
@@ -5257,6 +5298,7 @@ do
     -- The page UEVR's menu opens on. Only the mod's own UEVR build has this call; on any other the pcall fails quietly
     -- and the player picks "Halo VR" in the left column.
     if ok then pcall(function() uevr.lua.set_opening_panel("Halo VR") end) end
+    if ok then UI.host.title() end
 end
 
 if not page_registered then

@@ -96,6 +96,9 @@ $rspLines = @(
     "/I`"$incDir`"",
     "/I`"$srcDir`""
 )
+# A build CI makes from a release tag is the only one that knows which release it is, so it alone shows its version
+# in the menu's title (HALO_VR_TAGGED_BUILD, Plugin.cpp). GitHub sets GITHUB_REF_TYPE for every workflow run.
+if ($env:GITHUB_REF_TYPE -eq 'tag') { $rspLines += '/DHALO_VR_TAGGED_BUILD=1' }
 $rspLines += ($srcFiles | ForEach-Object { "`"$($_.FullName)`"" })
 $rspLines += @(
     "/Fe:`"$dll`"",

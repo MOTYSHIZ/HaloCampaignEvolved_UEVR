@@ -740,6 +740,8 @@ std::string features_menu_status_text(const char* status) {
     std::string status_text = status;
     status_text += extra;
     if (!height_line.empty()) status_text += height_line + "\r\n";
+    // Absent = a build that is no release: the menu then shows the mod's name alone.
+    if (shown_version()[0] != '\0') status_text += std::string("modversion=") + shown_version() + "\r\n";
     return status_text;
 }
 
