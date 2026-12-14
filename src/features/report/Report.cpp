@@ -753,7 +753,7 @@ std::string uevr_state() {
             p->vr->is_openxr() ? "OpenXR" : p->vr->is_openvr() ? "OpenVR" : "none",
             p->vr->is_hmd_active() ? "active" : "not active", p->vr->is_using_controllers() ? "in use" : "not in use");
     if (p->vr->get_mod_value != nullptr) {
-        appendf(out, "UEVR world scale = %.3f\r\n", uevr_world_scale());
+        appendf(out, "UEVR world scale = %.3f\r\n", halo::uevr_world_scale());
         static const char* const k_keys[] = { "VR_RenderingMethod", "VR_SyncedSequentialMethod",
                                               "VR_NativeStereoFix", "VR_GhostingFix", "OpenXR_ResolutionScale",
                                               "VR_AimMethod", "VR_DecoupledPitch", "UI_FollowView", "UI_Distance",
