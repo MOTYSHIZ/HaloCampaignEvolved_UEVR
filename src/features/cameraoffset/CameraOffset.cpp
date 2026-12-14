@@ -17,11 +17,9 @@ namespace {
 constexpr const char* kTag = "[Halo-CampE-UEVR] CAMERAOFFSET:";
 constexpr const char* kKeys[3] = { "VR_CameraForwardOffset", "VR_CameraRightOffset", "VR_CameraUpOffset" };
 
-// The values only change through UEVR's menu or a config load, so with the menu closed an occasional look is
-// enough. With it open they are looked at every tick, so the view never visibly slides.
-constexpr uint32_t kClosedPeriodTicks = 32;   // ~1 s
-constexpr float    kZero = 0.0005f;           // UE cm
-constexpr uint32_t kQuietTicks = 64;          // no new log line until it has stayed at zero this long
+// The values only change through UEVR's menu, its shortcuts or a config load, so an occasional look is enough.
+constexpr uint32_t kPeriodTicks = 32;   // ~1 s
+constexpr float    kZero = 0.0005f;     // UE cm
 
 bool cameraoffset_parse_key(const char* key, const char* val, double v) {
     (void)val;
@@ -30,15 +28,13 @@ bool cameraoffset_parse_key(const char* key, const char* val, double v) {
 }
 
 void cameraoffset_tick() {
-    static uint32_t s_wait = 0;      // ticks until the next look with the menu closed; 0 = look now
-    static uint32_t s_zero = kQuietTicks;
-    if (!g_cfg.enabled || g_cfg.camera_offset != 0) { s_wait = 0; return; }
+    static uint32_t s_wait = 0;     // ticks until the next look; 0 = look now
+    static bool s_said = false;     // corrected at the last look too: a stick still held, already logged
+    if (!g_cfg.enabled || g_cfg.camera_offset != 0) { s_wait = 0; s_said = false; return; }
+    if (s_wait > 0) { --s_wait; return; }
+    s_wait = kPeriodTicks;
     auto* p = API::get()->param();
     if (p == nullptr || p->vr == nullptr || p->vr->get_mod_value == nullptr || p->vr->set_mod_value == nullptr) return;
-
-    const bool menu_open = p->functions != nullptr && p->functions->is_drawing_ui != nullptr && p->functions->is_drawing_ui();
-    if (!menu_open && s_wait > 0) { --s_wait; if (s_zero < kQuietTicks) ++s_zero; return; }
-    s_wait = kClosedPeriodTicks;
 
     float was[3]{};
     bool moved = false;
@@ -47,16 +43,15 @@ void cameraoffset_tick() {
         p->vr->get_mod_value(kKeys[i], text, sizeof(text));
         was[i] = std::strtof(text, nullptr);   // a UEVR without the setting answers nothing: zero
         if (std::fabs(was[i]) <= kZero) { was[i] = 0.0f; continue; }
+        // UEVR's own setting, so its next save writes the zero to config.txt as well.
         p->vr->set_mod_value(kKeys[i], "0.000000");
         moved = true;
     }
-    if (!moved) { if (s_zero < kQuietTicks) ++s_zero; return; }
-    // One line per episode: a held stick asks for a shift on every frame.
-    if (s_zero >= kQuietTicks)
+    if (moved && !s_said)
         API::get()->log_info("%s UEVR's camera offset was forward %.2f, right %.2f, up %.2f cm -- set back to zero "
                              "(it pulls the view away from your hands and body; cameraoffset=1 allows it)",
                              kTag, was[0], was[1], was[2]);
-    s_zero = 0;
+    s_said = moved;
 }
 
 } // namespace
