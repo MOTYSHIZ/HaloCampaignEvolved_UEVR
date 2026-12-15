@@ -643,7 +643,7 @@ namespace HaloCEVR {
             var identity = m_diagnostic == null ? package.Identity :
                            "release_tag=the diagnostic build" + (m_diagnostic.Name.Length > 0 ? $" \"{m_diagnostic.Name}\"" : "") + "\n" + package.Identity;
             var result = await Task.Run(() => Profile.InstallFresh(package.ModFiles, package.Mod, ProfileFolder, keepSettings, Stamp, identity));
-            m_log.Write($"installed {TheMod} ({package.ReleaseTag}); previous profile: {result.AsideFolder ?? "none"}; carried across: {string.Join(", ", result.Carried)}");
+            m_log.Write($"installed {TheMod} ({package.ReleaseTag}); previous profile: {result.AsideFolder ?? "none"}; carried across: {string.Join(", ", result.Carried)}; problem reports moved: {result.ReportsMoved}");
 
             if (result.Warning != null) {
                 m_log.Write("warning: " + result.Warning);

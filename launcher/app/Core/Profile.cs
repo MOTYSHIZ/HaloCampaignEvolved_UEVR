@@ -36,6 +36,7 @@ namespace HaloCEVR {
     class InstallResult {
         public string? AsideFolder;          // where the previous profile went, if there was one
         public List<string> Carried = new(); // the player's files brought across
+        public int ReportsMoved;             // problem reports moved across from the previous profile's reports\
         public string? Warning;              // installed, but something is worth saying
     }
 
@@ -156,7 +157,43 @@ namespace HaloCEVR {
                 }
             }
 
+            if (result.AsideFolder != null) {
+                CarryReports(result.AsideFolder, profile, result);
+            }
+
             return result;
+        }
+
+        // Problem reports (<profile>\reports\) are not settings, so they come across on every install and update, kept
+        // settings or not: a report made before installing is the one the player is about to attach. Moved, not copied,
+        // so there is one copy of each. A name already in the new folder stays where it was.
+        static void CarryReports(string aside, string profile, InstallResult result) {
+            var from = Path.Combine(aside, ProblemReport.FolderName);
+            var to = Path.Combine(profile, ProblemReport.FolderName);
+
+            if (!Directory.Exists(from)) {
+                return;
+            }
+
+            try {
+                if (!Directory.Exists(to)) {
+                    result.ReportsMoved = Directory.GetFiles(from, "*", SearchOption.AllDirectories).Length;
+                    Directory.Move(from, to);
+                    return;
+                }
+
+                foreach (var file in Directory.GetFiles(from)) {
+                    var target = Path.Combine(to, Path.GetFileName(file));
+
+                    if (!File.Exists(target)) {
+                        File.Move(file, target);
+                        ++result.ReportsMoved;
+                    }
+                }
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                var said = "Your problem reports could not all be moved (" + ex.Message.Trim() + "). They are in " + from + ".";
+                result.Warning = result.Warning == null ? said : result.Warning + "\n\n" + said;
+            }
         }
     }
 }

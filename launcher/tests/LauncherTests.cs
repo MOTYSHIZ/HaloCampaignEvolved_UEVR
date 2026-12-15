@@ -174,6 +174,39 @@ namespace HaloCEVR {
             Check(Profile.Check(profile, package.Mod) is { State: ProfileState.NoMod, PlayerFiles: > 0 });
         }
 
+        // Problem reports come across on every install and update, kept settings or not, and are moved, not copied.
+        static void ReportsSurviveInstalls(string root) {
+            var pack = Path.Combine(root, "pack");
+            MakePackage(pack, "v1");
+            var package = Package.Open(pack);
+            var profile = Path.Combine(root, "UnrealVRMod", "HaloCampaignEvolved");
+            string Report(string folder, string name) => Path.Combine(folder, ProblemReport.FolderName, name);
+
+            // Made from the launcher before the mod was ever installed: the profile holds nothing but the report.
+            Put(Report(profile, "HaloVR-report-20261215-100000.zip"), "before install");
+            var result = Profile.InstallFresh(package.ModFiles, package.Mod, profile, false, "1", package.Identity);
+            Check(result.AsideFolder != null && result.ReportsMoved == 1 && result.Warning == null);
+            Check(File.ReadAllText(Report(profile, "HaloVR-report-20261215-100000.zip")) == "before install");
+            Check(!Directory.Exists(Path.Combine(result.AsideFolder!, ProblemReport.FolderName)));
+            Check(Profile.Check(profile, package.Mod).State == ProfileState.Ours);
+
+            // Made in game under an older install, then an update without keeping settings: both reports come across.
+            Put(Report(profile, "HaloVR-report-20261215-110000.zip"), "in game");
+            Put(Path.Combine(profile, "halo_vr_user.cfg"), "turnspeed=2\n");
+            var pack2 = Path.Combine(root, "pack2");
+            MakePackage(pack2, "v2");
+            package = Package.Open(pack2);
+            result = Profile.InstallFresh(package.ModFiles, package.Mod, profile, false, "2", package.Identity);
+            Check(result.ReportsMoved == 2 && result.Carried.Count == 0 && !File.Exists(Path.Combine(profile, "halo_vr_user.cfg")));
+            Check(File.ReadAllText(Report(profile, "HaloVR-report-20261215-100000.zip")) == "before install");
+            Check(File.ReadAllText(Report(profile, "HaloVR-report-20261215-110000.zip")) == "in game");
+            Check(!Directory.Exists(Path.Combine(result.AsideFolder!, ProblemReport.FolderName)));
+
+            // An install with nothing set aside, and one with no reports, change nothing about reports.
+            result = Profile.InstallFresh(package.ModFiles, package.Mod, Path.Combine(root, "fresh"), false, "3", package.Identity);
+            Check(result.ReportsMoved == 0 && !Directory.Exists(Report(Path.Combine(root, "fresh"), "")));
+        }
+
         static void Packages(string root) {
             var pack = Path.Combine(root, "pack");
             MakePackage(pack, "v1");
@@ -748,7 +781,7 @@ namespace HaloCEVR {
                 BigButton();
                 ReportCleanUp();
 
-                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config, VrStart, Reports }) {
+                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config, VrStart, Reports, ReportsSurviveInstalls }) {
                     var folder = Path.Combine(root, test.Method.Name);
                     Directory.CreateDirectory(folder);
                     test(folder);
