@@ -810,6 +810,15 @@ const ScanHit* ride_scan_pick_driver_body() {
     return best;
 }
 
+// The Body of ONE actor (the biped the game seats in your seat) from the last finished ride scan. nullptr when
+// that walk did not see it -- a biped spawned after it, as a co-op respawn is.
+const ScanHit* ride_scan_body_of(API::UObject* actor) {
+    if (actor == nullptr) return nullptr;
+    for (const ScanHit& h : s_res_bodies)
+        if (h.owner == actor && scan_hit_live(h)) return &h;
+    return nullptr;
+}
+
 // The Chief's HEAD BONE, by name: his skeleton's bone names are not written down anywhere here, so they
 // are listed once and the best match taken -- exactly "b_head", then "head", then a name ending in "head",
 // then one containing it (not an "end"/"nub"/"tip" helper). GetNumBones / GetBoneName are the calls
@@ -1079,6 +1088,7 @@ struct SeatFix {
     int seat = -1, nseats = 0;
     uint8_t bits = 0;
     bool by_path = false;   // matched on the soft pointer's path rather than its weak half
+    bool by_datum = false;  // matched on our own unit's Blam datum: `me` is then certainly OUR biped
     API::UObject* me = nullptr;   // which actor of yours the seat named; may be gone, so check its slot first
 };
 SeatFix s_seat;
@@ -1101,13 +1111,26 @@ int my_seat(const SeatRow* rows, int n, API::UObject* const* me, int nme, bool* 
     // then be a co-op partner in a seat of their own, or your own body still listed in the wreck.
     if (s_sr.datum_off >= 0 && !halo::g_unit_mounted.load(std::memory_order_relaxed)
         && halo::g_seat_pub_seq.load(std::memory_order_relaxed) != 0) return -1;
-    for (int i = 0; i < n; ++i)
+    // A seat holding ANOTHER unit's datum is never yours, whoever the actor checks below would say. Just after
+    // a co-op respawn the game parents your new unit to the vehicle a moment before its seat lists you, and
+    // the biped picked as "you" (nearest the rider) was then your partner's, in their own seat.
+    const bool datums = s_sr.datum_off >= 0 && mine != 0 && mine != 0xFFFFFFFFu;
+    for (int i = 0; i < n; ++i) {
+        if (datums && rows[i].datum != 0 && rows[i].datum != 0xFFFFFFFFu) continue;
         for (int m = 0; m < nme; ++m) {
             if (me[m] == nullptr) continue;
             if (rows[i].occupant == me[m]) { *who = me[m]; return i; }
             if (path_names(rows[i].path, me[m])) { *who = me[m]; *via_path = true; return i; }
         }
+    }
     return -1;
+}
+
+// The biped in your seat when the game named it by YOUR unit's datum; nullptr otherwise (no seat, matched some
+// other way, or that actor gone). For the playerhead origin: a Body that is not this actor's is someone else's.
+API::UObject* seat_biped_by_datum() {
+    if (!s_seat.valid || !s_seat.by_datum || s_seat.me == nullptr || !uobject_slot_valid(s_seat.me)) return nullptr;
+    return s_seat.me;
 }
 
 // Your chosen seat, asked again on its own: is it still yours? One reflected call, on the unit the last
@@ -1186,6 +1209,10 @@ bool seat_resolve(API::UObject* const* me, int nme, const double p[3], SeatFix* 
                   ? vehcampresets::seat_bits(rows[mine].driver, rows[mine].gunner) : static_cast<uint8_t>(0);
         out->by_path = via_path;
         out->me = who;
+        {
+            const uint32_t d = g_unit_datum.load(std::memory_order_relaxed);
+            out->by_datum = d != 0 && d != 0xFFFFFFFFu && rows[mine].datum == d;
+        }
         s_seats_proven = true;
 #if HALO_VR_DEV
         // The seat table, when the answer is new: the ~2 s re-check asks again all ride long, and a table
@@ -2928,6 +2955,7 @@ void vehcam_game_tick_vehicle() {
         {
             static TrackedObject s_rider;
             static uint32_t      s_rider_wait = 0;
+            static API::UObject* s_rider_rescan_for = nullptr;   // the seated biped a fresh walk was asked for
             static std::wstring  s_head_bone;
             static bool          s_head_tried = false;
             const VehActiveCam hc = veh_active_cam();
@@ -2938,17 +2966,38 @@ void vehcam_game_tick_vehicle() {
                                 && g_veh_tp_active.load(std::memory_order_relaxed);
             API::UObject* hide_body = nullptr;
             if (!sys) {
-                s_rider.reset(); s_rider_wait = 0;
+                s_rider.reset(); s_rider_wait = 0; s_rider_rescan_for = nullptr;
                 g_tp_rider_ptr.store(0, std::memory_order_relaxed);
                 g_tp_rider_idx.store(-1, std::memory_order_relaxed);
                 g_tp_head_valid.store(false, std::memory_order_relaxed);
             } else if (want_head || want_hide) {
                 auto* body = s_rider.get_checked(L"SkeletalMeshComponent");
+                // YOUR BIPED, WHEN THE GAME HAS SAID WHICH. The pick below is the Body nearest the rider, and
+                // after a co-op respawn that was the partner's: the walk predated the new biped, so the head
+                // camera sat on the other player's head until you left the vehicle. Once your seat is named
+                // by your unit's datum, a Body belonging to any other actor is dropped and yours is used.
+                API::UObject* seated = seat_biped_by_datum();
+                if (body != nullptr && seated != nullptr && body->get_outer() != seated) {
+                    API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: the head was on %ls, not the biped in your seat -- moving it to %ls",
+                                         body->get_outer() != nullptr ? body->get_outer()->get_full_name().c_str() : L"?",
+                                         seated->get_full_name().c_str());
+                    s_rider.reset(); body = nullptr; s_rider_wait = 0;
+                    g_tp_rider_ptr.store(0, std::memory_order_relaxed);
+                    g_tp_rider_idx.store(-1, std::memory_order_relaxed);
+                }
                 if (body == nullptr) {
                     if (s_rider_wait == 0) s_rider_wait = ride_scan_request(/*force_new=*/false);
                     if (ride_scan_done() >= s_rider_wait) {
                         s_rider_wait = 0;
-                        if (const ScanHit* h = ride_scan_pick_driver_body()) {
+                        // With your seat named, only YOUR biped's Body will do: one fresh walk if the last one
+                        // missed it, and no head until then (the seat stands in) rather than someone else's.
+                        const ScanHit* h = nullptr;
+                        if (seated == nullptr) h = ride_scan_pick_driver_body();
+                        else if ((h = ride_scan_body_of(seated)) == nullptr && s_rider_rescan_for != seated) {
+                            s_rider_rescan_for = seated;
+                            s_rider_wait = ride_scan_request(/*force_new=*/true);
+                        }
+                        if (h != nullptr) {
                             s_rider.set_at(h->o, h->i);
                             body = h->o;
                             g_tp_rider_ptr.store((uintptr_t)h->o, std::memory_order_relaxed);
