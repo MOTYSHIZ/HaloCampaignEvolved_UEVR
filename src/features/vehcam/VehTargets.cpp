@@ -39,6 +39,27 @@ bool shown(const API::UObject* a) {
     return (*(reinterpret_cast<const uint8_t*>(a) + s_hid_off) & s_hid_mask) == 0;
 }
 
+// An actor's location by AActor::K2_GetActorLocation, the function looked up ONCE: call_ret_vec3 finds it by
+// name on every call, and this runs up to 32 times a tick in the Seraph. The same return layout (an FVector of
+// doubles at offset 0); without the function, call_ret_vec3 as before.
+bool actor_location(API::UObject* a, Vec3* out) {
+    static API::UFunction* s_loc = nullptr;
+    static bool s_tried = false;
+    if (!s_tried) {
+        s_tried = true;
+        auto* ac = API::get()->find_uobject<API::UClass>(L"Class /Script/Engine.Actor");
+        s_loc = ac ? ac->find_function(L"K2_GetActorLocation") : nullptr;
+    }
+    if (s_loc == nullptr) return call_ret_vec3(a, L"K2_GetActorLocation", out);
+    if (a == nullptr || out == nullptr) return false;
+    alignas(16) uint8_t params[RIG_PARAM_BUF] = {0};
+    a->process_event(s_loc, params);
+    const auto* d = reinterpret_cast<const double*>(params);
+    if (!std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2])) return false;
+    *out = Vec3{(float)d[0], (float)d[1], (float)d[2]};
+    return true;
+}
+
 void list_ships(const Vec3& o, const API::UObject* own) {
     static API::UClass* s_lib = nullptr; static API::UFunction* s_fn = nullptr;
     static int s_state = -1;   // -1 not tried; 0 unusable; 1 ready
@@ -88,7 +109,7 @@ void list_ships(const Vec3& o, const API::UObject* own) {
             auto* w = a->data[i];
             if (w == nullptr || w == own || !uobject_slot_valid(w) || !shown(w)) continue;
             Vec3 at{};
-            if (!call_ret_vec3(w, L"K2_GetActorLocation", &at)) continue;
+            if (!actor_location(w, &at)) continue;
             const float x = at.x - o.x, y = at.y - o.y, z = at.z - o.z;
             const float d2 = x * x + y * y + z * z;
             if (!(d2 <= 4.0f * kFar * kFar)) continue;   // a second's flight cannot bring it into range
@@ -121,7 +142,7 @@ float veh_target_range(const Vec3& o, const Vec3& d, const API::UObject* own, fl
     for (int i = 0; i < s_ship_n; ++i) {
         auto* w = s_ship[i].get();
         Vec3 at{};
-        if (w == nullptr || w == own || !shown(w) || !call_ret_vec3(w, L"K2_GetActorLocation", &at)) continue;
+        if (w == nullptr || w == own || !shown(w) || !actor_location(w, &at)) continue;
         const float af[3] = {at.x, at.y, at.z};
         vehcammath::pointed_at(of, df, af, kFar, &best_cos, &range);
     }

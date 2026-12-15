@@ -285,6 +285,7 @@ API::UObject* resolve_rig() {
     static bool s_gun_by_list = false;                  // this session, a gun was found on the rig's list
     static bool s_rig_by_pawn = false;                  // this session, the pawn's component list gave us a rig
     static bool s_list_wrong  = false;                  // a sweep found a gun the list had missed: never trust it again
+    static int  s_list_agreed = 0;                      // confirming sweeps that found the list's "empty hands" true
     API::UObject* confirm_rig = nullptr;                // set = the sweep below only checks the list's "empty hands"
     if (g_cfg.rig_fast) {
         if (auto* w = g_fp_weapon.get()) {
@@ -326,7 +327,14 @@ API::UObject* resolve_rig() {
             }
             if (read && attach_lists_read(rig)) {
                 // The safety net: one sweep 5 s into empty hands while no gun has yet been found this way,
-                // then one every 5 minutes. Not sooner, so a swap never pays for it.
+                // then one every 5 minutes. Not sooner, so a swap never pays for it. AND NOT FOREVER: each
+                // sweep is 22-78 ms on the game thread, a dropped frame every 5 minutes of a long ride. Once
+                // the list has both found a gun and been confirmed empty by a sweep -- or been confirmed twice
+                // without one, as in the unarmed opening -- it is trusted for the session. Whether a list misses
+                // a gun is a property of the build, not of the level, and a list caught missing one is never
+                // trusted again (s_list_wrong).
+                const bool list_proven = s_list_agreed >= 2 || (s_gun_by_list && s_list_agreed >= 1);
+                if (list_proven) { note_resolved_rig(rig); return rig; }
                 if (s_check_at == 0) s_check_at = now + (s_gun_by_list ? 300000 : 5000);
                 if (now < s_check_at) { note_resolved_rig(rig); return rig; }
                 s_check_at  = now + 300000;
@@ -397,6 +405,8 @@ API::UObject* resolve_rig() {
     // Reached only after a sweep (the list is in doubt, being confirmed, or rigfast=0) and it must stay AFTER
     // it: taking the pawn's rig without having looked for a weapon would leave the weapon handle
     // permanently unset, picking a gun up would never be noticed and the unarmed state would never end.
+    if (confirm_rig != nullptr && ++s_list_agreed == 1)   // the sweep found no gun on your rig: the list was right
+        API::get()->log_info("[Halo-CampE-UEVR] WEAPON LOOKUP: a full search agrees your hands are empty");
     if (auto* rig = component_on_pawn(kRigClass)) {
         note_resolved_rig(rig);
         return rig;
