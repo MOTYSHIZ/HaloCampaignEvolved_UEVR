@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -2173,6 +2174,23 @@ double crouch_back_wanted() {
     return crouch_now().behind * 0.01 * (double)uevr_cm_per_metre();
 }
 
+// apply() names each part it finds, but it may still refuse (no Body, not a Spartan, nothing to show) and it is tried
+// again every second, so a refused try would log them all again each time: they are held back until the apply goes
+// ahead, and dropped otherwise. Outside apply() a part line is logged at once.
+std::vector<std::string> g_part_lines;
+bool g_part_hold = false;
+void part_log(const char* fmt, ...) {
+    char line[1024];
+    va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof(line), fmt, ap); va_end(ap);
+    if (g_part_hold) { if (g_part_lines.size() < 256) g_part_lines.emplace_back(line); }
+    else API::get()->log_info("%s", line);
+}
+struct PartHold {
+    PartHold() { g_part_lines.clear(); g_part_hold = true; }
+    ~PartHold() { g_part_hold = false; g_part_lines.clear(); }
+    void release() { g_part_hold = false; for (auto& l : g_part_lines) API::get()->log_info("%s", l.c_str()); g_part_lines.clear(); }
+};
+
 void shadow_part_add(State& n, API::UObject* c, ShadowKind kind);
 // One part made a caster (or the game's shadow body hidden), or put back as it was.
 void shadow_part_set(ShadowPart& p, bool want) {
@@ -2426,11 +2444,11 @@ void shadow_part_add(State& n, API::UObject* c, ShadowKind kind) {
             }
         }
     }
-    API::get()->log_info("%s shadow part %-30ls %s: cast %d dynamic %d hidden-cast %d visible %d first-person type %d", kTag,
+    part_log("%s shadow part %-30ls %s: cast %d dynamic %d hidden-cast %d visible %d first-person type %d", kTag,
                          class_name_of(c).c_str(), shadow_kind_name(kind),
                          p.cast_was, p.dyn_was, p.hidden_was, p.vis_was, p.fp_was);
     if (kind == SP_HEAD)
-        API::get()->log_info("%s shadow head: helmet %ls, middle (%.1f %.1f %.1f)%s", kTag, static_mesh_name(c).c_str(), p.mid[0], p.mid[1],
+        part_log("%s shadow head: helmet %ls, middle (%.1f %.1f %.1f)%s", kTag, static_mesh_name(c).c_str(), p.mid[0], p.mid[1],
                              p.mid[2], p.have_mid ? "" : " -- not readable: no head shadow");
     ++n.nsp;
 }
@@ -2468,6 +2486,7 @@ void read_shown_scale(API::UObject* c, double out[3]) {
 // Find the parts and change them. False = not this tick (logged once per few tries).
 bool apply() {
     State n{};
+    PartHold held;
     auto* pawn = API::get()->get_local_pawn(0);
     if (pawn == nullptr) return false;
     auto* pr = pawn->get_property_data<API::UObject*>(L"RootComponent");
@@ -2541,10 +2560,10 @@ bool apply() {
             // tpbodyshell: the body's own shield shell, which the game drives for the overshield (and, we expect,
             // active camo) just as it drives the first-person legs' shell we scale away. Hidden by the same bones.
             show = g_cfg.tp_body_shell != 0; on_root = true;
-            API::get()->log_info("%s shell %-30ls %ls leader %s, %s", kTag, cn.c_str(), fname_of(c).c_str(),
+            part_log("%s shell %-30ls %ls leader %s, %s", kTag, cn.c_str(), fname_of(c).c_str(),
                                  leader_index(c) == body_idx ? "the Body" : "other", show ? "shown" : "left hidden (tpbodyshell=0)");
         } else if (par == broot) {
-            API::get()->log_info("%s root part %-30ls %ls left as it is", kTag, cn.c_str(), fname_of(c).c_str());
+            part_log("%s root part %-30ls %ls left as it is", kTag, cn.c_str(), fname_of(c).c_str());
         } else if (par == body && cn == L"BPC_StaticMesh_C") {
             const std::wstring m = static_mesh_name(c);
             const bool mine = owned_by(c, actor);
@@ -2554,7 +2573,7 @@ bool apply() {
             if (show && n.ns < kMaxParts) { n.shown[n.ns] = Shown{}; n.shown[n.ns].socket = sk; for (int k = 0; k < 9; ++k) n.shown[n.ns].rel[k] = rel[k]; }
             // The helmet stays invisible, but casts your head's shadow under tpbodyshadow=2.
             if (mine && lower(m).find(L"helmet") != std::wstring::npos) shadow_part_add(n, c, SP_HEAD);
-            API::get()->log_info("%s   piece %-40ls socket %-20ls%s %s", kTag, m.c_str(), sk.c_str(), mine ? from : "",
+            part_log("%s   piece %-40ls socket %-20ls%s %s", kTag, m.c_str(), sk.c_str(), mine ? from : "",
                                  show ? "shown" : (mine ? "skipped (head, arm or weapon)" : "skipped (not the biped's)"));
         }
         if (!show || n.ns >= kMaxParts) continue;
@@ -2579,6 +2598,7 @@ bool apply() {
     }
 
     // APPLY. Bones first: the parts appear already headless and armless.
+    held.release();
     n.pawn.set(pawn); n.body.set_at(body, body_idx);
     for (int b = 0; b < kNumBones; ++b) {
         const int was = bone_hidden(body, kHideBones[b]);
