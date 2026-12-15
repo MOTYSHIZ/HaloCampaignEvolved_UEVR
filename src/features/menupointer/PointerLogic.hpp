@@ -12,13 +12,11 @@
 // and no mouse is sent). Pointing somewhere on purpose or pulling the trigger wakes it; the stick, the d-pad
 // or any button puts it to sleep.
 //
-// A CLICK CAN BE FOLLOWED BY THE PAD'S A (StepIn::click_as_pad). Since the game's 2026-12-15 update a posted
-// mouse click highlights the item under the cursor but no longer accepts it, and A accepts whatever is
-// highlighted. Hovering alone does NOT move the pad's selection: A without the click accepts whatever the pad
-// navigation last selected. So a pull still sends the mouse button down and up exactly as before, and when it
-// is let go without dragging, the poll after the button comes up hands the menu to the pad and presses A,
-// through the same switch as a button press (below) -- the trigger, then A, as a player would by hand. A drag
-// is only a mouse drag.
+// A CLICK CAN GO OUT AS THE PAD'S A (StepIn::click_as_pad). A pointed-at item has the game's focus (focus
+// follows the cursor in its mouse way of working), and A accepts the focused item. Since the game's 2026-12-15
+// update a posted mouse button highlights but no longer accepts, so a pull that is let go without dragging is
+// sent as A, through the same switch to the pad as a button press (below). A drag is still a mouse drag. The
+// mouse button is only sent once a pull becomes a drag, so a click is never delivered twice.
 //
 // NO DEAD PRESS. The first pad press after a mouse only switches the game back: it is judged against the
 // mouse's place and goes nowhere useful. So that press is held back for a moment, a right stick push that no
@@ -138,13 +136,12 @@ private:
     void let_go(StepOut& out) {
         if (!lmb_) return;
         lmb_ = drag_ = false;
-        out.up = down_sent_;
+        out.up = down_sent_;   // a pull sent as A never sent the button down
         down_sent_ = false;
     }
 
     void leave(StepOut& out) {
         let_go(out);
-        a_pending_ = false;
         awake_ = inside_ = armed_ = anchored_ = false;
         hand_ = Hand::Off;
         scroll_ = 0.0f;
@@ -154,7 +151,6 @@ private:
     // The pad has the menu from here. `press` = the player pressed something, which must not be lost.
     void sleep(double now, StepOut& out) {
         let_go(out);
-        a_pending_ = false;
         awake_ = anchored_ = false;
         scroll_ = 0.0f;
         off_since_ = -1.0;
@@ -217,13 +213,6 @@ private:
         if (!in.on_screen) anchored_ = false;
         if (!awake_) return;
 
-        // ---- a click's A: one poll after its button came up, so the click is in before the switch
-        if (a_pending_) {
-            sleep(in.now_ms, out);
-            kept_.buttons = kPadA;
-            return;
-        }
-
         // ---- the mouse
         if (in.on_screen) off_since_ = -1.0;
         else if (off_since_ < 0.0) off_since_ = in.now_ms;
@@ -238,12 +227,17 @@ private:
             down_ms_ = in.now_ms;
             if (span(in.at, cursor_, in.aspect) > 0.0f) out.move = true;
             cursor_ = press_ = in.at;
-            out.down = down_sent_ = true;
+            out.down = down_sent_ = !in.click_as_pad;
         } else if (in.on_screen) {
             // Pulling a trigger tips the hand, so a press stays where it began until the hand really goes
             // somewhere: then it is a drag.
             if (lmb_ && !drag_ && span(in.at, press_, in.aspect) > kDragSpan) {
                 drag_ = true;
+                if (!down_sent_) {   // a pull held back for A turns out to be a drag: press where it began
+                    if (span(press_, cursor_, in.aspect) > 0.0f) { cursor_ = press_; out.move = true; }
+                    out.down = down_sent_ = true;
+                    return;          // the button goes down at the press; the drag moves from the next poll
+                }
             }
             if ((!lmb_ || drag_) && span(in.at, cursor_, in.aspect) > kMoveSpan) {
                 cursor_ = in.at;
@@ -251,10 +245,11 @@ private:
             }
         }
         if (lmb_ && !out.down && !trig_down_ && in.now_ms - down_ms_ >= kMinPressMs) {
-            const bool then_a = in.click_as_pad && !drag_;
+            const bool as_pad = !down_sent_;
             let_go(out);
-            if (then_a) {   // the click highlighted the item: A accepts it, from the next poll
-                a_pending_ = true;
+            if (as_pad) {   // the click: hand the menu to the pad and press A there, as a button press would
+                sleep(in.now_ms, out);
+                kept_.buttons = kPadA;
                 return;
             }
         }
@@ -301,7 +296,7 @@ private:
     }
 
     bool     inside_ = false, armed_ = false, awake_ = false, anchored_ = false;
-    bool     trig_down_ = false, owned_ = false, lmb_ = false, drag_ = false, down_sent_ = false, a_pending_ = false;
+    bool     trig_down_ = false, owned_ = false, lmb_ = false, drag_ = false, down_sent_ = false;
     Uv       cursor_, press_, anchor_;
     double   last_ms_ = -1.0, pad_at_ = 0.0, mouse_at_ = -1.0, down_ms_ = 0.0, off_since_ = -1.0;
     uint16_t prev_buttons_ = 0;
