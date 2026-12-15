@@ -494,6 +494,8 @@ float mag_belt_radius() {
 
 } // namespace
 
+bool net_session_is_coop() { return net_is_coop(); }
+
 #include "core/reload/Engine_hidden_display.inl"   // the hidden reload's display and gesture_render_tick()
 
 #include "core/reload/Engine_reload_state.inl"   // the per-weapon reload state and reload_release_all()

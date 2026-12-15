@@ -2456,6 +2456,10 @@ struct Config {
     // the right grip would find nothing and conclude the controller was not sending anything.
     int   rgrip_mask      = 0x0200;
     bool  rgrip_swallow   = true;
+    // deadgripswitch: dead in co-op, the left grip presses d-pad up and the right grip d-pad down while
+    // held, which switch the player you watch. Only on the death camera, in a networked session, out of
+    // any vehicle seat, and only for a grip pressed after that began. 0 = the grips do nothing then.
+    bool  dead_grip_switch = true;
 
     // Log every XInput button-mask change, so the Quest->XInput mapping can be READ rather than
     // assumed. Off by default; it is noisy.

@@ -313,6 +313,7 @@ first time the layer loads into the game.
 | Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); the controller buzzes when it takes hold. With [manual reload](#configuration): grip at your belt to take a fresh magazine or shell, grip a magazine in the gun to hold it (on weapons that need it, the reload button then releases it), and grip the slide, pump or charging handle to rack it |
 | Left trigger | Throw grenade — or, while gripping two-handed, zoom: **tap** to zoom and stay zoomed (tap again for the next zoom level or to zoom out), **hold** to zoom while held (see [How to zoom](#how-to-zoom)). While your left hand holds something for a reload it throws no grenade, and on a magazine gripped in the gun it releases it |
 | Right grip | Reach over your right shoulder and squeeze to switch weapons; over your left shoulder or at your right hip to put the weapon away and free your hand (squeeze there again to bring it back) |
+| Left / right grip, **dead in co-op** | Switch which player you watch (the game's d-pad up and down; `deadgripswitch=0` to turn it off) |
 | Right A | Jump |
 | Left Y | Switch weapon — with a controller near your head, **pause** instead |
 | Left Y + right B together | **Pause**, and the same again resumes from the pause menu (`pausechord=0` to turn it off) |

@@ -530,6 +530,8 @@ std::atomic<bool> g_dpad_shift_active{false};
 // True when the stick is driving a MENU rather than the player. Set from the PlayerController class
 // (the frontend uses its own) and from "no FP rig", which covers loads and transitions.
 std::atomic<bool> g_in_menu{true};
+// Dead in co-op, out of any vehicle (deadgripswitch). Game thread writes it each tick; the input hook reads it.
+std::atomic<bool> g_coop_dead_view{false};
 
 // True while STICK MODE has the motion stack stood down -- vehicle seats, cutscenes, death, the
 // post-load window: the sticks reach the game untouched and the game camera owns the rendered
@@ -8655,6 +8657,16 @@ void update() {
             // publication that only happens on transitions is one missed tick away from silently
             // leaving the write armed for a whole ride.
             halo::g_stick_mode_active.store(want, std::memory_order_relaxed);
+
+            // Dead in co-op (deadgripswitch): the input hook gives the grips the game's switch-player
+            // presses. Raw persp 2 is the death camera, but a vehicle's chase camera reads 2 as well,
+            // so any seat rules it out. The co-op check runs only once the rest already holds.
+            g_coop_dead_view.store(g_cfg.dead_grip_switch && gameplay && want
+                                       && g_dbg_persp.load(std::memory_order_relaxed) == 2
+                                       && !halo::g_unit_mounted.load(std::memory_order_relaxed)
+                                       && !halo::g_veh_tp_active.load(std::memory_order_relaxed)
+                                       && halo::net_session_is_coop(),
+                                   std::memory_order_relaxed);
             if (was != want) {
                 if (want) {
                     // ENTER: neutralise the actuator now; drop the aim reference (restored from
@@ -14803,6 +14815,7 @@ public:
         //
         // reload_swallow_grip() still contributes its own narrower window, so the reload gesture
         // keeps working when gripswallow is off.
+        const WORD phys_btn = state->Gamepad.wButtons;   // the physical pad, before any swallow or rebind
         if (g_cfg.reload_grip_mask != 0
             && (g_cfg.grip_swallow || reload_swallow_grip())) {
             state->Gamepad.wButtons &= (WORD)~g_cfg.reload_grip_mask;
@@ -15629,6 +15642,26 @@ public:
                 state->Gamepad.wButtons |= kSwitchGrenadeMask;
             else
                 s_gswitch_tap_until = 0;
+        }
+        // DEAD IN CO-OP (deadgripswitch): left grip = d-pad up, right grip = d-pad down, the game's
+        // switch-player presses, held as long as the grip is. From the physical grips (both are swallowed
+        // above), and only for a grip pressed after the death camera began: a grip already held as you
+        // die (a two-handed hold) must not switch the view by itself. Before the layout pass below, so a
+        // player on another controller layout gets the same presses re-expressed for it.
+        {
+            static bool s_dg_left = false, s_dg_right = false;
+            static WORD s_dg_prev = 0;
+            const bool dead_view = g_coop_dead_view.load(std::memory_order_relaxed) && !g_in_menu.load();
+            const WORD lmask = (WORD)g_cfg.reload_grip_mask, rmask = (WORD)g_cfg.rgrip_mask;
+            const bool l_now = lmask != 0 && (phys_btn & lmask) != 0;
+            const bool r_now = rmask != 0 && (phys_btn & rmask) != 0;
+            const bool l_was = lmask != 0 && (s_dg_prev & lmask) != 0;
+            const bool r_was = rmask != 0 && (s_dg_prev & rmask) != 0;
+            s_dg_left  = dead_view && l_now && (s_dg_left  || !l_was);
+            s_dg_right = dead_view && r_now && (s_dg_right || !r_was);
+            s_dg_prev = phys_btn;
+            if (s_dg_left)  state->Gamepad.wButtons |= XINPUT_GAMEPAD_DPAD_UP;
+            if (s_dg_right) state->Gamepad.wButtons |= XINPUT_GAMEPAD_DPAD_DOWN;
         }
 
         // ---- THE TRIGGER'S GRENADE, landing here rather than at the edge that decided it.

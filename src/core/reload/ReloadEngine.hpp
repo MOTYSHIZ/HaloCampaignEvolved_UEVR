@@ -24,6 +24,8 @@ namespace halo {
 bool reload_manual_available();   // a feature publishes the manual magazine reload
 bool reload_rack_available();     // a feature publishes the rack
 bool reload_engine_active();      // either: the engine runs
+// Game thread: the session is networked (co-op), checked at most every 2 s.
+bool net_session_is_coop();
 
 // ---- PUBLISHED
 extern std::atomic<long long> g_am_shot_at;   // steady_clock ticks of the last shot the game's count showed (0 = none)

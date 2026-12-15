@@ -1649,6 +1649,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     // it. Config.hpp carries the measurement and the ordering argument.
     if (_stricmp(key, "rgripmask")     == 0) { g_cfg.rgrip_mask      = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "rgripswallow")  == 0) { g_cfg.rgrip_swallow   = (v != 0.0); return true; }
+    if (_stricmp(key, "deadgripswitch") == 0) { g_cfg.dead_grip_switch = (v != 0.0); return true; }
     // And one for the grab guide, same reasoning again -- it owns its own keys next to the code
     // that reads them, and this stays a flat link rather than another rung on the else-if chain.
     if (interact_line_parse_key(key, v, val)) { return true; }

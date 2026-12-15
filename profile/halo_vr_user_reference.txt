@@ -100,6 +100,10 @@
 # nothing, check yours with mapbtnlog=1 rather than assuming -- button names differ by runtime.
 #rgripmask=0x0200
 
+# Dead in co-op, your LEFT GRIP and RIGHT GRIP switch which player you watch (the game's d-pad up
+# and d-pad down). Only while you are dead in a co-op game, never in a vehicle. 0 = off.
+#deadgripswitch=1
+
 # ---- Action binds. Put one of the mod's own actions on a button of your choice.
 #
 # EASIEST WAY: the in-game menu's Controls page (UEVR overlay > Halo VR). Press Rebind, close the menu, press the
