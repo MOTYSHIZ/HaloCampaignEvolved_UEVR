@@ -15843,6 +15843,41 @@ public:
                     // immediately (that is what move_live addresses).
                     delta = wrap180(g_render_view_yaw.load() - g_move_aim_smooth.load());
                 }
+
+                // MOVEDIR 1/2: walk where a HAND points instead of where the head faces.
+                //
+                // delta above makes stick-forward follow the head. A hand's heading is the head's
+                // plus the yaw between that hand and the head, and both come from one pair of room
+                // poses read here -- no second frame, and the recenter turn cancels in the
+                // difference. Same sign as the view term: room yaw atan2(x,-z) grows turning
+                // right, as UE yaw does, which is how the aim setpoint already uses it.
+                //
+                // The offset is HELD, not zeroed, when it cannot be measured: a lost pose reads as
+                // an identity rotation at the origin, and a direction near vertical has no heading
+                // (its yaw swings through 180 degrees as it crosses straight down). Dropping to the
+                // head for those moments would swing the walk mid-stride.
+                if (g_cfg.move_dir == 1 || g_cfg.move_dir == 2) {
+                    static std::atomic<float> s_hand_minus_head{0.0f};
+                    const bool aim_left  = g_cfg.aim_left_hand != 0;
+                    const bool want_left = (g_cfg.move_dir == 2) ? aim_left : !aim_left;
+                    const auto hand_idx  = want_left ? API::VR::get_left_controller_index()
+                                                     : API::VR::get_right_controller_index();
+                    Vec3 hand_pos{}, head_pos{};
+                    Quat hand_rot{}, head_rot{};
+                    if (get_pose(hand_idx, &hand_pos, &hand_rot, /*use_aim=*/true)
+                        && get_pose(API::VR::get_hmd_index(), &head_pos, &head_rot, /*use_aim=*/false)
+                        && (hand_pos.x != 0.0f || hand_pos.y != 0.0f || hand_pos.z != 0.0f)) {
+                        const Vec3 hand_fwd = quat_forward(hand_rot);
+                        const Vec3 head_fwd = quat_forward(head_rot);
+                        constexpr float MIN_FLAT_SQ = 0.35f * 0.35f;   // ~20 deg short of vertical
+                        if (hand_fwd.x * hand_fwd.x + hand_fwd.z * hand_fwd.z > MIN_FLAT_SQ
+                            && head_fwd.x * head_fwd.x + head_fwd.z * head_fwd.z > MIN_FLAT_SQ) {
+                            s_hand_minus_head = wrap180((std::atan2(hand_fwd.x, -hand_fwd.z)
+                                                         - std::atan2(head_fwd.x, -head_fwd.z)) * RAD2DEG);
+                        }
+                    }
+                    delta = wrap180(delta + s_hand_minus_head.load());
+                }
                 const float th = delta * g_cfg.move_rot * DEG2RAD;
                 const float c = std::cos(th), s = std::sin(th);
                 // Standard 2-D rotation; stick +Y is forward, +X is right.

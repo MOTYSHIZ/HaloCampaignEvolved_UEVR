@@ -32,6 +32,11 @@
 # How far the stick must move before a turn registers.
 #turndz=0.30
 
+# ---- Walking direction: which way "stick forward" walks you.
+# 0 = where you look (your head), 1 = where your other hand points (the one that is not aiming),
+# 2 = where your aim hand points. A hand pointing almost straight up or down keeps its last direction.
+#movedir=0
+
 # ---- Your game's own controller layout.
 # The VR controls keep their meaning whatever controller layout the game is set to (Bumper Jumper,
 # Recon, your own swaps...): the mod reads the game's layout and presses whichever gamepad button it

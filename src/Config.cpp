@@ -826,6 +826,8 @@ static void copy_trim(char* dst, size_t cap, const char* val) {
 // VIEW-CONSUMER FIX keys (audio listener / navpoints / dev exec), early-return per the C1061
 // note above. See the matching Config.hpp section for what each one means.
 static bool parse_viewfix_key(const char* key, const char* val, double v) {
+    // Walking direction. Here, not beside moverot, because that chain is at the compiler's nesting limit.
+    if (_stricmp(key, "movedir")    == 0) { g_cfg.move_dir = (v >= 0.0 && v <= 2.0) ? (int)v : 0; return true; }
     if (_stricmp(key, "audiofix")   == 0) { g_cfg.audio_fix   = (v != 0.0); return true; }
     if (_stricmp(key, "audiocomp")  == 0) { g_cfg.audio_comp  = (v != 0.0); return true; }
     if (_stricmp(key, "audiodump")  == 0) { g_cfg.audio_dump  = (int)v; return true; }

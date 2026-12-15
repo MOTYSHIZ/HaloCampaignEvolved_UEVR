@@ -2278,6 +2278,14 @@ struct Config {
     // A/B), hence the default.
     float move_rot     = -1.0f;
 
+    // MOVEDIR: whose heading "stick forward" follows.
+    //   0 = the head (default), 1 = the hand that is NOT aiming, 2 = the aim hand.
+    // A hand's heading is the head's plus the yaw between that hand and the head, both read in
+    // room space from one pair of poses in the XInput hook -- so it rides the same view-minus-aim
+    // correction move_rot applies and needs no calibration of its own. A hand (or head) pointing
+    // within ~20 degrees of straight up or down has no usable heading and keeps the last one.
+    int   move_dir     = 0;
+
     // Which view-yaw source feeds the movement frame:
     //   0 = UEVR's post-stereo rotation (unconfirmed whether it carries the head term)
     //   1 = rebuilt as pinned + turn + HMD yaw (definitely carries it)
