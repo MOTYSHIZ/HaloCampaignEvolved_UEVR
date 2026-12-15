@@ -27,7 +27,7 @@ namespace HaloCEVR {
     static class Game {
         public const string SteamAppId = "2806050";
         const string ProcessName = "HaloCampaignEvolved";
-        const string StoreFamily = "Microsoft.198377053870B_8wekyb3d8bbwe";
+        public const string StoreFamily = "Microsoft.198377053870B_8wekyb3d8bbwe";
         const string StoreAppIdFallback = "AppHaloCampaignEvolvedShipping"; // this package's id, used when its manifest is unreadable
 
         // Every copy Steam and the Xbox app have installed, then the folders the player added.

@@ -617,6 +617,127 @@ namespace HaloCEVR {
             Check(New().Read() == VrState.NoHeadset);
         }
 
+        // The clean-up rules of the problem report, against made-up names. Strings hold one char per byte, as the report
+        // reads files.
+        static string Cleaned(Redactor red, string text) => Encoding.Latin1.GetString(red.Clean(Encoding.Latin1.GetBytes(text)));
+
+        static void ReportCleanUp() {
+            var red = new Redactor(@"C:\Users\Zorblax", "kzorb99", "ZORB-RIG-77", new[] { "2533274812345678x", "abc" }); // a sign-in name unlike the folder's
+
+            // The user folder, in each spelling a log or settings file writes it, any case.
+            Check(Cleaned(red, @"log at C:\Users\Zorblax\AppData\Roaming\x.txt") == @"log at %USERPROFILE%\AppData\Roaming\x.txt");
+            Check(Cleaned(red, "path: c:/users/zorblax/Documents") == "path: %USERPROFILE%/Documents");
+            Check(Cleaned(red, "{\"p\":\"C:\\\\Users\\\\Zorblax\\\\a\"}") == "{\"p\":\"%USERPROFILE%\\\\a\"}");
+            // Another user folder's name, but not the shared ones or a sentence about the folder.
+            Check(Cleaned(red, @"D:\Users\SomeoneElse\file") == @"D:\Users\%USER%\file");
+            Check(Cleaned(red, @"C:\Users\Public\Desktop and C:\Users\Default\x") == @"C:\Users\Public\Desktop and C:\Users\Default\x");
+            Check(Cleaned(red, @"look in C:\Users for it") == @"look in C:\Users for it");
+            // The user name and the computer name as whole words only.
+            Check(Cleaned(red, "signed in as Zorblax.") == "signed in as %USERNAME%.");
+            Check(Cleaned(red, "user KZORB99 here") == "user %USERNAME% here");
+            Check(Cleaned(red, "Zorblaxian stays") == "Zorblaxian stays");
+            Check(Cleaned(red, "host=zorb-rig-77;") == "host=%COMPUTERNAME%;");
+            // An everyday word is never treated as a name.
+            Check(!Redactor.Distinctive("Admin") && !Redactor.Distinctive("Steam") && !Redactor.Distinctive("Bob") && Redactor.Distinctive("Zorblax"));
+            var common = new Redactor(@"C:\Users\Admin", "Admin", "DESKTOP", Array.Empty<string>());
+            Check(Cleaned(common, "Admin opened the DESKTOP") == "Admin opened the DESKTOP");
+            // Steam and Xbox account numbers: the exact length and prefix, with no digit either side.
+            Check(Cleaned(red, "steam 76561198012345678 ok") == "steam %STEAMID% ok");
+            Check(Cleaned(red, "x765611980123456789") == "x765611980123456789"); // 18 digits
+            Check(Cleaned(red, "xbox 2533274800000001, 2535411100000002") == "xbox %XBOXID%, %XBOXID%");
+            Check(Cleaned(red, "92533274800000001") == "92533274800000001");
+            // The game's per-account settings folders; a short or digit-free name is not one.
+            Check(Cleaned(red, @"Config\2533274812345678x\GameUserSettings.ini abc") == @"Config\%ACCOUNT%\GameUserSettings.ini abc");
+            // A name outside ASCII, in UTF-8 and in the code page.
+            var cp = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+            var accented = new Redactor(@"C:\Users\Zoë Ångström", "Zoë Ångström", "PC-ÅNG", Array.Empty<string>(), cp);
+            Check(Encoding.UTF8.GetString(accented.Clean(Encoding.UTF8.GetBytes(@"C:\Users\Zoë Ångström\x"))) == @"%USERPROFILE%\x");
+            Check(cp.GetString(accented.Clean(cp.GetBytes("by Zoë Ångström on PC-ÅNG"))) == "by %USERNAME% on %COMPUTERNAME%");
+            // Bytes that are not text come back as they were.
+            var binary = Enumerable.Range(0, 256).Select(b => (byte)b).ToArray();
+            Check(red.Clean(binary).SequenceEqual(binary));
+        }
+
+        static List<string> ZipNames(string zip) {
+            using var archive = ZipFile.OpenRead(zip);
+            return archive.Entries.Select(e => e.FullName).ToList();
+        }
+
+        static string ZipText(string zip, string name) {
+            using var archive = ZipFile.OpenRead(zip);
+            using var reader = new StreamReader(archive.GetEntry(name)!.Open());
+            return reader.ReadToEnd();
+        }
+
+        static void Reports(string root) {
+            var red = new Redactor(@"C:\Users\Zorblax", "Zorblax", "ZORB-RIG-77", Array.Empty<string>());
+            var profile = Path.Combine(root, "profile");
+            var launcher = Path.Combine(root, "launcher");
+            var account = Path.Combine(root, "Meteorite", "2533274812345678");
+
+            Put(Path.Combine(profile, "log.txt"), @"[info] loaded from C:\Users\Zorblax\AppData\Roaming\UnrealVRMod" + "\n");
+            Put(Path.Combine(profile, "log.prev.txt"), "older session\n");
+            Put(Path.Combine(profile, "apilayer", "halo_vr_layer.log"), "layer\n");
+            Put(Path.Combine(profile, "config.txt"), "VR_RenderingMethod=3\nVR_WorldScale=1.312\n");
+            Put(Path.Combine(profile, "halo_vr.cfg"), "calibration\n");
+            Put(Path.Combine(profile, "halo_vr_user.cfg"), "turnspeed=2\n");
+            Put(Path.Combine(profile, "halo_vr_install.txt"), "release_tag=v0.95.0\n");
+            Put(Path.Combine(profile, "halo_vr_user_reference.txt"), "the catalog\n");           // shipped, the same for everyone
+            Put(Path.Combine(profile, "halo_vr_vehicle_mesh_reference.txt"), "the catalog\n");
+            Put(Path.Combine(profile, "halo_vr_handposes.json"), new string('x', 300 * 1024));  // too large for a settings file
+            Put(Path.Combine(profile, "notes.md"), "not a settings file\n");
+            Put(Path.Combine(profile, "plugins", "halo_vr.dll"), "dll");
+            Put(Path.Combine(profile, "data", "halo_vr_menu_state.json"), "{}");
+            Put(Path.Combine(profile, "data", "halo_vr_report_text.txt"), "typed in the game\n");  // the in-game menu's own files
+            Put(Path.Combine(profile, "data", "halo_vr_report_status.txt"), "state=done\n");
+            Put(Path.Combine(profile, "data", "halo_vr_menu_set.txt"), "x=1\n");
+            Put(Path.Combine(profile, "data", "halo_vr_user_reference.txt"), "mirror\n");
+            Put(Path.Combine(profile, "reports", "HaloVR-report-20261201-000000.zip"), "an older report");
+            Put(Path.Combine(profile, "crash.dmp"), "MDMP Zorblax");
+            Put(Path.Combine(account, "HaloGlobalGameUserSettings.ini"), "[HaloUserSettings]\nbControllerHoldToCrouch=False\n");
+            Put(Path.Combine(launcher, "HaloCEVRLauncher.log"), @"launcher in C:\Users\Zorblax\Downloads" + "\n");
+            Put(Path.Combine(launcher, "HaloCEVRLauncher.previous.log"), "before\n");
+            Put(Path.Combine(launcher, "HaloCEVRLauncher.settings.json"), "{\"Game\":\"D:\\\\Steam\"}");
+            Put(Path.Combine(launcher, "ModFiles", "BUILD-IDENTITY.txt"), "release_tag=v0.95.0\n");
+
+            ReportRequest Request(bool dump) => new() {
+                Profile = profile, Description = "Hangs at start. My PC is ZORB-RIG-77.", WithDump = dump, LauncherFolder = launcher,
+                LauncherFacts = "Launcher: test", Redactor = red, DescribePc = false, GameSettings = new[] { account },
+                Now = dump ? new DateTime(2026, 12, 15, 10, 20, 31) : new DateTime(2026, 12, 15, 10, 20, 30),
+            };
+
+            var made = ProblemReport.Create(Request(false));
+            var inGame = new[] { "log.txt", "log.prev.txt", "apilayer/halo_vr_layer.log", "config.txt", "halo_vr.cfg", "halo_vr_install.txt",
+                                 "halo_vr_user.cfg", "data/halo_vr_menu_state.json", "game/HaloGlobalGameUserSettings.ini", "modules.txt" };
+            var launcherFiles = new[] { "launcher/HaloCEVRLauncher.log", "launcher/HaloCEVRLauncher.previous.log", "launcher/HaloCEVRLauncher.settings.json",
+                                        "launcher/BUILD-IDENTITY.txt" };
+            var names = ZipNames(made.FilePath);
+            Check(made.FileName == "HaloVR-report-20261215-102030.zip" && made.FilePath == Path.Combine(profile, "reports", made.FileName));
+            Check(names.SequenceEqual(inGame.Concat(launcherFiles).Append("report.txt")), "zip list: " + string.Join(", ", names));
+            Check(names.SequenceEqual(made.Entries) && made.Size == new FileInfo(made.FilePath).Length && !made.DumpIncluded);
+
+            var report = ZipText(made.FilePath, "report.txt");
+            Check(report.Contains("Hangs at start. My PC is %COMPUTERNAME%.") && !report.Contains("ZORB") && !report.Contains("Zorblax"));
+            Check(report.Contains("Mod release: v0.95.0") && report.Contains("UEVR VR_RenderingMethod = 3 (config.txt)"));
+            Check(report.Contains("halo_vr_handposes.json: left out") && report.Contains("crash.dmp: NOT included") && report.Contains("Launcher: test"));
+            Check(ZipText(made.FilePath, "log.txt").Contains(@"%USERPROFILE%\AppData\Roaming\UnrealVRMod"));
+            Check(ZipText(made.FilePath, "launcher/HaloCEVRLauncher.log").Contains(@"%USERPROFILE%\Downloads"));
+
+            // Ticked, crash.dmp goes in as it is: a memory snapshot is not cleaned.
+            made = ProblemReport.Create(Request(true));
+            names = ZipNames(made.FilePath);
+            Check(made.DumpIncluded && names.Contains("crash.dmp") && names.IndexOf("crash.dmp") < names.IndexOf("modules.txt"));
+            Check(ZipText(made.FilePath, "crash.dmp") == "MDMP Zorblax");
+
+            // No profile yet: what exists is still packed, into the folder the mod will use.
+            var none = Path.Combine(root, "no-profile");
+            made = ProblemReport.Create(new ReportRequest { Profile = none, LauncherFolder = launcher, Redactor = red, DescribePc = false,
+                                                            GameSettings = Array.Empty<string>() });
+            names = ZipNames(made.FilePath);
+            Check(names.SequenceEqual(new[] { "modules.txt" }.Concat(launcherFiles).Append("report.txt")), "zip list: " + string.Join(", ", names));
+            Check(ZipText(made.FilePath, "report.txt").Contains("profile folder does not exist yet") && ZipText(made.FilePath, "report.txt").Contains("(nothing)"));
+        }
+
         static int Main() {
             var root = Path.Combine(Path.GetTempPath(), "halocevr-launcher-tests-" + Guid.NewGuid().ToString("N"));
 
@@ -625,8 +746,9 @@ namespace HaloCEVR {
                 Lists();
                 ReleaseLists();
                 BigButton();
+                ReportCleanUp();
 
-                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config, VrStart }) {
+                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config, VrStart, Reports }) {
                     var folder = Path.Combine(root, test.Method.Name);
                     Directory.CreateDirectory(folder);
                     test(folder);
