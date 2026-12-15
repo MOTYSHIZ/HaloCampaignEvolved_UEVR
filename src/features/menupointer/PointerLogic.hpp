@@ -51,6 +51,8 @@ struct StepOut {
     bool     pressed = false;
     PadState pad;                  // what the game is to see
     bool     pad_changed = false;
+    const char* event = nullptr;   // the step's state change, for the log (the last one if several)
+    uint16_t event_buttons = 0;    // the pad buttons behind an "asleep" event
 };
 
 class PointerLogic {
@@ -67,9 +69,11 @@ public:
         const bool pull = trig_down_ && !was_down;
 
         if (!in.allowed) {
+            if (inside_) out.event = "off: no menu of the game's is ours now (closed, or the game is not in front)";
             leave(out);
         } else {
             if (!inside_) {
+                out.event = "ready: a menu is up";
                 // A trigger held since before the menu belongs to whatever it was pressed for.
                 inside_ = true;
                 armed_ = false;
@@ -157,9 +161,10 @@ private:
 
         if (!in.tracked) {   // no answer about the hand: let go and give the menu back
             let_go(out);
-            if (awake_) sleep(in.now_ms, out);
+            if (awake_) { sleep(in.now_ms, out); out.event = "asleep: the controller's pointing is not tracked"; }
         }
         if (in.real_mouse) {
+            if (awake_) out.event = "asleep: the real mouse moved";
             let_go(out);
             awake_ = anchored_ = false;   // the mouse already has the menu: nothing to hand back
             mouse_at_ = in.now_ms;
@@ -177,6 +182,8 @@ private:
         if (awake_ && pad_spoke) {
             sleep(in.now_ms, out);
             kept_.buttons = fresh;
+            out.event = fresh != 0 ? "asleep: a pad button was pressed" : "asleep: the left stick was pushed";
+            out.event_buttons = fresh;
         }
         hand_back(in, out);
 
@@ -190,6 +197,8 @@ private:
             const bool moved = in.now_ms - pad_at_ > kWakeAfterPadMs && span(in.at, anchor_, in.aspect) > kWakeSpan;
             if (pull) owned_ = true;   // it shows the ring; the next pull clicks, where the player can see it
             if (moved || pull) {
+                out.event = pull ? "awake: trigger pull (it places the cursor; the next pull clicks)"
+                                 : "awake: the controller pointed somewhere new";
                 awake_ = true;
                 cursor_ = in.at;
                 off_since_ = -1.0;
@@ -209,6 +218,7 @@ private:
         else if (off_since_ < 0.0) off_since_ = in.now_ms;
         if (!lmb_ && off_since_ >= 0.0 && in.now_ms - off_since_ > kOffScreenMs) {
             sleep(in.now_ms, out);
+            out.event = "asleep: pointing off the screen";
             hand_back(in, out);
             return;
         }

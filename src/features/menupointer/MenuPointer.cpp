@@ -294,12 +294,21 @@ void step(XINPUT_STATE* pad) {
     }
     xrlayer_menu_point_draw(!out.awake ? MenuRing::Hidden : (out.hold_still ? MenuRing::Held : MenuRing::Follow),
                             out.cursor.u, out.cursor.v, out.pressed);
-#if HALO_VR_DEV
-    if (out.down || out.up) {
-        API::get()->log_info("%s %s at %d,%d (%.3f %.3f)%s", kTag, out.down ? "press" : "release", s_mouse_x, s_mouse_y,
-                             out.cursor.u, out.cursor.v, in_front ? "" : ", another window in front");
+    // State changes and clicks, in player builds too: a report of "pointing does nothing" or "a click only
+    // highlights" needs the pointer's side in the log. Menus only, and capped.
+    static int s_lines = 0;
+    if (s_lines < 400 && (out.event != nullptr || out.down || out.up)) {
+        ++s_lines;
+        if (out.event != nullptr && out.event_buttons != 0)
+            API::get()->log_info("%s %s (0x%04X)", kTag, out.event, (unsigned)out.event_buttons);
+        else if (out.event != nullptr)
+            API::get()->log_info("%s %s%s", kTag, out.event,
+                                 (!in.allowed && menu && !in_front) ? " [the game is not in front]" : "");
+        if (out.down || out.up)
+            API::get()->log_info("%s %s at %d,%d (%.3f %.3f)%s", kTag, out.down ? "press" : "release", s_mouse_x,
+                                 s_mouse_y, out.cursor.u, out.cursor.v, in_front ? "" : ", another window in front");
+        if (s_lines == 400) API::get()->log_info("%s (no more pointer lines this session)", kTag);
     }
-#endif
     if (pad == nullptr || !out.pad_changed) return;
     ++pad->dwPacketNumber;
     XINPUT_GAMEPAD& g = pad->Gamepad;

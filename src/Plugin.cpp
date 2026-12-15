@@ -2814,8 +2814,48 @@ void reticle_rescan(uint32_t tick) {
 // Ask the candidates whether any is actually on screen. Polled faster than the object-array scan
 // (which is expensive) but far slower than every frame: a menu opening 10 ticks late is
 // imperceptible, while an IsInViewport call per candidate per frame is not free.
+#if HALO_VR_DEV
+// WHICH INPUT THE GAME'S UI BELIEVES IN (dev builds): CommonUI keeps one current input type and judges hover and
+// clicks by it. Logged on change while a menu is up, beside the MENU POINTER lines, so a pointer that only
+// highlights can be matched against the game flipping back to the gamepad. GAME THREAD.
+TrackedObject g_common_input;
+void menu_input_type_report() {
+    static ULONGLONG s_next_sweep = 0;
+    auto* ci = g_common_input.get_checked(L"CommonInputSubsystem");
+    if (ci == nullptr) {
+        if (GetTickCount64() < s_next_sweep) return;
+        s_next_sweep = GetTickCount64() + 30000;   // a miss walks the object array: once per 30 s at most
+        auto* arr = API::get()->get_uobject_array();
+        if (arr == nullptr) return;
+        const int32_t n = arr->get_object_count();
+        for (int32_t i = 0; i < n && ci == nullptr; ++i) {
+            auto* o = arr->get_object(i);
+            if (o == nullptr || class_name_of(o).find(L"CommonInputSubsystem") == std::wstring::npos) continue;
+            auto* cls = o->get_class();
+            if (cls != nullptr && o == cls->get_class_default_object()) continue;
+            g_common_input.set_at(o, i);
+            ci = o;
+            API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: %s acquired", narrow(class_name_of(o)).c_str());
+        }
+        if (ci == nullptr) return;
+    }
+    alignas(16) uint8_t params[RIG_PARAM_BUF] = {0};
+    params[0] = 0xFF;
+    ci->call_function(L"GetCurrentInputType", params);
+    static uint8_t s_last = 0xFE;
+    if (params[0] == s_last) return;
+    s_last = params[0];
+    static const char* const kType[3] = {"mouse and keyboard", "gamepad", "touch"};
+    API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: the game's menus now take %s (%u)",
+                         params[0] < 3 ? kType[params[0]] : "an unknown type", (unsigned)params[0]);
+}
+#endif
+
 void menu_poll(uint32_t tick) {
     if (!g_cfg.menu_detect) { g_menu_widget_open = false; return; }
+#if HALO_VR_DEV
+    if (g_menu_widget_open.load() && g_cfg.menu_pointer != 0) menu_input_type_report();
+#endif
 
     // While the menu pointer is on and a menu is up, every tick: the pointer has the trigger until the menu is seen
     // to be gone, and 10 ticks of that would swallow the first shot after closing it. Only while the UI manager is
