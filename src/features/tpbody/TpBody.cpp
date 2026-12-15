@@ -2410,6 +2410,7 @@ void restore(const char* why, bool give_back_vis) {
 
 bool crouch_low();
 void crouch_swap(bool swap);
+void crouch_hidden_casts(bool want);
 
 bool piece_wanted(const std::wstring& mesh, const std::wstring& socket) {
     const std::wstring lm = lower(mesh), ls = lower(socket);
