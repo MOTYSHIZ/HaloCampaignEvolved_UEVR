@@ -26,6 +26,7 @@ namespace HaloCEVR {
         static string Stamp => DateTime.Now.ToString("yyyyMMdd-HHmmss");
 
         LauncherLog m_log = null!;
+        internal LauncherLog? Log => m_log; // null until the window has loaded
         LauncherSettings m_settings = new();
         DiagnosticBuild? m_diagnostic;
         Package? m_package;
@@ -339,11 +340,46 @@ namespace HaloCEVR {
             }
         }
 
-        Task EnterRunningGame() => Busy("Entering VR...", "The game could not be put into VR.", async () => {
-            if (m_running is { } game && await EnsureProfile()) {
-                await EnterVr(game.Pid);
+        // Enter VR or Ctrl+Shift+F9 on a game that is already running. The launcher cannot see where the game is, and entering
+        // VR during a mission can hang it, so the player confirms the main menu once for each run of the game.
+        async Task EnterRunningGame() {
+            if (m_busy.Length > 0 || m_asking || m_running is not { } running || !ConfirmMainMenu(running.Pid)) {
+                return;
             }
-        });
+
+            await Busy("Entering VR...", "The game could not be put into VR.", async () => {
+                if (m_running is { } game && game.Pid == running.Pid && await EnsureProfile()) {
+                    await EnterVr(game.Pid);
+                }
+            });
+        }
+
+        int m_menuConfirmed; // the game process the player said was at its main menu
+        bool m_asking;       // the question is up: the hotkey must not ask it twice
+
+        bool ConfirmMainMenu(int pid) {
+            if (pid == m_menuConfirmed) {
+                return true;
+            }
+
+            m_asking = true;
+
+            try {
+                Activate(); // the hotkey arrives while the game is in front
+                bool yes = PromptDialog.Show(this, "Is the game at its main menu?",
+                    "Enter VR only at the main menu. Entering VR during a mission can hang the game, and anything since your last checkpoint is lost.",
+                    "Enter VR", "Cancel") == 0;
+                m_log.Write(yes ? "main menu confirmed for " + pid : "entering VR cancelled at the main-menu question");
+
+                if (yes) {
+                    m_menuConfirmed = pid;
+                }
+
+                return yes;
+            } finally {
+                m_asking = false;
+            }
+        }
 
         async Task LaunchGame() {
             var game = Chosen;
@@ -819,13 +855,23 @@ namespace HaloCEVR {
 
         // ---------------------------------------------------------------------------------------- files and help
 
-        static void OpenInExplorer(string arguments) =>
-            Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), arguments)?.Dispose();
+        // A button that opens something outside the launcher: a failure is said, never left to close the window.
+        void Attempt(string failure, Action action) {
+            try {
+                action();
+            } catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException) {
+                m_log.Write("ERROR: " + failure + " | " + ex.Message);
+                PromptDialog.Show(this, failure, ex.Message);
+            }
+        }
 
-        void GlobalDir_Click(object sender, RoutedEventArgs e) {
+        void OpenInExplorer(string arguments) => Attempt("The folder could not be opened.", () =>
+            Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), arguments)?.Dispose());
+
+        void GlobalDir_Click(object sender, RoutedEventArgs e) => Attempt("The folder could not be opened.", () => {
             Directory.CreateDirectory(UevrRoot);
             OpenInExplorer(Directory.Exists(ProfileFolder) ? $"/select,\"{ProfileFolder}\"" : $"\"{UevrRoot}\"");
-        }
+        });
 
         string? GameFolder => Path.GetDirectoryName(m_running?.Image ?? Chosen?.Exe);
 
@@ -895,7 +941,13 @@ namespace HaloCEVR {
 
         void Link_Clicked(object sender, RoutedEventArgs e) {
             if (sender is FrameworkElement { Tag: string url } && url.StartsWith("https://", StringComparison.Ordinal)) {
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+                Attempt("No web browser opened the link.", () => {
+                    try {
+                        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+                    } catch (Win32Exception ex) {
+                        throw new InvalidOperationException(ex.Message + "\n\nThe address is " + url, ex);
+                    }
+                });
             }
         }
 

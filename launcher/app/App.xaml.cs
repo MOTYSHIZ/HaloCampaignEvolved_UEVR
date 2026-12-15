@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 
 [assembly: ThemeInfo(ResourceDictionaryLocation.None, ResourceDictionaryLocation.SourceAssembly)]
 
@@ -33,6 +34,7 @@ namespace HaloCEVR {
             }
 #endif
 
+            DispatcherUnhandledException += App_DispatcherUnhandledException;
             s_single = new Mutex(true, "HaloCEVRLauncher", out bool first);
 
             if (!first) {
@@ -49,6 +51,34 @@ namespace HaloCEVR {
             }
 
             new MainWindow().Show();
+        }
+
+        bool m_reporting;
+
+        // Anything the window's own handlers did not catch: logged and said, instead of the launcher vanishing.
+        void App_DispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e) {
+            e.Handled = true;
+            (MainWindow as MainWindow)?.Log?.Write("ERROR: unhandled | " + e.Exception);
+
+            if (m_reporting) {
+                return;
+            }
+
+            m_reporting = true;
+            const string heading = "Something went wrong in the launcher";
+            var text = e.Exception.Message + "\n\nThe details are in HaloCEVRLauncher.log in the launcher's folder. If the launcher misbehaves now, close it and start it again.";
+
+            try {
+                if (MainWindow is { IsVisible: true } owner) {
+                    PromptDialog.Show(owner, heading, text);
+                } else {
+                    MessageBox.Show(text, heading, MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            } catch (Exception) {
+                MessageBox.Show(text, heading, MessageBoxButton.OK, MessageBoxImage.Error);
+            } finally {
+                m_reporting = false;
+            }
         }
 
         [DllImport("user32.dll")]

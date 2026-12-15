@@ -74,14 +74,59 @@ namespace HaloCEVR {
             }
         }
 
-        // Every release the launcher can install, newest first.
+        // Every release the launcher can install, highest version first. Publish date only breaks ties: a hotfix to an older
+        // line, published later, must not come out above the newer line and be offered as an update.
         public static List<Release> Parse(byte[] json) {
             try {
                 using var document = JsonDocument.Parse(json);
-                return document.RootElement.EnumerateArray().Select(FromJson).OfType<Release>().OrderByDescending(r => r.Published).ToList();
+                var releases = document.RootElement.EnumerateArray().Select(FromJson).OfType<Release>().ToList();
+                releases.Sort((a, b) => Newer(b, a));
+                return releases;
             } catch (Exception ex) when (ex is JsonException or InvalidOperationException) {
                 throw new LauncherException("GitHub's list of releases could not be read.", false, ex);
             }
+        }
+
+        // "v0.95.0" or "0.9.1-rc1": its numbers, and whether anything follows them. Null when the tag is not a version.
+        internal static (int[] Numbers, bool Suffix)? VersionOf(string tag) {
+            var text = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag[1..] : tag;
+            int end = 0;
+
+            while (end < text.Length && (char.IsDigit(text[end]) || text[end] == '.')) {
+                ++end;
+            }
+
+            var parts = text[..end].Split('.');
+
+            if (end == 0 || parts.Length > 4 || parts.Any(p => p.Length is 0 or > 9)) {
+                return null;
+            }
+
+            return (parts.Select(int.Parse).ToArray(), end < text.Length);
+        }
+
+        // Above zero when `a` is the newer: the higher version, then a full release over a pre-release or suffix of the same
+        // numbers, then the later date. A tag that is not a version sorts below every one that is.
+        internal static int Newer(Release a, Release b) {
+            var (va, vb) = (VersionOf(a.Tag), VersionOf(b.Tag));
+
+            if (va is { } x && vb is { } y) {
+                for (int i = 0; i < Math.Max(x.Numbers.Length, y.Numbers.Length); ++i) {
+                    int order = (i < x.Numbers.Length ? x.Numbers[i] : 0).CompareTo(i < y.Numbers.Length ? y.Numbers[i] : 0);
+
+                    if (order != 0) {
+                        return order;
+                    }
+                }
+
+                if ((x.Suffix || a.Prerelease) != (y.Suffix || b.Prerelease)) {
+                    return x.Suffix || a.Prerelease ? -1 : 1;
+                }
+            } else if ((va == null) != (vb == null)) {
+                return va == null ? -1 : 1;
+            }
+
+            return a.Published.CompareTo(b.Published);
         }
 
         static string Text(JsonElement element, string name) =>

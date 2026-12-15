@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace HaloCEVR {
@@ -47,7 +48,12 @@ namespace HaloCEVR {
 
         public static LauncherSettings Load(string folder) {
             try {
-                return JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(FileIn(folder))) ?? new LauncherSettings();
+                var settings = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(FileIn(folder))) ?? new LauncherSettings();
+                // A hand-edited file can say null where the launcher expects text or a list.
+                settings.Game ??= "";
+                settings.KeepProfileFor ??= "";
+                settings.GameFolders = settings.GameFolders?.Where(f => !string.IsNullOrWhiteSpace(f)).ToArray() ?? Array.Empty<string>();
+                return settings;
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) {
                 return new LauncherSettings();
             }

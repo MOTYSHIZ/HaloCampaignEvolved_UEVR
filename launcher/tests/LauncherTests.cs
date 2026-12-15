@@ -215,6 +215,17 @@ namespace HaloCEVR {
             Check(list[2].Launcher == null && string.Join(" ", list[2].Needed.Select(a => a.Name)) == "HaloCampaignEvolved.zip UEVR-HaloVR-AFW-01139.zip");
             Check(list[3].Uevr == null && list[3].Needed.Single().Name == "HaloCampaignEvolved.zip" && list[3].Page.EndsWith("/releases/tag/v0.4.6"));
 
+            // By version, not date: a hotfix to the older line published later stays below the newer line, and a full
+            // release beats a pre-release of the same numbers.
+            var lines = ParseAll(
+                ReleaseJson("v0.9.1", all.TrimEnd(','), date: "2026-12-20T01:00:00Z"),
+                ReleaseJson("v0.95.0", all + At("HaloCEVR-Launcher-0.95.0.zip"), date: "2026-12-15T01:00:00Z"),
+                ReleaseJson("v0.95.0-rc1", all.TrimEnd(','), "\"draft\":false,\"prerelease\":true", "2026-12-16T01:00:00Z"),
+                ReleaseJson("v1.0", all.TrimEnd(','), date: "2026-12-01T01:00:00Z"),
+                ReleaseJson("nightly", all.TrimEnd(','), date: "2026-12-30T01:00:00Z"));
+            Check(string.Join(" ", lines.Select(r => r.Tag)) == "v1.0 v0.95.0 v0.95.0-rc1 v0.9.1 nightly");
+            Check(ReleaseFeed.VersionOf("v0.95.0") is { Suffix: false } v && v.Numbers.SequenceEqual(new[] { 0, 95, 0 }) && ReleaseFeed.VersionOf("v.1") == null);
+
             foreach (var bad in new[] {
                 ReleaseJson("v1", At("Something.zip")),
                 ReleaseJson("v1", At("UEVR-HaloVR-01139.zip")),
@@ -545,6 +556,10 @@ namespace HaloCEVR {
             var settings = new LauncherSettings { Game = @"C:\Halo", GameFolders = new[] { @"C:\Halo" }, WaitForMenu = true, KeepProfileFor = "abc" };
             settings.Save(root);
             Check(LauncherSettings.Load(root) is { Game: @"C:\Halo", GameFolders: { Length: 1 }, WaitForMenu: true, KeepProfileFor: "abc" } && LauncherSettings.Load(Path.Combine(root, "none")).Game == "");
+            Put(Path.Combine(root, "HaloCEVRLauncher.settings.json"), "{\"Game\":null,\"GameFolders\":null,\"KeepProfileFor\":null}");
+            Check(LauncherSettings.Load(root) is { Game: "", GameFolders.Length: 0, KeepProfileFor: "" });
+            Put(Path.Combine(root, "HaloCEVRLauncher.settings.json"), "{\"GameFolders\":[null,\"C:\\\\Halo\",\" \"]}");
+            Check(LauncherSettings.Load(root).GameFolders.SequenceEqual(new[] { @"C:\Halo" }));
         }
 
         static void BigButton() {
