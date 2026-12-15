@@ -2748,6 +2748,11 @@ struct Config {
     //          are refused too                        UNRESOLVED ... Arms stay stock", and the arm driver
     //                                                 falls back. Install-time: set it before the first
     //                                                 mission of the session
+    //   0x100000 the slide capture function is not   -> it falls back to its recorded address, which must
+    //          found by its code (WeaponObject.cpp)   still hold the same code ("SLIDEHOOK: installed ...
+    //                                                 at the recorded address")
+    //   0x200000 with 0x100000: the recorded address -> the hook is NOT installed: "SLIDEHOOK: NOT FOUND
+    //          is refused too                         on this build". Needs slideparthide other than 7
     //
     // The throttle bits act only while the guard is still measuring (you walk with the stick held
     // past the deadzone), and the verdict is decided once per session: arm them before you first
