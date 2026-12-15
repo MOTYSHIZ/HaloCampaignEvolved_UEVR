@@ -1,6 +1,6 @@
 #pragma once
 
-// POINT AND CLICK IN THE GAME'S OWN MENUS (menupointer, Stable, off by default).
+// POINT AND CLICK IN THE GAME'S OWN MENUS (menupointer, Stable, on by default).
 //
 // While one of the game's menus is up, the aiming hand's controller points at its screen: a ring shows where,
 // the trigger clicks, holding it drags, and the right stick scrolls. The stick, the d-pad and the buttons drive

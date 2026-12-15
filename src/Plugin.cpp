@@ -15154,6 +15154,10 @@ public:
                     if (s_gswitch_tap_wait != 0) {
                         if (chord || overlay || down) {
                             s_gswitch_tap_wait = 0;
+                        } else if (now_ms - s_gswitch_tap_wait >= kTapGraceMs + 400) {
+                            // Waited far past its grace time: this branch was not reached meanwhile (a menu, a
+                            // vehicle seat, death), so the tap belongs to a moment that has passed. Dropped.
+                            s_gswitch_tap_wait = 0;
                         } else if (now_ms - s_gswitch_tap_wait >= kTapGraceMs) {
                             s_gswitch_tap_wait = 0;
                             s_gswitch_tap_until = now_ms + (ULONGLONG)(g_cfg.holster_press_ms > 0 ? g_cfg.holster_press_ms : 1);

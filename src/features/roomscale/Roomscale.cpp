@@ -498,7 +498,7 @@ bool roomscale_leash_lateral(const Vec3& hp, float& nx, float& ny, float& nz, bo
                 if (std::fabs(ivx) < 6.0f && std::fabs(ivz) < 6.0f) { s_vh_x += (ivx - s_vh_x) * av; s_vh_z += (ivz - s_vh_z) * av; }
             }
             s_hp_px = hp.x; s_hp_pz = hp.z; s_hpv_have = true;
-            // Hysteresis on the measured offset. While the third-person body is shown (tpbody, dev only) the walk
+            // Hysteresis on the measured offset. While the third-person body is shown (tpbody, on by default) the walk
             // starts later, at tpbodyroomstart, so leaning to look at your own legs does not walk them, and eases in
             // over tpbodyroomease seconds; it still runs until the offset is back inside the dead zone.
             static float s_rs_engaged_s = 0.0f;
