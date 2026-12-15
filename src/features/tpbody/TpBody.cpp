@@ -343,9 +343,9 @@ struct Shown {           // a third-person part made visible
 // tpbodyshadow: whose shadow you see. The game's own shadow body (BPC_FP_ShadowSkeletalMesh_C) follows the biped Body,
 // so bones hidden on the Body (neck, shoulders) take its head and arms with them. With 0 (the default) it is the
 // shadow: the Body keeps those bones, and only our posed copy hides them (body_bones_sync). It is posed by the game's
-// animation and turns with the aim, not with you. It has no gun, and the game's gun stand-in (SP_GAMEGUN) casts none in
-// VR, so with 0 and 1 the gun in your hand casts (SP_GUN) and the stand-in is hidden, as below. 2 makes the whole shadow
-// from what you see instead:
+// animation and turns with the aim, not with you. It has no gun: the game's gun stand-in (SP_GAMEGUN) is that, posed in
+// its hands, but on some missions (Silent Cartographer, Assault on the Control Room) there is no gun shadow from it. With
+// 0 and 1 the gun in your hand (SP_GUN) casts only while the gun has no stand-in that is visible and casts (shadows_keep). 2 makes the whole shadow from what you see instead:
 //   - SP_GAME: that shadow body is made invisible. It is a "world space representation" part, which the engine draws
 //     into shadows by a path of its own: clearing CastShadow on it does not stop its shadow, hiding it does.
 //   - SP_ARM / SP_GUN: the first-person arms, their armour and the gun in them cast. The engine switches dynamic shadows
@@ -388,6 +388,7 @@ struct State {
     ShadowPart sp[kMaxShadowParts]; int nsp = 0;    // tpbodyshadow=2's other casters
     int  sp_mode = -1;
     API::UObject* sp_gun = nullptr;           // the gun whose parts are in sp (compared, never read through)
+    int  sp_hand_gun = -1;                    // tpbodyshadow 0 and 1: the gun in your hand casts (1), the game's stand-in does (0)
     int  sp_gun_beats = 0;                    // looks since it came into the arms
     int  shell_applied = -1;                  // tpbodyshell when applied (a change re-applies)
     int  st_relead = 0;                       // parts led by our pose again since the last summary look
@@ -2188,8 +2189,7 @@ void shadows_apply(int mode) {
     if (mode == s.sp_mode) return;
     int n = 0;
     for (int i = 0; i < s.nsp; ++i) {
-        const bool gun = s.sp[i].kind == SP_GUN || s.sp[i].kind == SP_GAMEGUN;
-        shadow_part_set(s.sp[i], mode >= 2 || (mode >= 0 && gun));
+        shadow_part_set(s.sp[i], mode >= 2);
         n += s.sp[i].ours ? 1 : 0;
     }
     API::get()->log_info("%s shadows: mode %d -- %d of %d part(s) changed (arms, gun, helmet, the game's shadow body)",
@@ -2218,7 +2218,7 @@ void shadows_keep() {
                 if (owned_by(gt[i], gun) && fp_type(gt[i]) == 1 && obj_bool(gt[i], L"CastShadow") >= 0) {
                     const int at = s.nsp;
                     shadow_part_add(s, gt[i], SP_GUN);
-                    if (s.nsp > at) shadow_part_set(s.sp[at], true);
+                    if (s.nsp > at) shadow_part_set(s.sp[at], s.sp_mode >= 2);
                 }
         }
     }
@@ -2228,7 +2228,7 @@ void shadows_keep() {
     for (int i = 0; i < s.nsp; ++i) {
         auto& p = s.sp[i];
         auto* c = p.o.get(); if (c == nullptr) continue;
-        if (p.kind == SP_GAMEGUN && !p.ours && obj_bool(c, L"bVisible") == 1) { p.vis_was = 1; shadow_part_set(p, true); }
+        if (s.sp_mode >= 2 && p.kind == SP_GAMEGUN && !p.ours && obj_bool(c, L"bVisible") == 1) { p.vis_was = 1; shadow_part_set(p, true); }
         if (!p.ours) continue;
         if (p.kind == SP_GAME || p.kind == SP_GAMEGUN) { if (obj_bool(c, L"bVisible") == 1) set_visible(c, false); }
         // A part added at runtime can stay at the map's origin: looked at on a later tick than it was placed.
@@ -2248,6 +2248,20 @@ void shadows_keep() {
         else if (p.kind != SP_HEAD && p.fp_was == 1 && fp_type(c) == 1) {
             c->set_bool_property(L"bCastDynamicShadow", true);
             set_fp_type(c, 0);
+        }
+    }
+    // 0 and 1: the game's body shadow, and the game's stand-in for the gun while there is one to see. It comes a moment
+    // after the equip, so the gun in your hand waits a second for it before casting.
+    if (s.sp_mode < 2 && gun != nullptr) {
+        bool standin = false;
+        for (int i = 0; i < s.nsp; ++i)
+            if (auto* c = s.sp[i].kind == SP_GAMEGUN ? s.sp[i].o.get() : nullptr) standin = standin || (obj_bool(c, L"bVisible") == 1 && obj_bool(c, L"CastShadow") == 1);
+        if (!standin && s.sp_gun_beats < 3) return;
+        for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind == SP_GUN) shadow_part_set(s.sp[i], !standin);
+        if ((standin ? 0 : 1) != s.sp_hand_gun) {
+            s.sp_hand_gun = standin ? 0 : 1;
+            API::get()->log_info("%s gun shadow: %s", kTag, standin ? "the game's stand-in for the gun casts it"
+                                                                   : "no stand-in from the game that casts, so the gun in your hand casts");
         }
     }
 }
@@ -2404,7 +2418,7 @@ void gun_shadows_find(API::UObject* gun) {
         for (int i = 0; i < s.nsp; ++i) if (s.sp[i].o.get() == c) return;
         const int at = s.nsp;
         shadow_part_add(s, c, SP_GAMEGUN);
-        if (s.nsp > at) shadow_part_set(s.sp[at], true);
+        if (s.nsp > at) shadow_part_set(s.sp[at], s.sp_mode >= 2);
     };
     API::UObject* t[64];
     auto* pr = gun->get_property_data<API::UObject*>(L"RootComponent");
