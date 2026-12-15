@@ -26,7 +26,11 @@
 //           fields decoded from it);
 //   rung 2  a recorded layout, but only one the loaded code still uses: the sim indexes this table
 //           in a couple of dozen places as `imul r64, r64, <stride>` beside `mov r32, <table>`, in
-//           whatever registers the compiler chose, and some of them go on to touch +<yaw>;
+//           whatever registers the compiler chose, and some of them go on to read or write the
+//           record at +<yaw> through the register the imul produced. That proves the table and the
+//           stride; it cannot tell the yaw from a neighbouring field the same code also touches,
+//           so BlamDrive writes through a rung 2 layout only after its layout guard has CONFIRMED
+//           the yaw field's value (rung 1's own store sequence names the yaw, rung 2's does not);
 //   else    nothing. The caller leaves the aim write off: a write through a guessed layout lands
 //           in some other field of some other player's record.
 //
@@ -36,7 +40,8 @@
 //
 // Header-only and free of plugin state, so a test program can map a sim DLL from disk and run this
 // exact code against it. Whatever it returns is still only a candidate: BlamDrive's layout guard
-// proves the yaw field's VALUE against the game's own aim before a single write.
+// checks the yaw field's VALUE against the game's own aim, and a rung 2 layout is not written
+// through until that check has passed.
 // ============================================================================================
 
 #pragma once
@@ -124,9 +129,29 @@ inline bool plausible(const Layout& l, uintptr_t third) {
         && l.stride >= l.yaw + 12 && l.stride <= 0x2000 && (l.stride & 7) == 0;
 }
 
+// Is the 4-byte value at code[j] the displacement of a memory operand based on, or indexed by, the
+// register whose low three bits are `reg`? A field offset past 0x7F can only be encoded as a disp32,
+// so its ModRM has mod = 10: either [reg + disp32] directly, or through a SIB byte as
+// [base + index*scale + disp32]. Register numbers are compared on their low three bits only (the
+// fourth comes from a REX or VEX prefix whose position varies), which costs some precision and none
+// of the cases that matter. Anything else -- an immediate, a jump target, another field's offset in a
+// different operand -- is not the record being read at that offset.
+inline bool record_operand(const uint8_t* code, size_t j, uint8_t reg) {
+    if (j >= 1) {
+        const uint8_t modrm = code[j - 1];
+        if ((modrm & 0xC0) == 0x80 && (modrm & 7) != 4 && (modrm & 7) == reg) return true;
+    }
+    if (j >= 2) {
+        const uint8_t modrm = code[j - 2], sib = code[j - 1];
+        if ((modrm & 0xC7) == 0x84 && ((sib & 7) == reg || ((sib >> 3) & 7) == reg)) return true;
+    }
+    return false;
+}
+
 // Does the module's code index the control table as `l` says? Counts `imul r64, r64, <stride>` with
-// a `mov r32, <table>` within 32 bytes either side, and how many of those reach +<yaw> in the 64
-// bytes after. One pass over the executable sections; install time only.
+// a `mov r32, <table>` within 32 bytes either side, and how many of those then address the record at
+// +<yaw> through the imul's result register (record_operand) in the 64 bytes after. One pass over the
+// executable sections; install time only.
 inline bool code_uses(uintptr_t base, const Layout& l, unsigned* out_sites, unsigned* out_with_yaw) {
     *out_sites    = 0;
     *out_with_yaw = 0;
@@ -151,6 +176,7 @@ inline bool code_uses(uintptr_t base, const Layout& l, unsigned* out_sites, unsi
             const uint8_t rex = code[i - 3];
             if (rex != 0x48 && rex != 0x49 && rex != 0x4C && rex != 0x4D) continue;
             if (code_u32(code + i) != stride) continue;
+            const uint8_t product = (code[i - 1] >> 3) & 7;   // the imul's destination register
 
             const size_t lo = (i >= 35) ? i - 35 : 0;
             const size_t hi = (i + 36 <= size) ? i + 36 : size;
@@ -164,7 +190,7 @@ inline bool code_uses(uintptr_t base, const Layout& l, unsigned* out_sites, unsi
 
             const size_t end = (i + 68 <= size) ? i + 68 : size;
             for (size_t j = i + 4; j + 4 <= end; ++j) {
-                if (code_u32(code + j) == yaw) { ++*out_with_yaw; break; }
+                if (code_u32(code + j) == yaw && record_operand(code, j, product)) { ++*out_with_yaw; break; }
             }
         }
     }

@@ -2759,7 +2759,8 @@ struct Config {
     //   0x100000 the control record layout is not   -> a recorded layout is used, and only because the
     //          decoded from the sim (BlamDrive.cpp)   sim's code still indexes the table that way:
     //                                                 "control record layout NOT decoded ... using the
-    //                                                 recorded". Aim must still work
+    //                                                 recorded", and the sim write waits for BLAMLAYOUT
+    //                                                 to CONFIRM it (standing still is enough)
     //   0x200000 with 0x100000: no recorded layout  -> "control record layout UNRESOLVED", the hook
     //          is accepted either                     installs as "aim write OFF" and nothing is
     //                                                 written. Install-time, like 0x002..0x020

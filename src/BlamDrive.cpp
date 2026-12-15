@@ -143,6 +143,10 @@ uintptr_t g_ctl_table_off  = 0;
 uintptr_t g_ctl_stride     = 0;
 uintptr_t g_ctl_yaw_off    = ctl_layout::OFF_CTL_YAW_RECORDED;
 bool      g_ctl_layout_ok  = false;
+// The layout came from rung 2 (a recorded layout the code still uses), not from this build's own angle
+// store. Rung 2 proves the table and stride but not which field is the yaw, so layout_gate() writes
+// through such a layout only once the yaw field's value has been CONFIRMED, never unverified.
+bool      g_ctl_layout_recorded = false;
 
 // The wrap the game itself applies after its own store: yaw is kept in [0,2pi). Named locally
 // because it is a property of THIS record's encoding, not general maths. DEG2RAD comes from
@@ -332,6 +336,7 @@ void log_module_identity(uintptr_t base) {
 // registered. Leaves g_ctl_layout_ok false -- and so the aim write off -- when no rung answers.
 bool resolve_ctl_layout(uintptr_t base) {
     g_ctl_layout_ok = false;
+    g_ctl_layout_recorded = false;
     const ctl_layout::Resolution r = ctl_layout::resolve(
         base, /*skip_decode=*/addrcascade::fault(FAULT_CTL_NO_DECODE),
         /*skip_recorded=*/addrcascade::fault(FAULT_CTL_NO_RECORD));
@@ -381,6 +386,7 @@ bool resolve_ctl_layout(uintptr_t base) {
     g_ctl_table_off = r.layout.table;
     g_ctl_stride    = r.layout.stride;
     g_ctl_yaw_off   = r.layout.yaw;
+    g_ctl_layout_recorded = r.rung == ctl_layout::Rung::Recorded;
     g_ctl_layout_ok = true;
     return true;
 }
@@ -695,7 +701,10 @@ bool sim_tls_index(uintptr_t module_base, uint32_t* out_index, uintptr_t* out_rv
 // race and close our sampling window for good. If that happens we arm ANYWAY and say the layout is
 // unverified. Never let "could not test it" degrade into "refuse to work" -- that turns a
 // diagnostic into an outage, which is the trade this whole lane exists to avoid.
-enum class Layout { Unproven, Proven, Wrong, Unverified };
+// Held: a rung 2 layout that could not be confirmed before the chance to check it ended. It is not known
+// to be wrong, but nothing in the code says which of its neighbouring fields is the yaw, so it is not
+// written through this session.
+enum class Layout { Unproven, Proven, Wrong, Unverified, Held };
 Layout g_layout = Layout::Unproven;
 
 // ONE definition of the look-around threshold. It appears in the config below AND in the message
@@ -758,6 +767,18 @@ constexpr uint32_t LAYOUT_STRIKE_SAMPLES = 600;
 // transient, which is the noisiest instant in the session and the one every threshold was
 // accidentally being tuned against.
 constexpr uint32_t LAYOUT_SETTLE_SAMPLES = 160;
+// CONFIRMING WITHOUT MOVEMENT. The window above only ever confirmed after LAYOUT_REF_DEG of aim
+// movement made by the game's own input, with neither driver writing -- and a VR player aims with the
+// hand, which moves nothing until a driver is armed. So no field log ever showed a confirmation: it gave
+// up, or aimdirect armed first, every time (the CU5 test sampled for 90 s at 0.00 deg apart and still
+// gave up). A healthy record reads the game's aim EXACTLY while nothing moves (0.00-0.01 deg measured),
+// so a settled stretch of near-exact agreement on both angles is itself the proof, provided the yaw is
+// not near zero, where an empty field would agree too. A neighbouring field holding another angle does
+// not agree to half a degree on both yaw and pitch by chance.
+constexpr double   LAYOUT_STILL_TOL_DEG     = 0.5;
+constexpr uint32_t LAYOUT_STILL_SAMPLES     = 160;   // ~2 s at the sampling rate
+constexpr double   LAYOUT_STILL_MIN_YAW_DEG = 5.0;
+uint32_t g_layout_still_run = 0;
 
 // Yaw is the primary: it wraps, and it is what the player swings. Pitch is a second, independent
 // witness on the SAME struct -- an inserted member shifts both, so requiring both to agree makes a
@@ -787,6 +808,18 @@ void layout_reset() {
     g_layout_yaw.reset();
     g_layout_pitch.reset();
     g_layout_strikes = 0;
+    g_layout_still_run = 0;
+}
+
+// A rung 2 layout whose check cannot finish: hold the write for the session, and say so once.
+bool layout_hold(const char* why) {
+    g_layout = Layout::Held;
+    API::get()->log_info(
+        "[Halo-CampE-UEVR] BLAMLAYOUT: %s, and this layout is a recorded one, not read from this build's "
+        "code, so nothing proves which field is the yaw. The sim aim write stays OFF this session: your "
+        "own aim is unaffected, but other players will not see where you point. blamlayout=0 writes "
+        "anyway.", why);
+    return false;
 }
 
 bool layout_gate(uintptr_t rec, bool off_thread) {
@@ -795,11 +828,11 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
     // production the two callers are mutually exclusive (tier 2 only runs once the hook is ruled
     // dead, and then tier 1 never fires), but clearing a fault mid-session makes both live, so make
     // the exclusion explicit rather than depending on it. Tier 2 is already the degraded path.
-    if (off_thread) return true;
     if (g_cfg.blam_layout == 0)        return true;    // escape hatch, and the A/B for this guard
+    if (off_thread) return !g_ctl_layout_recorded || g_layout == Layout::Proven;
     if (g_layout == Layout::Proven)    return true;
     if (g_layout == Layout::Unverified) return true;
-    if (g_layout == Layout::Wrong)     return false;
+    if (g_layout == Layout::Wrong || g_layout == Layout::Held) return false;
 
     // A VEHICLE RIDE CANNOT VERIFY, so it must not wait for a verdict. The check needs LAYOUT_REF_DEG of
     // ControlRotation movement while this write is held, and a player aiming the vehicle by hand makes
@@ -809,6 +842,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
     // Write UNVERIFIED for the ride -- the doctrine above: could not verify is not known-bad -- and
     // leave the state Unproven, so on-foot play still verifies it and a Wrong verdict still stops this.
     if (g_stick_mode_active.load(std::memory_order_relaxed) && veh_tp_motion_aim_active()) {
+        if (g_ctl_layout_recorded) return false;   // a recorded layout waits for on-foot play to confirm it
         // ...but only into something that at least HOLDS angles. Unverified is not unchecked: a yaw and a
         // pitch in radians are small finite numbers, and a field that is not (a pointer, a count, a
         // position in world units) means the layout moved. Held then, and said once (review, 2026-10-05).
@@ -836,6 +870,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
 
     // Once aimdirect owns the view the comparison is no longer meaningful -- see above.
     if (aim_direct_ready()) {
+        if (g_ctl_layout_recorded) return layout_hold("the record layout was not confirmed before aimdirect armed");
         g_layout = Layout::Unverified;
         API::get()->log_info(
             "[Halo-CampE-UEVR] BLAMLAYOUT: could not verify the record layout before aimdirect "
@@ -860,6 +895,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
         constexpr uint32_t GIVE_UP_CALLS = 2600u * 90u;   // getter runs ~2600/s
         static uint32_t s_trying = 0;
         if (++s_trying > GIVE_UP_CALLS) {
+            if (g_ctl_layout_recorded) return layout_hold("the record layout was not confirmed within ~90 s of gameplay");
             g_layout = Layout::Unverified;
             API::get()->log_info(
                 "[Halo-CampE-UEVR] BLAMLAYOUT: gave up trying to verify the record layout after "
@@ -889,6 +925,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
 
     auto stalled = [](const char* why) -> bool {
         g_layout_settle = 0;   // whatever blocked us will teleport the view again on its way out
+        g_layout_still_run = 0;
         static uint32_t s_n = 0;
         static const char* s_last = nullptr;
         // Report on the first tick, whenever the REASON changes, and then rarely.
@@ -949,6 +986,26 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
     // Both witnesses are sampled every time, so neither can be starved by the other short-circuiting.
     const auto vy = g_layout_yaw.sample(rec_yaw_ue, cr_yaw);
     const auto vp = g_layout_pitch.sample(rec_pitch_ue, cr_pitch);
+
+    // Standing still: see LAYOUT_STILL_TOL_DEG.
+    const double still_yaw_err   = std::fabs(std::remainder((double)rec_yaw_ue - cr_yaw, 360.0));
+    const double still_pitch_err = std::fabs((double)rec_pitch_ue - cr_pitch);
+    const bool   yaw_away_from_0 = std::fabs(std::remainder(cr_yaw, 360.0)) > LAYOUT_STILL_MIN_YAW_DEG;
+    if (still_yaw_err <= LAYOUT_STILL_TOL_DEG && still_pitch_err <= LAYOUT_STILL_TOL_DEG && yaw_away_from_0) {
+        ++g_layout_still_run;
+    } else {
+        g_layout_still_run = 0;
+    }
+    if (g_layout_still_run >= LAYOUT_STILL_SAMPLES && vy != addrcascade::ValueAgreement::Verdict::Mismatch &&
+        vp != addrcascade::ValueAgreement::Verdict::Mismatch) {
+        g_layout = Layout::Proven;
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] BLAMLAYOUT: record layout CONFIRMED -- yaw at +0x%llX and pitch after it held "
+            "the game's own aim to within %.1f deg for %u samples in a row with no driver writing (yaw %.1f, "
+            "pitch %.1f deg). Arming the sim write.",
+            (unsigned long long)g_ctl_yaw_off, LAYOUT_STILL_TOL_DEG, g_layout_still_run, cr_yaw, cr_pitch);
+        return true;
+    }
 
     // Combine: either witness disagreeing is a mismatch (an inserted member moves BOTH fields, so a
     // real shift shows up in whichever one the player happened to exercise). Confirmation needs both
@@ -1219,6 +1276,7 @@ void blam_drive_tick() {
     if (g_layout != Layout::Proven && g_layout != Layout::Unverified
         && g_stick_mode_active.load(std::memory_order_relaxed)) {
         g_layout_settle = 0;
+        g_layout_still_run = 0;
     }
 
     // NOTE the layout guard is deliberately NOT reset by the periodic re-resolve below. The record
