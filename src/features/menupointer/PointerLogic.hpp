@@ -12,12 +12,6 @@
 // and no mouse is sent). Pointing somewhere on purpose or pulling the trigger wakes it; the stick, the d-pad
 // or any button puts it to sleep.
 //
-// A CLICK CAN GO OUT AS THE PAD'S A (StepIn::click_as_pad). A pointed-at item has the game's focus (focus
-// follows the cursor in its mouse way of working), and A accepts the focused item. Since the game's 2026-12-15
-// update a posted mouse button highlights but no longer accepts, so a pull that is let go without dragging is
-// sent as A, through the same switch to the pad as a button press (below). A drag is still a mouse drag. The
-// mouse button is only sent once a pull becomes a drag, so a click is never delivered twice.
-//
 // NO DEAD PRESS. The first pad press after a mouse only switches the game back: it is judged against the
 // mouse's place and goes nowhere useful. So that press is held back for a moment, a right stick push that no
 // menu acts on is sent in its place to do the switching, and then the player's own press goes out.
@@ -44,7 +38,6 @@ struct StepIn {
     Uv       at;
     float    aspect = 1.7778f;
     bool     real_mouse = false;   // the player's own mouse moved, with the game in front
-    bool     click_as_pad = false; // a click (a pull let go without dragging) goes out as the pad's A
     PadState pad;
 };
 
@@ -121,7 +114,6 @@ private:
     static constexpr float  kNudge = 0.80f;      // past the game's own stick threshold
     static constexpr double kNudgeMs = 50.0, kReplayMs = 50.0;
     static constexpr int    kPolls = 2;
-    static constexpr uint16_t kPadA = 0x1000;    // XINPUT_GAMEPAD_A
 
     enum class Hand : uint8_t { Off, Nudge, Replay };   // giving the menu back to the pad
 
@@ -136,8 +128,7 @@ private:
     void let_go(StepOut& out) {
         if (!lmb_) return;
         lmb_ = drag_ = false;
-        out.up = down_sent_;   // a pull sent as A never sent the button down
-        down_sent_ = false;
+        out.up = true;
     }
 
     void leave(StepOut& out) {
@@ -227,32 +218,17 @@ private:
             down_ms_ = in.now_ms;
             if (span(in.at, cursor_, in.aspect) > 0.0f) out.move = true;
             cursor_ = press_ = in.at;
-            out.down = down_sent_ = !in.click_as_pad;
+            out.down = true;
         } else if (in.on_screen) {
             // Pulling a trigger tips the hand, so a press stays where it began until the hand really goes
             // somewhere: then it is a drag.
-            if (lmb_ && !drag_ && span(in.at, press_, in.aspect) > kDragSpan) {
-                drag_ = true;
-                if (!down_sent_) {   // a pull held back for A turns out to be a drag: press where it began
-                    if (span(press_, cursor_, in.aspect) > 0.0f) { cursor_ = press_; out.move = true; }
-                    out.down = down_sent_ = true;
-                    return;          // the button goes down at the press; the drag moves from the next poll
-                }
-            }
+            if (lmb_ && !drag_ && span(in.at, press_, in.aspect) > kDragSpan) drag_ = true;
             if ((!lmb_ || drag_) && span(in.at, cursor_, in.aspect) > kMoveSpan) {
                 cursor_ = in.at;
                 out.move = true;
             }
         }
-        if (lmb_ && !out.down && !trig_down_ && in.now_ms - down_ms_ >= kMinPressMs) {
-            const bool as_pad = !down_sent_;
-            let_go(out);
-            if (as_pad) {   // the click: hand the menu to the pad and press A there, as a button press would
-                sleep(in.now_ms, out);
-                kept_.buttons = kPadA;
-                return;
-            }
-        }
+        if (lmb_ && !out.down && !trig_down_ && in.now_ms - down_ms_ >= kMinPressMs) let_go(out);
 
         // ---- the right stick scrolls
         if (in.have_pad) {
@@ -296,7 +272,7 @@ private:
     }
 
     bool     inside_ = false, armed_ = false, awake_ = false, anchored_ = false;
-    bool     trig_down_ = false, owned_ = false, lmb_ = false, drag_ = false, down_sent_ = false;
+    bool     trig_down_ = false, owned_ = false, lmb_ = false, drag_ = false;
     Uv       cursor_, press_, anchor_;
     double   last_ms_ = -1.0, pad_at_ = 0.0, mouse_at_ = -1.0, down_ms_ = 0.0, off_since_ = -1.0;
     uint16_t prev_buttons_ = 0;

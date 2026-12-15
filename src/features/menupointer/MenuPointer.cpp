@@ -189,7 +189,6 @@ POINT                    s_real_last{};
 bool                     s_have_real = false;
 int                      s_mouse_x = 0, s_mouse_y = 0;   // the last place sent, in the window
 std::atomic<bool>        s_works_behind{true};
-std::atomic<bool>        s_click_as_pad{true};
 
 double now_ms() {
     static const double per = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return 1000.0 / (double)f.QuadPart; }();
@@ -275,7 +274,6 @@ void step(XINPUT_STATE* pad) {
     in.at = {point.u, point.v};
     in.aspect = point.aspect;
     in.real_mouse = menu && real_mouse_moved(in_front);
-    in.click_as_pad = s_click_as_pad.load(std::memory_order_relaxed);
     if (!menu) s_have_real = false;
     in.have_pad = pad != nullptr;
     if (pad != nullptr) {
@@ -321,7 +319,6 @@ void step(XINPUT_STATE* pad) {
 
 bool menupointer_parse_key(const char* key, const char*, double v) {
     if (_stricmp(key, "menupointer") == 0)      { g_cfg.menu_pointer = (int)clampf((float)v, 0.0f, 1.0f); return true; }
-    if (_stricmp(key, "menuclick") == 0)        { g_cfg.menu_click = (int)clampf((float)v, 0.0f, 1.0f); return true; }
     if (_stricmp(key, "menupointerbehind") == 0) { g_cfg.menu_pointer_behind = (v != 0.0); return true; }
     return false;
 }
@@ -365,7 +362,6 @@ void menupointer_tick() {
     }
     take_imports();
     s_works_behind.store(g_cfg.menu_pointer_behind, std::memory_order_relaxed);
-    s_click_as_pad.store(g_cfg.menu_click != 0, std::memory_order_relaxed);
 
     // UEVR's "swap controllers" swaps which controller is the pad's left; the headset layer names the physical
     // one. Asked when a menu opens and every couple of seconds after.
