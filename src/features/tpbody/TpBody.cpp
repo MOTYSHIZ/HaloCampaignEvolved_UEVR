@@ -2761,6 +2761,8 @@ void keep() {
             sh.shadow_ours = g_cfg.tp_body_shadow == 0;
         }
         s.shadow_applied = g_cfg.tp_body_shadow;
+        shadows_apply(g_cfg.tp_body_shadow);
+        if (s.crouch_swapped) crouch_hidden_casts(shadow_while_hidden());
     }
     shadows_apply(g_cfg.tp_body_shadow);
     shadows_keep();
@@ -2919,21 +2921,30 @@ void crouch_restart() {
     s.feet = {};
     clips_restart();
 }
-void crouch_swap(bool swap) {
-    auto* body = s.body.get();
-    int nv = 0, nl = 0;
+// While swapped and tpbodyshadow=2, the hidden parts still cast your shadow (the game's first-person legs cast none):
+// set on the swap, and again when tpbodyshadow changes during one. Cleared when not wanted.
+void crouch_hidden_casts(bool want) {
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
-        // Hidden, but still your shadow: the game's first-person legs cast none.
-        if (swap && shadow_while_hidden() && !sh.shell && !(s.legs_hidden && sh.leg)) {
+        if (want && !sh.hcast_ours && !sh.shell && !(s.legs_hidden && sh.leg)) {
             sh.hcast_was = obj_bool(c, L"bCastHiddenShadow");
             if (sh.hcast_was == 0) { set_cast_hidden_shadow(c, true); sh.hcast_ours = true; }
         }
+        if (!want && sh.hcast_ours) { set_cast_hidden_shadow(c, false); sh.hcast_ours = false; }
+    }
+}
+void crouch_swap(bool swap) {
+    auto* body = s.body.get();
+    int nv = 0, nl = 0;
+    if (swap) crouch_hidden_casts(shadow_while_hidden());
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
         if (swap) { set_visible(c, false); ++nv; }
         else if (!(s.legs_hidden && sh.leg)) { set_visible(c, true); ++nv; }
-        if (!swap && sh.hcast_ours) { set_cast_hidden_shadow(c, false); sh.hcast_ours = false; }
     }
+    if (!swap) crouch_hidden_casts(false);
     const double tiny[3] = {kHiddenScale, kHiddenScale, kHiddenScale};
     for (int i = 0; i < s.nh; ++i) {
         auto* c = s.hidden[i].o.get(); if (c == nullptr) continue;
