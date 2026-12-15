@@ -343,7 +343,9 @@ struct Shown {           // a third-person part made visible
 // tpbodyshadow: whose shadow you see. The game's own shadow body (BPC_FP_ShadowSkeletalMesh_C) follows the biped Body,
 // so bones hidden on the Body (neck, shoulders) take its head and arms with them. With 0 (the default) it is the
 // shadow: the Body keeps those bones, and only our posed copy hides them (body_bones_sync). It is posed by the game's
-// animation and turns with the aim, not with you. 2 makes the shadow from what you see instead:
+// animation and turns with the aim, not with you. It has no gun, and the game's gun stand-in (SP_GAMEGUN) casts none in
+// VR, so with 0 and 1 the gun in your hand casts (SP_GUN) and the stand-in is hidden, as below. 2 makes the whole shadow
+// from what you see instead:
 //   - SP_GAME: that shadow body is made invisible. It is a "world space representation" part, which the engine draws
 //     into shadows by a path of its own: clearing CastShadow on it does not stop its shadow, hiding it does.
 //   - SP_ARM / SP_GUN: the first-person arms, their armour and the gun in them cast. The engine switches dynamic shadows
@@ -2181,10 +2183,15 @@ void shadow_part_set(ShadowPart& p, bool want) {
     p.ours = want;
 }
 
+// mode: tpbodyshadow, or -1 to put every part back as it was (the stand-down).
 void shadows_apply(int mode) {
     if (mode == s.sp_mode) return;
     int n = 0;
-    for (int i = 0; i < s.nsp; ++i) { shadow_part_set(s.sp[i], mode >= 2); n += s.sp[i].ours ? 1 : 0; }
+    for (int i = 0; i < s.nsp; ++i) {
+        const bool gun = s.sp[i].kind == SP_GUN || s.sp[i].kind == SP_GAMEGUN;
+        shadow_part_set(s.sp[i], mode >= 2 || (mode >= 0 && gun));
+        n += s.sp[i].ours ? 1 : 0;
+    }
     API::get()->log_info("%s shadows: mode %d -- %d of %d part(s) changed (arms, gun, helmet, the game's shadow body)",
                          kTag, mode, n, s.nsp);
     s.sp_mode = mode;
@@ -2194,7 +2201,7 @@ void gun_shadows_find(API::UObject* gun);
 // The gun in the arms changes: the old one's parts go back as they were, the new one's are taken. Compared twice a
 // second. The game may also set a part back (an equip): looked at on the same beat, written on a difference only.
 void shadows_keep() {
-    if (s.sp_mode < 2) return;
+    if (s.sp_mode < 0) return;
     auto* gun = fp_weapon_actor();
     if (gun != s.sp_gun) {
         int n = 0;
@@ -2295,7 +2302,7 @@ void helmet_place() {
 
 void restore(const char* why, bool give_back_vis) {
     if (!s.applied) return;
-    shadows_apply(0);
+    shadows_apply(-1);
     rshift_undo();   // the render-time carry off first
     pose_remove(why);
     int nb = 0, nl = 0, nv = 0, nsh = 0;
