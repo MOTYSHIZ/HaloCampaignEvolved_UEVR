@@ -2192,22 +2192,31 @@ bool pick_tp_chassis(const SeatFix* known = nullptr) {
 bool s_in_ride = false;
 
 // The unflagged search: asks whether any vehicle near you lists you. True = one does (s_seat holds it).
-// `ticks` = ticks of stick mode without the flag. The wait between asks is 64 ticks, and a new walk is
-// spent only on the asks listed below: vehicles can stream in after the first.
+// `ticks` = ticks of stick mode without the flag. Seats that never set the flag (the Shade turret, the Seraph)
+// come only through here, so the first ask is soon after the seat: at 64 ticks it held the camera and the
+// motion controls back ~1.5 s on every turret entry. The early asks share one walk (the seat may be listed a
+// moment after stick mode starts); the later ones walk again, as vehicles can stream in after the first.
 bool s_search_walked = false;   // the last walk was the search's: too old for a ride that starts with the flag
+bool unflagged_seat_ask(uint32_t ticks, bool* force_new) {
+    switch (ticks) {
+        case 8: case 24: case 64: case 128: *force_new = false; return true;
+        case 256: case 768: case 1920:      *force_new = true;  return true;
+        default: return false;
+    }
+}
 bool unflagged_seat_search(uint32_t ticks) {
     static uint32_t s_wait = 0;
-    if (ticks < 64) { s_wait = 0; return false; }
-    if ((ticks % 64u) == 0u) {
-        const uint32_t ask = ticks / 64u;
-        if (ask == 1) s_wait = ride_scan_request(/*force_new=*/false);
-        else if (ask == 4 || ask == 12 || ask == 30) s_wait = ride_scan_request(/*force_new=*/true);
+    if (ticks < 8) { s_wait = 0; return false; }
+    bool force_new = false;
+    const bool ask = unflagged_seat_ask(ticks, &force_new);
+    if (ask) {
+        s_wait = ride_scan_request(force_new);
         if (s_wait != 0) s_search_walked = true;
     }
     if (s_wait != 0) {
         if (ride_scan_done() < s_wait) return false;
         s_wait = 0;
-    } else if ((ticks % 64u) != 0u) {
+    } else if (!ask) {
         return false;
     }
     API::UObject* me[2] = {};
