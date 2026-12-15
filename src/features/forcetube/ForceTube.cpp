@@ -8,6 +8,7 @@
 #include "Math.hpp"           // clampf
 #include "core/FireInput.hpp" // g_ft_fire_at: the player's own fire input
 #include "core/fixes/TickStage.hpp"
+#include "addrcascade/AddressCascade.hpp"
 #include "uevr/API.hpp"
 
 #include <Windows.h>
@@ -57,13 +58,17 @@ std::atomic<uint32_t> g_ft_shots{0};
 // create_projectile: same address + prologue the dev tooling verified 2026-08-27. Duplicated here
 // KNOWINGLY (BlamAim is compiled out of shipping builds); the prologue gate makes a stale copy
 // fail closed with a log line instead of crashing -- see halo-uevr-game-update-recovery.
-// ADDR-HYGIENE: guarded -- install_hook() compares FT_CREATE_PROLOGUE (16 bytes, the 0x498 frame size
-// included) at this address before hooking and refuses on a mismatch ("spawn prologue mismatch",
-// kicks stay off). Not resolved: nothing scans for a moved function. forcetube is off by default.
+// ADDR-HYGIENE: resolved -- fallback only. install_hook() scans the sim DLL for FT_CREATE_PROLOGUE (16
+// bytes, the 0x498 frame size included), which must match exactly once; this address is used only when
+// the scan is not unique, and only with the prologue there. Otherwise "spawn function not found" and
+// kicks stay off. The prologue matches once in the Steam and Game Pass sim DLLs on both sides of the
+// 2026-12-15 update (0x5A0FC0 before, 0x5A7230 since). forcetube is off by default.
 constexpr uintptr_t FT_RVA_CREATE_PROJECTILE = 0x5A0FC0;
 constexpr uint8_t   FT_CREATE_PROLOGUE[] = {
     0x48,0x89,0x4C,0x24,0x08, 0x41,0x54, 0x41,0x55, 0x48,0x81,0xEC,0x98,0x04,0x00,0x00
 };
+constexpr char      FT_CREATE_MASK[] = "xxxxxxxxxxxxxxxx";
+static_assert(sizeof(FT_CREATE_PROLOGUE) == sizeof(FT_CREATE_MASK) - 1, "signature and mask must pair up");
 constexpr uintptr_t FT_P_VEC1 = 0x1C;   // muzzle origin, Blam units
 
 typedef uintptr_t (*CreateFn)(uintptr_t);
@@ -140,13 +145,17 @@ void install_hook() {
     if (s_hook_id >= 0 || s_hook_refused) return;
     HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (sim == nullptr) return;   // arrives late; retry next tick
-    void* target = (void*)((uintptr_t)sim + FT_RVA_CREATE_PROJECTILE);
+    // One scan of the sim DLL's code, once: a refusal is final for the session.
+    const addrcascade::ScanResult hit = addrcascade::scan_signature(
+        sim, addrcascade::Signature{FT_CREATE_PROLOGUE, FT_CREATE_MASK, sizeof(FT_CREATE_PROLOGUE)});
+    void* target = hit.unique() ? (void*)hit.address : (void*)((uintptr_t)sim + FT_RVA_CREATE_PROJECTILE);
     if (IsBadReadPtr(target, sizeof(FT_CREATE_PROLOGUE)) ||
         memcmp(target, FT_CREATE_PROLOGUE, sizeof(FT_CREATE_PROLOGUE)) != 0) {
         s_hook_refused = true;
-        API::get()->log_info("[Halo-CampE-UEVR] FORCETUBE: spawn prologue mismatch at dll+0x%llX -- "
-                             "the game moved; per-shot kicks stay off",
-                             (unsigned long long)FT_RVA_CREATE_PROJECTILE);
+        API::get()->log_info("[Halo-CampE-UEVR] FORCETUBE: spawn function not found on this build (%zu "
+                             "signature matches, and it is not at the recorded dll+0x%llX) -- per-shot "
+                             "kicks stay off",
+                             hit.matches, (unsigned long long)FT_RVA_CREATE_PROJECTILE);
         return;
     }
     const int id = API::get()->param()->functions->register_inline_hook(
@@ -157,8 +166,9 @@ void install_hook() {
         return;
     }
     s_hook_id = id;
-    API::get()->log_info("[Halo-CampE-UEVR] FORCETUBE: spawn hook installed (dll+0x%llX)",
-                         (unsigned long long)FT_RVA_CREATE_PROJECTILE);
+    API::get()->log_info("[Halo-CampE-UEVR] FORCETUBE: spawn hook installed (dll+0x%llX, %s)",
+                         (unsigned long long)((uintptr_t)target - (uintptr_t)sim),
+                         hit.unique() ? "found by its signature" : "recorded address");
 }
 
 } // namespace
