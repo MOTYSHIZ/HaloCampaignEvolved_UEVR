@@ -26,7 +26,7 @@
 // shadow change, and leaves the visibility of the third-person parts to the game. Turned off on foot, it
 // also puts their visibility back. Every restore is conditional on the value still being ours.
 //
-// FEATURE tpbody (DevExperimental, off by default). Hook slots: parse_key (tpbody*), game_tick_late
+// FEATURE tpbody (Stable, on by default: "Full body"). Hook slots: parse_key (tpbody*), game_tick_late
 // (resolve, apply, keep, pose the chest every engine frame, stand down; game thread). Table: kTpBodyHooks.
 
 #pragma once

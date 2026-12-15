@@ -793,7 +793,7 @@ void features_stereo_post_eye_late(int index) {
 }
 void features_stereo_post_view(int index, float world_to_meters, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double) {
     driver_probe_post_view(index, world_to_meters, position, rotation, is_double);
-    tpbody_post_view(index, position, rotation, is_double);
+    { SlotTimer st_(&kTpBodyHooks, PROBE_LANE_RENDER); tpbody_post_view(index, position, rotation, is_double); }
 }
 void features_rig_weapon_target(bool valid, const Vec3& off_world_cm, const Quat& q_mesh) {
     driver_probe_note_intent_parent(valid, off_world_cm, q_mesh);

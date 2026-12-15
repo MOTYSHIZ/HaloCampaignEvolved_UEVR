@@ -3,6 +3,12 @@
 
 #include "Config.hpp"
 #include "DevTools.hpp"               // HALO_VR_DEV: the jitter gauge
+// A diagnostic counter for the 10 s pose summary (pose_report): compiled into dev builds only.
+#if HALO_VR_DEV
+#define TPB_STAT(...) __VA_ARGS__
+#else
+#define TPB_STAT(...) ((void)0)
+#endif
 #include "Math.hpp"                    // clampf
 #include "UeObject.hpp"                // TrackedObject, class_name_of, make_fname, narrow, uobject_slot_index
 #include "core/UnitState.hpp"          // g_unit_mounted
@@ -21,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1011,7 +1018,7 @@ void render_shift(int index, const D3& e_now) {
     const D3 d = (e_now - root) - (s.fit_e[index] - s.fit_root);
     const double m = tpbody::len3(d);
     if (!std::isfinite(m)) return;
-    if (m > 15.0) { ++s.st.rshift_skip; return; }   // not a head move (a teleport, a recentre): leave it to the tick
+    if (m > 15.0) { TPB_STAT(++s.st.rshift_skip); return; }   // not a head move (a teleport, a recentre): leave it to the tick
     double turn = 0.0;   // the biped's, since the fit
     if (g_cfg.tp_body_yaw != 0) {
         D3 rv; double yaw = 0.0;
@@ -1044,10 +1051,12 @@ void render_shift(int index, const D3& e_now) {
         if (s.shown[i].on_root && s.shown[i].have_loc) carry(s.shown[i].o.get(), i);
     s.rshift_on = s.rshift_n > 0;
     if (s.rshift_on) s.carry_now = d;
+#if HALO_VR_DEV
     ++s.st.rshift;
     s.st.rshift_sum += m;
     if (m > s.st.rshift_max) s.st.rshift_max = m;
     if (std::fabs(turn) * 57.29577951308232 > s.st.rshift_yaw) s.st.rshift_yaw = std::fabs(turn) * 57.29577951308232;
+#endif
 }
 
 #if HALO_VR_DEV
@@ -1329,25 +1338,25 @@ void legs_frame(API::UObject* pc, double dt, bool have_body, double body_yaw) {
     } else {
         tpbody::feet_step(&s.feet, c, ank, root.loc, body_yaw, s.speed, dt, out, &w);
     }
-    s.st.steps += s.feet.steps - steps_before;
+    TPB_STAT(s.st.steps += s.feet.steps - steps_before);
     // The render carry moves the whole body with the head, the feet too. They stand on the ground, so they are put back
     // by the last frame's carry: what is left is only how much it changed.
     const double cl = tpbody::len3(s.carry_last);
     if (cl > 0.0) for (int i = 0; i < 2; ++i) out[i].pos = out[i].pos - s.carry_last * (w * (cl > 2.0 ? 2.0 / cl : 1.0));
     if (!(w > 0.0)) return;
-    ++s.st.legs;
+    TPB_STAT(++s.st.legs);
     // The knee's bend when the leg is straight: forward. yaw_of reads a RIGHT vector, so forward is a quarter turn back.
     const D3 fwd = tpbody::qrot(tpbody::q_yaw(body_yaw - 1.5707963267948966), D3{1.0, 0.0, 0.0});
     for (int i = 0; i < 2; ++i) {
         const tpbody::LegIk ik = tpbody::two_bone(hip[i], knee[i], ank[i], out[i].pos, fwd);
         if (!ik.ok) continue;
-        if (ik.clamped) ++s.st.legs_clamped;
+        TPB_STAT(if (ik.clamped) ++s.st.legs_clamped);
         BoneXf h = hip[i], k = knee[i], a = ank[i];
         h.rot = ik.hip_rot;
         k.rot = ik.knee_rot; k.loc = ik.knee_loc;
         a.rot = out[i].rot; a.loc = ik.ankle_loc;
         // Parent first, as the chest does.
-        if (!bone_set(pc, kHip[i], h) || !bone_set(pc, kKnee[i], k) || !bone_set(pc, kAnkle[i], a)) { ++s.st.failed; return; }
+        if (!bone_set(pc, kHip[i], h) || !bone_set(pc, kKnee[i], k) || !bone_set(pc, kAnkle[i], a)) { TPB_STAT(++s.st.failed); return; }
     }
 }
 
@@ -1762,7 +1771,7 @@ void clip_legs(API::UObject* pc, API::UObject* body, double dt, tpbody::ChestIn*
         for (int i = 0; i < 2; ++i) pi.p[i] = C.turn.p[i];
     }
     ++C.on;
-    ++s.st.clip_legs;
+    TPB_STAT(++s.st.clip_legs);
 #if HALO_VR_DEV
     const ULONGLONG t = GetTickCount64();
     if (t >= C.next_log) {
@@ -1822,7 +1831,7 @@ void pose_frame() {
     g_chest_fitted.store(!s.crouch_swapped && g_cfg.tp_body_neck != 0, std::memory_order_relaxed);
     g_pose_live.store(!s.crouch_swapped, std::memory_order_relaxed);
     auto& st = s.st;
-    ++st.frames;
+    ++st.frames;   // also paces the arms' shoulder reads below: counted in every build
     LARGE_INTEGER now, freq;
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&freq);
@@ -1833,12 +1842,12 @@ void pose_frame() {
     if (dt > 0.25) { dt = 0.0; s.have_prev_root = false; s.feet.f[0].have = false; s.feet.f[1].have = false; }   // a stall (a load, a pause): start over rather than leap
     s.carry_last = s.carry_now; s.carry_now = {};
     clip_slip_sample(pc, dt);   // the shown feet's slip (dev gauge), before the copy replaces them
-    if (!copy_pose(pc, body)) { ++st.failed; s.have_prev_root = false; return; }
+    if (!copy_pose(pc, body)) { TPB_STAT(++st.failed); s.have_prev_root = false; return; }
     tpbody::ChestIn in;
     BoneXf sl, sr;
     if (!bone_get(pc, L"Root_M", &in.root) || !bone_get(pc, L"Spine1_M", &in.spine1) || !bone_get(pc, L"Spine2_M", &in.spine2)
         || !bone_get(pc, L"Chest_M", &in.chest)
-        || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { ++st.failed; s.have_prev_root = false; return; }
+        || !bone_get(pc, L"Shoulder_L", &sl) || !bone_get(pc, L"Shoulder_R", &sr)) { TPB_STAT(++st.failed); s.have_prev_root = false; return; }
     in.sh_l = sl.loc; in.sh_r = sr.loc;
     // The biped: its place, and the root's facing (a RIGHT vector's yaw) -- the leash's base, and the frame the
     // render-time carry writes in.
@@ -1859,7 +1868,7 @@ void pose_frame() {
     bool have_arms = false;
     if (!have_head || g_cfg.tp_body_tgt == 0 || st.frames % 8 == 0) {
         have_arms = arm_shoulders(&arm_l, &arm_r);
-        if (!have_arms) ++st.no_arms;
+        TPB_STAT(if (!have_arms) ++st.no_arms);
     }
     in.tgt_l = arm_l; in.tgt_r = arm_r;
     s.fit_ok = false;
@@ -1869,6 +1878,7 @@ void pose_frame() {
     bool have_tgt = have_arms;
     if ((have_arms || g_cfg.tp_body_tgt != 0) && have_head) {
         head_refs = true;
+#if HALO_VR_DEV
         if (have_arms) {
             // Witness: how far the arms' shoulders sit from the head-built ones, and -- on frames where both shoulders
             // agree, which a one-sided clavicle slide never does -- the common part, in the head's level frame. A
@@ -1884,7 +1894,8 @@ void pose_frame() {
             s.st.tgt_dev += dev;
             if (dev > s.st.tgt_dev_max) s.st.tgt_dev_max = dev;
         }
-        if (g_cfg.tp_body_tgt != 0) { in.tgt_l = hl; in.tgt_r = hr; have_tgt = true; ++s.st.tgt_head; }
+#endif
+        if (g_cfg.tp_body_tgt != 0) { in.tgt_l = hl; in.tgt_r = hr; have_tgt = true; TPB_STAT(++s.st.tgt_head); }
     }
 
     // How fast the body is moving (level), from its pelvis as the game posed it (before anything of ours): the
@@ -1955,13 +1966,15 @@ void pose_frame() {
                 in.sh_l = pivot + tpbody::qrot(q, in.sh_l - pivot);
                 in.sh_r = pivot + tpbody::qrot(q, in.sh_r - pivot);
                 turned = true;
+                s.dbg.yaw_fix = fix * 57.29577951308232;
+#if HALO_VR_DEV
                 ++st.yawed;
                 if (moving) ++st.moving;
-                s.dbg.yaw_fix = fix * 57.29577951308232;
                 const double fd = std::fabs(fix) * 57.29577951308232;
                 st.yaw_fix += fd;
                 if (fd > st.yaw_fix_max) st.yaw_fix_max = fd;
                 if (have_tgt) st.head_lead += std::fabs(tpbody::wrap_pi(head_yaw - body_yaw)) * 57.29577951308232;
+#endif
             }
         }
     }
@@ -2002,13 +2015,14 @@ void pose_frame() {
     // The fade weight settles over three turn time constants, at least 0.1 s, so a fit leaving reach never pops.
     const double tau_fade = tau * 3.0 > 0.1 ? tau * 3.0 : 0.1;
     const tpbody::ChestOut o = tpbody::solve_chest(in, &s.chest, dt, tau, tau_fade, (double)g_cfg.tp_body_ik_smooth_pos);
-    if (!o.ok) { ++st.degenerate; if (turned) bone_set(pc, L"Root_M", in.root); legs_frame(pc, dt, have_body, body_yaw); return; }
+    if (!o.ok) { TPB_STAT(++st.degenerate); if (turned) bone_set(pc, L"Root_M", in.root); legs_frame(pc, dt, have_body, body_yaw); return; }
     s.dbg.turn_want = o.turn_want_deg; s.dbg.turn = o.turn_deg; s.dbg.lean_want = o.lean_want_deg; s.dbg.lean = o.lean_deg;
     s.dbg.reach = o.reach; s.dbg.fade_s = o.fade_s; s.dbg.turn_long = o.turn_long ? 1 : 0; s.dbg.lean_long = o.lean_long ? 1 : 0;
     // Parent first: each write is stored against the parent as it now stands.
     if (!bone_set(pc, L"Root_M", o.root) || !bone_set(pc, L"Spine1_M", o.spine1)
-        || !bone_set(pc, L"Spine2_M", o.spine2) || !bone_set(pc, L"Chest_M", o.chest)) { ++st.failed; return; }
+        || !bone_set(pc, L"Spine2_M", o.spine2) || !bone_set(pc, L"Chest_M", o.chest)) { TPB_STAT(++st.failed); return; }
     legs_frame(pc, dt, have_body, body_yaw);
+#if HALO_VR_DEV
     ++st.posed;
     if (s.chest.fade < 0.999) ++st.faded;
     if (s.chest.fade < 0.001) ++st.off;
@@ -2027,30 +2041,16 @@ void pose_frame() {
     const double shift = tpbody::len3(o.shift);
     if (shift > st.shift_max) st.shift_max = shift;
     if (o.reach > st.reach_max) st.reach_max = o.reach;
+#endif
 }
 
-// Twice a second: the pose still leads, the pieces still hang on it, and a WITNESS that the engine draws what was
-// written -- a follower's chest (read through its leader's rendered bone array) against the pose's own chest (read
-// from what was written). Equal = the leader refreshes; apart = the shown body is not the posed one.
-void pose_keep() {
+// Dev builds: the WITNESS that the engine draws what was written -- a follower's chest (read through its leader's
+// rendered bone array) against the pose's own chest (read from what was written); equal = the leader refreshes -- and
+// the 10 s summary of the pose counters.
+#if HALO_VR_DEV
+void pose_report(API::UObject* witness) {
     auto* pc = s.pose.get();
     if (pc == nullptr) return;
-    int relead = 0, rehung = 0, physics = 0;
-    API::UObject* witness = nullptr;
-    for (int i = 0; i < s.ns; ++i) {
-        auto& sh = s.shown[i];
-        auto* c = sh.o.get(); if (c == nullptr) continue;
-        if (sh.led) {
-            if (leader_index(c) != s.pose.index && set_leader(c, pc)) ++relead;
-            if (no_bone_physics(c)) ++physics;
-            if (witness == nullptr) witness = c;
-        }
-        if (sh.moved && !piece_at_home(c, pc, sh) && piece_hang(c, pc, sh)) ++rehung;
-    }
-    relead += s.st_relead; s.st_relead = 0;
-    if ((relead > 0 || rehung > 0 || physics > 0) && s.repoints++ < 8)
-        API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung, %d out of the "
-                             "bone physics update again", kTag, relead, rehung, physics);
     if (witness != nullptr && s.st.posed > 0) {
         D3 fc; BoneXf pcx;
         if (socket_loc(witness, L"Chest_M", &fc) && bone_get(pc, L"Chest_M", &pcx)) {
@@ -2089,6 +2089,32 @@ void pose_keep() {
         st = {};
         jitter_report();
     }
+}
+#else
+inline void pose_report(API::UObject*) {}
+#endif
+
+// Twice a second: the pose still leads and the pieces still hang on it.
+void pose_keep() {
+    auto* pc = s.pose.get();
+    if (pc == nullptr) return;
+    int relead = 0, rehung = 0, physics = 0;
+    API::UObject* witness = nullptr;
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
+        if (sh.led) {
+            if (leader_index(c) != s.pose.index && set_leader(c, pc)) ++relead;
+            if (no_bone_physics(c)) ++physics;
+            if (witness == nullptr) witness = c;
+        }
+        if (sh.moved && !piece_at_home(c, pc, sh) && piece_hang(c, pc, sh)) ++rehung;
+    }
+    relead += s.st_relead; s.st_relead = 0;
+    if ((relead > 0 || rehung > 0 || physics > 0) && s.repoints++ < 8)
+        API::get()->log_info("%s the game re-pointed the body: %d part(s) led by our pose again, %d piece(s) re-hung, %d out of the "
+                             "bone physics update again", kTag, relead, rehung, physics);
+    pose_report(witness);
 }
 
 // Put back only what is still ours. `give_back_vis`: also hide the third-person parts again (the
@@ -2147,6 +2173,23 @@ bool shadow_while_hidden() { return s.sp_mode >= 2 && s.pose.get() != nullptr; }
 double crouch_back_wanted() {
     return crouch_now().behind * 0.01 * (double)uevr_cm_per_metre();
 }
+
+// apply() names each part it finds, but it may still refuse (no Body, not a Spartan, nothing to show) and it is tried
+// again every second, so a refused try would log them all again each time: they are held back until the apply goes
+// ahead, and dropped otherwise. Outside apply() a part line is logged at once.
+std::vector<std::string> g_part_lines;
+bool g_part_hold = false;
+void part_log(const char* fmt, ...) {
+    char line[1024];
+    va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof(line), fmt, ap); va_end(ap);
+    if (g_part_hold) { if (g_part_lines.size() < 256) g_part_lines.emplace_back(line); }
+    else API::get()->log_info("%s", line);
+}
+struct PartHold {
+    PartHold() { g_part_lines.clear(); g_part_hold = true; }
+    ~PartHold() { g_part_hold = false; g_part_lines.clear(); }
+    void release() { g_part_hold = false; for (auto& l : g_part_lines) API::get()->log_info("%s", l.c_str()); g_part_lines.clear(); }
+};
 
 void shadow_part_add(State& n, API::UObject* c, ShadowKind kind);
 // One part made a caster (or the game's shadow body hidden), or put back as it was.
@@ -2367,6 +2410,7 @@ void restore(const char* why, bool give_back_vis) {
 
 bool crouch_low();
 void crouch_swap(bool swap);
+void crouch_hidden_casts(bool want);
 
 bool piece_wanted(const std::wstring& mesh, const std::wstring& socket) {
     const std::wstring lm = lower(mesh), ls = lower(socket);
@@ -2401,11 +2445,11 @@ void shadow_part_add(State& n, API::UObject* c, ShadowKind kind) {
             }
         }
     }
-    API::get()->log_info("%s shadow part %-30ls %s: cast %d dynamic %d hidden-cast %d visible %d first-person type %d", kTag,
+    part_log("%s shadow part %-30ls %s: cast %d dynamic %d hidden-cast %d visible %d first-person type %d", kTag,
                          class_name_of(c).c_str(), shadow_kind_name(kind),
                          p.cast_was, p.dyn_was, p.hidden_was, p.vis_was, p.fp_was);
     if (kind == SP_HEAD)
-        API::get()->log_info("%s shadow head: helmet %ls, middle (%.1f %.1f %.1f)%s", kTag, static_mesh_name(c).c_str(), p.mid[0], p.mid[1],
+        part_log("%s shadow head: helmet %ls, middle (%.1f %.1f %.1f)%s", kTag, static_mesh_name(c).c_str(), p.mid[0], p.mid[1],
                              p.mid[2], p.have_mid ? "" : " -- not readable: no head shadow");
     ++n.nsp;
 }
@@ -2443,6 +2487,7 @@ void read_shown_scale(API::UObject* c, double out[3]) {
 // Find the parts and change them. False = not this tick (logged once per few tries).
 bool apply() {
     State n{};
+    PartHold held;
     auto* pawn = API::get()->get_local_pawn(0);
     if (pawn == nullptr) return false;
     auto* pr = pawn->get_property_data<API::UObject*>(L"RootComponent");
@@ -2516,10 +2561,10 @@ bool apply() {
             // tpbodyshell: the body's own shield shell, which the game drives for the overshield (and, we expect,
             // active camo) just as it drives the first-person legs' shell we scale away. Hidden by the same bones.
             show = g_cfg.tp_body_shell != 0; on_root = true;
-            API::get()->log_info("%s shell %-30ls %ls leader %s, %s", kTag, cn.c_str(), fname_of(c).c_str(),
+            part_log("%s shell %-30ls %ls leader %s, %s", kTag, cn.c_str(), fname_of(c).c_str(),
                                  leader_index(c) == body_idx ? "the Body" : "other", show ? "shown" : "left hidden (tpbodyshell=0)");
         } else if (par == broot) {
-            API::get()->log_info("%s root part %-30ls %ls left as it is", kTag, cn.c_str(), fname_of(c).c_str());
+            part_log("%s root part %-30ls %ls left as it is", kTag, cn.c_str(), fname_of(c).c_str());
         } else if (par == body && cn == L"BPC_StaticMesh_C") {
             const std::wstring m = static_mesh_name(c);
             const bool mine = owned_by(c, actor);
@@ -2529,7 +2574,7 @@ bool apply() {
             if (show && n.ns < kMaxParts) { n.shown[n.ns] = Shown{}; n.shown[n.ns].socket = sk; for (int k = 0; k < 9; ++k) n.shown[n.ns].rel[k] = rel[k]; }
             // The helmet stays invisible, but casts your head's shadow under tpbodyshadow=2.
             if (mine && lower(m).find(L"helmet") != std::wstring::npos) shadow_part_add(n, c, SP_HEAD);
-            API::get()->log_info("%s   piece %-40ls socket %-20ls%s %s", kTag, m.c_str(), sk.c_str(), mine ? from : "",
+            part_log("%s   piece %-40ls socket %-20ls%s %s", kTag, m.c_str(), sk.c_str(), mine ? from : "",
                                  show ? "shown" : (mine ? "skipped (head, arm or weapon)" : "skipped (not the biped's)"));
         }
         if (!show || n.ns >= kMaxParts) continue;
@@ -2554,6 +2599,7 @@ bool apply() {
     }
 
     // APPLY. Bones first: the parts appear already headless and armless.
+    held.release();
     n.pawn.set(pawn); n.body.set_at(body, body_idx);
     for (int b = 0; b < kNumBones; ++b) {
         const int was = bone_hidden(body, kHideBones[b]);
@@ -2630,6 +2676,15 @@ bool fp_legs_gone() {
 // Every tick while applied, two reads a part and a call only when the game changed one. A part it hid again (a scope's
 // zoom does) is shown in the same tick, not up to half a second later; one it pointed back at the Body, whose own head
 // is shown for the shadow, would draw Chief's head in front of the eyes.
+// A game that keeps destroying our pose would have it re-created every second without end: past kPoseLossMax losses in
+// kPoseLossWindowMs the body stands down for the rest of the session (tpbody_game_tick_late), with one log line. Kept
+// outside State, which a stand-down clears.
+constexpr int kPoseLossMax = 10;
+constexpr ULONGLONG kPoseLossWindowMs = 60000;
+int g_pose_losses = 0;
+ULONGLONG g_pose_loss_from = 0;
+bool g_pose_gave_up = false;
+
 void shown_guard() {
     auto* pc = s.pose.get();
     if (!s.pose.empty() && (pc == nullptr || attach_parent(pc) != s.body.get())) {
@@ -2639,6 +2694,14 @@ void shown_guard() {
         const ULONGLONG t = GetTickCount64();
         const bool again = t - s.pose_lost_at < 1000;
         s.pose_lost_at = t;
+        if (t - g_pose_loss_from > kPoseLossWindowMs) { g_pose_loss_from = t; g_pose_losses = 0; }
+        if (++g_pose_losses > kPoseLossMax) {
+            g_pose_gave_up = true;
+            API::get()->log_info("%s the game removed the body's pose %d times in %llu s: the body stands down for the rest of "
+                                 "the session, and the game's own first-person legs stay", kTag, g_pose_losses,
+                                 kPoseLossWindowMs / 1000);
+            return;
+        }
         pose_remove("the game removed it");
         if (!again && g_cfg.tp_body_ik != 0) pose_create();
         pc = s.pose.get();
@@ -2699,6 +2762,8 @@ void keep() {
             sh.shadow_ours = g_cfg.tp_body_shadow == 0;
         }
         s.shadow_applied = g_cfg.tp_body_shadow;
+        shadows_apply(g_cfg.tp_body_shadow);
+        if (s.crouch_swapped) crouch_hidden_casts(shadow_while_hidden());
     }
     shadows_apply(g_cfg.tp_body_shadow);
     shadows_keep();
@@ -2857,21 +2922,30 @@ void crouch_restart() {
     s.feet = {};
     clips_restart();
 }
-void crouch_swap(bool swap) {
-    auto* body = s.body.get();
-    int nv = 0, nl = 0;
+// While swapped and tpbodyshadow=2, the hidden parts still cast your shadow (the game's first-person legs cast none):
+// set on the swap, and again when tpbodyshadow changes during one. Cleared when not wanted.
+void crouch_hidden_casts(bool want) {
     for (int i = 0; i < s.ns; ++i) {
         auto& sh = s.shown[i];
         auto* c = sh.o.get(); if (c == nullptr) continue;
-        // Hidden, but still your shadow: the game's first-person legs cast none.
-        if (swap && shadow_while_hidden() && !sh.shell && !(s.legs_hidden && sh.leg)) {
+        if (want && !sh.hcast_ours && !sh.shell && !(s.legs_hidden && sh.leg)) {
             sh.hcast_was = obj_bool(c, L"bCastHiddenShadow");
             if (sh.hcast_was == 0) { set_cast_hidden_shadow(c, true); sh.hcast_ours = true; }
         }
+        if (!want && sh.hcast_ours) { set_cast_hidden_shadow(c, false); sh.hcast_ours = false; }
+    }
+}
+void crouch_swap(bool swap) {
+    auto* body = s.body.get();
+    int nv = 0, nl = 0;
+    if (swap) crouch_hidden_casts(shadow_while_hidden());
+    for (int i = 0; i < s.ns; ++i) {
+        auto& sh = s.shown[i];
+        auto* c = sh.o.get(); if (c == nullptr) continue;
         if (swap) { set_visible(c, false); ++nv; }
         else if (!(s.legs_hidden && sh.leg)) { set_visible(c, true); ++nv; }
-        if (!swap && sh.hcast_ours) { set_cast_hidden_shadow(c, false); sh.hcast_ours = false; }
     }
+    if (!swap) crouch_hidden_casts(false);
     const double tiny[3] = {kHiddenScale, kHiddenScale, kHiddenScale};
     for (int i = 0; i < s.nh; ++i) {
         auto* c = s.hidden[i].o.get(); if (c == nullptr) continue;
@@ -2934,6 +3008,7 @@ void tpbody_game_tick_late() {
         if (g_cfg.tp_body_shell != s.shell_applied) { restore("tpbodyshell changed", true); return; }   // re-applies next tick
         const ULONGLONG t = GetTickCount64();
         shown_guard();
+        if (g_pose_gave_up) { restore("the game keeps removing the body's pose", true); return; }
         if (t >= s.next_keep) { s.next_keep = t + 500; keep(); }
         const bool low = crouch_low();
         if (low && !s.crouch_swapped) crouch_swap(true);
@@ -2955,7 +3030,7 @@ void tpbody_game_tick_late() {
         s.head_due = true;
         return;
     }
-    if (!on || game_owned || g_in_menu.load()) return;
+    if (!on || game_owned || g_in_menu.load() || g_pose_gave_up) return;
     const ULONGLONG t = GetTickCount64();
     if (t < s.next_try) return;
     // The first fit needs the head: without it the chest would go to the arms' shoulders and then swing over. The view is
