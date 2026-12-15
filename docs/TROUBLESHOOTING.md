@@ -98,10 +98,11 @@ installing the game, or **Browse** and pick the game's folder (the one that has 
 copy that neither Steam nor the Xbox app lists shows as **Other**: the launcher starts its program
 directly, but only the Steam and Xbox app copies are tested and supported.
 
-**"Steam has not started the game yet."**
-Steam sometimes believes the game is still running after it closed, shows it as **Stopping**, and
-will not start it again. Press **Start without Steam**: the launcher starts the game's own program
-instead (Steam still has to be running). Restarting Steam also clears it.
+**"Steam did not finish starting within 2 minutes."**
+Since the December 2026 update the launcher starts the game's own program with `-noeac`, the game's
+switch for playing without Easy Anti-Cheat, so Steam itself no longer starts the game. Steam still
+has to be running and signed in, and the launcher starts it if it is not. Start Steam, sign in, then
+press **Launch** again.
 
 **"VR did not start: your headset was not connected."**
 UEVR found no headset, so the game is running flat. Press **Quit game**, then check that the headset

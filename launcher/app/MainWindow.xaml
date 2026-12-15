@@ -403,8 +403,6 @@
                             <Button x:Name="m_launch" Style="{StaticResource LaunchButton}" Content="Launch" IsEnabled="False" Click="Launch_Click" />
                             <TextBlock x:Name="m_status" Margin="0,12,0,0" MinHeight="34" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                             <StackPanel Orientation="Horizontal">
-                                <Button x:Name="m_direct" Style="{StaticResource PlainButton}" Content="Start without Steam" Margin="0,8,8,0" Visibility="Collapsed" Click="Direct_Click"
-                                        ToolTip="For when Steam says the game is already running, or stays on Stopping. Starts the game's own program instead." />
                                 <Button x:Name="m_cancelLaunch" Style="{StaticResource PlainButton}" Content="Stop waiting" Margin="0,8,8,0" Visibility="Collapsed" Click="CancelLaunch_Click" />
                                 <Button x:Name="m_quitGame" Style="{StaticResource PlainButton}" Content="Quit game" Margin="0,8,8,0" Visibility="Collapsed" Click="QuitGame_Click" />
                             </StackPanel>
