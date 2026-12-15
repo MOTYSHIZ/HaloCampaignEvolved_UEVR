@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -384,6 +385,29 @@ void cursor_traffic_report() {
     const uint32_t go = t.get_ours.exchange(0), gr = t.get_real.exchange(0), sk = t.set_kept.exchange(0),
                    sp = t.set_passed.exchange(0), mm = t.msg_move.exchange(0), mi = t.msg_input.exchange(0),
                    md = t.msg_down.exchange(0), pm = t.posted_move.exchange(0), pd = t.posted_down.exchange(0);
+    // Do the four import entries still lead to us? Something else in the process may have rewritten one: say
+    // once, on each change, which module it leads to now.
+    char owners[160] = "";
+    if (s_imports_state == Imports::Ours) {
+        static uint32_t s_lost_mask = 0;
+        uint32_t lost = 0;
+        for (size_t i = 0; i < std::size(s_imports); ++i) {
+            const Import& m = s_imports[i];
+            if (m.slot == nullptr || *m.slot == m.ours) continue;
+            lost |= 1u << i;
+            if (s_lost_mask & (1u << i)) continue;
+            HMODULE mod = nullptr;
+            char path[MAX_PATH] = "?";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   (LPCSTR)*m.slot, &mod) && mod != nullptr)
+                GetModuleFileNameA(mod, path, MAX_PATH);
+            API::get()->log_info("%s the game's %s entry no longer leads to us: it points at %p in %s%s", kTag, m.name,
+                                 *m.slot, path, *m.slot == *m.original ? " (the original function)" : "");
+        }
+        if (lost != s_lost_mask && lost == 0) API::get()->log_info("%s the import entries lead to us again", kTag);
+        s_lost_mask = lost;
+        std::snprintf(owners, sizeof owners, " | entries ours: %s", lost == 0 ? "all" : "NOT ALL");
+    }
     if (sk + sp + mm + mi + md + pm + pd == 0 && !s_pointer_awake.load(std::memory_order_relaxed)) return;
     ++s_lines;
     POINT real{};
@@ -391,11 +415,11 @@ void cursor_traffic_report() {
     const POINT v = unpack(s_virtual_at.load(std::memory_order_relaxed)), sl = unpack(t.set_last.load());
     API::get()->log_info("%s traffic/s: GetCursorPos ours %u real %u | SetCursorPos kept %u passed %u (last %ld,%ld) | "
                          "window saw move %u raw-input %u lbutton %u | we posted move %u down %u | awake %d virtual %d "
-                         "at %ld,%ld, real cursor %ld,%ld",
+                         "at %ld,%ld, real cursor %ld,%ld%s",
                          kTag, go, gr, sk, sp, (long)sl.x, (long)sl.y, mm, mi, md, pm, pd,
                          (int)s_pointer_awake.load(std::memory_order_relaxed),
                          (int)s_virtual.load(std::memory_order_relaxed), (long)v.x, (long)v.y, (long)real.x,
-                         (long)real.y);
+                         (long)real.y, owners);
 }
 #endif
 
