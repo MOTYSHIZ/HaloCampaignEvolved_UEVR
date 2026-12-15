@@ -425,6 +425,7 @@
                             <RadioButton x:Name="m_featuresTab" Style="{StaticResource AboutTab}" Content="Custom UEVR Features" />
                             <RadioButton x:Name="m_filesTab" Style="{StaticResource AboutTab}" Content="Files and Help" />
                             <RadioButton x:Name="m_settingsTab" Style="{StaticResource AboutTab}" Content="Game Settings" Checked="SettingsTab_Checked" />
+                            <RadioButton x:Name="m_reportTab" Style="{StaticResource AboutTab}" Content="Report a Problem" />
                         </WrapPanel>
                     </Grid>
                 <Grid Background="{StaticResource BrandRaisedBrush}">
@@ -502,7 +503,7 @@
                         <TextBlock Style="{StaticResource AboutText}"><Run Text="The mod's log is "/><Run Style="{StaticResource AboutStrong}" Text="log.txt"/><Run Text=" in %APPDATA%\UnrealVRMod\HaloCampaignEvolved\. When you report a bug, attach that file and say whether you play on Steam or Game Pass. If the crosshair or waypoints misbehave, also attach "/><Run Style="{StaticResource AboutStrong}" Text="apilayer\halo_vr_layer.log"/><Run Text=" from the same folder."/></TextBlock>
                         <TextBlock Style="{StaticResource AboutText}" Text="Ask questions and send feedback here:"/>
                         <WrapPanel>
-                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="https://discord.com/channels/747967102895390741/1513840962546434158" Click="Link_Clicked"/>
+                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="{x:Static local:Links.Discord}" Click="Link_Clicked"/>
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -527,6 +528,31 @@
                             <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="TextBoxOutline" Width="18" Height="18" Foreground="{StaticResource BrandBlueBrightBrush}" VerticalAlignment="Center"/><TextBlock Text="Launcher Log" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                     </UniformGrid>
+                </ScrollViewer>
+                <!-- Report a problem: the same zip as the Halo VR menu's Troubleshooting > Report a problem (ProblemReport in
+                     Core\Report.cs), for when the game never starts or never reaches VR. -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding IsChecked, ElementName=m_reportTab, Converter={StaticResource Visible}}">
+                    <StackPanel Margin="14,10,12,10">
+                        <TextBlock Style="{StaticResource AboutText}" Text="Makes one ZIP file to attach when you ask for help: the mod's logs, your mod and UEVR settings and calibration, the game's own settings, a short description of your PC (Windows, graphics card and driver, OpenXR runtime), and this launcher's log and settings. It is the same report as Report a problem in the Halo VR menu, so it works even when the game never starts or never reaches VR."/>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Nothing is sent anywhere."/><Run Text=" The file stays on your PC until you attach it yourself. Your Windows user name, your computer's name and your Steam or Xbox account numbers are taken out of every file in it."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Text="Post the zip in the "/><Hyperlink Tag="{x:Static local:Links.Discord}" Click="Link_Clicked" Foreground="{StaticResource BrandBlueBrightBrush}" ToolTip="{x:Static local:Links.Discord}"><Run Text="Flat2VR Discord thread"/></Hyperlink><Run Text="."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutMinorHead}" Text="What went wrong?"/>
+                        <TextBox x:Name="m_reportText" Style="{StaticResource MaterialDesignOutlinedTextBox}" AcceptsReturn="True" TextWrapping="Wrap"
+                                 MinHeight="96" MaxHeight="220" Padding="8" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Margin="0,0,0,10"
+                                 AutomationProperties.Name="What went wrong?"
+                                 ToolTip="What you did, what you expected, and what happened instead. Say whether it happens every time." />
+                        <CheckBox x:Name="m_reportDump" IsChecked="False">
+                            <TextBlock Text="Include the crash dump (crash.dmp)" FontSize="13" />
+                        </CheckBox>
+                        <TextBlock Style="{StaticResource Quiet}" Margin="28,2,0,8" TextWrapping="Wrap"
+                                   Text="Only when someone helping you asks for it. It is a snapshot of the game's memory, so personal details cannot be taken out of it." />
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="m_createReport" Style="{StaticResource PlainButton}" Background="{StaticResource BrandBlueDeepBrush}" Content="Create report" Padding="14,0,14,0" Click="CreateReport_Click" />
+                            <Button x:Name="m_openReports" Style="{StaticResource PlainButton}" Content="Open reports folder" Margin="8,0,0,0" Padding="14,0,14,0" Click="OpenReports_Click"
+                                    ToolTip="The reports folder in the mod's UEVR profile" />
+                        </StackPanel>
+                        <TextBlock x:Name="m_reportStatus" Style="{StaticResource AboutText}" Margin="0,10,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
                 </ScrollViewer>
                 <!-- UEVR's config.txt for the game, one row per key. -->
                 <DockPanel Margin="14,10,6,6" Visibility="{Binding IsChecked, ElementName=m_settingsTab, Converter={StaticResource Visible}}">
@@ -582,7 +608,7 @@
                         <TextBlock Style="{StaticResource AboutText}" Text="I've applied my experiences from working on VR games for years, and it's been fulfilling to take a personal project to this level of completion. I hope that level of effort is obvious as you play with it and that it gives you a fantastic experience!"/>
                         <TextBlock Style="{StaticResource AboutText}" Text="If you have issues, please see the Troubleshooting section! Also, Halo Campaign Evolved is a very difficult game to run in VR on today's hardware, so if you'd like tips on how to get a smoother play experience, please see the Performance subsection of Troubleshooting. If your issue isn't covered, please feel free to ask questions or provide feedback at the Discord channel provided below."/>
                         <WrapPanel>
-                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="https://discord.com/channels/747967102895390741/1513840962546434158" Click="Link_Clicked"/>
+                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="{x:Static local:Links.Discord}" Click="Link_Clicked"/>
                         </WrapPanel>
                         <Border Margin="0,4,0,10" Padding="10,8,10,4" BorderBrush="#F4C552" BorderThickness="3,1,1,1" Background="#14F4C552">
                             <StackPanel>

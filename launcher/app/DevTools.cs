@@ -13,7 +13,7 @@ using System.Windows.Media.Imaging;
 namespace HaloCEVR {
     // Pictures of the window without a player, for checking the layout. Compiled out of every release.
     //   HaloCEVRLauncher.exe --render <out.png> --folder <package> [--profile <folder>] [--releases <GitHub answer.json>|live]
-    //                        [--tab features|files|settings] [--prompt] [--size <width>x<height>]
+    //                        [--tab features|files|settings|report] [--prompt] [--size <width>x<height>]
     //                        [--pick <tag>]      a version in the list, as if chosen
     //                        [--open version|game] a picture of that list, opened, and <out>.window.png of the window meanwhile;
     //                                            <out>.clicks.txt lists the places where a press does not open it (empty is right)
@@ -78,7 +78,7 @@ namespace HaloCEVR {
             }
 
             if (value("--tab") is string tab) {
-                (tab switch { "settings" => window.m_settingsTab, "files" => window.m_filesTab, _ => window.m_featuresTab }).IsChecked = true;
+                (tab switch { "settings" => window.m_settingsTab, "files" => window.m_filesTab, "report" => window.m_reportTab, _ => window.m_featuresTab }).IsChecked = true;
             }
 
             Window shown = window;
