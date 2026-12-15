@@ -8,6 +8,7 @@
 #include "Markers.hpp"            // holster_room_to_world
 #include "Math.hpp"               // Vec3, wrap180, RAD2DEG, clampf
 #include "MotionAimControl.hpp"   // g_turn_offset, the gesture aim hold
+#include "core/RoomTurn.hpp"      // room_turned: UEVR's recenter turn
 #include "UeObject.hpp"           // TrackedObject
 #include "core/UnitState.hpp"     // resolve_object_by_datum
 #include "core/host/BlamAimState.hpp"
@@ -352,10 +353,11 @@ void holsterpollthrow_before_release(HolsterSlot zone_g, HolsterSlot zone_p,
                 const Vec3& cpeak = coff ? s_gpeak_velw : s_peak_velw;
                 const float vlen = std::sqrt(cpeak.x * cpeak.x + cpeak.y * cpeak.y + cpeak.z * cpeak.z);
                 if (vlen > 0.2f) {
-                    g_pollthrow_hy.store(wrap180(std::atan2(cpeak.x, -cpeak.z) * RAD2DEG
+                    const Vec3 tv = room_turned(cpeak);   // as derive_ctrl_angles turns the hand's own direction
+                    g_pollthrow_hy.store(wrap180(std::atan2(tv.x, -tv.z) * RAD2DEG
                                                  + g_cfg.aim_turn * g_turn_offset.load(std::memory_order_relaxed)),
                                          std::memory_order_relaxed);
-                    g_pollthrow_hp.store(std::asin(std::fmax(-1.0f, std::fmin(1.0f, cpeak.y / vlen))) * RAD2DEG,
+                    g_pollthrow_hp.store(std::asin(std::fmax(-1.0f, std::fmin(1.0f, tv.y / vlen))) * RAD2DEG,
                                          std::memory_order_relaxed);
                     g_pollthrow_hold.store(true, std::memory_order_relaxed);
                 } else {

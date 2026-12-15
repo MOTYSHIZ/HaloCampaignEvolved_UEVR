@@ -25,11 +25,13 @@
 #include "Markers.hpp"            // the magwell insert marker rides the holster marker machinery
 #include "Reticule.hpp"           // find_or_load_material, make_color_rt: the rack zone's see-through colour
 #include "core/MarkerFaces.hpp"
+#include "core/RoomTurn.hpp"       // a recenter: the snapshot waits it out
 #include "core/Services.hpp"
 #include "core/WeaponObject.hpp"   // the held weapon's object and the slide node
 #include "core/WorldScale.hpp"     // the rack zone's reach, shown at the player's world scale
 #include "core/host/GestureState.hpp"
 #include "core/host/HolsterState.hpp"
+#include "core/host/PluginState.hpp"     // in_menu: nothing is pressed again into a menu
 #include "Math.hpp"
 #include "MotionAimControl.hpp"
 #include "Rig.hpp"                // fp_weapon_actor -- the mag hide walks its components
@@ -139,6 +141,9 @@ struct ZoneSnap {
     Vec3  well_rot{}; bool well_rot_ok = false;
     bool  wpn_ok = false; Quat wpn_q{};    // the DRAWN weapon's rotation as the placement published it (mode 2)
     float cam_travel = 0.0f;     // the camera's travel since the previous snapshot, metres (mode 3)
+    // The view was recentered a moment ago: the hands are mapped with the new turn while the gun's parts, read back
+    // from the engine, may still stand where the old one put them. Nothing compares the two while this is set.
+    bool  turn_settling = false;
 };
 ZoneSnap s_snap;
 // Whether the snapshot rule is in force. Off = every consumer keeps its inherited newest-value reads.
@@ -172,6 +177,8 @@ int s_motion_i = 0;
 void hand_motion_sample() {
     if (!s_snap.poses_ok || !s_snap.cam_ok) return;   // a gap: the samples before it age out of the window
     if (!g_cfg.mag_drop || (g_cfg.reload_mag_throw <= 0.0f && g_cfg.reload_eject_inherit <= 0.0f)) return;
+    // A recenter swings both hands about the head at once, which is not a throw: no difference is taken across it.
+    if (s_snap.turn_settling) { for (MotionSample& m : s_motion) m.at = 0; return; }
     s_motion_i = (s_motion_i + 1) % kMotionRing;
     MotionSample& m = s_motion[s_motion_i];
     auto world = [](const Vec3& room) { return holster_room_to_world_at(room, s_snap.head, s_snap.cam); };
@@ -487,6 +494,8 @@ float mag_belt_radius() {
 
 } // namespace
 
+bool net_session_is_coop() { return net_is_coop(); }
+
 #include "core/reload/Engine_hidden_display.inl"   // the hidden reload's display and gesture_render_tick()
 
 #include "core/reload/Engine_reload_state.inl"   // the per-weapon reload state and reload_release_all()
@@ -518,7 +527,11 @@ void reload_engine_tick_begin(float dt, bool active) {
     // weapon, for the rest of the session after the first load made with the grip still closed. A dev build hid it: the
     // support grip zone's tube asks every tick there, so the block always cleared.
     if (s_load_grip_block && !holster_grip_held(g_cfg.aim_left_hand)) s_load_grip_block = false;
-    if (!active) { g_reload_weapon_off.store(false, std::memory_order_relaxed); return; }
+    if (!active) {
+        g_reload_weapon_off.store(false, std::memory_order_relaxed);
+        g_am_reload_busy.store(false, std::memory_order_relaxed);   // nobody else lowers it once am_tick stops running
+        return;
+    }
     // MANUAL RELOAD PER WEAPON, for the XInput hook: a weapon whose reload is the game's gets its button untouched.
     g_reload_weapon_off.store(reload_manual_available() && rw_manual_off(), std::memory_order_relaxed);
     // THE SNAPSHOT, FIRST (zonesnap). Before the reload state machine, before the rack, before
@@ -1056,6 +1069,7 @@ bool reload_engine_seat(bool have_left, const Vec3& hand_l, const Vec3* hand_r_p
     if (!have_left || hand_r_p == nullptr) return true;
     const Vec3& hand_r = *hand_r_p;
     const Vec3& head   = *head_p;
+    if (s_snap.turn_settling) return true;   // a recenter: the gun may not have followed it yet, so nothing seats
     // THE WELL. First choice: the weapon's OWN magazine component -- the one mag_hide_apply
     // just hid is the rendered magazine sitting in its well, so its live world location IS the
     // per-weapon insert point, on every weapon, with nothing to calibrate. The seat test then

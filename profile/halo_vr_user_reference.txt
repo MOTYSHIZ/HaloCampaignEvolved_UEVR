@@ -100,6 +100,10 @@
 # nothing, check yours with mapbtnlog=1 rather than assuming -- button names differ by runtime.
 #rgripmask=0x0200
 
+# Dead in co-op, your LEFT GRIP and RIGHT GRIP switch which player you watch (the game's d-pad up
+# and d-pad down). Only while you are dead in a co-op game, never in a vehicle. 0 = off.
+#deadgripswitch=1
+
 # ---- Action binds. Put one of the mod's own actions on a button of your choice.
 #
 # EASIEST WAY: the in-game menu's Controls page (UEVR overlay > Halo VR). Press Rebind, close the menu, press the
@@ -124,6 +128,13 @@
 # second home alongside left X now that the right grip is reserved for weapon switching.
 # Set to 0 to hand d-pad left back to whatever the game does with it.
 #bindequip=0x0004
+# Switch grenade (frag / plasma) on a TAP of this button. 0x0040 is the left stick click, free
+# since sprint moved to right stick up. The button is taken from the game, and the game's own
+# Switch grenade is sent when you let go. Holding it, or pressing it together with the other
+# stick click (that opens the UEVR menu), sends nothing. Set to 0 to give the click back to the
+# game (sprint). On the left stick click it also steps aside while right stick up is not sprint
+# (mapdpadshift=1 or maprstickup=0), and when another action uses that click.
+#bindgswitch=0x0040
 # Hold to turn the left stick into the d-pad. 0 = no button (reach for your head instead, or set
 # mapdpadshift=1 for right stick UP). A bound button works on its own, and while one is bound right
 # stick UP stays sprint even with mapdpadshift=1.
@@ -180,6 +191,25 @@
 # centred on your forward gaze. Take effect live.
 #cutsceneup=-15
 #cutscenepitch=0
+# 1 = the cutscene screen is placed in front of you when a cutscene begins and then stays there, so
+# you can look around it. If you move well away from that spot, it comes back in front of you.
+# While UEVR's menu is open it follows your head.
+# 0 = it follows your head (default).
+#cutscenestay=0
+
+# ---- Main menu.
+# 1 = the main menu's screen stands still in front of where you were looking when it appeared, so you
+# can look around it. If you move well away from that spot, it comes back in front of you.
+# 0 = it follows your head (as in 0.9).
+#menuscreen=1
+
+# ---- The game's menus: point and click.
+# 1 = point your weapon hand at the game's own menus (main menu, pause menu, settings, mission select) and a
+# ring shows where you point. Pull that hand's trigger to click, hold it to drag, and push the right stick up
+# or down to scroll. The left stick, the d-pad and the buttons still work: whichever you used last has the menu.
+# The game's window does not need to be in front on your desktop. 1 is the default.
+# 0 = the menus use the stick and buttons only (as in 0.9).
+#menupointer=1
 
 
 # ==================================== RETICULE (world-space) ====================================
@@ -802,6 +832,11 @@
 # camera readout says so when you sit down. 0 = the trigger and left Y are the game's, as it ships. Driver and
 # gunner seats are never affected.
 #vehpassswap=1
+# Seraph: switch weapon on the right stick click. The Seraph (the space fighter) has a cannon and a bomb
+# launcher, and the game switches them on left Y, which steps the vehicle camera. 1 = clicking the right
+# stick switches them, the same click that drops the Banshee's bomb, and left Y only steps the camera.
+# 0 = left Y and the click are the game's, as it ships. Other vehicles are not affected.
+#vehweaponswitch=1
 # Vehicle aim ring. A ring where the vehicle itself is aiming, beside your crosshair; once the vehicle
 # has caught up with your hand it sits around the crosshair. 0 hides it everywhere (each vehicle can
 # also turn it off with "aimMarker" in halo_vr_vehcams.json, and so can each camera and tethering
@@ -902,9 +937,9 @@
 #roomscalerecenterwalkspeed=50.0
 
 # ------------------------------------------------------------------------- AUTO HEIGHT (heightcal)
-# Your view height in the game follows your head's height above your real floor, so you see the
-# world from your own height and a real crouch lowers your view -- and, with physical crouch on (the
-# default), crouches your character too. The Calibrate height button re-measures you. In a vehicle
+# Your view height in the game follows your head's height above your real floor: standing, you see
+# from Chief's eyes (heightcap below; -1 = from your own height), and a real crouch lowers your view
+# -- and, with physical crouch on (the default), crouches your character too. The Calibrate height button re-measures you. In a vehicle
 # seat, a ride such as a Pelican, a cutscene or after death it keeps the height it had on foot,
 # because Chief is not standing on a floor there; it picks up again when you are back on your feet.
 #
@@ -929,7 +964,9 @@
 # Physical crouch: where the line is, as a fraction of your standing head height. 0.8 (the default)
 # crouches Chief once your head drops below 80% of it; 0.5 = half, deeper. Or 0 = automatic: Chief
 # crouches when your view would reach his standing eyes (less heightleash), fitted to your height
-# against his. Physical crouch pauses if you crouch with the stick; stand up to bring it back.
+# against his. If heightcap lowers your view, Chief crouches sooner by the same amount, but not above
+# 85% unless you set a higher number here. Physical crouch pauses if you crouch with the stick; stand
+# up to bring it back.
 #heightcrouchfrac=0.8
 # Auto height: how far your view may drop below Chief's own eyes, in game centimetres, before it
 # stops following your head down -- so ducking cannot put your view inside his body. It follows
@@ -937,6 +974,13 @@
 # holds near his eyes until you cross the crouch line, then goes down with him.
 # -1 = off; 0 = never below his eyes; 10 (the default) leaves a little give.
 #heightleash=10
+# Auto height: how far your view may rise above Chief's own eyes, in game centimetres. Your real
+# height is scaled up by the world scale, so most players would otherwise stand taller than Chief.
+# With this, the view is lowered by a fixed amount so your measured standing height sees from his
+# eyes, and every move of your head still moves it. -1 = off (your full height, as before); 0 (the
+# default) = standing straight puts you at his eyes. Only with heightmode=absolute: the seated and
+# eyes modes already put you at his eyes when you calibrate.
+#heightcap=0
 # Auto height: a crouch you ask for with the stick shows in your view -- it goes down with Chief,
 # stays down for as long as he is crouched, and comes back up with him. That holds whether the
 # game's crouch is a toggle or a hold (its Hold to crouch setting). 0 = the old behaviour, where
@@ -1109,8 +1153,9 @@
 
 # ---------------------------------------------------------------- THE GRAB GUIDE
 #
-# A marker at your support hand telling you the two-handed grip is available: the word "Grip" by
-# default, or a beam to the spot on the weapon it would grab (see grabguidemode below).
+# A marker at your support hand telling you the two-handed grip is available: the word "Grip", or a
+# beam to the spot on the weapon it would grab. Pick which with grabguidemode below: it ships at none,
+# so nothing is drawn until you choose one.
 #
 # It appears ONLY when squeezing the grip would actually take hold -- so it is a promise, not a
 # hint. If you can see it, the two-handed grip works right now. It vanishes the moment you take
@@ -1164,6 +1209,7 @@
 # and reach tests as the aim hand, and the strike goes the way the punch went.
 # It stays out of the way while that hand is busy: reloading, holding the gun
 # two-handed, or working a grenade pouch. 0 = only the aim hand melees.
+# It also waits while a manual reload is loading, because a punch would cancel it.
 #meleeleft=1
 
 # Only strike while the GRIP of the swinging hand is held -- make a fist to punch.
@@ -1233,6 +1279,17 @@
 # falls back to 1 by itself. Switching is live. Both routes place the gun the
 # same way, so your calibration and per-weapon fits apply to either.
 #armdriver=2
+
+# ---------------------------------------------------------------- YOUR BODY
+# 1 = look down and see your whole body below the neck: chest, hips and legs, facing the way your head
+# does (default). Only your own view changes.
+# 0 = the game's own legs, with no chest (as in 0.9).
+#tpbody=1
+# How far behind your head your hips and legs stand, in real centimetres (-30 to 30). Higher moves them
+# back, out of the way when you look down; negative brings them forward.
+#tpbodybehindhead=10
+# The same while you crouch (-30 to 60).
+#tpbodybehindheadcrouch=40
 
 # ---------------------------------------------------------------- TWO-ARM RECON
 # Dumps the first-person skeleton -- every bone with its parent -- and reports
@@ -1580,8 +1637,8 @@
 # differ from your global scope fit WITHOUT re-fitting everything: each entry is a DELTA, and a
 # weapon with no entry sits exactly where the global fit puts it.
 #
-# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Arm per-weapon scope
-# trim", then do the ordinary scope calibration while holding that weapon: raise the scope, hold
+# You do not normally hand-write these. Open the mod's menu (Calibration page), press "Place the zoom lens:
+# this weapon only" (it shows while Aim Frame Zoom is off), then do the ordinary scope calibration while holding that weapon: raise the scope, hold
 # the scope calibration key, move the pane where you want it, release. The result is stored for
 # that weapon alone and written to halo_vr_weapons.cfg.
 #
@@ -1663,6 +1720,12 @@
 # back off takes a game restart to restore the game's own distance.
 #cullfix=0
 #culldist=40000
+#
+# lumensoftware=1 lights the game without your graphics card's ray-tracing hardware. In our test
+# it took about 20 percent less graphics work, the biggest saving of any single setting. The cost
+# is colour: light bounced off walls comes out cooler and a little darker. Takes effect live;
+# switching it makes the game pause for a moment.
+#lumensoftware=0
 
 # ===================================== SUPPORT DIAGNOSTICS ======================================
 # Leave these at their defaults unless troubleshooting asks for them.

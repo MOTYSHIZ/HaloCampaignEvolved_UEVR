@@ -1,7 +1,9 @@
 # Troubleshooting
 
 The in-game **Halo VR** menu has a **Troubleshooting** page too: frame rate, injection, motion
-controls and what to send with a bug report, with the link to ask for help at its foot.
+controls and what to send with a bug report, with the link to ask for help at its foot. If UEVR's menu
+opens on a different page, pick **Halo VR** at the bottom of its left column (if it isn't listed, tick
+**Show Advanced Options**).
 
 ## Install
 
@@ -12,13 +14,14 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 ```
 [PluginLoader] Loaded ...\UnrealVRMod\HaloCampaignEvolved\plugins\halo_vr.dll
-[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.9.0  (halo_vr.dll)
+[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.95.0  (halo_vr.dll)
 [Halo-CampE-UEVR] UEVR backend: tag=... branch=... commit=...
 ```
 
 If `Loading plugins...` is followed by **no `Loaded` lines at all**, the plugin is not installed, and
 nothing else in this document applies — a profile can look completely correct in the UEVR frontend
-while `plugins\` is empty. Re-run **Import Config** on the release zip, or copy `halo_vr.dll` into
+while `plugins\` is empty. In the launcher, press **Install** under **Mod version**. Installing by
+hand, re-run **Import Config** on the release zip, or copy `halo_vr.dll` into
 `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\plugins\` yourself.
 
 Searching `log.txt` for `Halo-CampE-UEVR` is the quickest form of this check: no matches means the
@@ -29,22 +32,27 @@ every launch, including ones where the plugin loads perfectly. It is not evidenc
 
 **I'm installing a new release over an older one.**
 
-Don't — delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` first, then install the new release as if
+The launcher does this for you: its **Install update**, and the first Launch of a new launcher, rename
+the old profile folder and install the new release fresh. By hand, don't install over the top — delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` first, then install the new release as if
 it were your first time. Installing over the top only adds and overwrites files, so anything an
 earlier version left behind stays and keeps applying, and that mixed folder is not what any release
 was tested as. If the mod behaves oddly right after an update, this is the first thing to rule out.
 
-You can copy `halo_vr_user.cfg` (your settings) and your calibration files — `halo_vr_calib.cfg`,
+The launcher's tick box *Keep my settings and calibration* carries your own files across; by hand,
+you can copy `halo_vr_user.cfg` (your settings) and your calibration files — `halo_vr_calib.cfg`,
 `halo_vr_weapons.cfg`, `halo_vr_handposes.json`, `halo_vr_reloads.json` (how each weapon reloads by
-hand), `halo_vr_restposes.txt`, and `halo_vr_vehcams.json` if you edited your vehicle
-cameras — out first and put them back afterwards, but that is
+hand), `halo_vr_restposes.txt`, `halo_vr_vehcams.json` if you edited your vehicle
+cameras, and the `data\Controls Presets` folder if you saved presets — out first and put them back afterwards, but that is
 a convenience and not a guarantee: settings change between releases, and an old value can behave
 differently on a new build. If anything feels wrong after restoring them, delete them and use the
 shipped defaults.
 
 **I have the Game Pass / Microsoft Store version.**
 
-It is supported, and we test on it as well as on Steam. No renaming is needed. UEVR names the profile
+It is supported, and we test on it as well as on Steam. The launcher finds the Xbox app's copy and
+starts it the way the Start menu does; if that does not work for you, see
+[The Xbox app's copy does not start from the launcher](#the-launcher). Installing by hand, no
+renaming is needed. UEVR names the profile
 folder after the executable with its extension stripped, and this game's executable is
 `HaloCampaignEvolved.exe` in both the `Win64` (Steam) and `WinGDK` (Game Pass) builds — so the
 profile is `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` either way and the release zip imports to the
@@ -57,6 +65,80 @@ then look at which folder appears under `%APPDATA%\UnrealVRMod\` and make your p
 
 The two builds are genuinely different binaries, so if something misbehaves on only one of them,
 please say which store you play on when you report it.
+
+## The launcher
+
+**Windows says "Windows protected your PC" when I open the launcher.**
+That is SmartScreen: the launcher is not code-signed yet, and Windows warns about any new program
+without a signature. Click **More info**, then **Run anyway**. If you want to check the download
+first, compare `HaloCEVR-Launcher-<version>.zip` with the SHA-256 GitHub shows for it on the release
+page.
+
+**Windows says I must install .NET to run it.**
+The launcher needs Microsoft's **.NET Desktop Runtime**, version 6 or newer, x64. Click **Yes** in that
+message to go to Microsoft's download page, install it, and open the launcher again.
+
+**"This copy of the launcher is incomplete or damaged", or "Cannot start HaloCEVRInject.exe".**
+The launcher checks every file of its folder against its own list when it starts. A file is missing
+or changed, and the usual reason is an antivirus that quarantined one, most often
+`UEVR\HaloCEVRInject.exe` (the small helper that puts UEVR into the game) or `UEVRBackend.dll`.
+Tools that put code into another program are exactly what antivirus heuristics look for. Restore the
+file from quarantine, or allow the launcher's folder, and start the launcher again. If that does not
+help, download the zip again and unzip **all** of it into an empty folder: opening the exe from
+inside the zip without unzipping does not work.
+
+**"The launcher is inside UEVR's own folder" / "The launcher is inside the game's folder."**
+Move the launcher's whole folder somewhere of its own, for example `Documents\HaloCEVR`, and run it
+from there. Inside `%APPDATA%\UnrealVRMod\` a fresh install would rename the launcher aside along with
+the old profile, and inside the game's folder a game update or uninstall would remove it.
+
+**"Halo: Campaign Evolved was not found."**
+The launcher looks for the copies Steam and the Xbox app have installed. Press **Detect** after
+installing the game, or **Browse** and pick the game's folder (the one that has `Meteorite` in it). A
+copy that neither Steam nor the Xbox app lists shows as **Other**: the launcher starts its program
+directly, but only the Steam and Xbox app copies are tested and supported.
+
+**"Steam has not started the game yet."**
+Steam sometimes believes the game is still running after it closed, shows it as **Stopping**, and
+will not start it again. Press **Start without Steam**: the launcher starts the game's own program
+instead (Steam still has to be running). Restarting Steam also clears it.
+
+**"VR did not start: your headset was not connected."**
+UEVR found no headset, so the game is running flat. Press **Quit game**, then check that the headset
+is connected and the app you play through (SteamVR, Virtual Desktop, Quest Link) is running, and
+launch again. If it was connected, the usual cause is Windows' default OpenXR runtime being a
+different app from the one you play through: see
+[The game injects, but nothing shows in the headset](#injection) below for how to change it.
+
+**"VR did not start, so the game is running without it."**
+Press **Quit game** and launch again. If it keeps happening, the reason is in `log.txt`: on the
+launcher's **Files and Help** tab, press **Open Global Directory**, then open the `HaloCampaignEvolved`
+folder.
+
+**"The game closed while it was starting" / the game hangs while it starts.**
+Close it (the launcher's **Quit game**, or Task Manager), tick **Wait for the main menu before entering
+VR** under the Launch button, and launch again. The game then opens flat: at its main menu, never
+mid-mission, press **Enter VR** in the launcher, or Ctrl+Shift+F9.
+
+**An error that ends "If the game runs as administrator, close it and start it normally."**
+A program that is not elevated cannot put UEVR into one that is. Turn off *Run as administrator* for
+the game (and for Steam, if you set it there), then launch again. The launcher itself never needs
+administrator rights.
+
+**"A different version of the mod is installed."**
+The profile folder holds another release, or files you changed. **Install** renames that folder to
+`HaloCampaignEvolved.replaced-<date>-<time>` and installs this release fresh; nothing is deleted.
+**Keep what I have** launches with the folder as it is, and the launcher stops asking until it
+carries a different release.
+
+**The Xbox app's copy does not start from the launcher.**
+Start the game from the Xbox app or the Start menu instead. The launcher sees it running and offers
+**Enter VR**: press it at the game's main menu. The Xbox app's copy needs the Xbox app signed in, and
+on its first start it can ask you to sign in, in the game's window.
+
+**"GitHub is limiting requests from your network right now."**
+Updates use GitHub's public list of releases, which allows a limited number of requests an hour. Try
+again later, or press **Release page** and download the new `HaloCEVR-Launcher-<version>.zip` yourself.
 
 ## Vehicles
 
@@ -78,7 +160,8 @@ It switches seat now, because left X steps the camera's tethering mode. The righ
 ## Injection
 
 **The game hangs when I inject.**
-Inject at the **main menu**, never mid-mission. If it hung, kill the game and start over.
+With the launcher, see [the game hangs while it starts](#the-launcher). Injecting by hand, inject at
+the **main menu**, never mid-mission. If it hung, kill the game and start over.
 
 **Injection failed even though I did it at the main menu.**
 It happens, and it is intermittent rather than a setup problem. Two shapes:
@@ -86,10 +169,15 @@ It happens, and it is intermittent rather than a setup problem. Two shapes:
 - the game **hangs** during injection and never reaches VR, or
 - it comes up **rendering only one eye**.
 
-Same remedy for both: force-kill the game, relaunch, and inject again at the main menu. A retry
-normally works, and nothing needs reconfiguring in between.
+Same remedy for both: close the game (the launcher's **Quit game**, or Task Manager) and launch
+again; by hand, relaunch and inject again at the main menu. A retry normally works, and nothing needs
+reconfiguring in between.
 
-**For the hang, use our UEVR build.** `UEVR-HaloVR-AFW-01139.zip`, attached to each release, fixes the
+If one eye keeps coming up black, check that UEVR's own **Native Stereo Fix** is off (UEVR's
+**Unreal** page, under **Native Stereo Fix**). The mod ships it off; with it on, one eye can go black.
+
+**For the hang, use our UEVR build.** The launcher always does. Injecting by hand, it is
+`UEVR-HaloVR-AFW-01139.zip`, attached to each release: it fixes the
 causes we found for it, and injecting has been far more reliable with it — see
 [Our UEVR build](../README.md#our-uevr-build-recommended) in the README. If you are on stock UEVR,
 switching is the first thing to try.
@@ -112,8 +200,9 @@ starts it with the Windows default, while a launch from Steam can end up on Stea
 same PC can work on Steam and fail on the Store version. A common case: Meta Horizon Link (the Oculus app) is the default,
 but you play through Steam Link or Virtual Desktop.
 
-Close the game (UEVR cannot switch runtimes in a running game), make the app you play through the
-default OpenXR runtime, then launch and inject again:
+The launcher says *VR did not start: your headset was not connected* in this case. Close the game
+(UEVR cannot switch runtimes in a running game), make the app you play through the default OpenXR
+runtime, then launch again:
 
 - **SteamVR** (Steam Link, or Virtual Desktop / Quest Link played through SteamVR): SteamVR Settings →
   OpenXR → *Set SteamVR as OpenXR Runtime*.
@@ -134,9 +223,10 @@ the Aim Frame zoom, the crisp reticule, the waypoint markers and the text notes 
 shows a panel saying so at the main menu). Treat it as a diagnostic rather than a fix, and report
 it. **OpenXR is the supported runtime**; see the README's runtime section.
 
-**My antivirus flags the DLL.**
+**My antivirus flags the DLL, or the launcher's `HaloCEVRInject.exe`.**
 Injection tooling is exactly what AV heuristics look for. Verify your download against the SHA-256
-published in the release notes; if it matches, add an exclusion or build from source yourself.
+GitHub shows for it on the release page; if it matches, restore the file and add an exclusion for its
+folder, or build from source yourself.
 
 ## In VR
 
@@ -183,15 +273,20 @@ Three known causes:
    missing), so this is a known trade-off rather than a reason to switch.
 
 **My view is at the wrong height, or Chief crouches when I sit down.**
-Auto height (on by default) puts your view at your real head height above your real floor, and
-physical crouch crouches Chief whenever your head drops below 80% of your standing height. Both
-assume you play standing, so sitting down reads as a crouch.
+Auto height (on by default) measures your head above your real floor. Standing straight puts your view
+at Chief's eyes, never above them, and your view follows your head down from there. Earlier releases
+used your full real height, which put most players above his eyes, so your view can be lower than you
+remember. Physical crouch crouches Chief whenever your head drops below about 80 to 85% of your standing
+height. Both assume you play standing, so sitting down reads as a crouch.
 
 - **Playing seated:** on the **Halo VR** menu, pick the **Seated** controls preset, or set **How you
-  play** to **Seated** on the **Height and crouch** page (`heightmode=seated`), or untick **Physical
+  play** to **Seated** on the **Height** page (`heightmode=seated`), or untick **Physical
   crouch: duck to crouch** (`heightcrouch=0`).
-- **The height feels off:** press **Calibrate height** (beside the Auto height switch), close the
+- **The height feels off:** press **Calibrate height** (at the top of the **Height** page), close the
   menu, and stand up straight for a moment.
+- **The view is too low:** on the **Height** page, raise **Highest view** (`heightcap`, in game
+  centimetres above Chief's eyes). `heightcap=-1` takes the limit off and gives you your full real
+  height, as in earlier releases. It works while **How you play** is **Standing**.
 - **Switching between standing and seated mid-session:** change **How you play** to match, then
   calibrate again. Your standing height is only ever raised, never lowered, so a standing
   measurement still applies after you sit.
@@ -306,17 +401,27 @@ is meant to be inert outside this game.
 
 ## Logs
 
+The easiest way to send them is a report zip: the launcher's **Report a Problem** tab (preferred; it
+works even when the game will not start), or **Halo VR > Support > Report a problem** in the
+UEVR overlay in VR. Either one packs the files below, with your personal details taken out. See
+[Reporting a problem](../README.md#reporting-a-problem). If you would rather send files by hand:
+
 Nearly everything the mod does is logged with a `[Halo-CampE-UEVR]` prefix (the layer bridge logs as
 `[XRBRIDGE]`) in
 `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\log.txt`. Include the tail of that file in bug reports,
 and say whether you play on Steam or Game Pass.
+
+The launcher keeps its own log, `HaloCEVRLauncher.log`, in its folder (**Launcher Log** on its
+**Files and Help** tab). Attach it too if the problem is in launching or installing.
 
 If the reticule or waypoints misbehave, `apilayer\halo_vr_layer.log` in the same profile folder is
 worth attaching too.
 
 ## Uninstall
 
-Delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\`.
+Delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` and the launcher's own folder. Also delete any
+`HaloCampaignEvolved.replaced-...` folders the launcher set aside in `%APPDATA%\UnrealVRMod\`, and
+the `ExportedConfigs` folder there if you exported configs and no longer want them.
 
 That is everything — **unless you registered the OpenXR layer by hand under the v0.4.0–v0.4.2
 instructions**, which recorded one value under `HKEY_CURRENT_USER` pointing at the mod's folder. In

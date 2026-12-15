@@ -31,6 +31,9 @@ extern std::atomic<long long> g_melee_hold_until;
 // TRUE while the synthetic melee press should be asserted. Safe from any thread; does not allocate.
 // This is the whole surface the XInput hook consumes.
 bool melee_press_active();
+// When the game was last sent a melee, from a swing or a button (0 = never), and the XInput hook's stamp of it.
+extern std::atomic<long long> g_melee_sent_at;
+void melee_note_sent(bool down);
 
 // ---- VR RELOAD ---------------------------------------------------------------------------------
 //

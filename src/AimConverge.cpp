@@ -73,7 +73,7 @@ void aim_converge_note_camera(const Vec3& cam, float dt) {
     static unsigned long long s_seq_at = 0;
 
     const unsigned long long now = GetTickCount64();
-    if (!g_cfg.aim_move_lead || g_unit_mounted.load(std::memory_order_relaxed) || !(dt > 0.0f) || dt > 0.25f) {
+    if (!g_cfg.aim_move_lead || unit_seated() || !(dt > 0.0f) || dt > 0.25f) {
         s_have_prev = false;
         g_lead_at_ms.store(0, std::memory_order_release);
         return;

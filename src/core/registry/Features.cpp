@@ -108,6 +108,16 @@ const FeatureRow kFeatures[] = {
       "cutscenesize",
       "",
       "", FEATURE_INT(cutscene_mono) },
+    { "menuscreen",   1, Tier::Stable, "", "Main menu stays in place",
+      "The main menu's screen stands still in front of you instead of following your head.",
+      "",
+      "",
+      "", FEATURE_INT(menu_screen) },
+    { "menupointer",  1, Tier::Stable, "", "Point and click in the game's menus",
+      "Point your weapon hand at the game's own menus and click with its trigger.",
+      "",
+      "menupointerbehind",
+      "xrlayer", FEATURE_INT(menu_pointer) },
     { "cullfix",      1, Tier::Stable, "", "Distant detail",
       "Keeps distant objects drawn at VR view distances.",
       "culldist",
@@ -156,7 +166,7 @@ const FeatureRow kFeatures[] = {
       "blamangles", FEATURE_BOOL(roomscale) },
     { "heightcal",    1, Tier::Stable, "", "Auto height",
       "Your view height above the game floor follows your head above the real floor, so a real crouch lowers it -- and, with Physical crouch on (the default), crouches your character too.",
-      "heightcrouch,heightcrouchfrac,heightkey,heightleash,heightmode,heightsample,heightsrc,heightstickcrouch,heighttrim",
+      "heightcap,heightcrouch,heightcrouchfrac,heightkey,heightleash,heightmode,heightsample,heightsrc,heightstickcrouch,heighttrim",
       "heightautoseat,heightband,heightbipedfeet,heightbipedscale,heightcrouchband,heightestep,heighteye,heightholdms,"
       "heightlog,heightpawnfeet,heightscale,heightseatbelow,heightseatdwell,heightseattarget,heightslew,"
       "heighttracechannel,heighttracemax,heightwindow",
@@ -261,6 +271,15 @@ const FeatureRow kFeatures[] = {
       "",
       "grenadecode,grenadeswallowlog",
       "", FEATURE_INT(grenade_swallow) },
+    // The third-person body below the neck (features/tpbody), in place of the game's first-person legs stub,
+    // which has no chest.
+    { "tpbody", 1, Tier::Stable, "", "Full body",
+      "Shows your whole body below the neck, chest included, instead of only a pair of legs.",
+      "tpbodybehindhead,tpbodybehindheadcrouch",
+      "tpbodyaimfwdoffset,tpbodyshadow,tpbodyhelmetback,tpbodyhelmetdown,tpbodyshell,tpbodyik,tpbodyikmax,tpbodyiklean,tpbodyikwaist,tpbodyikfade,tpbodyikrot,tpbodyikpos,"
+      "tpbodyikturn,tpbodyiksmooth,tpbodyneck,tpbodyyaw,tpbodyyawdead,tpbodyyawcatch,tpbodyiksmoothpos,"
+      "tpbodyfeet,tpbodyfeetstep,tpbodyfeetturn,tpbodyfeettime,tpbodyfeetlift,tpbodyfeetwalk,tpbodyroomstart,tpbodyroomease,tpbodytgt,tpbodytgtfwd,tpbodyrender,tpbodyikkeep,tpbodylegs,tpbodyhidebelow,tpbodyclips,tpbodygauge,tpbodyikstretch,tpbodyturnat",
+      "", FEATURE_INT(tp_body) },
     { "holsterpollthrow", 1, Tier::Experimental, "Melee and grenades", "Grenade throw on release",
       "A grenade leaves your hand the instant you open your grip, and the pouches show your real grenade counts.",
       "",
@@ -300,16 +319,16 @@ const FeatureRow kFeatures[] = {
     // because the camera readout is the panel's main user.
     { "vehtp",        1, Tier::Stable, "", "Vehicle cameras",
       "Your own cameras in vehicles, listed per vehicle in halo_vr_vehcams.json: at your seat or behind the vehicle, level or turning and tilting with it. Left Y steps to the next camera, left X through its tethering modes (held still, or turning with the vehicle), and a short note in front of you says which.",
-      "vehcamhidebody,vehcamreadout,vehcamrecenter,vehcamrecenterpos,vehcamresethold,vehctrlclick,vehseatgrip,vehpassswap,vehmarker,vehmarkeralpha,vehmarkercb,vehmarkercg,"
+      "vehcamhidebody,vehcamreadout,vehcamrecenter,vehcamrecenterpos,vehcamresethold,vehctrlclick,vehseatgrip,vehpassswap,vehweaponswitch,vehmarker,vehmarkeralpha,vehmarkercb,vehmarkercg,"
       "vehmarkercr,vehmarkerdot,vehmarkerradius,vehmarkersize,vehmarkerthick,"
       "xrtext,xrtextbg,xrtextdist,xrtextfadein,xrtextfadeout,"
       "xrtexthold,xrtextright,xrtextscale,xrtextup,xrtextwidth",
-      "vehmeshdump,vehprobe,xrlayertexth,xrlayertextw",
+      "vehmeshdump,vehpadtest,vehprobe,xrlayertexth,xrlayertextw",
       "", FEATURE_BOOL(veh_tp) },
     { "vehaim",       1, Tier::Stable, "", "Aim vehicles with your hand",
       "In the vehicle cameras the vehicle aims where your controller points, and the right stick turns your view. Clicking the left stick switches a seat between this and aiming with the stick.",
       "vehorbitrate,vehorbitreturn,vehstick",
-      "vehaimfar,vehaimorigin,vehaimpivotz,vehaimray",
+      "vehaimfar,vehaimorigin,vehaimpivotz,vehaimray,vehaimships",
       "vehtp,blamangles", FEATURE_BOOL(veh_aim) },
     { "grenadegunhold", 1, Tier::Experimental, "Melee and grenades", "Hold the weapon through a throw",
       "Keeps the game's grenade throw animation off your weapon under the base mod's arms.",
@@ -619,6 +638,8 @@ static const EffectiveKey kEffectiveKeys[] = {
     { "aimreticulestamp", [] { return (double)g_cfg.aim_reticule_stamp; } },
     { "xrlayer",          [] { return (double)g_cfg.xr_layer; } },
     { "cutscenemono",     [] { return (double)g_cfg.cutscene_mono; } },
+    { "menuscreen",       [] { return (double)g_cfg.menu_screen; } },
+    { "menupointer",      [] { return (double)g_cfg.menu_pointer; } },
     { "cullfix",          [] { return (double)g_cfg.cull_fix; } },
     { "roomscale",        [] { return (double)g_cfg.roomscale; } },
     { "heightcal",        [] { return (double)g_cfg.height_cal; } },
@@ -636,6 +657,7 @@ static const EffectiveKey kEffectiveKeys[] = {
     { "meleeswing",       [] { return (double)g_cfg.melee_swing; } },
     { "meleeleft",        [] { return (double)g_cfg.melee_left; } },
     { "grenadeswallow",   [] { return (double)g_cfg.grenade_swallow; } },
+    { "tpbody",           [] { return (double)g_cfg.tp_body; } },
     { "holster",          [] { return (double)g_cfg.holster_enabled; } },
     { "holsterpollthrow", [] { return (double)g_cfg.holster_poll_throw; } },
     { "scope",            [] { return (double)g_cfg.scope_enabled; } },
@@ -724,6 +746,8 @@ std::string features_menu_status_text(const char* status) {
     std::string status_text = status;
     status_text += extra;
     if (!height_line.empty()) status_text += height_line + "\r\n";
+    // Absent = a build that is no release: the menu then shows the mod's name alone.
+    if (shown_version()[0] != '\0') status_text += std::string("modversion=") + shown_version() + "\r\n";
     return status_text;
 }
 

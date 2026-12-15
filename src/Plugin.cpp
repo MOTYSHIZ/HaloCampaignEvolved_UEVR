@@ -98,6 +98,7 @@
 #include "core/dev/AmmoProbe.hpp"   // dev builds: the ammoprobe pass's own presses
 #include "core/PalettePose.hpp"     // the on-foot reticule's STOMPLOG marks
 #include "core/ReticuleDepth.hpp"   // the on-foot reticule's trace depth publish
+#include "core/RoomTurn.hpp"       // room_turned: UEVR's recenter turn
 #include "core/UnitState.hpp"
 #include "core/ControlsLayout.hpp"   // VR controls independent of the game's controller layout
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hook: startup resolved-state log
@@ -140,6 +141,8 @@
 #include "MotionAimControl.hpp"
 #include "features/vehcam/VehCam.hpp"   // veh_cam_next_prev() / veh_cam_mode_next(): left Y / left X in a vehicle
 #include "features/vehcam/VehCamSelect.hpp"   // vehcam_presets_init/poll: halo_vr_vehcams.json
+#include "features/menuscreen/MenuScreen.hpp"   // menuscreen_init, menuscreen_holding
+#include "features/menupointer/MenuPointer.hpp"   // menupointer_on_message
 #include "core/reload/ReloadEngine.hpp"         // reload_weapons_init/poll: halo_vr_reloads.json
 #include "core/reload/ReloadPrompt.hpp"         // reload_prompt_frame: a hint riding the drawn gun, re-placed per frame
 #include "AimTrace.hpp"
@@ -167,6 +170,10 @@
 #include "Hands.hpp"
 // The alternative arm driver. ArmDriver.hpp decides which of the two runs; only one ever does.
 #include "palettearm/PaletteArm.hpp"
+#include "palettearm/PaletteHook.hpp"
+#include "features/palettewpn/BlamPalette.hpp"
+#include "features/forcetube/ForceTube.hpp"
+#include "core/WeaponObject.hpp"
 #include "BlamAim.hpp"
 #include "BlamDrive.hpp"
 #include "HitTrace.hpp"
@@ -179,12 +186,23 @@
 // View-consumer fixes: the audio listener drive and the dev exec harness. The navpoint half
 // lives in this file (it shares the reticle widget scan below).
 #include "ViewFix.hpp"
+#include "LumenSoftware.hpp"
 #include "HeadCull.hpp"
 
 // Shipped version, logged at startup so a bug report identifies the build it came from. There is no
 // other build marker in the DLL, so this is the only thing tying a log.txt to a release.
 // BUMP THIS WITH THE RELEASE TAG -- CI publishes on `v*`, and the two are not linked automatically.
-#define HALO_VR_VERSION "0.9.0"
+#define HALO_VR_VERSION "0.95.0"
+
+// THE VERSION A PLAYER IS SHOWN (the menu window's title). Only the build CI makes from a release tag knows which
+// release it is: scripts\build.ps1 defines HALO_VR_TAGGED_BUILD there. Every other build sits somewhere between two
+// releases and must not claim to be one, so it shows no version at all.
+#ifndef HALO_VR_TAGGED_BUILD
+#define HALO_VR_TAGGED_BUILD 0
+#endif
+namespace halo {
+const char* shown_version() { return HALO_VR_TAGGED_BUILD ? HALO_VR_VERSION : ""; }
+} // namespace halo
 
 using namespace uevr;
 
@@ -513,6 +531,8 @@ std::atomic<bool> g_dpad_shift_active{false};
 // True when the stick is driving a MENU rather than the player. Set from the PlayerController class
 // (the frontend uses its own) and from "no FP rig", which covers loads and transitions.
 std::atomic<bool> g_in_menu{true};
+// Dead in co-op, out of any vehicle (deadgripswitch). Game thread writes it each tick; the input hook reads it.
+std::atomic<bool> g_coop_dead_view{false};
 
 // True while STICK MODE has the motion stack stood down -- vehicle seats, cutscenes, death, the
 // post-load window: the sticks reach the game untouched and the game camera owns the rendered
@@ -2286,13 +2306,11 @@ uint32_t g_ret_ensure_seen_tick = 0;
 // ticks to finish, and 3.8 ms of a 25 ms frame did not need it. retsweepms=0 restores the old
 // single-tick behaviour for A/B, the same way rigfast=0 A/Bs resolve_rig's fast path.
 //
-// STILL OPEN, and visible in the same log: resolve_rig's fallback sweep is 22-25 ms and fires in
-// the same bursts, so it is a dropped frame in its own right. It cannot be sliced the same way --
-// it has to return a rig THIS tick -- so it needs its own answer. And the burst is armed by
-// `g_fp_weapon.get() != obj`, which is true whenever the tracked handle merely failed to
-// revalidate, not only when the weapon genuinely changed; tightening that would cut how often
-// the burst starts. Left alone deliberately: a missed HUD rebuild puts two crosshairs on the
-// player's screen, and that trade needs a headset to judge, not an argument.
+// resolve_rig's own 22-25 ms sweep used to fire in the same bursts; it now reads the weapon off the pawn's
+// rig instead (Rig.cpp). STILL OPEN: the burst is armed by `g_fp_weapon.get() != weapon`, which is true
+// whenever the tracked handle merely failed to revalidate, not only when the weapon genuinely changed;
+// tightening that would cut how often the burst starts. Left alone deliberately: a missed HUD rebuild
+// puts two crosshairs on the player's screen, and that trade needs a headset to judge, not an argument.
 //
 // Results are published ATOMICALLY at the end of a pass, into shadow arrays, so no consumer ever
 // sees a half-built list. Every published handle has its class RE-CHECKED at publish time (~20
@@ -2799,8 +2817,12 @@ void reticle_rescan(uint32_t tick) {
 void menu_poll(uint32_t tick) {
     if (!g_cfg.menu_detect) { g_menu_widget_open = false; return; }
 
+    // While the menu pointer is on and a menu is up, every tick: the pointer has the trigger until the menu is seen
+    // to be gone, and 10 ticks of that would swallow the first shot after closing it. Only while the UI manager is
+    // answering, because a miss sweeps the object array.
+    const bool pointing = g_cfg.menu_pointer != 0 && g_menu_widget_open.load() && g_ui_manager_ok;
     static uint32_t last = 0;
-    if (tick - last < 10) return;
+    if (tick - last < (pointing ? 1u : 10u)) return;
     last = tick;
 
     // PRIMARY: ask the game. Cheap enough to poll and correct by construction.
@@ -4916,6 +4938,24 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             ? Vec3{g_eye_pos_x.load(), g_eye_pos_y.load(), g_eye_pos_z.load()}
             : Vec3{g_view_pos_x.load(), g_view_pos_y.load(), g_view_pos_z.load()};
 
+        // A LEVEL FLOWN FAR ABOVE THE ORIGIN. The space mission is played near z = 416000 cm, so the
+        // 1 km height bound below refused every navpoint in it and the game's flat markers stayed up.
+        // The bound is kept everywhere else: entries with no readable position are routine there, and
+        // it is part of what keeps their leftover bytes from being drawn. Up here the test is distance
+        // from the eye instead. Two thresholds, so a dive towards the bound does not switch it.
+        static bool s_high_level = false;
+        {
+            const float eye_up = std::fabs(vo.z);
+            const bool  high   = s_high_level ? (eye_up > 5.0e4f) : (eye_up > 1.0e5f);
+            if (high != s_high_level) {
+                s_high_level = high;
+                API::get()->log_info("[Halo-CampE-UEVR] NAVWORLD: eye at height %.0f cm -- navpoint positions "
+                                     "are now checked %s", vo.z,
+                                     high ? "by distance from the eye (20 km)" : "against the usual level bounds");
+            }
+        }
+        const bool high_level = s_high_level;
+
         // Read an FVector3f through one candidate chain. Returns false unless every step is
         // readable AND the result reads like a world position.
         auto try_chain = [&](const uint8_t* elem, int32_t ptr_off, int32_t pos_off, Vec3* out) -> bool {
@@ -4926,7 +4966,12 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             if (IsBadReadPtr(e + pos_off, 12)) return false;
             const float* f = reinterpret_cast<const float*>(e + pos_off);
             if (!std::isfinite(f[0]) || !std::isfinite(f[1]) || !std::isfinite(f[2])) return false;
-            if (std::fabs(f[0]) > 1.0e6f || std::fabs(f[1]) > 1.0e6f || std::fabs(f[2]) > 1.0e5f) return false;
+            if (high_level) {
+                if (std::fabs(f[0] - vo.x) > 2.0e6f || std::fabs(f[1] - vo.y) > 2.0e6f
+                    || std::fabs(f[2] - vo.z) > 2.0e6f) return false;
+            } else if (std::fabs(f[0]) > 1.0e6f || std::fabs(f[1]) > 1.0e6f || std::fabs(f[2]) > 1.0e5f) {
+                return false;
+            }
             // NEAR-zero, not exactly zero. An unbound entry holds tiny fractions (~1e-8), which
             // an == 0 test passes and %.0f prints as "-0" -- that is how a phantom marker ended
             // up parked at the world origin 191 m away, field-visible as a stray icon.
@@ -4945,8 +4990,9 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // persistent slot, PLACE per slot. A given navpoint keeps one slot for its whole lifetime.
 
         // ---- PASS A: RESOLVE. Collect entries that read like a live navpoint the game is showing.
-        struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; };
-        NavwCand cand[16];
+        struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; float rank; };
+        constexpr int NAVW_SCAN_MAX = 32;
+        NavwCand cand[NAVW_SCAN_MAX];
         int n_cand = 0, seen_entries = 0;
 
         // POPULATION CAP: `max` IS CAPACITY, NOT POPULATION. FScriptArray's ArrayMax is the
@@ -4967,7 +5013,9 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // census.beyond counts entries that resolved AFTER the cap was reached: resolvable entries
         // in excess of what the map says exists, i.e. a direct measurement of how much garbage the
         // old unbounded scan was feeding in. Zero means the bound never mattered.
-        const int32_t scan_hi = (map->max < 16) ? map->max : 16;
+        // The space mission has had 17 navpoints live at once, so there the scan goes past 16.
+        const int32_t scan_cap = high_level ? NAVW_SCAN_MAX : 16;
+        const int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
         const int32_t pop_cap = (map->num > 0 && map->num < scan_hi) ? map->num : scan_hi;
 
 #if HALO_VR_DEV
@@ -4982,7 +5030,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         const bool census_fast = (g_cfg.nav_world_log != 0) && ((tick % 64) == 0);
 #endif
 
-        for (int32_t s = 0; s < scan_hi && n_cand < 16; ++s) {
+        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_SCAN_MAX; ++s) {
             const uint8_t* elem = reinterpret_cast<const uint8_t*>(map->data) + (size_t)s * stride;
             if (IsBadReadPtr(elem, (size_t)stride)) continue;
             // A FREED SLOT IS SKIPPED BEFORE IT COSTS ANYTHING -- deliberately above the pop_cap
@@ -5236,7 +5284,15 @@ void nav_world_tick(bool engaged, uint32_t tick) {
             if (ecls == nullptr) { ++g_navw_census.noclass; continue; }
 
             const int prio = (kind == NAVW_OBJECTIVE) ? 1 : 2;
-            NavwCand nc{ ident, prio, wp, ecls, -1, s, {} };
+            NavwCand nc{ ident, prio, wp, ecls, -1, s, {}, 0.0f };
+            // Which ones keep a marker when more than eight are live (high levels only; 0 elsewhere,
+            // which leaves the order to prio and identity): the ally first, then the nearest. One that
+            // already has a marker counts as a fifth nearer, so two at like range do not trade it.
+            if (high_level && kind != NAVW_ALLY) {
+                const float rx = wp.x - vo.x, ry = wp.y - vo.y, rz = wp.z - vo.z;
+                nc.rank = std::sqrt(rx * rx + ry * ry + rz * rz);
+                for (int sl = 0; sl < 8; ++sl) if (g_navw_slot_ident[sl] == ident) { nc.rank *= 0.8f; break; }
+            }
             {
                 size_t k = 0;
                 for (; k < ecn.size() && k + 1 < sizeof(nc.cls); ++k) {
@@ -5258,8 +5314,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // entries accepted last tick are re-checked here: freed by the game, live with no
         // position, or live with a position and dropped by a filter (the census deltas name it).
         {
-            static int32_t    s_prev_s[16] = {};
-            static char       s_prev_cls[16][48] = {};
+            static int32_t    s_prev_s[NAVW_SCAN_MAX] = {};
+            static char       s_prev_cls[NAVW_SCAN_MAX][48] = {};
             static int        s_prev_n = 0;
             static NavwCensus s_prev_census = {};
             if (n_cand == 0 && s_prev_n > 0) {
@@ -5305,11 +5361,12 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // one, giving free slots to the rest, retiring slots whose identity is not among the
         // chosen. A given navpoint keeps its slot for its lifetime; a short slot budget (>8 live
         // navpoints) sheds the lowest-priority ones, never an objective.
-        int order[16]; for (int i = 0; i < n_cand; ++i) order[i] = i;
-        for (int i = 1; i < n_cand; ++i) {          // insertion sort by (prio asc, ident asc)
+        int order[NAVW_SCAN_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
+        for (int i = 1; i < n_cand; ++i) {          // insertion sort by (prio, rank, ident), all asc
             const int key = order[i]; int j = i - 1;
             auto worse = [&](int a, int b) {
                 if (cand[a].prio != cand[b].prio) return cand[a].prio > cand[b].prio;
+                if (cand[a].rank != cand[b].rank) return cand[a].rank > cand[b].rank;
                 return cand[a].ident > cand[b].ident;
             };
             while (j >= 0 && worse(order[j], key)) { order[j + 1] = order[j]; --j; }
@@ -5635,7 +5692,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                 // non-contiguous); pass B has already dropped the lowest-priority navpoints, and
                 // the layer sheds further within a priority by apparent size.
                 if (submitted < g_cfg.xr_layer_nav_max) {
-                    // TWO-CLOCKS: world + hold distance -- a navpoint marks a fixed place; hold_cm re-derives the eye ray every rendered frame
+                    // TWO-CLOCKS: world + hold distance -- hold_cm re-derives the eye ray every rendered frame; a moving target (enemy, ally) is as old as its last tick
                     halo::xrlayer_notice_quad(lay_slot, wp, world_cm, draw_dist, prio);
                     ++submitted;
                 } else {
@@ -7166,6 +7223,89 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
     }
 }
 
+// ---- THE ORIGIN CARRY (paorigincarry; see Config.hpp): the arm mesh and its shield shell moved at render rate by
+// the standing origin's change since the arms were posed. Game thread, both ends.
+struct OriginCarry {
+    API::UObject* comp = nullptr;   // compared against the live handle before every use, never trusted on its own
+    Vec3   put{};                   // the world move on it now
+    double rel[3] = {};             // its own relative place, for the next tick
+};
+OriginCarry g_carry_arms, g_carry_shell;
+// The solve the arms on screen were posed by. The mesh reads the palette early in the engine tick, before that tick's
+// own solve, so it is the last one made when the tick starts: measured, the drawn gun always carries the origin of the
+// frame before.
+struct DrawnSolve { bool ok = false; SolveNote n{}; };
+DrawnSolve g_drawn_solve;
+
+void origin_carry_set(OriginCarry& c, API::UObject* comp, const Vec3& want) {
+    if (c.comp != comp) {
+        if (std::fabs(want.x) + std::fabs(want.y) + std::fabs(want.z) < 0.01f) return;   // nothing to carry
+        auto* rl = comp->get_property_data<double>(L"RelativeLocation");
+        if (rl == nullptr || IsBadReadPtr(rl, sizeof(double) * 3)) return;
+        c = OriginCarry{};
+        c.comp = comp;
+        for (int i = 0; i < 3; ++i) c.rel[i] = rl[i];
+    }
+    if (std::fabs(want.x - c.put.x) + std::fabs(want.y - c.put.y) + std::fabs(want.z - c.put.z) < 0.01f) return;   // the second eye
+    Vec3 at{};
+    if (!call_ret_vec3(comp, L"K2_GetComponentLocation", &at)) return;
+    rig_set_world_location(comp, (double)at.x - c.put.x + want.x, (double)at.y - c.put.y + want.y, (double)at.z - c.put.z + want.z);
+    c.put = want;
+}
+
+// Before anything on the tick reads the arms: they are back where the game has them, and the solve they will be drawn
+// with this frame is noted.
+void origin_carry_tick_start() {
+    g_drawn_solve.ok = g_cfg.pa_origin_carry && palettearm_solve_note(&g_drawn_solve.n);
+    if (g_carry_arms.comp != nullptr) {
+        if (rig_component_alive() && rig_tracked_component() == g_carry_arms.comp)
+            rig_set_location(g_carry_arms.comp, g_carry_arms.rel[0], g_carry_arms.rel[1], g_carry_arms.rel[2]);
+        g_carry_arms = OriginCarry{};
+    }
+    if (g_carry_shell.comp != nullptr) {
+        if (shield_shell() == g_carry_shell.comp)
+            rig_set_location(g_carry_shell.comp, g_carry_shell.rel[0], g_carry_shell.rel[1], g_carry_shell.rel[2]);
+        g_carry_shell = OriginCarry{};
+    }
+}
+
+// How far BOTH hands moved through the room since the solve on screen was made (pahandcarry), metres: the part of the
+// move they share, axis by axis. Walking, leaning or crouching moves the head and both hands together, and the view is
+// drawn from the head's newest pose; the arms trail it by a frame whose length varies, which is seen as shaking. Only
+// the shared part, because the mesh moves as one piece: a hand moving alone must not drag the other with it.
+Vec3 hands_shared_motion() {
+    const SolveNote& n = g_drawn_solve.n;
+    const bool lefty = g_cfg.aim_left_hand != 0;
+    const int32_t ai = lefty ? API::VR::get_left_controller_index() : API::VR::get_right_controller_index();
+    const int32_t si = lefty ? API::VR::get_right_controller_index() : API::VR::get_left_controller_index();
+    Vec3 p{}; Quat q{};
+    if (ai < 0 || !get_pose(ai, &p, &q, /*use_aim=*/false)) return Vec3{};
+    const Vec3 a{p.x - n.aim.x, p.y - n.aim.y, p.z - n.aim.z};
+    if (!n.support_ok || si < 0 || !get_pose(si, &p, &q, /*use_aim=*/false)) return Vec3{};
+    const Vec3 b{p.x - n.support.x, p.y - n.support.y, p.z - n.support.z};
+    auto shared = [](float x, float y) { return x * y <= 0.0f ? 0.0f : (std::fabs(x) < std::fabs(y) ? x : y); };
+    const Vec3 m{shared(a.x, b.x), shared(a.y, b.y), shared(a.z, b.z)};
+    const float m2 = m.x * m.x + m.y * m.y + m.z * m.z;
+    return std::isfinite(m2) && m2 < 0.15f * 0.15f ? m : Vec3{};   // more in one frame is a tracking jump: the next solve has it
+}
+
+// The move the arms need now: both are measured from the origin, so a hand solved from the old origin sits
+// (old - new) short of where the view, drawn from the new one, shows it. UE cm, world.
+bool origin_carry_wanted(float body_yaw_deg, Vec3* out) {
+    if (!g_drawn_solve.ok) return false;
+    const Vec3 solved = g_drawn_solve.n.origin;
+    const float cm = g_drawn_solve.n.cm;
+    const Vec3 now = halo::rendered_standing_origin();
+    const Vec3 hm = g_cfg.pa_hand_carry ? hands_shared_motion() : Vec3{};
+    const Vec3 d = quat_rotate(g_drawn_solve.n.stage, Vec3{solved.x - now.x + hm.x, solved.y - now.y + hm.y, solved.z - now.z + hm.z});
+    const float f = -d.z * cm, r = d.x * cm, u = d.y * cm;
+    const float m2 = f * f + r * r + u * u;
+    if (!std::isfinite(m2) || m2 > 100.0f * 100.0f) return false;   // a recentre across the room: the next solve has it
+    const float y = body_yaw_deg * DEG2RAD, cy = std::cos(y), sy = std::sin(y);
+    *out = Vec3{cy * f - sy * r, sy * f + cy * r, u};
+    return true;
+}
+
 void update() {
     features_tick_begin();
     g_aim_law_armed = false;
@@ -7481,6 +7621,8 @@ void update() {
         cull_fix_tick();
         // The muzzle flash fix (shipping code): the same aim-camera culling, in Niagara.
         fx_cull_fix_tick();
+        // Software Lumen (player performance option): one write on change, never re-applied.
+        lumen_software_tick();
         // Head-keyed culling (HeadCull.cpp): installs its hooks once the lookup is done, publishes the keys.
         headcull_tick(!g_in_menu.load() && API::get()->get_player_controller(0) != nullptr);
         // The fault-name lookup (fault_names_init) runs on its own thread; this logs its result once.
@@ -7837,6 +7979,27 @@ void update() {
         }
     }
 
+    // ---- UEVR'S AIM METHOD STAYS ON GAME: the mod steers the game's own aim, and any other method steers it too.
+    //
+    // Stock UEVR switches Game and Head when both sticks are held for a second with its menu open, unless
+    // FrameworkConfig_L3R3LongPress is on, and saves the result with its other settings. The profile ships that off so
+    // a short press opens the menu, which leaves the switch live for anyone who keeps holding.
+    // Looked at once a second, written only when it is not Game. Not under the kill switch.
+    if (g_cfg.enabled) {
+        static uint32_t s_last_look = 0;
+        static bool s_looked = false;
+        if (!s_looked || tick - s_last_look >= 32) {
+            s_looked = true;
+            s_last_look = tick;
+            const auto method = API::VR::get_aim_method();
+            if (method != API::VR::AimMethod::GAME) {
+                API::VR::set_aim_method(API::VR::AimMethod::GAME);
+                API::get()->log_info("[Halo-CampE-UEVR] AIMMETHOD: UEVR's aim method was %d -- set back to Game (holding "
+                                     "both sticks with UEVR's menu open switches it)", (int)method);
+            }
+        }
+    }
+
     features_stale_rig_guard();
 
     features_game_tick_before_leash();
@@ -7860,7 +8023,8 @@ void update() {
     // hmdleash=0 does the block stand down there, so no feature-owned leash slides the standing origin
     // under a player who chose to lean freely off the anchor (VehCam's captured head offset assumes it
     // holds still). On exit the leash resumes and re-absorbs any offset, inside the cut to the game's view.
-    if ((g_cfg.hmd_leash || features_leash_block_wanted()) && !(veh_tp_anchor_active() && !g_cfg.hmd_leash)) {
+    // Nor while the main menu's screen stands in the room: it stands on this origin.
+    if ((g_cfg.hmd_leash || features_leash_block_wanted()) && !menuscreen_holding() && !(veh_tp_anchor_active() && !g_cfg.hmd_leash)) {
         Vec3 hp{}; Quat hq{};
         const auto hi = API::VR::get_hmd_index();
         if (hi >= 0 && get_pose(hi, &hp, &hq, /*use_aim=*/false) && features_hmd_pose_plausible(hp)) {
@@ -8496,6 +8660,16 @@ void update() {
             // publication that only happens on transitions is one missed tick away from silently
             // leaving the write armed for a whole ride.
             halo::g_stick_mode_active.store(want, std::memory_order_relaxed);
+
+            // Dead in co-op (deadgripswitch): the input hook gives the grips the game's switch-player
+            // presses. Raw persp 2 is the death camera, but a vehicle's chase camera reads 2 as well,
+            // so any seat rules it out. The co-op check runs only once the rest already holds.
+            g_coop_dead_view.store(g_cfg.dead_grip_switch && gameplay && want
+                                       && g_dbg_persp.load(std::memory_order_relaxed) == 2
+                                       && !halo::g_unit_mounted.load(std::memory_order_relaxed)
+                                       && !halo::g_veh_tp_active.load(std::memory_order_relaxed)
+                                       && halo::net_session_is_coop(),
+                                   std::memory_order_relaxed);
             if (was != want) {
                 if (want) {
                     // ENTER: neutralise the actuator now; drop the aim reference (restored from
@@ -8834,6 +9008,35 @@ void update() {
                                                  "pitch %.1f deg -- applied by the API layer",
                                                  g_cfg.cutscene_up, g_cfg.cutscene_pitch);
                         }
+                    }
+                }
+            }
+
+            // CUTSCENE SCREEN STAYS IN THE ROOM (cutscenestay) -> the layer, ON CHANGE. The layer does
+            // the placing (XrLayerAbi.h, set_mono_stay); this only says whether. Off while UEVR's own
+            // menu is open: UEVR aims its pointer at that menu from where it placed the quad itself,
+            // so the menu must be where UEVR thinks it is. A layer that cannot take the call (not up
+            // yet, or older than it) is asked again on the ~2 s poll and reported once.
+            {
+                static int  s_stay_sent   = -1;
+                static bool s_stay_warned = false;
+                const int want_stay = (g_cfg.cutscene_stay != 0 && !uevr_overlay_open()) ? 1 : 0;
+                if (tick > 300 && want_stay != s_stay_sent && (s_stay_sent >= 0 || (tick % 64) == 5)) {
+                    if (halo::xrbridge_set_mono_stay(want_stay != 0)) {
+                        // The overlay opening and closing flips this often; only the setting is news.
+                        static int s_stay_logged = -1;
+                        if (g_cfg.cutscene_stay != s_stay_logged) {
+                            s_stay_logged = g_cfg.cutscene_stay;
+                            API::get()->log_info("[Halo-CampE-UEVR] CUTSCENE screen %s -- applied by the API layer",
+                                                 g_cfg.cutscene_stay != 0 ? "STAYS in the room where a cutscene begins"
+                                                                          : "follows the head");
+                        }
+                        s_stay_sent = want_stay;
+                    } else if (g_cfg.cutscene_stay != 0 && !s_stay_warned) {
+                        s_stay_warned = true;
+                        API::get()->log_info("[Halo-CampE-UEVR] CUTSCENE screen cannot stay in the room (cutscenestay=1): "
+                                             "the layer is absent, gated off, or older than set_mono_stay -- it "
+                                             "follows the head");
                     }
                 }
             }
@@ -9316,6 +9519,8 @@ void update() {
     // same physical pointing direction means a different game direction, and the reference is
     // stale by exactly the turn. Both the rig frame AND this mapping need the correction;
     // correcting only one leaves the other breaking the same way.
+    // The recenter turn first, exactly as derive_ctrl_angles applies it.
+    fwd = halo::room_turned(fwd);
     float ctrl_yaw   = wrap180(std::atan2(fwd.x, -fwd.z) * RAD2DEG
                                + g_cfg.aim_turn * g_turn_offset.load());
     float ctrl_pitch = std::asin(clampf(fwd.y, -1.0f, 1.0f)) * RAD2DEG;
@@ -9611,6 +9816,7 @@ void update() {
         Vec3 hpos{}; Quat hq{};
         const auto hidx = API::VR::get_hmd_index();
         if (hidx >= 0 && get_pose(hidx, &hpos, &hq, /*use_aim=*/false)) {
+            hq = quat_mul(halo::uevr_rotation_offset(), hq);   // the recenter turn, which the drawn view has
             float hp, hy, hr;
             const float ux = -hq.z, uy = hq.x, uz = hq.y, uw = -hq.w;   // VR -> UE
             quat_to_rotator(ux, uy, uz, uw, &hp, &hy, &hr);
@@ -12823,6 +13029,7 @@ public:
                 strcpy_s(vc, MAX_PATH, "halo_vr_vehcams.json");
             vehcam_presets_init(vc);
         }
+        menuscreen_init(g_user_cfg_path);
         {   // How each weapon reloads by hand: its own JSON file, same rule -- written from the built-in
             // table if absent, user-owned after that (an untouched file follows the build's table).
             char rl[MAX_PATH] = {0};
@@ -12980,6 +13187,15 @@ public:
         // The head-culling detours run on the game's own threads too: pass-through first, then out.
         stage("headcull_shutdown");
         headcull_shutdown();
+        // Every other detour of ours in the game's simulation DLL. The game unloads that DLL during process exit, and
+        // UEVR removes whatever hooks are still registered later than that: it then writes into memory that is gone.
+        stage("simulation DLL hooks");
+        halo::palettearm::palettehook_uninstall();
+        halo::blam_palette_release("teardown", nullptr, 0);
+        g_cfg.slide_hook = false;
+        halo::blam_capture_hook_tick();
+        g_cfg.force_tube = false;
+        halo::forcetube_tick();
         // The fault-name lookup thread only reads the exe; wait for it so no thread of ours outlives teardown.
         stage("fault_names_shutdown");
         fault_names_shutdown();
@@ -13018,6 +13234,7 @@ public:
         if (msg == WM_CLOSE || msg == WM_QUIT || msg == WM_DESTROY) {
             plugin_teardown(msg == WM_CLOSE ? "WM_CLOSE" : (msg == WM_QUIT ? "WM_QUIT" : "WM_DESTROY"));
         }
+        halo::menupointer_on_message(hwnd, msg, wparam);
         return true;   // never swallow: the game must still process its own exit
     }
 
@@ -13253,6 +13470,7 @@ public:
             if (delta > g_dt_worst.load()) g_dt_worst = delta;
         }
         features_tick_stage("start");
+        origin_carry_tick_start();
         features_engine_tick_start();
         // The braces are load-bearing: PERF_TICK must CLOSE before perf_hitch_report() reads the
         // total it wrote. Left at function scope, the destructor would run after the report and the
@@ -13917,6 +14135,14 @@ public:
                         rig_set_world_rotation(sh, 0.0, (double)body_yaw, 0.0);
                 }
                 ::halo::g_mesh_body_active.store(true, std::memory_order_relaxed);
+                {
+                    Vec3 carry{};
+                    if (g_cfg.pa_origin_carry) (void)origin_carry_wanted(body_yaw, &carry);
+                    origin_carry_set(g_carry_arms, brig, carry);
+                    if (g_cfg.shell_drive)
+                        if (auto* sh = reinterpret_cast<API::UObject*>(g_shell_component.load()))
+                            origin_carry_set(g_carry_shell, sh, carry);
+                }
                 // ...AND THE RIG FRAME, AT RENDER RATE, for anything anchored to the rig. The scope's
                 // compositor pane decomposes its target against the rig component's transform as
                 // read on the tick (Scope.cpp), and rebuilds it here against a fresh one -- the
@@ -14548,6 +14774,17 @@ public:
             *retval = ERROR_SUCCESS;
         }
 
+#if HALO_VR_DEV
+        {
+            // vehpadtest: the test rig's press, taken as a physical one (ConfigFields.inl).
+            static int s_pt_last = 0; static ULONGLONG s_pt_until = 0;
+            if (g_cfg.veh_pad_test != s_pt_last) {
+                s_pt_last = g_cfg.veh_pad_test;
+                if (s_pt_last != 0) s_pt_until = GetTickCount64() + 150;
+            }
+            if (GetTickCount64() < s_pt_until) state->Gamepad.wButtons |= (WORD)(s_pt_last & 0xFFFF);
+        }
+#endif
         // Sample the player's own stick BEFORE we overwrite it -- this is the turn input.
         g_raw_stick_x = (float)state->Gamepad.sThumbRX / 32767.0f;
 
@@ -14581,6 +14818,7 @@ public:
         //
         // reload_swallow_grip() still contributes its own narrower window, so the reload gesture
         // keeps working when gripswallow is off.
+        const WORD phys_btn = state->Gamepad.wButtons;   // the physical pad, before any swallow or rebind
         if (g_cfg.reload_grip_mask != 0
             && (g_cfg.grip_swallow || reload_swallow_grip())) {
             state->Gamepad.wButtons &= (WORD)~g_cfg.reload_grip_mask;
@@ -14595,6 +14833,16 @@ public:
         // something. That is the same shape as the crouch/equipment ordering note below, and the
         // reload strip/re-inject pair above; this snapshot is the general answer to it.
         const WORD raw_btn = state->Gamepad.wButtons;
+
+        // Switch grenade on a tap (bindgswitch). The tap is decided in the on-foot binds below; its press is
+        // written after the holster steal, which would otherwise remove it.
+        // The game's Switch grenade on its default controller layout is d-pad right (read from the game's own
+        // default mapping; controls_layout_apply re-expresses it for a player on another layout).
+        constexpr WORD kSwitchGrenadeMask = XINPUT_GAMEPAD_DPAD_RIGHT;
+        static ULONGLONG s_gswitch_tap_until = 0;
+        // A tap waiting out its grace time (below); 0 = none.
+        static ULONGLONG s_gswitch_tap_wait = 0;
+        constexpr ULONGLONG kTapGraceMs = 120;
 
         // ---- BUTTON MASK LOGGER. Reports the RAW mask before any remapping, on change only.
         // This is how the controller->XInput mapping gets established instead of guessed: press
@@ -14870,6 +15118,61 @@ public:
                 // All shipped as 0 = unbound, so this is inert until a player opts in and the
                 // stick/swing gestures stay the designed default experience.
                 WORD bind_inject = 0;
+                // SWITCH GRENADE ON A TAP. The source is taken from the game either way. The press goes out after
+                // the button is let go, and only if it was a tap on its own: not held, and not together with the
+                // other stick click (both together are UEVR's menu). Not in a vehicle seat with its own controls,
+                // where the left stick click switches hand and stick aiming.
+                //
+                // A LET-GO IS NOT YET A TAP. UEVR runs before this hook and removes BOTH stick clicks from the
+                // poll on which they toggle its menu, so "left click down, then both gone" is what opening the
+                // menu looks like from here whenever the left click landed a poll early. The tap therefore waits
+                // kTapGraceMs, and is dropped if the menu opens or the other stick click shows up in that time
+                // (UEVR passes the still-held clicks through again on the polls after its toggle).
+                //
+                // THE LEFT STICK CLICK GIVES WAY. It is free only while the right stick sprints: with stick up as the
+                // d-pad shift, or not bound, the click is the game's only sprint. It also gives way to any other
+                // action bound to the same click, which a player chose and this binding did not.
+                const bool gswitch_yields = g_cfg.bind_gswitch == XINPUT_GAMEPAD_LEFT_THUMB
+                    && (g_cfg.map_rstick_up == 0 || stick_up_shift
+                        || g_cfg.bind_crouch == g_cfg.bind_gswitch || g_cfg.bind_melee == g_cfg.bind_gswitch
+                        || g_cfg.bind_reload == g_cfg.bind_gswitch || g_cfg.bind_equip == g_cfg.bind_gswitch
+                        || g_cfg.bind_scope == g_cfg.bind_gswitch || g_cfg.map_from == g_cfg.bind_gswitch
+                        || g_cfg.grenade_from == g_cfg.bind_gswitch);
+                if (g_cfg.bind_gswitch != 0 && !gswitch_yields && !veh_controls_live(in_menu)) {
+                    static bool s_down = false, s_chord = false;
+                    static ULONGLONG s_down_at = 0;
+                    const WORD src = (WORD)g_cfg.bind_gswitch;
+                    const WORD sticks = (WORD)(XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB);
+                    const bool down = (state->Gamepad.wButtons & src) != 0;
+                    const bool chord = (src & sticks) != 0 && (raw_btn & (WORD)(sticks & ~src)) != 0;
+                    const bool overlay = uevr_overlay_open();
+                    const ULONGLONG now_ms = GetTickCount64();
+                    if (down) {
+                        if (!s_down) { s_down_at = now_ms; s_chord = false; }
+                        if (chord) s_chord = true;
+                    } else if (s_down && !s_chord && !overlay && now_ms - s_down_at <= 600) {
+                        s_gswitch_tap_wait = now_ms;
+                    }
+                    s_down = down;
+                    if (s_gswitch_tap_wait != 0) {
+                        if (chord || overlay || down) {
+                            s_gswitch_tap_wait = 0;
+                        } else if (now_ms - s_gswitch_tap_wait >= kTapGraceMs + 400) {
+                            // Waited far past its grace time: this branch was not reached meanwhile (a menu, a
+                            // vehicle seat, death), so the tap belongs to a moment that has passed. Dropped.
+                            s_gswitch_tap_wait = 0;
+                        } else if (now_ms - s_gswitch_tap_wait >= kTapGraceMs) {
+                            s_gswitch_tap_wait = 0;
+                            s_gswitch_tap_until = now_ms + (ULONGLONG)(g_cfg.holster_press_ms > 0 ? g_cfg.holster_press_ms : 1);
+                            if (g_cfg.map_btn_log)
+                                API::get()->log_info("[Halo-CampE-UEVR] BIND: switch grenade tap (0x%04X) -> 0x%04X for %d ms",
+                                                     (unsigned)src, (unsigned)kSwitchGrenadeMask, g_cfg.holster_press_ms);
+                        }
+                    }
+                    state->Gamepad.wButtons &= (WORD)~src;
+                } else {
+                    s_gswitch_tap_wait = 0;
+                }
                 {
                     const struct { int src; int dst; } binds[] = {
                         { g_cfg.bind_crouch, g_cfg.map_rstick_down },
@@ -15243,6 +15546,41 @@ public:
                 state->Gamepad.bLeftTrigger = 0;                         // not the game's zoom in this seat
             }
         }
+        // ---- A VEHICLE WITH TWO WEAPONS: RIGHT STICK CLICK -> SWITCH WEAPON (vehweaponswitch). The Seraph has a
+        // cannon and a bomb launcher, and the game switches them on left Y, which our cameras read as the next
+        // camera. So the switch goes where the Banshee drops its bomb, the right stick click, and left Y is kept
+        // from the game there. The stick click's own action is kept from it too: on the Seraph's bomb launcher it
+        // is a second trigger, so a click that only switched would also fire. Left X needs nothing here: the seat
+        // grip lane above already keeps it, and with that lane off (vehseatgrip=0) it is the game's by choice.
+        //
+        // On RELEASE of a click that started seated, like the left stick's: both sticks together open UEVR's
+        // menu, and that must not also switch. The press sent is a timed pulse, like the holster's swap.
+        {
+            static bool s_armed = false, s_chord = false;
+            static ULONGLONG s_until = 0;
+            const WORD m = (WORD)g_cfg.veh_pass_swap_mask;
+            if (m == 0 || !g_cfg.veh_weapon_switch || !veh_in_seraph() || !veh_controls_live(g_in_menu.load())) {
+                s_armed = false; s_until = 0;
+            } else {
+                const ULONGLONG t = GetTickCount64();
+                const bool r3 = (raw_btn & XINPUT_GAMEPAD_RIGHT_THUMB) != 0;
+                if ((seat_btn_down & XINPUT_GAMEPAD_RIGHT_THUMB) != 0) { s_armed = true; s_chord = false; }
+                if (s_armed && (raw_btn & XINPUT_GAMEPAD_LEFT_THUMB) != 0) s_chord = true;
+                if (s_armed && !r3) {
+                    s_armed = false;
+                    if (!s_chord) {
+                        s_until = t + (ULONGLONG)(g_cfg.holster_press_ms > 0 ? g_cfg.holster_press_ms : 1);
+                        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM: right stick click -- switch weapon (0x%04X for %d ms)",
+                                             (unsigned)m, g_cfg.holster_press_ms);
+                    }
+                }
+                const WORD before = state->Gamepad.wButtons;
+                state->Gamepad.wButtons &= (WORD)~(m | XINPUT_GAMEPAD_RIGHT_THUMB);
+                if (s_until != 0 && t < s_until) state->Gamepad.wButtons |= m;
+                else s_until = 0;
+                if (state->Gamepad.wButtons != before) state->dwPacketNumber++;
+            }
+        }
         // ---- HOLSTERS: TAKE THE BUTTONS WE SYNTHESISE, BEFORE WE SYNTHESISE THEM.
         //
         // The swap / throw / grenade-switch masks are real game buttons. Holster.cpp decides when
@@ -15306,6 +15644,32 @@ public:
             state->Gamepad.wButtons |= (WORD)g_cfg.holster_throw_mask;
         if (g_cfg.holster_gswitch_mask != 0 && holster_gswitch_press_active())
             state->Gamepad.wButtons |= (WORD)g_cfg.holster_gswitch_mask;
+        if (s_gswitch_tap_until != 0) {
+            if (GetTickCount64() < s_gswitch_tap_until && !g_stick_mode.load() && !g_in_menu.load())
+                state->Gamepad.wButtons |= kSwitchGrenadeMask;
+            else
+                s_gswitch_tap_until = 0;
+        }
+        // DEAD IN CO-OP (deadgripswitch): left grip = d-pad up, right grip = d-pad down, the game's
+        // switch-player presses, held as long as the grip is. From the physical grips (both are swallowed
+        // above), and only for a grip pressed after the death camera began: a grip already held as you
+        // die (a two-handed hold) must not switch the view by itself. Before the layout pass below, so a
+        // player on another controller layout gets the same presses re-expressed for it.
+        {
+            static bool s_dg_left = false, s_dg_right = false;
+            static WORD s_dg_prev = 0;
+            const bool dead_view = g_coop_dead_view.load(std::memory_order_relaxed) && !g_in_menu.load();
+            const WORD lmask = (WORD)g_cfg.reload_grip_mask, rmask = (WORD)g_cfg.rgrip_mask;
+            const bool l_now = lmask != 0 && (phys_btn & lmask) != 0;
+            const bool r_now = rmask != 0 && (phys_btn & rmask) != 0;
+            const bool l_was = lmask != 0 && (s_dg_prev & lmask) != 0;
+            const bool r_was = rmask != 0 && (s_dg_prev & rmask) != 0;
+            s_dg_left  = dead_view && l_now && (s_dg_left  || !l_was);
+            s_dg_right = dead_view && r_now && (s_dg_right || !r_was);
+            s_dg_prev = phys_btn;
+            if (s_dg_left)  state->Gamepad.wButtons |= XINPUT_GAMEPAD_DPAD_UP;
+            if (s_dg_right) state->Gamepad.wButtons |= XINPUT_GAMEPAD_DPAD_DOWN;
+        }
 
         // ---- THE TRIGGER'S GRENADE, landing here rather than at the edge that decided it.
         //
@@ -15705,6 +16069,8 @@ public:
                                       mlx * mlx + mly * mly > 0.25f,
                                       g_cfg.reload_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.reload_mask) != 0,
                                       halo::melee_press_active());   // a swing's melee, not a button's
+            // The Aim Frame's next-zoom press is the same button and no melee.
+            halo::melee_note_sent(!zoom_step_pending && g_cfg.melee_mask != 0 && (state->Gamepad.wButtons & (WORD)g_cfg.melee_mask) != 0);
         }
 
         // ---- THE PLAYER'S CONTROLLER LAYOUT (core/ControlsLayout, MCC VR parity). Everything above
@@ -15763,6 +16129,10 @@ public:
         // It IS silenced during AIM calibration, which is the point of that gesture: the reticle
         // must hold still while you point the controller at it, or you would be chasing it.
         if (g_aimcal_held.load()) return;
+
+        // The aim loop's stick drive also runs at the main menu. There it would undo every click of the
+        // menu pointer, so the sticks stay as the pointer left them.
+        if (halo::menupointer_has_menu()) return;
 
         if (g_cfg.aim_rate_render) {
             // RENDER-RATE LAW. Recomputed from a FRESH controller pose and a fresh ControlRotation

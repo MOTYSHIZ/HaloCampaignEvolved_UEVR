@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace HaloCEVR {
+    enum Route {
+        Steam,  // a copy Steam has installed: Steam starts it
+        Store,  // the copy the Xbox app has installed: Windows starts it as a packaged app
+        Direct, // any other copy, which neither knows about: its own program is started
+    }
+
+    // Folder: the one that holds Meteorite\. Exe: its program. Aumid: the Store build's "<package family>!<app id>".
+    record GameInstall(Route Route, string Folder, string Exe, string? Aumid) {
+        public string Label => Route switch { Route.Steam => "Steam", Route.Store => "Xbox app", _ => "Other" };
+        public override string ToString() => Label + "  |  " + Folder;
+    }
+
+    // Finding Halo: Campaign Evolved, starting it, and finding its process. Nothing here writes into the game folder or
+    // into another process.
+    static class Game {
+        public const string SteamAppId = "2806050";
+        const string ProcessName = "HaloCampaignEvolved";
+        public const string StoreFamily = "Microsoft.198377053870B_8wekyb3d8bbwe";
+        const string StoreAppIdFallback = "AppHaloCampaignEvolvedShipping"; // this package's id, used when its manifest is unreadable
+
+        // Every copy Steam and the Xbox app have installed, then the folders the player added.
+        public static List<GameInstall> Detect(IEnumerable<string> added) {
+            var found = new List<GameInstall>();
+
+            foreach (var library in SteamLibraries()) {
+                var apps = Path.Combine(library, "steamapps");
+                var match = Regex.Match(ReadText(Path.Combine(apps, $"appmanifest_{SteamAppId}.acf")), "\"installdir\"\\s+\"([^\"]+)\"");
+
+                if (match.Success && Find(Path.Combine(apps, "common", match.Groups[1].Value)) is { } steam) {
+                    Add(found, steam with { Route = Route.Steam });
+                }
+            }
+
+            if (StorePackage() is string package && PackageFolder(package) is string folder) {
+                // Windows' word is enough for the Store build, whose files it may not let anyone look at.
+                var store = Find(folder) ?? new GameInstall(Route.Store, folder, Path.Combine(folder, "Meteorite", "Binaries", "WinGDK", ProcessName + ".exe"), null);
+                Add(found, store with { Route = Route.Store, Aumid = StoreFamily + "!" + StoreAppId(folder) });
+            }
+
+            foreach (var each in added) {
+                if (Find(each) is { } other) {
+                    Add(found, other);
+                }
+            }
+
+            return found;
+        }
+
+        static void Add(List<GameInstall> found, GameInstall game) {
+            if (!found.Any(g => SameFolder(g.Folder, game.Folder))) {
+                found.Add(game);
+            }
+        }
+
+        public static bool SameFolder(string a, string b) => string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
+        // The copy of the game that `path` belongs to: its folder, the Xbox app's folder around it, or anything inside it.
+        // Its route is Direct until Detect finds that Steam or the Xbox app knows the same folder.
+        public static GameInstall? Find(string path) {
+            string? folder;
+
+            try {
+                folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) {
+                return null;
+            }
+
+            for (int level = 0; level < 6 && folder != null; ++level, folder = Path.GetDirectoryName(folder)) {
+                foreach (var root in new[] { folder, Path.Combine(folder, "Content") }) {
+                    foreach (var build in new[] { "Win64", "WinGDK" }) {
+                        var rel = Path.Combine("Meteorite", "Binaries", build, ProcessName + ".exe");
+
+                        if (File.Exists(Path.Combine(root, rel))) {
+                            var real = RealFolder(root);
+                            return new GameInstall(Route.Direct, real, Path.Combine(real, rel), null);
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        // Windows registers a Store install under WindowsApps as a junction to the folder on the player's game drive.
+        // Resolved, the two are one copy and are listed once.
+        static string RealFolder(string folder) {
+            try {
+                return Directory.ResolveLinkTarget(folder, false)?.FullName ?? folder;
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return folder;
+            }
+        }
+
+        static IEnumerable<string> SteamLibraries() {
+            var steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
+
+            if (string.IsNullOrEmpty(steam)) {
+                steam = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string;
+            }
+
+            if (string.IsNullOrEmpty(steam)) {
+                return Array.Empty<string>();
+            }
+
+            return SteamLibraries(steam, ReadText(Path.Combine(steam, "steamapps", "libraryfolders.vdf")));
+        }
+
+        public static List<string> SteamLibraries(string steam, string libraryFolders) {
+            var libraries = new List<string>();
+
+            foreach (Match match in Regex.Matches(libraryFolders, "\"path\"\\s+\"([^\"]+)\"")) {
+                var path = match.Groups[1].Value.Replace("\\\\", "\\");
+
+                if (Path.IsPathFullyQualified(path) && !libraries.Contains(Path.GetFullPath(path), StringComparer.OrdinalIgnoreCase)) {
+                    libraries.Add(Path.GetFullPath(path));
+                }
+            }
+
+            // Last: Steam's own list names this one too, spelled as on disk, which the registry is not.
+            if (!libraries.Contains(Path.GetFullPath(steam), StringComparer.OrdinalIgnoreCase)) {
+                libraries.Add(Path.GetFullPath(steam));
+            }
+
+            return libraries;
+        }
+
+        static string ReadText(string file) {
+            try {
+                return File.ReadAllText(file);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return "";
+            }
+        }
+
+        static string? StorePackage() {
+            uint count = 0, length = 0;
+
+            if (GetPackagesByPackageFamily(StoreFamily, ref count, null, ref length, null) != ErrorInsufficientBuffer || count == 0) {
+                return null;
+            }
+
+            var names = new IntPtr[count];
+            var buffer = new char[length];
+
+            if (GetPackagesByPackageFamily(StoreFamily, ref count, names, ref length, buffer) != 0 || count == 0) {
+                return null;
+            }
+
+            int end = Array.IndexOf(buffer, '\0'); // the names follow each other in the buffer; the first is enough
+            return end > 0 ? new string(buffer, 0, end) : null;
+        }
+
+        static string? PackageFolder(string fullName) {
+            uint length = 0;
+
+            if (GetPackagePathByFullName(fullName, ref length, null) != ErrorInsufficientBuffer) {
+                return null;
+            }
+
+            var path = new StringBuilder((int)length);
+            return GetPackagePathByFullName(fullName, ref length, path) == 0 ? path.ToString() : null;
+        }
+
+        static string StoreAppId(string folder) {
+            var match = Regex.Match(ReadText(Path.Combine(folder, "AppxManifest.xml")), "<Application[^>]*\\sId=\"([^\"]+)\"");
+            return match.Success ? match.Groups[1].Value : StoreAppIdFallback;
+        }
+
+        // Steam: its own steam:// route. Store: packaged activation, the route the Start menu uses; a packaged game started
+        // from its exe would have no package identity, so no licence. Any other copy: its exe.
+        public static void Start(GameInstall game) {
+            if (game.Route == Route.Direct) {
+                StartExe(game);
+                return;
+            }
+
+            if (game.Route == Route.Store) {
+                var manager = (IApplicationActivationManager)new ApplicationActivationManager();
+                int result = manager.ActivateApplication(game.Aumid!, null, 0, out _);
+                Marshal.ReleaseComObject(manager);
+
+                if (result < 0) {
+                    throw new LauncherException($"Windows could not start the Xbox app's copy of the game (0x{result:X8}).");
+                }
+
+                return;
+            }
+
+            try {
+                Process.Start(new ProcessStartInfo("steam://rungameid/" + SteamAppId) { UseShellExecute = true })?.Dispose();
+            } catch (Win32Exception ex) {
+                throw new LauncherException("Windows could not hand the launch to Steam (" + ex.Message + "). Is Steam installed?", false, ex);
+            }
+        }
+
+        // The exe itself: for a copy neither store knows about, and for when Steam refuses to launch because it thinks the
+        // game is still running. The app id in its environment tells Steamworks which game this is, so it does not ask Steam
+        // to start it again; Steam still has to be running, and to own the game. Nothing is written into the game folder.
+        public static void StartExe(GameInstall game) {
+            var info = new ProcessStartInfo(game.Exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(game.Exe) };
+            info.Environment.Remove("__COMPAT_LAYER");
+            info.Environment["SteamAppId"] = SteamAppId;
+            info.Environment["SteamGameId"] = SteamAppId;
+
+            try {
+                Process.Start(info)?.Dispose();
+            } catch (Win32Exception ex) {
+                throw new LauncherException("Could not start " + game.Exe + ": " + ex.Message, false, ex);
+            }
+        }
+
+        // The running game, matched by its image path (either store's build), or null.
+        public static (int Pid, string Image)? FindRunning() {
+            (int, string)? found = null;
+
+            foreach (var process in Process.GetProcessesByName(ProcessName)) {
+                using (process) {
+                    var image = found == null ? ImagePath(process.Id) : null;
+
+                    if (image != null && IsGameImage(image)) {
+                        found = (process.Id, image);
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        public static DateTime? StartTime(int pid) {
+            try {
+                using var process = Process.GetProcessById(pid);
+                return process.StartTime;
+            } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+                return null; // gone, or not ours to ask
+            }
+        }
+
+        public static bool IsGameImage(string image) =>
+            image.EndsWith(@"\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase) ||
+            image.EndsWith(@"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase);
+
+        static string? ImagePath(int pid) {
+            var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+
+            if (handle == IntPtr.Zero) {
+                return null;
+            }
+
+            try {
+                var path = new StringBuilder(2048);
+                int length = path.Capacity;
+                return QueryFullProcessImageName(handle, 0, path, ref length) ? path.ToString() : null;
+            } finally {
+                CloseHandle(handle);
+            }
+        }
+
+        // The game's main window to the front, once it has one. False while it has none.
+        public static bool BringToFront(int pid) {
+            try {
+                using var process = Process.GetProcessById(pid);
+
+                if (process.MainWindowHandle == IntPtr.Zero) {
+                    return false;
+                }
+
+                SetForegroundWindow(process.MainWindowHandle);
+                return true;
+            } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception) {
+                return true; // gone: nothing left to bring forward
+            }
+        }
+
+        const int ErrorInsufficientBuffer = 122;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetPackagesByPackageFamily(string family, ref uint count, [Out] IntPtr[]? names, ref uint length, [Out] char[]? buffer);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetPackagePathByFullName(string fullName, ref uint length, StringBuilder? path);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+
+        [DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
+        static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int length);
+
+        [DllImport("user32.dll")]
+        static extern bool SetForegroundWindow(IntPtr window);
+
+        [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IApplicationActivationManager {
+            [PreserveSig]
+            int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, [MarshalAs(UnmanagedType.LPWStr)] string? arguments, int options, out uint processId);
+        }
+
+        [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+        class ApplicationActivationManager { }
+    }
+}

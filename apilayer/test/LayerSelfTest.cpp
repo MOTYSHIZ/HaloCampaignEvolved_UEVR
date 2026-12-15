@@ -39,6 +39,7 @@
 #include "../../src/XrLayerAbi.h"
 #include "thirdparty/openxr/loader_interfaces.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -77,10 +78,14 @@ const XrCompositionLayerBaseHeader* last_layers[64];
 XrResult next_end_frame_result = XR_SUCCESS;   // flip to force the fail-open retry
 int      create_session_calls = 0;
 int      destroy_session_calls = 0;
+// The quads of the last frame, COPIED: a quad the layer builds lives only until xrEndFrame returns.
+XrCompositionLayerQuad last_quads[8];
+uint32_t last_quad_count = 0;
 
 void reset() {
     end_frame_calls = 0;
     last_layer_count = 0;
+    last_quad_count = 0;
     memset(last_layers, 0, sizeof(last_layers));
     next_end_frame_result = XR_SUCCESS;
 }
@@ -89,6 +94,11 @@ XRAPI_ATTR XrResult XRAPI_CALL end_frame(XrSession, const XrFrameEndInfo* info) 
     ++end_frame_calls;
     last_layer_count = info->layerCount;
     for (uint32_t i = 0; i < info->layerCount && i < 64; ++i) last_layers[i] = info->layers[i];
+    last_quad_count = 0;
+    for (uint32_t i = 0; i < info->layerCount && last_quad_count < 8; ++i) {
+        if (info->layers[i] != nullptr && info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD)
+            last_quads[last_quad_count++] = *(const XrCompositionLayerQuad*)info->layers[i];
+    }
     // The first call may be made to fail on purpose; the fail-open RETRY must then succeed, which is
     // what makes "a missing overlay, not a dropped frame" a tested property rather than a comment.
     const XrResult r = next_end_frame_result;
@@ -124,6 +134,14 @@ XRAPI_ATTR XrResult XRAPI_CALL release_swapchain_image(XrSwapchain sc, const XrS
     return ((uintptr_t)sc == fail_release_of) ? XR_ERROR_CALL_ORDER_INVALID : XR_SUCCESS;
 }
 
+// Reference spaces: handles handed out in order.
+uintptr_t next_space = 0x5AACE00;
+XRAPI_ATTR XrResult XRAPI_CALL create_reference_space(XrSession, const XrReferenceSpaceCreateInfo*, XrSpace* sp) {
+    *sp = (XrSpace)(next_space += 0x10);
+    return XR_SUCCESS;
+}
+XRAPI_ATTR XrResult XRAPI_CALL destroy_space(XrSpace) { return XR_SUCCESS; }
+
 // The runtime's name, read by the layer at instance creation: SteamVR's for the first instance.
 const char* runtime_name = "SteamVR/OpenXR";
 XRAPI_ATTR XrResult XRAPI_CALL get_instance_properties(XrInstance, XrInstanceProperties* props) {
@@ -143,6 +161,8 @@ XRAPI_ATTR XrResult XRAPI_CALL gipa(XrInstance, const char* name, PFN_xrVoidFunc
     if (strcmp(name, "xrDestroySwapchain") == 0)  { *fn = (PFN_xrVoidFunction)destroy_swapchain;    return XR_SUCCESS; }
     if (strcmp(name, "xrReleaseSwapchainImage") == 0) { *fn = (PFN_xrVoidFunction)release_swapchain_image; return XR_SUCCESS; }
     if (strcmp(name, "xrGetInstanceProperties") == 0) { *fn = (PFN_xrVoidFunction)get_instance_properties; return XR_SUCCESS; }
+    if (strcmp(name, "xrCreateReferenceSpace") == 0) { *fn = (PFN_xrVoidFunction)create_reference_space; return XR_SUCCESS; }
+    if (strcmp(name, "xrDestroySpace") == 0)         { *fn = (PFN_xrVoidFunction)destroy_space;          return XR_SUCCESS; }
     *fn = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
 }
@@ -323,6 +343,12 @@ int main(int argc, char** argv) {
         check(gated_rel == (PFN_xrVoidFunction)stub::release_swapchain_image &&
               gated_cs == (PFN_xrVoidFunction)stub::create_swapchain,
               "GATED: the swapchain functions are NOT wrapped either");
+        PFN_xrVoidFunction gated_crs = nullptr, gated_dsp = nullptr;
+        req.getInstanceProcAddr(instance, "xrCreateReferenceSpace", &gated_crs);
+        req.getInstanceProcAddr(instance, "xrDestroySpace", &gated_dsp);
+        check(gated_crs == (PFN_xrVoidFunction)stub::create_reference_space &&
+              gated_dsp == (PFN_xrVoidFunction)stub::destroy_space,
+              "GATED: the space functions are NOT wrapped either");
 
         printf("----------------------------------------------------------------\n");
         printf("%d checks, %d failures\n", g_checks, g_failures);
@@ -482,6 +508,140 @@ int main(int argc, char** argv) {
         sc_destroy(left);
         check(api->swapchain_info(left, &w, &h, &sl, &mark) == 0, "a destroyed swapchain is forgotten");
         sc_destroy(right);
+    }
+
+    // (h) THE CUTSCENE SCREEN STAYS (set_mono_stay). In mode 6 the movie quad, and a quad the application
+    // submits in a view space, are placed once from the head as it was and then do not follow it.
+    {
+        PFN_xrVoidFunction f_crs = nullptr, f_dsp = nullptr;
+        req.getInstanceProcAddr(instance, "xrCreateReferenceSpace", &f_crs);
+        req.getInstanceProcAddr(instance, "xrDestroySpace", &f_dsp);
+        check(f_crs != nullptr && f_crs != (PFN_xrVoidFunction)stub::create_reference_space,
+              "ACTIVE: xrCreateReferenceSpace IS wrapped by the layer");
+        XrReferenceSpaceCreateInfo rci{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+        rci.poseInReferenceSpace.orientation.w = 1.f;
+        XrSpace view = XR_NULL_HANDLE, stage = XR_NULL_HANDLE;
+        rci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+        ((PFN_xrCreateReferenceSpace)f_crs)(session, &rci, &view);
+        rci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
+        ((PFN_xrCreateReferenceSpace)f_crs)(session, &rci, &stage);
+
+        XrCompositionLayerProjectionView views[2];
+        // Two eyes 64 mm apart around a head at (x, y, z), turned `yaw_deg` to the left of -Z and
+        // pitched `pitch_deg` up.
+        auto set_head = [&](float x, float y, float z, float yaw_deg, float pitch_deg) {
+            const float hy = 0.5f * yaw_deg * 0.0174532925f, hp = 0.5f * pitch_deg * 0.0174532925f;
+            // yaw about +Y, then pitch about the head's own right
+            const XrQuaternionf q{ cosf(hy) * sinf(hp), sinf(hy) * cosf(hp), -sinf(hy) * sinf(hp), cosf(hy) * cosf(hp) };
+            const float rx = cosf(2.f * hy), rz = -sinf(2.f * hy);   // the head's right
+            for (int i = 0; i < 2; ++i) {
+                views[i] = XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+                const float e = (i == 0) ? -0.032f : 0.032f;
+                views[i].pose.position    = XrVector3f{ x + rx * e, y, z + rz * e };
+                views[i].pose.orientation = q;
+                views[i].fov = XrFovf{ -0.7853982f, 0.7853982f, 0.7853982f, -0.7853982f };
+                views[i].subImage.imageRect.extent = {1800, 1900};
+            }
+        };
+        XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        proj.space = stage; proj.viewCount = 2; proj.views = views;
+        XrCompositionLayerQuad ui{XR_TYPE_COMPOSITION_LAYER_QUAD};          // rides the head, as UEVR's does
+        ui.space = view; ui.pose.orientation.w = 1.f; ui.pose.position = XrVector3f{0.1f, -0.2f, -2.0f};
+        ui.size = XrExtent2Df{2.f, 1.f};
+        XrCompositionLayerQuad fixed_ui = ui;                               // already placed in the room
+        fixed_ui.space = stage;
+        const XrCompositionLayerBaseHeader* frame_layers[3] = {
+            (const XrCompositionLayerBaseHeader*)&proj, (const XrCompositionLayerBaseHeader*)&ui,
+            (const XrCompositionLayerBaseHeader*)&fixed_ui };
+        auto near3 = [](const XrVector3f& a, float x, float y, float z) {
+            return fabsf(a.x - x) < 1e-3f && fabsf(a.y - y) < 1e-3f && fabsf(a.z - z) < 1e-3f;
+        };
+        auto yaw90 = [](const XrQuaternionf& q) {   // a quarter turn to the left about +Y, nothing else
+            return fabsf(q.x) < 1e-3f && fabsf(q.z) < 1e-3f && fabsf(q.y - 0.70711f) < 1e-3f && fabsf(q.w - 0.70711f) < 1e-3f;
+        };
+        XrTime t = 5000000000;
+        auto submit = [&]() {
+            stub::reset();
+            XrFrameEndInfo f = make_frame(frame_layers, 3);
+            f.displayTime = t;
+            return layer_end_frame(session, &f);
+        };
+
+        api->set_mono_screen(2.0f, 1.0f);
+        api->set_mono_place(0.f, 0.f);
+        api->set_projection_mono(6);
+        check(api->set_mono_stay(1) == 1, "set_mono_stay(1) is accepted");
+
+        // A: the head at (1, 1.6, 2) facing -X and looking 30 degrees down. The screen is LEVEL.
+        set_head(1.f, 1.6f, 2.f, 90.f, -30.f);
+        check(submit() == XR_SUCCESS && stub::last_layer_count == 3 && stub::last_quad_count == 3,
+              "stay: the runtime receives the movie quad and both UI quads");
+        check(stub::last_quads[0].space == stage && near3(stub::last_quads[0].pose.position, -1.f, 1.6f, 2.f) &&
+              yaw90(stub::last_quads[0].pose.orientation),
+              "stay: the movie is 2 m in front of the head's heading, level, in the projection's space");
+        check(stub::last_quads[1].space == stage && near3(stub::last_quads[1].pose.position, -1.f, 1.4f, 1.9f) &&
+              yaw90(stub::last_quads[1].pose.orientation),
+              "stay: the view-space quad is placed from the same anchor, its own offset kept");
+        check(stub::last_layers[2] == (const XrCompositionLayerBaseHeader*)&fixed_ui,
+              "stay: a quad that was not in a view space arrives untouched");
+
+        // B: the head turns and steps aside. Nothing moves.
+        t += 11000000;
+        set_head(1.2f, 1.5f, 2.1f, 20.f, 10.f);
+        submit();
+        check(near3(stub::last_quads[0].pose.position, -1.f, 1.6f, 2.f) && yaw90(stub::last_quads[0].pose.orientation) &&
+              near3(stub::last_quads[1].pose.position, -1.f, 1.4f, 1.9f) && stub::last_quads[1].space == stage,
+              "stay: the head moved and turned; the movie and the subtitles stayed");
+
+        // C: switched off inside the cutscene: both follow the head again, the UI quad as the app sent it.
+        t += 11000000;
+        api->set_mono_stay(0);
+        set_head(1.2f, 1.5f, 2.1f, 0.f, 0.f);
+        submit();
+        check(near3(stub::last_quads[0].pose.position, 1.2f, 1.5f, 0.1f) &&
+              stub::last_layers[1] == (const XrCompositionLayerBaseHeader*)&ui,
+              "stay off: the movie follows the head and the view-space quad passes through");
+
+        // D: back on within the same cutscene: the place it had.
+        t += 11000000;
+        api->set_mono_stay(1);
+        submit();
+        check(near3(stub::last_quads[0].pose.position, -1.f, 1.6f, 2.f),
+              "stay back on in the same cutscene: the screen returns to where it was");
+
+        // E: 1.2 s more than 0.7 m from the anchor: not yet. Past 1.5 s: placed again from the head.
+        set_head(3.f, 1.6f, 2.f, 0.f, 0.f);
+        t += 11000000; submit();
+        for (int i = 0; i < 12; ++i) { t += 100000000; submit(); }
+        check(near3(stub::last_quads[0].pose.position, -1.f, 1.6f, 2.f),
+              "stay: 1.2 s away from the anchor does not move the screen");
+        for (int i = 0; i < 4; ++i) { t += 100000000; submit(); }
+        check(near3(stub::last_quads[0].pose.position, 3.f, 1.6f, 0.f),
+              "stay: 1.6 s away from the anchor places the screen in front of the head again");
+
+        // F: the next cutscene (no mode-6 frame for over half a second) is placed anew.
+        t += 2000000000;
+        set_head(0.f, 1.7f, 0.f, 90.f, 0.f);
+        submit();
+        check(near3(stub::last_quads[0].pose.position, -2.f, 1.7f, 0.f) && yaw90(stub::last_quads[0].pose.orientation),
+              "stay: a new cutscene places the screen from the head as it is then");
+
+        // G: a destroyed view space is forgotten; its handle no longer marks a quad as riding the head.
+        ((PFN_xrDestroySpace)f_dsp)(view);
+        t += 11000000;
+        submit();
+        check(stub::last_layers[1] == (const XrCompositionLayerBaseHeader*)&ui,
+              "stay: a quad in a destroyed view space passes through");
+
+        // H: out of the cutscene the frame is the application's own again.
+        api->set_projection_mono(0);
+        t += 11000000;
+        submit();
+        check(stub::last_layer_count == 3 && stub::last_layers[0] == (const XrCompositionLayerBaseHeader*)&proj &&
+              stub::last_layers[1] == (const XrCompositionLayerBaseHeader*)&ui,
+              "stay: with no cutscene mode the frame arrives unchanged");
+        api->set_mono_stay(0);
+        ((PFN_xrDestroySpace)f_dsp)(stage);
     }
 
     // (g) UEVR'S VIRTUAL DESKTOP FIX: its dummy projection (2x4 per eye, first in the list) is left out

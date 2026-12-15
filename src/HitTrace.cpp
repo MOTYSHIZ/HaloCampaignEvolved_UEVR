@@ -333,6 +333,161 @@ PassClass g_pass[] = {
     { L"BP_AtmoArray_C" },
 };
 
+// ---- LOOKING PAST BARE COLLISION SHAPES (tracepassthrough) --------------------------------------
+//
+// A player aims at what they can see, and a round damages the visible body, so the reticule belongs
+// on a drawn surface. A bare collision SHAPE (box, sphere, capsule) or a volume's BRUSH is never one:
+// triggers, effect volumes, gravity lifts. Over a Covenant gravity lift the aim ray stopped on the
+// lift's volume about a metre out, and the reticule, scaled for a 1 m hit, shrank to a speck as the
+// player walked up. Unlike the class list above this needs no per-level name, so the next volume is
+// covered too.
+// Hidden components are NOT looked past: a real wall often takes its collision from a hidden proxy
+// mesh, and skipping those would put the reticule through the wall.
+// ONE KIND OF MESH IS: a gravity lift's or gravity bridge's PUSH ZONE. The lift devices carry their
+// zones as static meshes (cylinders 3 to 6 m in radius, up to the height of the shaft) that block
+// everything and are never drawn. Their components are all named ..._PHY or ..._PHYS
+// (SM_E30_Grav_Lift_Hydro_Entry_Down_Start_PHY), and no other mesh in the game's content is.
+// A shape is looked past by ignoring its owning actor, EXCEPT a shape on a biped or a vehicle:
+// ignoring that actor would ignore its body as well and put the reticule on the wall behind the
+// enemy. A capsule hugs the body, so it is kept: the nearest answer a per-actor ignore list allows.
+//
+// Classes are judged once each (a few FName compares on a miss), held in a small cache keyed by
+// the class pointer AND its FName, so a freed class whose address is reused is judged afresh.
+struct ClassVerdict {
+    const void* cls = nullptr;
+    int32_t     name_idx = -1;
+    bool        shape = false;   // ShapeComponent or BrushComponent in the chain
+    bool        unit  = false;   // (as an owner) a biped, vehicle or pawn
+    bool        actor = false;   // (as an owner) an Actor: something LineTraceSingle can ignore
+};
+constexpr int kVerdicts = 16;
+ClassVerdict g_verdicts[kVerdicts];
+int          g_verdict_next = 0;
+
+ClassVerdict class_verdict(API::UObject* obj) {
+    const ClassVerdict kNone{};
+    API::UClass* cls = (obj != nullptr) ? obj->get_class() : nullptr;
+    const API::FName* cfn = (cls != nullptr) ? cls->get_fname() : nullptr;
+    if (cfn == nullptr) return kNone;
+    for (const ClassVerdict& v : g_verdicts) {
+        if (v.cls == cls && v.name_idx == (int32_t)cfn->comparison_index) return v;
+    }
+    ClassVerdict v;
+    v.cls = cls;
+    v.name_idx = (int32_t)cfn->comparison_index;
+    for (API::UStruct* st = cls; st != nullptr; st = st->get_super_struct()) {
+        const API::FName* fn = st->get_fname();
+        if (fn == nullptr) continue;
+        const std::wstring n = fn->to_string();
+        if (n == L"ShapeComponent" || n == L"BrushComponent") v.shape = true;
+        if (n == L"Actor") v.actor = true;
+        if (n == L"Pawn" || n.find(L"Biped") != std::wstring::npos ||
+            n.find(L"Vehicle") != std::wstring::npos) v.unit = true;
+    }
+    ClassVerdict& slot = g_verdicts[g_verdict_next];
+    g_verdict_next = (g_verdict_next + 1) % kVerdicts;
+    slot = v;
+    return slot;
+}
+
+// True for a gravity lift's push zone, by the component's name (see above). The answer depends only on
+// the name's text, so it is cached by name index: no string is built while the ray rests on one thing.
+bool is_push_zone(API::UObject* comp) {
+    const API::FName* fn = comp->get_fname();
+    if (fn == nullptr) return false;
+    struct Known { int32_t name_idx = -1; bool zone = false; };
+    static Known known[8];
+    static int   next = 0;
+    const int32_t idx = (int32_t)fn->comparison_index;
+    for (const Known& k : known) if (k.name_idx == idx) return k.zone;
+    const std::wstring n = fn->to_string();
+    auto ends_with = [&n](const wchar_t* tail) {
+        const size_t len = wcslen(tail);
+        return n.size() >= len && _wcsicmp(n.c_str() + (n.size() - len), tail) == 0;
+    };
+    const bool zone = ends_with(L"_PHY") || ends_with(L"_PHYS");
+    known[next] = Known{idx, zone};
+    next = (next + 1) % 8;
+    return zone;
+}
+
+// ---- LOOKING PAST A SOFT CEILING (tracepassthrough) ---------------------------------------------
+//
+// The invisible limit of a flying level: huge hidden meshes (E30's space battle is inside two capsules) that turn a
+// ship back and stop nothing else. They carry the level tools' own "+soft_ceiling" material, which is what names
+// them here. A ship at the limit has one a few metres ahead, and a vehicle aimed at that point fires far off the
+// line the player points along. Unlike the shapes above, the vehicle cameras look past it too (hit_trace_solid): the
+// camera hangs behind the ship and may be on the far side of it.
+//
+// The verdict is cached per component, keyed with its owner's name so a reused address is judged afresh.
+bool is_soft_ceiling(API::UObject* comp, API::UObject* owner) {
+    const API::FName* on = owner->get_fname();
+    if (on == nullptr) return false;
+    struct Known { const void* comp = nullptr; int32_t name_idx = -1, name_num = 0; bool soft = false; };
+    static Known known[16];
+    static int   next = 0;
+    for (const Known& k : known)
+        if (k.comp == comp && k.name_idx == (int32_t)on->comparison_index && k.name_num == (int32_t)on->number) return k.soft;
+    struct FRawArray { API::UObject** data; int32_t num; int32_t max; };
+    bool soft = false;
+    const auto* mats = comp->get_property_data<FRawArray>(L"OverrideMaterials");
+    if (mats != nullptr && mats->data != nullptr && mats->num > 0 && mats->num <= 64 && mats->data[0] != nullptr) {
+        const API::FName* mn = mats->data[0]->get_fname();
+        soft = mn != nullptr && mn->to_string().find(L"soft_ceiling") != std::wstring::npos;
+    }
+    known[next] = Known{comp, (int32_t)on->comparison_index, (int32_t)on->number, soft};
+    next = (next + 1) % 16;
+    return soft;
+}
+
+// Once per component class + owner class + reason, at most 24 lines a session, in every build: this
+// is how a player's log names the volume the reticule used to stop on.
+void note_undrawn(API::UObject* comp, API::UObject* owner, const char* what) {
+    struct Seen { const void* comp_cls; const void* owner_cls; const char* what; };
+    static Seen seen[24];
+    static int  n_seen = 0;
+    const void* cc = comp->get_class();
+    const void* oc = (owner != nullptr) ? owner->get_class() : nullptr;
+    for (int i = 0; i < n_seen; ++i) {
+        if (seen[i].comp_cls == cc && seen[i].owner_cls == oc && seen[i].what == what) return;
+    }
+    if (n_seen >= 24) return;
+    seen[n_seen++] = Seen{cc, oc, what};
+    const API::FName* cn = comp->get_fname();
+    API::get()->log_info("[Halo-CampE-UEVR] TRACE: %s %s '%s' on %s -- tracepassthrough=0 stops at it again.",
+                         what, narrow(class_name_of(comp)).c_str(),
+                         cn != nullptr ? narrow(cn->to_string()).c_str() : "?",
+                         owner != nullptr ? narrow(class_name_of(owner)).c_str() : "(no actor)");
+}
+
+// True when the hit component is a bare collision shape or a gravity lift's push zone, and its owner
+// can be ignored; fills out_owner.
+bool hit_trace_undrawn(API::UObject* comp, API::UObject** out_owner) {
+    if (comp == nullptr || !g_cfg.trace_pass_through) return false;
+    API::UObject* owner = comp->get_outer();
+    if (owner == nullptr) return false;
+    const bool zone = is_push_zone(comp);
+    if (!zone && !class_verdict(comp).shape) return false;
+    const ClassVerdict ov = class_verdict(owner);
+    if (!ov.actor) return false;   // level-owned: the ignore list takes actors only, so stop here
+    if (ov.unit) {
+        note_undrawn(comp, owner, "keeping (a biped's or vehicle's own shape)");
+        return false;
+    }
+    note_undrawn(comp, owner, zone ? "looking past gravity lift push zone" : "looking past collision shape");
+    *out_owner = owner;
+    return true;
+}
+
+bool hit_trace_soft_ceiling(API::UObject* comp, API::UObject** out_owner) {
+    if (comp == nullptr || !g_cfg.trace_pass_through) return false;
+    API::UObject* owner = comp->get_outer();
+    if (owner == nullptr || !is_soft_ceiling(comp, owner) || !class_verdict(owner).actor) return false;
+    note_undrawn(comp, owner, "looking past soft ceiling");
+    *out_owner = owner;
+    return true;
+}
+
 } // namespace
 
 bool hit_trace_passable(API::UObject* comp, API::UObject** out_owner) {
@@ -360,8 +515,8 @@ bool hit_trace_passable(API::UObject* comp, API::UObject** out_owner) {
     return false;
 }
 
-bool hit_trace(const Vec3& start, const Vec3& end,
-               API::UObject* const* ignore, int ignore_count, Vec3* out_hit) {
+static bool hit_trace_impl(const Vec3& start, const Vec3& end,
+                           API::UObject* const* ignore, int ignore_count, Vec3* out_hit, bool undrawn) {
     constexpr int kCallerMax = 12;   // today's callers pass at most 3
     constexpr int kPassMax   = 4;    // actors looked past per trace
     if (ignore == nullptr || ignore_count < 0) ignore_count = 0;
@@ -373,13 +528,25 @@ bool hit_trace(const Vec3& start, const Vec3& end,
         // A miss after a look-past must not leave the skipped actor named as "what was hit".
         if (!trace_once(start, end, ig, n, out_hit)) { g_last_hit_component = nullptr; return false; }
         API::UObject* owner = nullptr;
-        if (!hit_trace_passable(g_last_hit_component, &owner)) return true;
+        if (!hit_trace_passable(g_last_hit_component, &owner) &&
+            !hit_trace_soft_ceiling(g_last_hit_component, &owner) &&
+            !(undrawn && hit_trace_undrawn(g_last_hit_component, &owner))) return true;
         // Out of look-past budget and STILL on something passable: no hit, exactly as EyeTrace's
         // run_trace answers the same case. Reporting it as a surface put the reticule and the scope
         // focus on an invisible cylinder further out while the head block saw clear space.
         if (pass >= kPassMax) { g_last_hit_component = nullptr; return false; }
         ig[n++] = owner;
     }
+}
+
+bool hit_trace(const Vec3& start, const Vec3& end,
+               API::UObject* const* ignore, int ignore_count, Vec3* out_hit) {
+    return hit_trace_impl(start, end, ignore, ignore_count, out_hit, true);
+}
+
+bool hit_trace_solid(const Vec3& start, const Vec3& end,
+                     API::UObject* const* ignore, int ignore_count, Vec3* out_hit) {
+    return hit_trace_impl(start, end, ignore, ignore_count, out_hit, false);
 }
 
 int hit_trace_passable_owners(const Vec3& start, const Vec3& end, API::UObject** out, int max_out) {

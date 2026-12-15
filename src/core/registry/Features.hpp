@@ -40,5 +40,7 @@ bool features_menu_status_changed();
 // Something the menu shows changed while it was closed (a calibration ended): the next poll writes the status anyway.
 void features_menu_status_dirty();
 std::string features_menu_status_text(const char* status);
+// The release this build is, for the menu's title; empty in any build not made from a release tag (Plugin.cpp).
+const char* shown_version();
 
 } // namespace halo

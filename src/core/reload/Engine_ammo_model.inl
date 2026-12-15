@@ -470,6 +470,10 @@ int  am_chamber() { return s_am_have ? s_am.chamber() : -1; }
 int  am_loaded()  { return s_am_have ? s_am.loaded() : -1; }
 bool am_mag_this_tick(MagazineRead* out) { if (!s_am_have) return false; *out = s_am_mag; return true; }
 
+// THE WHOLE HIDDEN RELOAD, from the press to the game's reload ending: a melee would cut it off, so the off hand's punch
+// stands down for it (Gesture.cpp).
+std::atomic<bool> g_am_reload_busy{false};
+
 void am_forget_all(const char* why) {
     s_am.forget_all();
     s_am_have = false; s_am_datum = -1; s_am_mismatch = 0; s_shell_pending = 0;
@@ -478,6 +482,7 @@ void am_forget_all(const char* why) {
     s_am_press_at = 0; s_am_press_tries = 0; s_am_catchups = 0;
     s_am_shown_loaded = -1; s_am_shown_reserve = -1;
     g_am_block.store(false, std::memory_order_relaxed);
+    g_am_reload_busy.store(false, std::memory_order_relaxed);
     rg_show(-1.0f);
     // The counters go back to the game's count with it: this is also the path that runs when both
     // reload features are switched off, after which nothing would ever turn the presentation off.
@@ -545,6 +550,7 @@ bool am_blocks() { return g_am_block.load(std::memory_order_relaxed); }
 void am_tick() {
     if (!reload_manual_available()) {
         if (s_am_on) { s_am_on = false; am_forget_all("manual reload off"); magazine_present(false, -1, 0, 0); }
+        g_am_reload_busy.store(false, std::memory_order_relaxed);
         return;
     }
     s_am_on = true;
@@ -557,6 +563,7 @@ void am_tick() {
         gd_tick(false);   // the game's drops already hidden stay hidden (the weapon check inside stands down the rest)
         if (s_am_bul.n > 0) am_bullets_restore();
         g_am_block.store(false, std::memory_order_relaxed);
+        g_am_reload_busy.store(false, std::memory_order_relaxed);
         g_rw_shell_now.store(false, std::memory_order_relaxed);
         s_shell_pending = 0;
         if (s_am_tint) { s_am_tint = false; magazine_hud_tint(false); }
@@ -619,13 +626,24 @@ void am_tick() {
     // DID THE GAME TAKE OUR PRESS? It starts reloading 38-50 ms after one (measured). Not within
     // 400 ms means the tap was taken as Interact or the game was busy: press once more, then stand
     // down -- the catch-up below tries again later if the game is still behind.
+    // AFTER A MELEE IT IS NEITHER: a melee cuts the game's reload off and the game refuses a new one until the melee has
+    // run its course (the Needle Rifle: refused at 1.98 s, taken at 2.02 s), while its magazine already says it can fire.
+    // Two presses and a wait put the reload ~3.8 s late, into the player's next shots. So nothing is sent while the melee
+    // plays, and then the press repeats until the game takes it.
+    // Nothing is repeated into a menu: the reload button means something else there.
+    const bool in_menu = host::g_plugin_state.in_menu->load(std::memory_order_relaxed);
+    const long long melee_at = g_melee_sent_at.load(std::memory_order_relaxed);
+    const bool melee_busy  = melee_at != 0 && nowt - melee_at < ms_to_ticks(700);
+    const bool after_melee = melee_at != 0 && nowt - melee_at < ms_to_ticks(3500);
+    const int  press_tries = after_melee ? 10 : 2;
+    const int  press_gap   = after_melee ? (std::max)(300, (net_is_coop() ? g_cfg.reload_press_ms_coop : g_cfg.reload_press_ms) + 150) : 400;
     if (s_am_press_at != 0) {
         if (m.reloading) { s_am_press_at = 0; s_am_press_tries = 0; }
-        else if (nowt - s_am_press_at > ms_to_ticks(400) && !reload_press_active() && (m.can_fire || nowt - s_am_press_at > ms_to_ticks(2500))) {
+        else if (!in_menu && !melee_busy && nowt - s_am_press_at > ms_to_ticks(press_gap) && !reload_press_active() && (m.can_fire || nowt - s_am_press_at > ms_to_ticks(2500))) {
             // Not while the weapon is still coming up (a draw after a swap): the game takes no reload
             // until it can fire, so a press then is wasted (measured: the catch-up on a swap back).
-            if (s_am_press_tries < 2 && s_am.game_can_reload() && m.can_fire) {
-                if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press not taken within 400 ms: pressing once more");
+            if (s_am_press_tries < press_tries && s_am.game_can_reload() && m.can_fire) {
+                if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD press not taken within %d ms: pressing once more", press_gap);
                 reload_press_now("retry");
             } else {
                 if (s_am.game_can_reload())
@@ -641,11 +659,14 @@ void am_tick() {
     // (the rack sends the press), or a press waiting for the grab or the chambered shot.
     const bool press_due = reload_gestures_busy() || s_sl_press_pending || s_sl_press_due_at != 0 || reload_press_active();
     if (s_am.behind() == 0) s_am_catchups = 0;
-    else if (!press_due && !m.reloading && m.can_fire && s_am_press_at == 0 && nowt - s_am_catchup_at > ms_to_ticks(1500)) {
+    else if (!in_menu && !press_due && !m.reloading && m.can_fire && s_am_press_at == 0 && !melee_busy &&
+             (nowt - s_am_catchup_at > ms_to_ticks(1500) || melee_at > s_am_catchup_at)) {
+        if (melee_at > s_am_catchup_at) s_am_catchups = 0;   // a melee cut the last one off: it was not refused
         s_am_catchup_at = nowt;
         if (s_am.game_can_reload() && s_am_catchups < 3) {
             ++s_am_catchups;
-            if (g_cfg.reload_vr_log || g_cfg.slide_log) API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game is %d behind the hands: pressing (%d of 3)", s_am.behind(), s_am_catchups);
+            API::get()->log_info("[Halo-CampE-UEVR] RELOAD the game is %d behind the hands: pressing (%d of 3), last melee %lld ms ago", s_am.behind(), s_am_catchups,
+                                 melee_at != 0 ? (nowt - melee_at) / ms_to_ticks(1) : -1LL);
             reload_press_now("catch up");
         } else {
             API::get()->log_info("[Halo-CampE-UEVR] AMMO the game stayed %d behind the hands (game %d/%d, reserve %d): ours comes down to the game's count",
@@ -686,6 +707,8 @@ void am_tick() {
     s_am_prev_reloading = m.reloading;
 
     g_am_block.store(!s_am.trigger_ok(), std::memory_order_relaxed);
+    g_am_reload_busy.store(m.reloading || s_am_press_at != 0 || reload_press_active() || (!press_due && s_am.behind() > 0 && s_am.game_can_reload()),
+                           std::memory_order_relaxed);
     if (!shell) am_bullets_tick(s_am.mag_in() && s_am.mag() > 0);
 
     // THE CHAMBER IS EMPTY: the tint says the gun will not fire, whatever the magazine holds or whether it is in at all

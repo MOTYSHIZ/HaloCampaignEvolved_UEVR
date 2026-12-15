@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- Keeps the launcher's projects independent of any Directory.*.props above this repository, and everything dotnet
+       writes under build\launcher\. -->
+  <PropertyGroup>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)..\build\launcher\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
+</Project>

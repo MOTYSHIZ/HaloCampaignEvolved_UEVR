@@ -11,6 +11,7 @@
 #include "XrLayer.hpp"
 #include "core/HandSmooth.hpp"   // hand_smooth_set_zoom_stage: the hands' line filter's settings
 #include "core/WorldScale.hpp"
+#include "features/vehcam/VehCam.hpp"   // veh_shot_probe (dev builds)
 #include "uevr/API.hpp"
 
 #include <Windows.h>
@@ -438,6 +439,11 @@ uintptr_t hooked_create_for_probe(uintptr_t params) {
         memcpy(v, (const void*)(params + kParamsDir), sizeof(v));
         memcpy(o, (const void*)(params + kParamsOrigin), sizeof(o));
         const float sx = v[0], sy = -v[1], sz = v[2];      // Blam negates Y against UE
+        {
+            const float start_cm[3] = {o[0] * kCmPerBlamUnit, -o[1] * kCmPerBlamUnit, o[2] * kCmPerBlamUnit};
+            const float dir[3] = {sx, sy, sz};
+            veh_shot_probe(start_cm, dir);
+        }
         const float ax = s_ray_x.load(std::memory_order_relaxed), ay = s_ray_y.load(std::memory_order_relaxed),
                     az = s_ray_z.load(std::memory_order_relaxed);
         const float cosine = sx * ax + sy * ay + sz * az;
@@ -826,6 +832,10 @@ void aimframe_notice_sightline(const Vec3& dir, uint32_t tick) {
     s_sl_tick = tick;
     s_sl_seen = true;
 }
+
+#if HALO_VR_DEV
+void aimframe_shot_probe() { shot_probe_install(); }
+#endif
 
 void aimframe_tick(uint32_t tick) {
     {

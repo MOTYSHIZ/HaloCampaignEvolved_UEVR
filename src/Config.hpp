@@ -429,6 +429,9 @@ struct Config {
     // at parse. A metres/cm mismatch here already cost a test -- hmdleashlat=50 was entered meaning
     // 50 cm, was obeyed as 50 METRES, and the setting looked broken while working perfectly.
     bool  hmd_leash      = false;   // OFF since 2026-09-27: see the top of this note
+    // cameraoffset: 0 = UEVR's own camera offset is held at zero, because the hands, the gun and the body do
+    // not follow it; 1 = it is left to UEVR. See features/cameraoffset/CameraOffset.hpp.
+    int   camera_offset  = 0;
     float hmd_leash_lat  = 0.0f;    // stored m; CONFIG KEY IS CM. 0 = fully negated
     float hmd_leash_vert = 0.0f;    // stored m; CONFIG KEY IS CM. 0 = fully negated
     // WHICH HAND AIMS. false = right (default), true = left.
@@ -803,9 +806,11 @@ struct Config {
     int   aim_reticule_trace_channel = 1;   // Camera -- the shipping choice (see above)
 
     // LOOK PAST actors that block the trace channel but not a round or the eye (tracepassthrough;
-    // the list is in HitTrace.cpp: BP_AtmoArray_C, the Library's atmosphere cylinders). Every
-    // hit_trace() caller -- the aim ray and reticule, the scope's focus, the navpoint and vehicle
-    // traces -- re-traces with such an actor ignored. false = stop at them, as before (A/B).
+    // the list is in HitTrace.cpp: BP_AtmoArray_C, the Library's atmosphere cylinders), and past
+    // bare collision shapes and volume brushes (triggers) and gravity lifts' push zones, but never a
+    // biped's or vehicle's own shape, and never any other hidden mesh (it may be a wall's collision).
+    // Every hit_trace() caller -- the aim ray and reticule, the scope's focus, the navpoint and vehicle traces -- re-traces with such an
+    // actor ignored. false = stop at them, as before (A/B).
     bool  trace_pass_through = true;
 
     // CAP on how far the reticule is ever DRAWN, in cm. A marker on a hillside 80 m away is
@@ -1453,6 +1458,10 @@ struct Config {
     // was turned ~60-90 deg sideways although the headset saw the muzzle. 1 = clear view-frustum
     // culling on the weapon flash effect type (ViewFix.cpp fx_cull_fix_tick); 0 = stock, restored live.
     bool  fx_cull_fix = true;
+
+    // SOFTWARE LUMEN (lumensoftware, LumenSoftware.cpp). 1 = the lighting traces in software instead of on
+    // the GPU's ray-tracing hardware: 20-23% less GPU work measured, cooler bounced light. Live, on change only.
+    bool  lumen_software = false;
 
     // REFUTED 2026-08-15, kept for the record: the UE-side relevancy terms (ByUEVisibility,
     // CheckUELastRenderedTime) are registered cvars and the writes land, but restart-disciplined
@@ -2451,6 +2460,10 @@ struct Config {
     // the right grip would find nothing and conclude the controller was not sending anything.
     int   rgrip_mask      = 0x0200;
     bool  rgrip_swallow   = true;
+    // deadgripswitch: dead in co-op, the left grip presses d-pad up and the right grip d-pad down while
+    // held, which switch the player you watch. Only on the death camera, in a networked session, out of
+    // any vehicle seat, and only for a grip pressed after that began. 0 = the grips do nothing then.
+    bool  dead_grip_switch = true;
 
     // Log every XInput button-mask change, so the Quest->XInput mapping can be READ rather than
     // assumed. Off by default; it is noisy.
@@ -2513,6 +2526,13 @@ struct Config {
     // whatever the game does with it natively.
     int   bind_equip      = 0x0004;   // -> injects mapto's mask       (0 = no d-pad binding)
     int   bind_dpad_shift = 0x0000;   // -> holds the d-pad shift      (0 = right stick up)
+
+    // SWITCH GRENADE on a TAP of the left stick click (0x0040). Sprint is on right stick up
+    // (map_rstick_up), so the click itself is free; it is taken from the game and a short press of
+    // the game's Switch grenade button is sent when it is let go. A tap, not a press, because both
+    // stick clicks together open UEVR's menu: a press that was part of that chord, or that was held
+    // (longer than 600 ms), sends nothing. 0 = the click is the game's own again (sprint).
+    int   bind_gswitch    = 0x0040;   // -> a press of kSwitchGrenadeMask (0 = no binding)
 
     // How long an armed capture waits for a press before giving up, milliseconds.
     //
@@ -2715,6 +2735,11 @@ struct Config {
     //          FORWARD                                player who mostly walks forward: it must
     //                                                 never confirm (its breadth rule), and refuses
     //                                                 once you walk any other way
+    //
+    //   0x10000 the rig's attachment list cannot be -> resolve_rig (Rig.cpp) must search every object at
+    //          read (dev builds)                      the old rate, as rigfast=0 does with no gun held
+    //   0x20000 that list reads, but misses the gun -> its rare confirming sweep must find the gun, log
+    //          (dev builds)                           WEAPON LOOKUP, and stop trusting the list
     //
     // The throttle bits act only while the guard is still measuring (you walk with the stick held
     // past the deadzone), and the verdict is decided once per session: arm them before you first
@@ -3062,8 +3087,9 @@ struct Config {
     float stick_dz    = 0.0f;   // software deadzone re-imposed in stick mode; 0 = none
 
     // ---- RIG RESOLUTION FAST PATH ----------------------------------------------------------
-    // 1 = re-derive the rig through a CACHED first-person weapon actor, falling back to the full
-    //     object-array sweep whenever that handle fails to produce a rig.
+    // 1 = re-derive the rig through a CACHED first-person weapon actor, else read the weapon off the
+    //     pawn's own rig. The full object-array sweep is left for a list that cannot be trusted, for a pawn
+    //     with no rig (backing off), and for a rare check that empty hands really are empty.
     // 0 = full sweep every time (the original behaviour, kept for A/B).
     //
     // The invariant from Rig.cpp is preserved either way: the rig is still reached THROUGH a live
@@ -3835,6 +3861,15 @@ struct Config {
     // Default 0.75, canonized 2026-09-08 after the headset call ("works great" at 0.75) -- edge to
     // edge at 1.0 is a lot of screen this close; 0.75 is the comfortable frame.
     float cutscene_size   = 0.75f;
+    // menuscreen: 1 = the main menu's screen stands still in the room, placed in front of the player once;
+    // 0 = it follows the head, as UEVR's UI_FollowView has it. See features/menuscreen/MenuScreen.hpp.
+    int   menu_screen     = 1;
+    // menupointer: 1 = point at the game's own menus with the aiming hand and click with its trigger. 0 = off.
+    // See features/menupointer/MenuPointer.hpp.
+    int   menu_pointer    = 1;
+    // menupointerbehind (dev): 1 = it also works while another window is in front of the game. 0 = only with the
+    // game in front.
+    bool  menu_pointer_behind = true;
     // PLACEMENT of the head-locked movie panel (mode 6 = the shipped cutscenemono). Both are
     // comfort tuning like cutscenesize, live (~2 s).
     //   cutsceneup    -- vertical shift in CENTIMETRES (every distance key here is cm, per Unreal).
@@ -3846,6 +3881,13 @@ struct Config {
     //                    Default 0.
     float cutscene_up     = -15.0f;
     float cutscene_pitch  = 0.0f;
+    // cutscenestay: 1 = the cutscene screen is placed in front of the player when a cutscene begins and
+    // then stays there in the room, subtitles with it, so the player can look around it. 0 = it follows
+    // the head. Done in the API layer (XrLayerAbi.h, set_mono_stay), so it needs the mode-6 screen
+    // (cutscenemono=6) and a layer build that has the call; with an older layer the screen keeps
+    // following the head, logged once. While UEVR's own menu is open the screen follows the head: UEVR
+    // aims its pointer at its menu from where IT placed that quad. Live.
+    int   cutscene_stay   = 0;
     // ---- EYE DUMP (cutscenedump, DEV ONLY, one-shot) ------------------------------------------
     // Set to 1 during a cutscene: on the next render callback the plugin reads back the whole
     // side-by-side scene render target and writes it as a BMP into the profile's data\ folder,
@@ -4287,6 +4329,18 @@ struct Config {
     // palette solves with NO gap and NO pitch term -- the aim never enters the arm chain at all.
     // Needs pameshdown. DEV KEY pameshbody. 0 = mesh rides the camera, palette subtracts the aim.
     bool  pa_mesh_body    = true;
+    // CARRY THE ARMS WITH THE STANDING ORIGIN AT RENDER RATE. The palette places the hands from the standing origin,
+    // and is solved before the tick's roomscale step and head leash move that origin; the view is drawn from the moved
+    // one. So every such move left the arms and gun behind for one frame: measured with the hand held still and the
+    // head swaying, up to 3 cm off the hand and 1.7 cm of jump from one frame to the next, against 0.04 cm with the
+    // origin still. The render callback moves the mesh by the origin's change since the solve, and the next tick takes
+    // it off again. Needs pameshbody. DEV KEY paorigincarry. 0 = off.
+    bool  pa_origin_carry = true;
+    // ...AND WITH THE MOVE BOTH HANDS SHARE. The arms on screen were solved a frame ago, from the hands as they were then;
+    // the view is drawn from the head's newest pose. So when you move your whole upper body the arms and gun trail it by a
+    // frame, and frames are not all the same length: they shake. The render callback adds the part of the hands' own move
+    // since the solve that both have in common. Needs paorigincarry. DEV KEY pahandcarry. 0 = off.
+    bool  pa_hand_carry   = true;
     // THE WEAPON IS CARRIED BY THE UeRig SOLUTION (2026-09-16, second headset run: "make the weapon
     // track the same way relative to my controller as it does in rig mode ... that would respect my
     // calibrations"). The rig block still solves where rig mode would put the gun every tick -- the

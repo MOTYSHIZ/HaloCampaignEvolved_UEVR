@@ -226,6 +226,33 @@ R"vehcams(        { "name": "Cockpit", "type": "chase", "origin": "playerhead", 
       "defaultCamera": 0,
       "aimMarker": true
     },
+    "Seraph": {
+      "match": ["seraphvehicleactor"],
+      "defaultCamera": 0,
+      "aimMarker": true,
+      "cameras": [
+        { "name": "Follow", "type": "chase", "origin": "vehicle", "offset": [-3000, 0, 900], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
+          "tethering": [
+            { "name": "Untethered", "aimMarker": false },
+            { "name": "Tethered", "rotationTracking": ["yaw"] }
+          ] },
+        { "name": "Close Follow", "type": "chase", "origin": "vehicle", "offset": [-2000, 0, 900], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
+          "tethering": [
+            { "name": "Untethered", "aimMarker": false },
+            { "name": "Tethered", "rotationTracking": ["yaw"] }
+          ] },
+        { "name": "Close Above", "type": "chase", "origin": "vehicle", "offset": [-200, 0, 900], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
+          "tethering": [
+            { "name": "Untethered", "aimMarker": false },
+            { "name": "Tethered", "rotationTracking": ["yaw"] }
+          ] },
+        { "name": "Near Cockpit", "type": "chase", "origin": "vehicle", "offset": [1000, 0, 700], "locationTracking": ["yaw", "pitch", "roll"], "rotationTracking": [], "collide": true, "collideMargin": 30,
+          "tethering": [
+            { "name": "Untethered", "aimMarker": false },
+            { "name": "Tethered", "rotationTracking": ["yaw"] }
+          ] }
+      ]
+    },
     "default": {
       "defaultCamera": 0,
       "aimMarker": true,

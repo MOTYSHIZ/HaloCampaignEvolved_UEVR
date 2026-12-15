@@ -220,6 +220,9 @@ struct ZoneSmooth { void* key = nullptr; Vec3 loc{}; bool have = false; };
 Vec3 zone_snap_smooth(ZoneSmooth& st, const Vec3& raw, void* key, int mode) {
     const float dx = raw.x - st.loc.x, dy = raw.y - st.loc.y, dz = raw.z - st.loc.z;
     const float d2 = dx * dx + dy * dy + dz * dz;
+    // Just recentered: the part was read where the old turn put it. What was learned is in the hand's frame, which a
+    // recenter does not change, so it stands.
+    if (s_snap.turn_settling && st.have && key == st.key) return st.loc;
     if (key != st.key || !st.have || d2 > 0.25f) {   // 0.5 m: a weapon swap, not a bob
         st.key = key; st.loc = raw; st.have = true;
         return st.loc;
@@ -3594,6 +3597,14 @@ bool sl_part_world_now(Vec3* out, void** key) {
 void zone_snapshot_take() {
     ZoneSnap s{};
     s.seq = s_snap.seq + 1;
+    {
+        static Quat s_turn{0.0f, 0.0f, 0.0f, 1.0f};
+        static int  s_settle = 0;
+        const Quat turn = uevr_rotation_offset();
+        if (room_turn_differs(turn, s_turn)) { s_turn = turn; s_settle = kRoomTurnSettleTicks; }
+        s.turn_settling = s_settle > 0;
+        if (s_settle > 0) --s_settle;
+    }
     if (!zone_snapshot_on()) { s_snap = s; return; }
 
     const auto hidx = API::VR::get_hmd_index();

@@ -69,6 +69,8 @@ const KeyAliasRow kAliases[] = {
     { "roomanchor",           "reloadroomanchor" },
     { "akmimic",              "reloadakmimic" },
     { "shotgunlog",           "reloadshotgunlog" },
+    // tpbody -- named for what it does: the third-person body hides below this eye height (0 = never).
+    { "tpbodycrouch",         "tpbodyhidebelow" },
 };
 
 constexpr int kAliasCount = (int)(sizeof(kAliases) / sizeof(kAliases[0]));

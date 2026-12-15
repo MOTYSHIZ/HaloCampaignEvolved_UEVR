@@ -6,7 +6,8 @@
 // can never be cached.
 //
 // room_to_world is the same transform that puts the rendered weapon on the hand: relative to the
-// HMD, room->UE axis swizzle, rotated by the rendered base yaw, anchored on the rendered camera.
+// HMD, turned by UEVR's recenter (core/RoomTurn.hpp), room->UE axis swizzle, rotated by the rendered base
+// yaw, anchored on the rendered camera.
 // A marker placed with it lands on the controller by construction.
 
 #include "Markers.hpp"
@@ -15,6 +16,7 @@
 #include "Math.hpp"
 #include "Rig.hpp"
 #include "UeObject.hpp"
+#include "core/RoomTurn.hpp"        // UEVR's recenter turn, between the room and the view base
 #include "core/WorldScale.hpp"      // room metres -> world cm at the player's scale, any thread
 #include "features/hooks/MarkersHooks.hpp"
 
@@ -179,12 +181,8 @@ void marker_show(API::UObject* comp, bool show) {
 // _cached read, because the render pass (markers_render_place) calls this off the game thread.
 Vec3 room_to_world(const Vec3& room, const Vec3& hmd_room) {
     if (Vec3 anchored{}; features_room_to_world(room, hmd_room, &anchored)) return anchored;
-    const float cm = uevr_cm_per_metre_cached();
-    const Vec3 rel_ue{-(room.z - hmd_room.z) * cm,
-                       (room.x - hmd_room.x) * cm,
-                       (room.y - hmd_room.y) * cm};
-    const Quat yawq = rotator_to_quat(0.0f, g_view_base_yaw.load(std::memory_order_relaxed), 0.0f);
-    const Vec3 w = quat_rotate(yawq, rel_ue);
+    const Vec3 w = room_map_out(Vec3{room.x - hmd_room.x, room.y - hmd_room.y, room.z - hmd_room.z}, uevr_rotation_offset(),
+                                g_view_base_yaw.load(std::memory_order_relaxed), uevr_cm_per_metre_cached());
     return Vec3{g_cam_x.load(std::memory_order_relaxed) + w.x,
                 g_cam_y.load(std::memory_order_relaxed) + w.y,
                 g_cam_z.load(std::memory_order_relaxed) + w.z};

@@ -413,7 +413,6 @@ API::UObject* component_render_target(API::UObject* wc) {
     return *reinterpret_cast<API::UObject**>(p);
 }
 
-#if HALO_VR_DEV
 // A render target WE make, purely to have something to measure against.
 //
 // THE OFFSETS ARE STRUCTURAL, THE OBJECT IS NOT. Every UTextureRenderTarget2D on this build reaches
@@ -438,7 +437,6 @@ API::UObject* probe_render_target(int dim) {
          "target is not up).", dim, dim, (void*)rt);
     return g_probe_rt.get_checked(L"TextureRenderTarget2D");
 }
-#endif
 
 // Does the memory around a size match read like a real FRHITextureDesc?
 //
@@ -1978,16 +1976,9 @@ void xrsource_tick(uint32_t tick) {
         // either way; see probe_render_target().
         API::UObject* subject =
             component_render_target(g_ret_widget_comp.get_checked(L"WidgetComponent"));
-#if HALO_VR_DEV
-        // THE MADE-UP SUBJECT STAYS DEV-ONLY, while the latch above it does not.
-        //
-        // This fallback exists for the headless lane, where the aim stack idles and the reticule
-        // widget is never created, so there is no real render target to measure. A player always
-        // has the widget's own target -- and if it is not up yet the latch simply retries a second
-        // later, because it is gated on !g_chain.valid(). Allocating a render target in a player
-        // build to measure something that is about to exist anyway is a cost with no payer.
+        // With no widget yet (the main menu) a target of our own teaches the same offsets, so the ~140 ms walk
+        // is paid in the menu instead of as a hitch in the first seconds of play.
         if (subject == nullptr && want >= 16 && want <= 4096) subject = probe_render_target(want);
-#endif
 
         // A new/changed subject re-arms the walk after a short SETTLE: the previous subject's
         // failures and its decayed interval must never delay a fresh target's first probe, but a

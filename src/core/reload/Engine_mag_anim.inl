@@ -929,7 +929,7 @@ bool ma_pull_dir(Vec3* dir, float* len) {
     return true;
 }
 bool ma_off_hand_world(Vec3* out) {
-    if (!s_snap.poses_ok) return false;
+    if (!s_snap.poses_ok || s_snap.turn_settling) return false;
     *out = reload_hand_world(s_snap.off, s_snap.head);
     return true;
 }
@@ -1477,7 +1477,7 @@ int ma_held(bool grip, bool have_left, const Vec3& hand_l) {
     const bool push_path = m.pull_any() || m.push_in.set() || m.push_in_full.set();
     if (!push_path && s_ma != Ma::Pull && s_ma != Ma::Push && !(s_ma == Ma::Play && s_ma_why == MaWhy::Finish)) return 0;
     Vec3 hw{};
-    const bool hand = have_left && s_snap.poses_ok;
+    const bool hand = have_left && s_snap.poses_ok && !s_snap.turn_settling;   // false: the magazine waits where it is
     if (hand) hw = reload_hand_world(hand_l, s_snap.head);
     if (s_ma == Ma::Pull) {
         if (!grip) {

@@ -17,3 +17,8 @@
 
 // True when `line` was an `open:` command (handled, even if the name is unknown or rate-limited).
 bool support_links_menu_command(const std::string& line);
+
+// Show a folder that exists on the desktop, with the same hand-back of the foreground to the game.
+// Only for folders the plugin itself owns (the profile's reports folder). False = not a folder, or
+// another open is still running.
+bool support_open_folder(const std::wstring& dir);

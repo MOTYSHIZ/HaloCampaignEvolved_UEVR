@@ -15,8 +15,15 @@ on Blam. So a number of workarounds were required to get aim and movement workin
 appropriately.
 
 > **Status: early access.** Built and tested against both the Steam and the Game Pass / Microsoft
-> Store releases of Halo: Campaign Evolved, on [UEVR nightly-01138 or newer](#uevr-version) — best on [our UEVR build](#uevr-version), attached
-> to each release. Works in multiplayer!
+> Store releases of Halo: Campaign Evolved. **[Install it with the launcher](#install)**: it installs
+> the mod, starts the game and puts it into VR, with [our UEVR build](#uevr-version) built in.
+> Works in multiplayer!
+
+> [!TIP]
+> **Supporting the mod.** I was recently caught up in layoffs, so I'm putting a lot of my time into
+> this mod right now. It will always be free, but if you're enjoying it and want to help keep the
+> updates coming, every bit helps: [Patreon](https://patreon.com/cw/NitsuJack) ·
+> [Ko-fi](https://ko-fi.com/nitsujack). Thanks for playing!
 
 ## Features
 
@@ -66,6 +73,9 @@ appropriately.
   weapon in the menu's **Manual reload** section (Calibration, in the order a weapon is set up), or
   switch it off there (`reloadvr=0`) for the game's own reload. Originally contributed by
   [blindcowboy24](https://github.com/blindcowboy24).
+- **Your whole body** — look down and see the Chief's chest, hips and legs, facing the way your head
+  does. Only your own view changes. How far back it stands is on the menu's **Comfort** page, under
+  Advanced; `tpbody=0` goes back to the game's own legs, with no chest.
 - **Physical melee and weapon switching** — squeeze the grip and swing either hand to melee, and the
   strike follows the swing rather than wherever the gun ended up pointing. Reach over your right
   shoulder and squeeze the grip to switch weapons; over your left shoulder to put the weapon away and
@@ -73,10 +83,12 @@ appropriately.
 - **Head-relative movement** — push the stick where you look, walk where you look, independent of
   where the gun points. Snap turn supported.
 - **Roomscale** — walk around your play space and Chief walks with you, through the game's own
-  movement, so walls and collision still hold him. Your view height follows your real height, ducking
-  in the room crouches him, and your head is kept out of walls. If your view ends up beside Chief, it
-  slides back over him when you jump, start walking or walk with the stick. Calibrate height from the
-  in-game menu; each part can be switched off there.
+  movement, so walls and collision still hold him. Standing straight, you see from Chief's eyes, and
+  your view follows your head down from there. Ducking in the room crouches him, and your head is kept
+  out of walls. If your view ends up beside Chief, it slides back over him when you jump, start walking
+  or walk with the stick. Each part can be switched off in the in-game menu. Its **Height** page has
+  **Calibrate height**, and **Highest view** if you want to stand taller than him (`heightcap=-1` for
+  your full real height).
 - **Vehicles in VR** — your own cameras in every vehicle seat and turret (at your seat, at the
   Chief's head, or behind the vehicle; held level or turning with it), and you aim the vehicle with
   your hand. Every camera is yours to edit in `halo_vr_vehcams.json`. See
@@ -88,9 +100,12 @@ appropriately.
 - **Cutscenes and sound that work in VR** — pre-rendered cutscenes play on a single flat screen in
   front of you (size adjustable), and positional audio follows your head rather than your gun.
 - **Pose-match calibration** — optional per-hardware tuning: line your controller up with the visual
-  weapon to calibrate grip, record where a weapon's front handle is, and place the older zoom lens
+  weapon to calibrate grip, and record where a weapon's front handle is
   — all armed from the in-game menu and persisting across sessions, with per-weapon adjustments on
   top (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
+- **Point and click in the game's menus** — point your weapon hand at the main menu, the pause menu
+  or the settings, and pull the trigger to click. Hold it to drag; the right stick scrolls. The left
+  stick, d-pad and buttons still work (`menupointer=0` for those only).
 - **In-game settings** — a settings menu in the UEVR overlay (its own **Halo VR** page) edits your personal
   `halo_vr_user.cfg` live, no restart, and the mod never writes over your choices. Calibration can be
   run from the menu too — no keyboard needed. (When a new release lands, install it fresh — see
@@ -103,8 +118,12 @@ appropriately.
 
 - **Halo: Campaign Evolved** — Steam, or Game Pass / Microsoft Store. Both use the same profile
   and the same install steps.
-- **UEVR** — [our UEVR build](#uevr-version) (recommended, attached to each release), or stock
-  [nightly-01138 or newer](#uevr-version). Older builds render this game black.
+- **Windows 10 or 11, 64-bit, with Microsoft's .NET Desktop Runtime 6 or newer (x64)** for the
+  launcher. Many PCs have it already; if yours does not, Windows says so the first time you open the
+  launcher and offers the download from Microsoft.
+- **UEVR** — nothing to get: the launcher comes with [our UEVR build](#uevr-version). Installing by
+  hand instead, you can also use stock [nightly-01138 or newer](#uevr-version); older builds render
+  this game black.
 - A VR headset set to the **OpenXR** runtime — the shipped config selects this for you. OpenVR is
   not supported; see [Runtime](#runtime-use-openxr) if yours ends up on it.
 - A VR controller pair. Developed against Quest touch controllers over Steam Link, and used on
@@ -125,8 +144,9 @@ appropriately.
 
 ### Our UEVR build (recommended)
 
-**`UEVR-HaloVR-AFW-01139.zip`, attached to each release.** It is stock UEVR nightly-01139 plus
-changes made for this mod (all source diffs ship inside the zip):
+**Built into the launcher**, and attached to each release as `UEVR-HaloVR-AFW-01139.zip` for
+[installing by hand](#install-by-hand-without-the-launcher). It is stock UEVR nightly-01139 plus
+changes made for this mod (all source diffs ship inside it, in its `patches` folder):
 
 - **PureDark's Alternate Frame Warping (AFW)**, from his beta 6 build, as an optional Rendering
   Method, included with his permission. It needs DirectX 12 and the game's upscaler set to DLSS.
@@ -146,13 +166,14 @@ changes made for this mod (all source diffs ship inside the zip):
   some laptops with two graphics chips.
 - **OpenXR only**, like the mod (see [Runtime](#runtime-use-openxr)).
 
-Unzip it into its own folder (not inside your normal UEVR) and inject with its `UEVRInjector.exe`.
-It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
+The launcher uses it with nothing for you to set up. Installing by hand, unzip it into a folder of its
+own (not inside your normal UEVR) and inject with its `UEVRInjector.exe`. It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
 to the UEVR project or to PureDark.
 
 ### Stock UEVR
 
-**Stock UEVR also works.** The minimum is below.
+**Stock UEVR also works** if you [install by hand](#install-by-hand-without-the-launcher). The
+launcher always uses our build. The minimum is below.
 
 **Minimum: [nightly-01138](https://github.com/praydog/UEVR-nightly/releases/tag/nightly-01138-158232aa0703f39014931a8a2320e0633c3c47d4).
 Newer is fine.**
@@ -172,13 +193,57 @@ already in your `log.txt` — but please do not assume it is the cause and reins
 
 ## Install
 
-1. From this repo's **Releases** page download both `HaloCampaignEvolved.zip` (the mod) and
+1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.95.0.zip`.
+2. Unzip **all** of it into a folder of its own, for example `Documents\HaloCEVR`, and keep that
+   folder: the launcher runs from it every time. Not inside the game's folder or inside
+   `%APPDATA%\UnrealVRMod\` (the launcher refuses to run from either).
+3. Open `HaloCEVRLauncher.exe` in that folder. It is not code-signed yet, so Windows may show
+   *Windows protected your PC*: click **More info**, then **Run anyway**.
+4. Check that **Game installation** shows your copy of the game. The launcher finds the Steam and the
+   Xbox app copies by itself; **Browse** picks one it did not find.
+5. Connect your headset and start the app you play through (SteamVR, Virtual Desktop, Quest Link...),
+   then press **Launch**.
+
+The first time, Launch installs the mod and then starts the game. The game enters VR as it starts,
+so there is no injecting by hand and no waiting at the main menu. While the game is in VR, the same
+button quits it.
+
+> **If the game hangs or closes while it starts**, tick **Wait for the main menu before entering VR**
+> under the Launch button and launch again. The game then opens flat: at its main menu (never
+> mid-mission), press **Enter VR** in the launcher, or Ctrl+Shift+F9.
+
+The launcher's other tabs hold the troubleshooting and performance guides, buttons to open the mod's
+folders, **Export Config** / **Import Config**, and UEVR's own settings for this game (**Game
+Settings**).
+
+### What the launcher does on your PC
+
+- **It installs the mod into `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\`**, the folder UEVR uses
+  for this game. If that folder already holds another version of the mod, or a mod with files you
+  changed, it asks first. Installing **renames** the old folder to
+  `HaloCampaignEvolved.replaced-<date>-<time>` beside it and never deletes it. A tick box carries
+  your settings and calibration across into the new install; see [Updating](#updating-install-every-release-fresh)
+  for why that is a convenience and not a guarantee.
+- **It writes nothing into the game's folder.** It starts the game the way Steam or the Xbox app
+  would, then puts UEVR into it with `HaloCEVRInject.exe`, a small helper beside UEVR's files that
+  loads only UEVR's own files from its own folder, and only into Halo: Campaign Evolved.
+- **It needs no administrator rights, no installer and no registry changes.** Its own log and
+  settings (`HaloCEVRLauncher.log`, `HaloCEVRLauncher.settings.json`) stay in its own folder, and
+  **Export Config** saves to `%APPDATA%\UnrealVRMod\ExportedConfigs\`.
+- **It only goes online when you ask it to**: **Check for updates**, or opening the version list.
+  It downloads only from this repo's releases on GitHub, checks every download against the checksum
+  GitHub publishes for it, and installs nothing that does not match.
+
+### Install by hand (without the launcher)
+
+If you would rather use UEVR's own injector:
+
+1. From this repo's **Releases** page, download both `HaloCampaignEvolved.zip` (the mod) and
    `UEVR-HaloVR-AFW-01139.zip` (our [UEVR build](#uevr-version), recommended).
 2. Extract `UEVR-HaloVR-AFW-01139.zip` into a folder of its own and run its `UEVRInjector.exe` once so
    it creates its folders. (Stock [UEVR nightly-01138 or newer](#uevr-version) works too.)
 3. In the UEVR frontend, click **Import Config** and select `HaloCampaignEvolved.zip`.
-   - **Manual install (no Import Config):** instead of clicking Import Config, extract
-     `HaloCampaignEvolved.zip` into
+   - **Without Import Config:** extract `HaloCampaignEvolved.zip` into
      `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` so that `config.txt` sits directly in that folder.
 4. Launch Halo: Campaign Evolved flat, and wait at the **main menu**.
 5. In UEVR, select `HaloCampaignEvolved` and click **Inject**.
@@ -188,17 +253,24 @@ already in your `log.txt` — but please do not assume it is the cause and reins
 
 ## Updating: install every release fresh
 
-**Delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` before you install a new release**, then
-follow the Install steps above as if it were your first time. Every release is built and tested as a
-fresh install, and that is how we recommend you run it.
+**With the launcher:** press **Check for updates**, then **Install update**. It downloads the new
+release and installs it fresh: your current profile folder is renamed and kept, as above, and the new
+one starts clean. Leave **Also update this launcher from the selected version** ticked so the launcher moves to the same
+release. You can also download the new `HaloCEVR-Launcher-<version>.zip` from the Releases page and
+unzip it into an empty folder; on first Launch it offers the same fresh install.
+
+**Installing by hand:** **delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` before you install a
+new release**, then follow the steps above as if it were your first time. Every release is built and
+tested as a fresh install, and that is how we recommend you run it.
 
 Why: installing over the top only *adds and overwrites* — it never removes anything. Files a later
 release retired, settings that changed meaning, and leftovers from older experiments all stay in the
 folder and keep applying. A profile that has been updated in place several times is not a profile
 anyone has tested.
 
-**You can try to keep your settings, but we can't guarantee they carry over.** If you want to try,
-copy these out of the folder before deleting it and put them back afterwards:
+**You can try to keep your settings, but we can't guarantee they carry over.** The launcher's tick
+box copies these across for you; by hand, copy them out of the folder before deleting it and put them
+back afterwards:
 
 | File | What it holds |
 |---|---|
@@ -209,18 +281,23 @@ copy these out of the folder before deleting it and put them back afterwards:
 | `halo_vr_vehcams.json` | your vehicle cameras, if you edited them |
 | `halo_vr_reloads.json` | how each weapon reloads by hand, including your per-weapon reload calibrations |
 | `halo_vr_restposes.txt` | each weapon's resting pose, as the mod learned it in play (it learns it again if deleted) |
+| `data\Controls Presets\` | the controls presets you saved |
 
 Settings get added, renamed and re-tuned between releases, and a value measured against an older
 build can leave you worse off than the new defaults. So treat restoring them as a convenience, not a
 guarantee: **if anything feels off after putting them back, delete them and use the shipped defaults**
-— that is always a valid state, and recalibrating takes under a minute.
+— that is always a valid state, and recalibrating takes under a minute. With the launcher, that is
+**Install** again with the tick box cleared.
 
-If you would rather not think about it: delete the folder, install fresh, restore nothing. Release
-notes still call out anything that specifically invalidates a setting or a calibration.
+If you would rather not think about it: install fresh, restore nothing. Release notes still call out
+anything that specifically invalidates a setting or a calibration.
 
 ## Uninstall
 
-Delete the `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` folder.
+Delete the `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` folder, and the launcher's own folder. Also
+delete any `HaloCampaignEvolved.replaced-...` folders the launcher set aside in
+`%APPDATA%\UnrealVRMod\`, and the `ExportedConfigs` folder there if you exported configs and no
+longer want them.
 
 If — and only if — you registered the OpenXR layer by hand under the v0.4.0–v0.4.2 instructions
 (see [Crisp reticule and waypoints](#crisp-reticule-and-waypoints)), run
@@ -239,16 +316,21 @@ script from there with `-All`.
 
 ## Runtime: use OpenXR
 
-**The shipped config already selects OpenXR, so a fresh install needs nothing from you.**
+**The launcher always starts UEVR on OpenXR, and the shipped config selects it too, so a fresh
+install needs nothing from you.** OpenXR asks Windows' *default* OpenXR runtime for your headset, so
+the app you play through (SteamVR, Virtual Desktop, Quest Link) must be that default; if the
+launcher says VR did not start because no headset was found, see
+[Troubleshooting](docs/TROUBLESHOOTING.md#the-launcher).
 
 **OpenVR is not supported.** The game still runs on it, but much of the mod is missing: the Aim
 Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers and the
 text notes all need OpenXR, and your controller buttons come through mapped wrong, so the control
 layout below won't match what your controllers do. The mod says so: a panel under UEVR's screen at
-the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. Two ways you end up on OpenVR:
-you installed an earlier build, or your UEVR frontend has a runtime selected from another game.
+the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. Two ways you end up on OpenVR, both
+when installing by hand: you installed an earlier build, or your UEVR frontend has a runtime selected
+from another game.
 
-To fix it, either pick **OpenXR** in the UEVR frontend before injecting, or set this in
+To fix it, use the launcher, or pick **OpenXR** in the UEVR frontend before injecting, or set this in
 `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\config.txt`:
 
 ```
@@ -294,7 +376,8 @@ first time the layer loads into the game.
 |---|---|
 | Right controller aim | Weapon aim (the game's aim follows it) |
 | Left stick | Move, relative to where you look |
-| Right stick **up** or left stick **click** | Sprint (`mapdpadshift=1` makes right stick up the d-pad shift on the left stick again) |
+| Right stick **up** | Sprint (`mapdpadshift=1` makes right stick up the d-pad shift on the left stick again) |
+| Left stick **click** (tap) | Switch grenade, frag or plasma. Rebind it under Controls > Action buttons; `bindgswitch=0` makes the click sprint again. The click also stays sprint while right stick up is not (the "Fewer gestures" preset) |
 | Right stick left/right | Snap turn |
 | Hand **near your head** | Right stick becomes the d-pad (turning, crouch and sprint pause until you lower the hand):<br>**D-pad up** — Flashlight<br>**D-pad right** — Switch grenade<br>**D-pad left** — Equipment<br>**D-pad down (hold)** — Drop weapon |
 | Right stick **down** | Crouch |
@@ -303,6 +386,7 @@ first time the layer loads into the game.
 | Left grip | Grip the weapon two-handed — put your hand where you'd hold its front (see [How to zoom](#how-to-zoom)); the controller buzzes when it takes hold. With [manual reload](#configuration): grip at your belt to take a fresh magazine or shell, grip a magazine in the gun to hold it (on weapons that need it, the reload button then releases it), and grip the slide, pump or charging handle to rack it |
 | Left trigger | Throw grenade — or, while gripping two-handed, zoom: **tap** to zoom and stay zoomed (tap again for the next zoom level or to zoom out), **hold** to zoom while held (see [How to zoom](#how-to-zoom)). While your left hand holds something for a reload it throws no grenade, and on a magazine gripped in the gun it releases it |
 | Right grip | Reach over your right shoulder and squeeze to switch weapons; over your left shoulder or at your right hip to put the weapon away and free your hand (squeeze there again to bring it back) |
+| Left / right grip, **dead in co-op** | Switch which player you watch (the game's d-pad up and down; `deadgripswitch=0` to turn it off) |
 | Right A | Jump |
 | Left Y | Switch weapon — with a controller near your head, **pause** instead |
 | Left Y + right B together | **Pause**, and the same again resumes from the pause menu (`pausechord=0` to turn it off) |
@@ -344,7 +428,8 @@ while held** (`zoomtaphold=0`) to zoom only while the trigger is held, as the fl
 the frame can't take the zoom, a magnified lens rises on the gun instead, while you hold the
 trigger. Untick **Aim Frame Zoom** (`scopeframe=0`) to always use the lens. Only the lens uses
 **How the zoom trigger works** (`scopehold=0` taps it open and shut), **Zoom with the left
-trigger** (`scope`) and the **Old lens zoom** settings under Advanced, such as `scopezoom`.
+trigger** (`scope`) and the **Old lens zoom** settings under Advanced, such as `scopezoom`. The menu
+shows those only while the lens is what zooms.
 
 If zooming never works, check that **Two-handed aiming** is on (`twohand=1`, the default) on the
 **Weapons** page of the **Halo VR** menu (see [Configuration](#configuration)). An older
@@ -381,6 +466,7 @@ Getting into a vehicle seat or a mounted turret gives you **the mod's own vehicl
 | Right A | Banshee trick — flip/roll (still the hard brake in ground vehicles) |
 | Left trigger (hold) | Handbrake — the sharp, quick turn. **In passenger seats: switch weapon** |
 | Right trigger | Fire |
+| Right stick click | Banshee: drop the bomb. **Seraph: switch between its cannon and its bombs** (the right trigger fires both) |
 | Head | Free look, as always. Left Y with a controller near your head, or left Y + right B, still pauses |
 
 Good to know:
@@ -392,6 +478,8 @@ Good to know:
   setting), and the view stays where you leave it. `vehstick=2` gives the stick back to the game.
 - **In a passenger seat** you keep your own weapons, so the left trigger switches weapon there
   (left Y is the camera). `vehpassswap=0` gives both back to the game.
+- **In the Seraph** the game switches weapons on left Y, which is the camera here, so the switch is on
+  the right stick click. `vehweaponswitch=0` gives both back to the game.
 - **The left grip and the passenger trigger must be let go once after you sit down** before they
   act, so one held while boarding does nothing.
 - **The opening Pelican ride** is left to the game's own camera.
@@ -410,7 +498,9 @@ Good to know:
 The cameras live in `halo_vr_vehcams.json`, next to your settings file. It is yours: the mod writes
 it once, from its built-in cameras, and never touches it again. Edit it while you sit in a vehicle
 and a saved change applies within a couple of seconds; a mistake leaves the cameras you had and
-tells you what is wrong. The file opens with its own guide to every setting, and
+tells you what is wrong. A vehicle whose built-in cameras came in a later release than your file (the
+Seraph) uses them without your file being changed; an entry of your own for it takes over. The file
+opens with its own guide to every setting, and
 `halo_vr_vehicle_mesh_reference.txt` beside it lists each vehicle's part names for hiding parts of
 the vehicle (`hideMeshes`) and its bone and socket names for placing a camera on a moving part
 (`origin`). **Delete `halo_vr_vehcams.json` to get the built-in cameras back.**
@@ -470,11 +560,16 @@ change — which is also what makes it the one file worth keeping a copy of acro
 **Deleting it resets every setting to the built-in defaults** (a fresh template regenerates on
 the next launch), and that is a perfectly good place to be.
 
-**Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press and hold both
-thumbsticks) and pick **Halo VR** in the overlay's left column (under LuaLoader). The menu also shows
+**Prefer menus?** Open the UEVR overlay (Insert on the keyboard, or press both
+thumbsticks). With the UEVR build that comes with the mod, one quick press of both thumbsticks opens it
+at once, and the next press closes it. Each press also recenters your view to the way you are looking.
+Both can be changed on the menu's **Controls** page, under **This menu**: hold the sticks to open it
+instead, or leave your view alone. With that build it opens on the **Halo VR** page. With any other
+UEVR, or if you have moved to another page, pick **Halo VR** at the bottom of the overlay's left
+column (under LuaLoader; if it isn't listed, tick **Show Advanced Options**). The menu also shows
 on your monitor while it is open, so you can use it there with the mouse and keyboard.
 
-- **Pages.** Quick setup (the settings most players change first), Comfort, Height and crouch,
+- **Pages.** Quick setup (the settings most players change first), Comfort, Height,
   Controls, Weapons, Manual reload, Crosshair and HUD, Vehicles, Calibration, Graphics and performance,
   Troubleshooting, Experimental and Support. Each page shows the settings players usually want, with
   a line of help under each, and keeps the fine tuning in a closed **Advanced settings** section at
@@ -490,10 +585,15 @@ on your monitor while it is open, so you can use it there with the mouse and key
   **Default**, **Seated** (roomscale and physical crouch off, view raised to Chief's height) or
   **Fewer gestures** (buttons instead of swing melee, holsters and manual reload, and the d-pad on
   the left stick while you hold right stick up, instead of reaching for your head). Change anything
-  and the menu says so, with **Undo changes**. Save your own as a preset: each is a file in the
-  profile's `data\Controls Presets` folder, so you can share it (copy your presets out before a fresh
-  install). A preset holds your controls only, never your calibration.
-- **Action buttons** (Controls page): put crouch, melee, reload, the older lens's zoom, equipment,
+  and the menu says so, with **Undo changes**. Choosing one of these three, or undoing back to it,
+  replaces your rebinds and gesture tuning but leaves your holster and belt spots where you put them.
+  Save your own as a preset: each is a file in the profile's `data\Controls Presets` folder, so you can
+  share it (copy your presets out before a fresh install). A preset holds your whole control scheme:
+  turning, roomscale, crouching and every button (all on the Controls page), the two-handed, zoom,
+  melee and holster settings (Weapons), your holster and belt spots, the manual reload switches and
+  vibration, and the vehicle seat controls. Never your calibration, crosshair or graphics. A saved
+  preset keeps the values you saved even when an update changes a default.
+- **Action buttons** (Controls page): put crouch, melee, reload, equipment,
   grenade or the d-pad shift on a button of your choice. Press **Rebind**, close the menu, then press
   the button: it records what your controller actually sends.
 - **Manual reload**: its switches and a few basics, then **Calibration**, numbered in the order you
@@ -503,8 +603,8 @@ on your monitor while it is open, so you can use it there with the mouse and key
 - **Calibration**: the calibration gestures as buttons, no keyboard needed. Arm one, close the
   menu (controllers don't reach the game while it's open), line your controller up, then **right
   trigger saves & finishes** or **left trigger saves & re-arms** for another pass. Triggers won't
-  fire your weapon while a calibration is armed. The older lens's placement is armed from here too,
-  and the resets back to the shipped fit are at the foot of the page.
+  fire your weapon while a calibration is armed. With the older lens in use, its placement is armed from
+  here too. The resets back to the shipped fit are at the foot of the page.
 - **Experimental**: early previews, every one off until you switch it on: a wrist HUD with the
   motion tracker, a grenade throw on grip release, ForceTube gunstock kicks, a vehicle seat camera
   and more, contributed by [blindcowboy24](https://github.com/blindcowboy24). They are works in
@@ -556,7 +656,7 @@ thing to suspect.
 | **Calibrate weapon pose** | **Pose-match** (grip) | Line your controller up with the frozen on-screen weapon, then save. This aligns the weapon's grip to how you actually hold your controller. |
 | **Calibrate weapon pose — THIS WEAPON only** | **Per-weapon pose** | The same gesture, stored as an adjustment for the weapon in your hands. Every other weapon keeps the global fit. |
 | **Calibrate weapon grip (off-centre handles)** | **Front handle** | Click it and the weapon freezes. Put your support hand where that weapon's front handle really is, then click **SAVE grip**. Only the two-handed hold changes. |
-| **Arm per-weapon scope trim** / **Arm BASE scope calibration** | **Lens placement** (the older lens, `scopeframe=0`) | The lens stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
+| **Place the zoom lens: this weapon only** / **every weapon** | **Lens placement** (the older lens; the buttons show with `scopeframe=0`) | The lens stays visible while either is armed. Hold `Delete`, move the lens to where you want it on the gun, then release. With the per-weapon trim armed it's stored for the weapon in your hands; otherwise it's stored for every weapon — including when you hold `Delete` without arming anything. |
 
 **Aim needs no calibration.** Shots follow the weapon's own barrel. If a particular weapon still
 shoots off its barrel for you, hold it steady where it should point and tap `Page Down` to capture
@@ -607,6 +707,22 @@ carrying your fit into the next release, which we recommend installing fresh
 ([Updating](#updating-install-every-release-fresh)); if the restored fit feels wrong on a new build,
 delete it and recapture rather than fighting it.
 
+## Reporting a problem
+
+The quickest way to send everything we need is one zip, made for you:
+
+- **In the launcher (preferred):** open the **Report a Problem** tab, say what went wrong, and press
+  **Create report**. This works even when the game will not start or never gets into VR.
+- **In VR, from the game:** open the UEVR overlay, pick **Halo VR**, then **Support** >
+  **Report a problem**.
+
+Both make the same zip in `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\reports\`: what you wrote,
+your logs and settings, and a short description of your PC, with your Windows user name, PC name
+and account numbers taken out. Nothing is sent anywhere. Post the zip in the
+[Flat2VR Discord thread](https://discord.com/channels/747967102895390741/1513840962546434158) or attach it to a
+[GitHub issue](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/issues), and say whether you play
+on Steam or the Microsoft Store / Game Pass.
+
 ## Known issues
 
 - **Sudden 3DoF (frozen hands) that recovers when you press something.** Three separate causes, all
@@ -648,16 +764,17 @@ delete it and recapture rather than fighting it.
   The vehicle cameras were developed on the Steam version and have not been tried on the Microsoft
   Store / Game Pass version: if vehicles misbehave there, `vehtp=0` gives the game's own camera and
   controls back, and please tell us.
-- **Injection sometimes fails even at the main menu.** It either hangs the game during injection, or
-  comes up rendering **only one eye** once a mission is entered.
-  **[Our UEVR build](#our-uevr-build-recommended), attached to each release, addresses the hang**, so
-  if you are on stock UEVR, switching to it is the first thing to try. Otherwise force-kill the
-  game, relaunch, and inject again — it's intermittent, and a retry normally works. As far as we
+- **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
+  **only one eye** once a mission is entered. **[Our UEVR build](#our-uevr-build-recommended), which
+  the launcher uses, addresses the hang**, so if you inject stock UEVR by hand, switching to it is the
+  first thing to try. Otherwise quit the game (the launcher's **Quit game**, or Task Manager) and
+  launch again — it's intermittent, and a retry normally works. If it keeps happening, tick **Wait
+  for the main menu before entering VR**. As far as we
   can tell this is a UEVR issue rather than a mod bug: the hang has been observed with the plugin
   removed from the profile entirely, and stereo rendering is UEVR's own hook, which this mod never
   touches.
-- Mid-mission injection is unreliable — expect rendering glitches or a hang. Always inject at the
-  main menu.
+- Putting the game into VR mid-mission is unreliable — expect rendering glitches or a hang. Enter VR
+  as the game starts (the launcher's default) or at the main menu.
 
 More in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
@@ -786,4 +903,6 @@ individual and shape of the end work.
 
 ### Support
 If you feel inclined to support me, please feel free to at:
-https://ko-fi.com/nitsujack
+- Patreon: https://patreon.com/cw/NitsuJack
+- Ko-fi: https://ko-fi.com/nitsujack
+- YouTube: https://youtube.com/@nitsujack7720

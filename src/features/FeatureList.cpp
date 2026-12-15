@@ -63,10 +63,15 @@ extern const FeatureHooks kSlideVrHooks;
 extern const FeatureHooks kPaletteWpnHooks;
 extern const FeatureHooks kAimBoreHooks;
 extern const FeatureHooks kAimReticuleStampHooks;
+extern const FeatureHooks kCameraOffsetHooks;
 extern const FeatureHooks kStabilityFixesHooks;
 extern const FeatureHooks kWorldScaleFollowHooks;
 extern const FeatureHooks kGrenadeGunHoldHooks;
 extern const FeatureHooks kHandSmoothHooks;
+extern const FeatureHooks kTpBodyHooks;
+extern const FeatureHooks kMenuScreenHooks;
+extern const FeatureHooks kMenuPointerHooks;
+void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double);   // TpBody.cpp
 
 namespace {
 
@@ -89,11 +94,15 @@ const FeatureHooks* const kFeatureListStorage[] = {
     &kPaletteWpnHooks,
     &kAimBoreHooks,
     &kAimReticuleStampHooks,
+    &kCameraOffsetHooks,
     &kStabilityFixesHooks,
     &kWorldScaleFollowHooks,
     &kGrenadeGunHoldHooks,
     // handsmooth after palettewpn: its pose_latched slot must answer only when the latch did not.
     &kHandSmoothHooks,
+    &kTpBodyHooks,
+    &kMenuScreenHooks,
+    &kMenuPointerHooks,
     nullptr,   // end marker: keeps the array non-empty in a build with every feature folder removed
 };
 // The tables, without the end marker. A span, so a build with no feature at all still compiles and every
@@ -452,7 +461,7 @@ unsigned short features_steal_dead_mask() { return stability_steal_dead_mask(); 
 // "mounted" for the rest of the session and stand the steal down for good. Inactive service = not
 // mounted = his line behaves exactly as it does with every feature of ours off.
 bool features_holster_steal_mounted() {
-    return service_active(SVC_UNIT_STATE) && g_unit_mounted.load(std::memory_order_relaxed);
+    return service_active(SVC_UNIT_STATE) && unit_seated();
 }
 void features_stick_mode_want(bool want) { stability_stick_mode_want(want); }
 bool features_stick_exit_after_death() { return stability_stick_exit_after_death(); }
@@ -784,6 +793,7 @@ void features_stereo_post_eye_late(int index) {
 }
 void features_stereo_post_view(int index, float world_to_meters, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double) {
     driver_probe_post_view(index, world_to_meters, position, rotation, is_double);
+    { SlotTimer st_(&kTpBodyHooks, PROBE_LANE_RENDER); tpbody_post_view(index, position, rotation, is_double); }
 }
 void features_rig_weapon_target(bool valid, const Vec3& off_world_cm, const Quat& q_mesh) {
     driver_probe_note_intent_parent(valid, off_world_cm, q_mesh);

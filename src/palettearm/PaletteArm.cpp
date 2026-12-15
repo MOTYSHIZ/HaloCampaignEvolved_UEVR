@@ -9,6 +9,7 @@
 #include "PoseLibrary.hpp"      // frames of the game's own reloads a hold or a rack grip is chosen from
 #include "TwoHand.hpp"
 #include "features/hooks/PaletteArmHooks.hpp"
+#include "features/tpbody/TpBody.hpp"   // tpbody_neck_pivot_active(): the shoulders hang off the neck
 
 #include "../addrcascade/AddressCascade.hpp"
 #include "../ArmDriver.hpp"
@@ -1365,6 +1366,26 @@ void hand_rec_frame(const pa::PaletteAccess& access) {
 #endif
 }
 
+// What the last live solve was made from, for palettearm_solve_note. Odd = being written.
+std::atomic<std::uint32_t> s_solve_seq{0};
+constexpr int kSolveNote = 15;
+// origin xyz, recentre rotation xyzw, UE cm per metre (0 = not hung on the origin), aim hand xyz, support hand xyz, support ok
+std::atomic<float> s_solve_org[kSolveNote]{};
+std::atomic<long long> s_solve_ticks{0};   // when: a solve that stopped must not be carried on from
+
+void note_solve_origin(const TrackingSnapshot& t, bool anchored, float wscale) {
+    const float v[kSolveNote] = {t.standing_origin.x, t.standing_origin.y, t.standing_origin.z,
+                                 t.stage_rotation.x, t.stage_rotation.y, t.stage_rotation.z, t.stage_rotation.w,
+                                 anchored ? wscale * 100.0f : 0.0f,
+                                 t.aim_grip_position.x, t.aim_grip_position.y, t.aim_grip_position.z,
+                                 t.support_grip_position.x, t.support_grip_position.y, t.support_grip_position.z,
+                                 t.support_valid ? 1.0f : 0.0f};
+    s_solve_seq.fetch_add(1, std::memory_order_acq_rel);
+    for (int i = 0; i < kSolveNote; ++i) s_solve_org[i].store(v[i], std::memory_order_relaxed);
+    s_solve_ticks.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+    s_solve_seq.fetch_add(1, std::memory_order_release);
+}
+
 bool drive_palette(const pa::PaletteAccess& access) {
     if (!s_tracking_ready.load(std::memory_order_acquire)) {
         s_drive_stage = "no tracking snapshot"; return false;
@@ -1586,6 +1607,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
     //
     // Capped: a runtime with no real standing origin would otherwise fling the body across the map.
     pa::Vec3 body_shift{};
+    bool body_anchored = false;
     if (g_cfg.pa_body_anchor != 0 && tracking.origin_valid) {
         const pa::Vec3 d{tracking.hmd_position.x - tracking.standing_origin.x,
                          tracking.hmd_position.y - tracking.standing_origin.y,
@@ -1593,6 +1615,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
         const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
         if (std::isfinite(len) && len < 3.0f) {
             body_shift = xr_to_blam(pa::rotate(composition, d)) * wscale / pa::kMetresPerBlamUnit;
+            body_anchored = true;
         }
     }
 
@@ -1678,12 +1701,23 @@ bool drive_palette(const pa::PaletteAccess& access) {
     // used for EVERYTHING. It is a rotation, so it is used as the torso basis directly rather than
     // flattened (flattening is what threw the pitch term away).
     pa::Mat3 stage_source = root_basis;      // the BODY-BASE frame: aim removed, NO head/hands yaw
+    // tpbody's chest fit is on (tpbodyneck): the shoulders hang off the neck, below.
+    const bool neck_pivot = ::halo::tpbody_neck_pivot_active();
     bool     have_stage_source = false;
     if (g_cfg.pa_torso_frame == 6 || g_cfg.pa_torso_frame == 7) {
         float yaw_head = 0.0f;
         bool  have_head = false;
         if (pa::valid_basis(head_basis)) {
             yaw_head = std::atan2(head_basis.forward.y, head_basis.forward.x);
+            if (neck_pivot) {
+                // Looking straight down the forward vector has no horizontal part left and its yaw is noise
+                // (or flips 180). Mixing in the head's up by the pitch gives the level forward at every pitch:
+                // f_level = fwd * up.z - up * fwd.z (the same construction as the holsters' torso leash).
+                const pa::Vec3& f = head_basis.forward;
+                const pa::Vec3& u = head_basis.up;
+                const float lx = f.x * u.z - u.x * f.z, ly = f.y * u.z - u.y * f.z;
+                if (lx * lx + ly * ly > 1e-6f) yaw_head = std::atan2(ly, lx);
+            }
             have_head = true;
         }
 
@@ -1792,6 +1826,39 @@ bool drive_palette(const pa::PaletteAccess& access) {
         s_drive_stage = "torso basis invalid";
         return false;
     }
+    // THE NECK PIVOT (only while tpbody fits its chest to these shoulders, tpbodyneck=1). The shoulders hang a fixed
+    // offset below the EYES; the eyes swing ~20 cm forward and down about the neck when you nod, and the shoulders,
+    // and the third-person chest fitted to them, went with them. The anchor becomes a neck point -- the eye moved
+    // back and down by holsterneckback / holsterneckdown in the HEAD's frame -- lifted back by the same amounts in
+    // the BODY's frame, so a level head lands exactly where it always did and only rotation about the neck changes
+    // anything (the holsters' construction). Both terms are expressed in the torso basis the shoulders hang off.
+    pa::Vec3 neck_shift{0.0f, 0.0f, 0.0f};
+    if (neck_pivot && pa::valid_basis(head_basis)) {
+        const pa::Vec3& f = head_basis.forward;
+        const pa::Vec3& u = head_basis.up;
+        pa::Vec3 lf{f.x * u.z - u.x * f.z, f.y * u.z - u.y * f.z, 0.0f};   // the head's level forward
+        const float ll = pa::length(lf);
+        if (ll > 1e-3f) {
+            lf = lf / ll;
+            const pa::Vec3 lleft{-lf.y, lf.x, 0.0f};
+            const float nd = g_cfg.holster_neck_down * wscale / pa::kMetresPerBlamUnit;
+            const float nb = g_cfg.holster_neck_back * wscale / pa::kMetresPerBlamUnit;
+            const pa::Vec3 eye_to_neck = f * (-nb) + u * (-nd);   // back and down in the head's frame
+            if (have_stage_source) {
+                // The head's frame is a stage-frame quantity: map it through the stage basis, which is right
+                // whatever way the torso faces (torso_basis carries the head/hands yaw blend on top).
+                const pa::Vec3 lift = lf * nb + pa::Vec3{0.0f, 0.0f, nd};
+                neck_shift = pa::transform_vector(stage_source, eye_to_neck + lift);
+            } else {
+                // No stage frame (torso modes 0-5): the torso basis, exact while the torso faces where the head does.
+                const pa::Vec3 local{pa::dot(eye_to_neck, lf) + nb, pa::dot(eye_to_neck, lleft), eye_to_neck.z + nd};
+                neck_shift = pa::transform_vector(torso_basis, local);
+            }
+            if (!(std::isfinite(neck_shift.x) && std::isfinite(neck_shift.y) && std::isfinite(neck_shift.z)))
+                neck_shift = {0.0f, 0.0f, 0.0f};
+        }
+    }
+
     // Where the HAND TARGETS live. The shoulders hang off the head-facing torso; the hands do not:
     // their offsets and orientations are stage-frame quantities already (see s_target_head).
     pa::Mat3 stage_basis = torso_basis;
@@ -2990,7 +3057,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
             pa::apply_rigid_delta(access.palette, plan.arm->shoulder_subtree,
                                   plan.arm->shoulder_count, torso_basis, chest_pivot);
         } else if (!pa::anchor_shoulder_to_torso(access.palette, *plan.arm, torso_basis,
-                                                 root_position + body_shift,
+                                                 root_position + body_shift + neck_shift,
                                                  plan.left_side, tuning_w)) {
             HALO_VR_DEV_ONLY(if (!plan.is_aim) ++s_bail[6];);
             continue;
@@ -3888,6 +3955,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                                         s_tracking.hmd_position, s_tracking.aim_grip_position, s_tracking.aim_grip_rotation,
                                         tracking.hmd_position, tracking.support_grip_position, tracking.support_grip_rotation,
                                         tracking.support_valid});
+    if (!access.is_capture_bank) note_solve_origin(tracking, body_anchored, wscale);
     s_drive_stage = "DRIVING";
     s_drive_ok.fetch_add(1, std::memory_order_relaxed);
     return true;
@@ -4455,6 +4523,36 @@ std::atomic<uint32_t> g_pa_torso_seq{0};
 // the torso frame and rotating each authored arm about it (pancreations' armRoot o unmod through
 // the hierarchy) does reach both rendered shoulders (node 4), but the translation anchor already
 // does the job. -1 = off.
+void palettearm_shoulder_offsets(float* back_m, float* down_m, float* lateral_m) {
+    *back_m = s_arm_tuning.shoulder_back_m;
+    *down_m = s_arm_tuning.shoulder_down_m;
+    *lateral_m = s_arm_tuning.shoulder_lateral_m;
+}
+
+bool palettearm_solve_note(SolveNote* out) {
+    const long long t = s_solve_ticks.load(std::memory_order_acquire);
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    if (t == 0 || std::chrono::duration<float>(std::chrono::steady_clock::duration(now - t)).count() > 0.25f) return false;
+    float v[kSolveNote];
+    for (int tries = 0; tries < 4; ++tries) {
+        const std::uint32_t a = s_solve_seq.load(std::memory_order_acquire);
+        if (a == 0) return false;
+        if (a & 1u) continue;
+        for (int i = 0; i < kSolveNote; ++i) v[i] = s_solve_org[i].load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (s_solve_seq.load(std::memory_order_relaxed) != a) continue;
+        if (!(v[7] > 0.0f)) return false;
+        out->origin = Vec3{v[0], v[1], v[2]};
+        out->stage = Quat{v[3], v[4], v[5], v[6]};
+        out->cm = v[7];
+        out->aim = Vec3{v[8], v[9], v[10]};
+        out->support = Vec3{v[11], v[12], v[13]};
+        out->support_ok = v[14] > 0.5f;
+        return true;
+    }
+    return false;
+}
+
 bool palettearm_parse_key(const char* key, double v) {
     if      (_stricmp(key, "pashoulderback")  == 0) s_arm_tuning.shoulder_back_m      = (float)v;
     else if (_stricmp(key, "pachest")         == 0) s_pa_chest_node                   = (int)v;

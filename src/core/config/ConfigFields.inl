@@ -157,7 +157,8 @@
     // your view would reach the character's standing eye less heightleash, clamped to 0.5-0.85 of your
     // height. 0.8 since 2026-09-27, canonized from the author's headset settings (AUTO was the default
     // for a few hours before that; a fixed 0.5 was too deep). With heightleash 10 below, 0.8 is the
-    // value that felt smooth in the first headset test.
+    // value that felt smooth in the first headset test. Either way the line rises by what heightcap takes
+    // off the view, up to 0.85 (pc_line), so the cap does not lengthen the duck before he crouches.
     float height_crouch_frac = 0.8f;
     float height_crouch_band = 0.05f; // heightcrouchband (cm): how far above the line you stand back up (hysteresis)
     // STICK CROUCH SHOWS IN THE VIEW (HeightCal.cpp): from a stick crouch press until the character is
@@ -171,6 +172,12 @@
     // cm. It rides the camera: when the character crouches, the limit drops with him. 10 by default
     // since 2026-09-27, canonized from the author's headset settings.
     float height_leash = 10.0f;       // heightleash (UE cm): -1 off, 0 never below the character's eye
+    // THE CAP ABOVE THE CHARACTER'S EYE (HeightCal.cpp): the most the view may rise above the game
+    // camera. Your real height times the world scale puts most players above Chief's eye (~1.44 m of
+    // eye height maps to his ~189 cm at 1.312). A fixed offset sized from your measured standing height (physical
+    // crouch's reference), so the head still moves the view 1:1; a per-tick cap only until that height exists.
+    // 0 = standing straight puts you at his eye.
+    float height_cap = 0.0f;          // heightcap (UE cm): -1 off, 0 never above the character's eye
     // HEAD BLOCK: STABLE since 2026-09-27 (with roomscale), and it matters more now that hmdleash is off
     // by default -- it is what keeps your head out of a wall your body cannot follow it through.
     int   head_block         = 1;      // headblock: 0 off, 1 line trace, 2 sphere sweep, 3 lean limit (no trace)
@@ -1354,6 +1361,118 @@
     // the LEFT hand's A-face action is down, grenade_code is stripped from the pad (measured: left
     // X arrives as 0x2000 and the game throws on it). The raw code is logged the first time.
     int   grenade_swallow = 0;
+    // tpbody: the third-person body as the VR body below the neck (features/tpbody/TpBody.hpp). The game's
+    // own first-person body is a legs stub with no chest; this shows the third-person mesh instead, with
+    // its head and arms hidden, and hides the stub. tpbodyaimfwdoffset moves it forward along the biped's facing
+    // (which turns with the aim, not the head), UE cm; tpbodyshadow 0 = your shadow is the game's own:
+    // Chief whole, in the game's pose, turned with the aim; the shown body casts none. 1 = it casts too. With 0 and 1
+    // the gun shadow is the game's own, and on missions where the game makes none the gun in your hand casts. 2 = your shadow
+    // comes from what you see: the shown body, the first-person arms and the invisible helmet cast, and the game's
+    // shadow body stops. tpbodyshell 1 = the body's own shield shell is shown, so the overshield covers it.
+    int   tp_body = 1;
+    float tp_body_aim_fwd_offset = 0.0f;
+    int   tp_body_shadow = 0;
+    // tpbodyhelmetback / tpbodyhelmetdown: the middle of the helmet that casts your head's shadow (tpbodyshadow=2), UE cm
+    // behind and below your eyes, along the head. The game seats it 15 forward of and 14 above the chest's neck joint;
+    // with the chest fitted to you that joint is about 26 behind and 16 below the eyes, so the game's seat is about 11 behind
+    // and 2 below; the defaults sit a little deeper. Further forward or higher shows a long bare neck, like a hat on it.
+    float tp_body_helmet_back = 14.0f;
+    float tp_body_helmet_down = 4.0f;
+    int   tp_body_shell = 1;
+    // tpbodyik 1 = the shown body's chest is turned and moved each frame so its shoulders meet the IK arms'
+    // (no arms: the game's pose). tpbodyikmax: past this many UE cm of move beyond the spine's bend (into the
+    // waist and pelvis) the fit fades out, over tpbodyikfade more cm, instead of switching off.
+    int   tp_body_ik = 1;
+    float tp_body_ik_max = 50.0f;
+    float tp_body_ik_fade = 20.0f;
+    // How much of the fit to take against the game's animation, 0..1: tpbodyikrot the chest's turn, tpbodyikpos
+    // its move (bend, waist, pelvis). tpbodyikturn: the most the chest turns away from the animation's, degrees.
+    // tpbodyiksmooth: the time constant smoothing the turn, seconds (0 = none).
+    float tp_body_ik_rot = 1.0f;
+    float tp_body_ik_pos = 1.0f;
+    float tp_body_ik_turn = 75.0f;
+    float tp_body_ik_smooth = 0.05f;
+    // tpbodyneck 1 = while the chest is fitted, the first-person shoulders hang off a NECK point (holsterneckdown /
+    // holsterneckback, as the holsters do) rather than the eyes, and their facing is taken from the head without
+    // the straight-down flip: nodding no longer swings the shoulders, and with them the chest, forward and down.
+    int   tp_body_neck = 1;
+    // tpbodyyaw 1 = while the chest is fitted, the whole shown body (legs too) faces where your HEAD faces, not
+    // where the gun aims: render only, the game's biped and its aim are untouched (co-op safe). A torso leash:
+    // inside tpbodyyawdead degrees a glance turns only the chest; past it the body is dragged along; while you
+    // move it eases onto the head with time constant tpbodyyawcatch seconds.
+    int   tp_body_yaw = 1;
+    float tp_body_yaw_dead = 35.0f;
+    float tp_body_yaw_catch = 0.5f;
+    // tpbodyiksmoothpos: the time constant smoothing the pelvis and legs, seconds. The chest is never late: it stays on you.
+    float tp_body_ik_smooth_pos = 0.08f;
+    // tpbodyfeet 1 = while the body stands, each foot stays planted and steps on its own (lifted, tpbodyfeettime
+    // seconds) once the body's facing (the head's) turns past tpbodyfeetturn degrees or its place drifts past
+    // tpbodyfeetstep cm; hip and knee bend to reach. Above tpbodyfeetwalk cm/s the game's walking legs take over.
+    // Render only: the game's turn-in-place (triggered by the aim) and roomscale's small walks no longer move the feet.
+    int   tp_body_feet = 1;
+    float tp_body_feet_step = 12.0f;
+    float tp_body_feet_turn = 30.0f;
+    float tp_body_feet_time = 0.25f;
+    float tp_body_feet_lift = 6.0f;
+    float tp_body_feet_walk = 50.0f;
+    // While tpbody is on, roomscale starts walking only once the head is tpbodyroomstart ROOM metres off the body
+    // (instead of roomscaledead), and ramps its speed in over tpbodyroomease seconds. Both 0 = roomscale as shipped.
+    float tp_body_room_start = 0.01f;
+    float tp_body_room_ease = 0.3f;
+    // tpbodytgt: the chest meets shoulders built from the rendered head (1) -- Player IK's own shoulder offsets and neck
+    // pivot, but not its clavicle slide, which pulls one shoulder up to paclavicle toward an out-of-reach hand -- or the
+    // first-person arms' shoulders as their last palette build left them (0, as before).
+    int   tp_body_tgt = 1;
+    // tpbodyrender: once per rendered frame, carry the shown body by how far the eye moved since the tick fitted the
+    // pose (the two clocks). 0 = the tick's placement only.
+    int   tp_body_render = 1;
+    // Whether a cfg file sets tpbodyhidebelow and tpbodybehindheadcrouch: the player's value then stands where the body
+    // would pick another for want of the crouched clips (tpbody::crouch_view). Reset with everything else on a reload.
+    bool  tp_body_hide_below_set = false;
+    bool  tp_body_behind_head_crouch_set = false;
+    // tpbodytgtfwd: the head-built shoulders moved forward along the head's level forward, room metres. The arms hang
+    // their shoulders from the first-person model's root, not from the eye: measured 12-14 UE cm in front of the eye at
+    // world scale 1.312 (2026-12-08, standing, no shoulder slide), so 0.10 puts the chest where the arms start; the default sits a little behind the eye instead.
+    float tp_body_tgt_fwd = -0.02f;
+    // tpbodyikkeep: keep the capped chest turn and lean on the side they were on last frame. Past a cap, the fit is cut
+    // back along the shortest arc, and that arc changes sides when the wanted rotation passes half a turn, so the chest
+    // would jump across the cap in one frame. A guard: not seen to fire in normal walking. 0 = the shortest arc always.
+    int   tp_body_ik_keep = 1;
+    // tpbodyhidebelow: while the view is this low over the biped (eye height above its actor location, UE cm), the game's
+    // own first-person legs come back and the third-person body hides; it shows again 10 cm higher. 0 = never. The
+    // crouched animation is too far from the head-built chest for the fit (a pop into the view every stride while
+    // crouch-walking), and a crouched player looks at the legs, not the chest. Measured on Steam at world
+    // scale 1.312: crouched 115-120, standing 150-210.
+    float tp_body_hide_below = 0.0f;
+    // tpbodybehindhead: how much further behind your head the pelvis and legs sit, real cm (scaled by world scale),
+    // along the body's head-leashed facing; negative brings them forward. The chest still meets the arms.
+    float tp_body_behind_head = 10.0f;
+    // tpbodybehindheadcrouch: while crouched low enough for the game's first-person legs (tpbodyhidebelow), how far back
+    // those legs sit, real cm (scaled by world scale), along the camera pawn's forward. They hang on the pawn, not on
+    // our body, so tpbodybehindhead never moves them. 0 = where the game puts them. With tpbodyhidebelow=0 (no swap) it
+    // places the third-person body instead, blended in from tpbodybehindhead as the eye goes down.
+    float tp_body_behind_head_crouch = 40.0f;
+    // tpbodyclips: 1 = the legs play the game's own third-person clips, chosen by the body's velocity in its
+    // head-leashed frame, not the aim's. They are read from the player's installed game once a session; if they cannot
+    // be read, the game's own legs stay. 2 (dev builds) = from halo_vr_tplegs2_dev.bin in the profile. 0 = the game's legs.
+    int   tp_body_clips = 1;
+    // tpbodygauge (DEV BUILDS ONLY): 1 = measure where the shown chest and feet sit against the eye on every rendered
+    // frame, log a summary every 10 s and append the frames to data\tpbody_jitter.csv. Costs about a sixth of the
+    // body's frame work, and a few ms on the game thread at each write.
+    int   tp_body_gauge = 0;
+    // tpbodylegs: 1 = the body down to the feet; 0 = from the pelvis up. The legs play the game's walk, which follows
+    // the aim, not the head (a sidestep when the gun points sideways, a turn in place when it sweeps).
+    int   tp_body_legs = 1;
+    // tpbodyiklean: how far the upper body may tilt from upright to reach the arms, degrees; tpbodyikwaist: how far
+    // the spine's base may move off the pelvis, cm. Past both, the pelvis and legs move.
+    float tp_body_ik_lean = 45.0f;
+    float tp_body_ik_waist = 8.0f;
+    // tpbodyikstretch: how far the waist may also stretch straight UP, cm, so a head carried higher than the body's
+    // (a tall player) keeps the chest on the arms instead of fading the fit out. 0 = fade as before.
+    float tp_body_ik_stretch = 60.0f;
+    // tpbodyturnat (with tpbodyclips): standing or crouched, the feet step round to face the head once it is
+    // this many degrees from where they face.
+    float tp_body_turn_at = 50.0f;
     // worldscalefollow: rig_scale follows UEVR's VR_WorldScale (100 x it), so the arms and the weapon
     // carry match the world UEVR draws. See features/worldscalefollow/WorldScaleFollow.hpp.
     int   world_scale_follow = 0;
@@ -1449,6 +1568,9 @@
     // to decide whether a vehicle exposes a weapon aim distinct from the chase-camera value.
     // Read-only. See docs\VEHICLE_AIM_DECOUPLE_PROBE.md.
     bool  veh_probe = false;
+    // A PRESS FOR THE TEST RIG (dev, vehpadtest). The simulated headset has no stick click. Each new value presses
+    // its low 16 bits (XInput mask) for 150 ms where the physical buttons are read; the high bits only make it new.
+    int   veh_pad_test = 0;
     // VEHICLE PARTS LISTING (dev, vehmeshdump). Seated + dev build only: lists every part of the vehicle you
     // sit in when you get in -- class, name, mesh, where it hangs, shown or not -- and watches them while you
     // ride, logging a part that appears, goes, shows, hides or changes mesh (a damage state) and writing the
@@ -1499,6 +1621,9 @@
     // aim can only run parallel to the hand -- right at infinity, off by the game camera's offset over the
     // range at any real distance. A tank engages well past 100 m, so reach them as hits.
     float veh_aim_far = 100000.0f;
+    // vehaimships: the Seraph's guns cross your line at the ship or turret you point at (VehTargets.hpp). 0 = only
+    // at what the trace hits, else at 300 m.
+    bool  veh_aim_ships = true;
     // vehcamreadout: 1 = a short readout on the text panel whenever the vehicle camera changes (you get
     // in, step with left Y / X, or the camera file is saved): the vehicle, the camera's number and name,
     // its tethering mode, and its settings -- the rotation tracking in yellow. Placed and timed by the xrtext* defaults below.
@@ -1531,6 +1656,9 @@
     // the game's, as before. Only while our vehicle cameras run (vehtp), since that is when left Y is taken
     // and how the seat is known; a trigger held as you sit down does nothing until it has been let go.
     int   veh_pass_swap = 1;
+    // THE SERAPH'S WEAPON SWITCH (vehweaponswitch): on the right stick click, where the Banshee drops its bomb,
+    // with left Y left to the cameras. False = left Y and the click are the game's own. Same pad bit as above.
+    bool  veh_weapon_switch = true;
     // vehpassswapmask: the pad bit the game's SWITCH WEAPON is on -- 0x8000, XInput's Y, which is how left
     // Y reaches the game (Plugin.cpp's head-tap pause reads the same bit). Dev key.
     int   veh_pass_swap_mask = 0x8000;

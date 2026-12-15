@@ -2,6 +2,7 @@
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hooks: key-seen note, tier apply, menu publish
 #include "features/hooks/ConfigHooks.hpp"
 #include "features/supportlinks/SupportLinks.hpp"   // `open:<name>` menu command: the Support page links
+#include "features/report/Report.hpp"               // `report:` menu commands: Support > Report a problem
 #include "Math.hpp"
 // wpn_calib_load(): captured per-weapon deltas are a third source feeding the same table.
 #include "WeaponCalib.hpp"
@@ -170,6 +171,7 @@ static bool parse_scope_key(const char* key, double v) {
     else if (_stricmp(key, "cutscenesize") == 0) g_cfg.cutscene_size   = clampf((float)v, 0.25f, 1.5f);
     else if (_stricmp(key, "cutsceneup")   == 0) g_cfg.cutscene_up     = clampf((float)v, -100.0f, 100.0f);
     else if (_stricmp(key, "cutscenepitch")== 0) g_cfg.cutscene_pitch  = clampf((float)v, -34.0f, 34.0f);
+    else if (_stricmp(key, "cutscenestay") == 0) g_cfg.cutscene_stay   = (v != 0.0) ? 1 : 0;
     else if (_stricmp(key, "cutscenedump") == 0) g_cfg.cutscene_dump   = (int)v;
     else if (_stricmp(key, "switchtiming") == 0) g_cfg.switch_timing   = (int)clampf((float)v, 0.0f, 2.0f);
     else if (_stricmp(key, "diaglog") == 0)      g_cfg.diag_log        = (int)v;
@@ -385,7 +387,7 @@ char g_bind_capture_key[32] = {0};
 // cannot inject an arbitrary key into the player's cfg and leave them with a file whose stray
 // line survives every update and never does anything.
 static const char* const BIND_KEYS[] = {
-    "bindcrouch", "bindmelee", "bindreload", "bindscope", "binddpadshift", "bindequip",
+    "bindcrouch", "bindmelee", "bindreload", "bindscope", "binddpadshift", "bindequip", "bindgswitch",
     "mapfrom", "mapto", "maprstickdown", "maprstickup", "mapmenuback", "grenadefrom", "grenadeaction",
     "rgripmask",
 };
@@ -557,6 +559,8 @@ int menu_bridge_tick() {
             if (features_menu_command(line)) { ++applied; continue; }
             // `open:<name>`: a Support page link. Only the compiled list in SupportLinks.cpp opens.
             if (support_links_menu_command(line)) { ++applied; continue; }
+            // `report:create` / `report:open`: pack the logs and settings into one file for a problem report.
+            if (report_menu_command(line, g_user_cfg_path)) { ++applied; continue; }
             if (line == "calibreset:all")  { DeleteFileA(g_calib_path); ++applied; continue; }
             if (line == "calibreset:pose") { strip_calib_keys(POSE_CALIB_KEYS, _countof(POSE_CALIB_KEYS)); ++applied; continue; }
             if (line == "calibreset:aim")  { strip_calib_keys(AIM_CALIB_KEYS,  _countof(AIM_CALIB_KEYS));  ++applied; continue; }
@@ -828,6 +832,7 @@ static bool parse_viewfix_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "cullfix")    == 0) { g_cfg.cull_fix    = (v != 0.0); return true; }
     if (_stricmp(key, "cullhead")   == 0) { g_cfg.cull_head   = (v != 0.0); return true; }
     if (_stricmp(key, "fxcullfix")  == 0) { g_cfg.fx_cull_fix = (v != 0.0); return true; }
+    if (_stricmp(key, "lumensoftware") == 0) { g_cfg.lumen_software = (v != 0.0); return true; }
     if (_stricmp(key, "culldist")   == 0) { g_cfg.cull_dist   = clampf((float)v, 10000.0f, 100000000.0f); return true; }
     if (_stricmp(key, "headcull")    == 0) { g_cfg.head_cull     = (v != 0.0); return true; }
     if (_stricmp(key, "headcullobj") == 0) { g_cfg.head_cull_obj = (v != 0.0); return true; }
@@ -1535,6 +1540,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "bindreload")     == 0) { g_cfg.bind_reload     = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "bindscope")      == 0) { g_cfg.bind_scope      = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "bindequip")      == 0) { g_cfg.bind_equip      = (int)strtol(val, nullptr, 0); return true; }
+    if (_stricmp(key, "bindgswitch")    == 0) { g_cfg.bind_gswitch    = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "binddpadshift")  == 0) { g_cfg.bind_dpad_shift = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "bindcapturems")  == 0) { g_cfg.bind_capture_ms = (int)clampf((float)v, 2000.0f, 120000.0f); return true; }
     if (_stricmp(key, "bonedump")       == 0) { g_cfg.bone_dump      = (v != 0.0); return true; }
@@ -1601,6 +1607,8 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "paworld")        == 0) { g_cfg.pa_world_probe = (v != 0.0); return true; }
     if (_stricmp(key, "pameshdown")     == 0) { g_cfg.pa_mesh_standdown = (v != 0.0); return true; }
     if (_stricmp(key, "pameshbody")     == 0) { g_cfg.pa_mesh_body = (v != 0.0); return true; }
+    if (_stricmp(key, "paorigincarry")  == 0) { g_cfg.pa_origin_carry = (v != 0.0); return true; }
+    if (_stricmp(key, "pahandcarry")    == 0) { g_cfg.pa_hand_carry = (v != 0.0); return true; }
     if (_stricmp(key, "pawpnrig")       == 0) { g_cfg.pa_wpn_rig = (v != 0.0); return true; }
     if (_stricmp(key, "pahandgun")      == 0) { g_cfg.pa_hand_on_gun = (v != 0.0); return true; }
     if (_stricmp(key, "paworldraw")     == 0) { g_cfg.pa_world_raw = (int)v; return true; }
@@ -1642,6 +1650,7 @@ static bool parse_melee_key(const char* key, const char* val, double v) {
     // it. Config.hpp carries the measurement and the ordering argument.
     if (_stricmp(key, "rgripmask")     == 0) { g_cfg.rgrip_mask      = (int)strtol(val, nullptr, 0); return true; }
     if (_stricmp(key, "rgripswallow")  == 0) { g_cfg.rgrip_swallow   = (v != 0.0); return true; }
+    if (_stricmp(key, "deadgripswitch") == 0) { g_cfg.dead_grip_switch = (v != 0.0); return true; }
     // And one for the grab guide, same reasoning again -- it owns its own keys next to the code
     // that reads them, and this stays a flat link rather than another rung on the else-if chain.
     if (interact_line_parse_key(key, v, val)) { return true; }
