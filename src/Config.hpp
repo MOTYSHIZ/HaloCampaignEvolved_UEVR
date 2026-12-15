@@ -1459,6 +1459,10 @@ struct Config {
     // culling on the weapon flash effect type (ViewFix.cpp fx_cull_fix_tick); 0 = stock, restored live.
     bool  fx_cull_fix = true;
 
+    // SOFTWARE LUMEN (lumensoftware, LumenSoftware.cpp). 1 = the lighting traces in software instead of on
+    // the GPU's ray-tracing hardware: 20-23% less GPU work measured, cooler bounced light. Live, on change only.
+    bool  lumen_software = false;
+
     // REFUTED 2026-08-15, kept for the record: the UE-side relevancy terms (ByUEVisibility,
     // CheckUELastRenderedTime) are registered cvars and the writes land, but restart-disciplined
     // in-headset testing showed they govern NEITHER the cull (bodies still culled with

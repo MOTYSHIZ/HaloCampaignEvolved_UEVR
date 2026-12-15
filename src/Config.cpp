@@ -832,6 +832,7 @@ static bool parse_viewfix_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "cullfix")    == 0) { g_cfg.cull_fix    = (v != 0.0); return true; }
     if (_stricmp(key, "cullhead")   == 0) { g_cfg.cull_head   = (v != 0.0); return true; }
     if (_stricmp(key, "fxcullfix")  == 0) { g_cfg.fx_cull_fix = (v != 0.0); return true; }
+    if (_stricmp(key, "lumensoftware") == 0) { g_cfg.lumen_software = (v != 0.0); return true; }
     if (_stricmp(key, "culldist")   == 0) { g_cfg.cull_dist   = clampf((float)v, 10000.0f, 100000000.0f); return true; }
     if (_stricmp(key, "headcull")    == 0) { g_cfg.head_cull     = (v != 0.0); return true; }
     if (_stricmp(key, "headcullobj") == 0) { g_cfg.head_cull_obj = (v != 0.0); return true; }

@@ -1720,6 +1720,12 @@
 # back off takes a game restart to restore the game's own distance.
 #cullfix=0
 #culldist=40000
+#
+# lumensoftware=1 lights the game without your graphics card's ray-tracing hardware. In our test
+# it took about 20 percent less graphics work, the biggest saving of any single setting. The cost
+# is colour: light bounced off walls comes out cooler and a little darker. Takes effect live;
+# switching it makes the game pause for a moment.
+#lumensoftware=0
 
 # ===================================== SUPPORT DIAGNOSTICS ======================================
 # Leave these at their defaults unless troubleshooting asks for them.

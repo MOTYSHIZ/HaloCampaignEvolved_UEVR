@@ -368,6 +368,7 @@ local HINTS = {
     -- The author's released features in his own sections.
     xrlayer        = { t = "bool", needs = { "aimreticule" } },
     cullfix        = { t = "bool" },
+    lumensoftware  = { t = "bool" },
     -- The parser's own range (10000..1e8, Config.cpp): below 10000 it clamped silently while the row
     -- kept showing the written value, and a documented 9999999 was pulled down to the old 200000 cap.
     culldist       = { t = "slider", min = 3000, max = 200000, int = true, needs = { "cullfix" } },
@@ -401,6 +402,7 @@ local LABELS = {
     hudhide = "Hide the flat crosshair", aimmesh = "Show a ring", aimmeshscale = "Ring size",
     aimmeshcr = "Ring red", aimmeshcg = "Ring green", aimmeshcb = "Ring blue", aimtexfile = "Ring image file",
     cullfix = "Keep distant objects drawn", culldist = "Draw distance", perflog = "Record performance",
+    lumensoftware = "Faster lighting (software Lumen)",
     rigfast = "Fast weapon tracking",
     scoperes = "Lens sharpness", scopelenslumen = "Lens lighting",
     scopehold = "Hold the trigger to zoom (off: tap to open, tap to close)", armhidemode = "Hiding method", armhideall = "Hide on every body part",
@@ -579,6 +581,7 @@ local MORE_LABELS = {
     heightcrouchfrac = "Crouch line (share of your height; 0 = automatic)",
     vehaim = "Aim vehicles with your hand", vehtp = "Vehicle cameras", vehstick = "Right stick in a vehicle",
     vehorbitrate = "View turn speed in vehicles", cullfix = "Keep distant objects drawn", culldist = "Draw distance (cm)",
+    lumensoftware = "Faster lighting (software Lumen)",
     xrtext = "Text notes in front of you", xrtextscale = "Note text size",
     xrtextdist = "Note distance (cm)", xrtextup = "Note height (cm)", xrtextright = "Note sideways (cm)",
     xrtextwidth = "Note width (cm)", xrtextfadein = "Note fade in (ms)", xrtexthold = "Note hold (ms)",
@@ -715,6 +718,7 @@ local TIPS = {
     reloadvr = "Off: the game's own reload, on right B.",
     vehtp = "Left Y steps to the next camera, left X through its tethering modes; hold either to reset the view.",
     cullfix = "Off brings back the game's own behaviour after a restart.",
+    lumensoftware = "Switching it makes the game pause for a moment.",
     dpadhead = "If it triggers when you did not mean it, raise the distance or the wait under Advanced.",
     pausehead = "Works everywhere but the main menu, and the same gesture resumes.",
     rgripswallow = "Off hands the right grip back to the game, where it is the equipment button.",
@@ -820,6 +824,7 @@ local HELP = {
     vehcamreadout = "A short note in front of you whenever the vehicle camera changes.",
     cullfix = "Keeps things you are not looking at loaded out to the draw distance. Only needed if distant things still pop out; it costs frame rate.",
     culldist = "40000 is 400 metres. Further costs frame rate; nearer buys it back.",
+    lumensoftware = "About 20 percent less graphics work in our test. Bounced light comes out cooler and a little darker.",
     maprstickup = "Pushing the right stick up presses this button. L3 (left stick click) is sprint, the default.",
     mapdpadshift = "Hold right stick up to turn the left stick into the d-pad (the old way).",
     dpadhead = "Bring a hand near your head and the right stick becomes the d-pad.",
@@ -4500,7 +4505,7 @@ end
 local PAGES = {
     { id = "graphics", title = "Graphics and performance",
       blurb = "The rendering method and resolution, and what they cost.",
-      sections = { { name = "Frame rate and picture", items = { ACT.uevr_method, ACT.uevr_res, ACT.uevr_ghost } } },
+      sections = { { name = "Frame rate and picture", items = { ACT.uevr_method, "lumensoftware", ACT.uevr_res, ACT.uevr_ghost } } },
       advanced = { { "Draw distance", { "cullfix", "culldist" } } } },
     { id = "quick", title = "Quick setup", no_index = true, no_reset = true, issues = true,
       blurb = "The settings most players change first. Each one is also on its own page.",
@@ -5049,6 +5054,7 @@ local KEYWORDS = {
     vehaim = "steer drive turret warthog thumbstick stick", vehorbitrate = "faster slower camera",
     vehseatgrip = "switch seat change seat", vehcamhidebody = "chief body master",
     cullfix = "pop popping pop-in popin disappear vanish lod fps performance cull",
+    lumensoftware = "lumen ray tracing raytracing rtx lighting light gi global illumination fps performance frame rate faster",
     culldist = "view distance fps performance lod", perflog = "stutter lag fps choppy slow framerate frame rate performance hitch logs log file where",
     mapbtnlog = "controller buttons report logs log file where",
     dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run sprint invert inverted pitch look up down aim up",
