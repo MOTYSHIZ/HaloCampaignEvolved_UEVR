@@ -3806,10 +3806,13 @@ local ACT = {
                      print_text_block("- Native Stereo (UEVR's default Rendering Method) draws both eyes every frame: the " ..
                                       "best picture, and the most work.")
                      print_text_block("- Alternate Frame Warping (AFW): the eyes take turns, and the other eye is filled " ..
-                                      "in from the last frame. In our test it gave about 20 more frames a second. The " ..
-                                      "cost: warping artifacts in the eye that is filled in. Keep DLSS on in the game's " ..
+                                      "in from the last frame. In our test it took about 40 percent less graphics work " ..
+                                      "than Native Stereo, only about 1 ms more than Mono, and you keep 3D depth. The " ..
+                                      "cost: warping artifacts in the eye that is filled in. Some players don't mind them, " ..
+                                      "others do, so try it yourself. Keep DLSS on in the game's " ..
                                       "graphics settings: AFW uses its motion data.")
-                     print_text_block("- Mono: one picture for both eyes, so the game draws about half as much. Easily " ..
+                     print_text_block("- Mono: one picture for both eyes, so the game draws about half as much (about 45 " ..
+                                      "percent less graphics work than Native Stereo in our test). Easily " ..
                                       "grants the most frame rate. The cost: no 3D depth, so the world no longer feels " ..
                                       "life-size around you. Mono only takes effect with Extreme Compatibility Mode and " ..
                                       "2D Screen Mode off (both ship off), and not on headsets with angled (canted) " ..
@@ -3856,9 +3859,21 @@ local ACT = {
                                       "it, so I'd recommend trying the levers above first, then lowering this gradually " ..
                                       "for more frames.")
                      minor("Game Native Graphics Settings")
-                     print_text_block("I have found these have surprisingly little impact compared with everything " ..
-                                      "above, but going from all Ultra to all Low or Very Low might get you an extra 10 " ..
-                                      "frames or so.")
+                     print_text_block("Most of these do surprisingly little. Two are worth changing:")
+                     imgui.spacing()
+                     print_text_block("- Upscaling: if DLSS is set to Native, switch it to Quality. In our test that took " ..
+                                      "30 to 37 percent less graphics work, more than any other game setting. Balanced " ..
+                                      "and Performance save a little more, with a softer picture.")
+                     print_text_block("- Avoid Ultra. It took about 30 to 40 percent more work than Low, mostly from " ..
+                                      "Reflections and Global Illumination on Ultra. The steps from Very Low to High " ..
+                                      "differ by only about 10 to 15 percent.")
+                     imgui.spacing()
+                     print_text_block("Don't switch lighting features off with config tweaks to gain speed. In our " ..
+                                      "test, turning off MegaLights or Lumen's bounced light made the game slower, not " ..
+                                      "faster.")
+                     imgui.spacing()
+                     dim_block("Our test: RTX 4090, 2368 x 2536 per eye, one indoor spot. Your numbers will " ..
+                               "differ, but the order of what helps most should hold.")
                      heading("Injection")
                      print_text_block("- Injected, but nothing shows in the headset (most often on the Microsoft Store / Game Pass " ..
                                       "version). UEVR asks Windows' default OpenXR runtime for your headset and finds none if that default " ..
@@ -4459,7 +4474,7 @@ local KEYWORDS = {
     turnmode = "rotate rotation spin comfort motion sickness nausea dizzy queasy", snapdeg = "rotate rotation smaller steps",
     smoothdps = "rotate rotation faster slower",
     ["act:perftips"] = "fps frame rate framerate performance slow lag laggy stutter smooth virtual desktop vd vdxr " ..
-                       "godlike ultra quality resolution afw alternate frame warping mono rendering method ssw " ..
+                       "godlike ultra quality dlss upscaling upscaler lumen megalights resolution afw alternate frame warping mono rendering method ssw " ..
                        "synchronous spacewarp space warp reprojection motion smoothing steamvr judder jitter " ..
                        "virtual desktop fix troubleshooting troubleshoot help problem fix hang hangs freeze " ..
                        "frozen inject injection one eye black eye controllers not working hands frozen log logs " ..
