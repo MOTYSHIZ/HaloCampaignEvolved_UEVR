@@ -12921,6 +12921,60 @@ struct ApiLayerEarlyInit {
     ApiLayerEarlyInit() { enable_api_layer_for_this_process(); }
 };
 const ApiLayerEarlyInit g_api_layer_early_init;
+
+// INPUT HOLD REPORT (player builds too). Field reports of "fire / jump / walking was ignored" left no trace
+// in a player's log: the controller arrived, and either the mod kept it from the game or the XR runtime
+// never delivered it. This tells the two apart. One line when the mod has kept the trigger, A or the left
+// stick from the game for over half a second while the player was pressing it, naming what was active,
+// and one when it lets go. Silence while inputs were ignored means they never reached the mod.
+// XINPUT HOOK THREAD only. Capped per session.
+void input_hold_report(const XINPUT_GAMEPAD& raw, const XINPUT_GAMEPAD& out) {
+    constexpr ULONGLONG kHoldMs = 500;
+    static int s_lines = 0;
+    if (s_lines >= 200) return;
+    const auto stick = [](const XINPUT_GAMEPAD& g) {
+        const float x = g.sThumbLX / 32767.0f, y = g.sThumbLY / 32767.0f;
+        return std::sqrt(x * x + y * y);
+    };
+    const float raw_stick = stick(raw), out_stick = stick(out);
+    const bool held[3] = {
+        raw.bRightTrigger > 100 && out.bRightTrigger < 30,
+        (raw.wButtons & XINPUT_GAMEPAD_A) != 0 && (out.wButtons & XINPUT_GAMEPAD_A) == 0,
+        raw_stick > 0.5f && out_stick < raw_stick * 0.25f,
+    };
+    static const char* const kName[3] = {"right trigger", "A", "left stick"};
+    static ULONGLONG s_since[3] = {0, 0, 0};
+    static bool s_said[3] = {false, false, false};
+    const ULONGLONG now = GetTickCount64();
+    for (int i = 0; i < 3; ++i) {
+        if (!held[i]) {
+            if (s_said[i]) {
+                ++s_lines;
+                API::get()->log_info("[Halo-CampE-UEVR] INPUT HOLD: %s reaches the game again after %llu ms",
+                                     kName[i], (unsigned long long)(now - s_since[i]));
+            }
+            s_since[i] = 0;
+            s_said[i] = false;
+            continue;
+        }
+        if (s_since[i] == 0) s_since[i] = now;
+        if (s_said[i] || now - s_since[i] < kHoldMs) continue;
+        s_said[i] = true;
+        ++s_lines;
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] INPUT HOLD: the mod has kept the %s from the game for %llu ms while you press it "
+            "(in: trigger %u, buttons 0x%04X, stick %.2f; out: trigger %u, buttons 0x%04X, stick %.2f). Active: "
+            "menu=%d pointer=%d stickmode=%d calib=%d aimcalib=%d melee=%d reloadpress=%d reload=%d supporthand=%d "
+            "offhand=%d",
+            kName[i], (unsigned long long)(now - s_since[i]), (unsigned)raw.bRightTrigger, (unsigned)raw.wButtons,
+            raw_stick, (unsigned)out.bRightTrigger, (unsigned)out.wButtons, out_stick,
+            (int)g_in_menu.load(), (int)halo::menupointer_has_menu(), (int)g_stick_mode.load(),
+            (int)(halo::calib_hold_active() || halo::wpn_calib_held()),
+            (int)halo::g_aim_calibrating.load(std::memory_order_relaxed), (int)halo::melee_press_active(),
+            (int)halo::reload_press_active(), (int)halo::reload_engine_reload_busy(),
+            (int)halo::reload_engine_support_hand_busy(), (int)halo::holster_offhand_busy());
+    }
+}
 }   // namespace
 
 class HaloAimDriverPlugin : public uevr::Plugin {
@@ -14785,6 +14839,13 @@ public:
             if (GetTickCount64() < s_pt_until) state->Gamepad.wButtons |= (WORD)(s_pt_last & 0xFFFF);
         }
 #endif
+        // Compares what arrived with what the game is handed, on every way out of this hook.
+        struct InputHoldReport {
+            XINPUT_STATE*  st;
+            XINPUT_GAMEPAD raw;
+            ~InputHoldReport() { input_hold_report(raw, st->Gamepad); }
+        } input_hold{state, state->Gamepad};
+
         // Sample the player's own stick BEFORE we overwrite it -- this is the turn input.
         g_raw_stick_x = (float)state->Gamepad.sThumbRX / 32767.0f;
 
