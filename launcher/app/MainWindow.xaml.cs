@@ -939,6 +939,88 @@ namespace HaloCEVR {
             });
         }
 
+        // ------------------------------------------------------------------------------------------ report a problem
+
+        bool m_reporting;
+
+        // What the launcher knows that the files do not say: for the report's "THE LAUNCHER" part.
+        string LauncherFacts() {
+            var facts = new System.Text.StringBuilder();
+            facts.Append($"Launcher: {typeof(MainWindow).Assembly.GetName().Version} in {Folder}\n");
+            facts.Append($"Mod in this launcher: {(m_package != null ? m_package.ReleaseTag : "none read")}{(m_diagnostic != null ? " (a diagnostic build" + (m_diagnostic.Name.Length > 0 ? $" \"{m_diagnostic.Name}\")" : ")") : "")}\n");
+
+            if (m_blocked.Length > 0) {
+                facts.Append($"Launching is blocked: {m_blocked}\n");
+            }
+
+            facts.Append($"Profile: {m_installed.Text} {m_profileText.Text}".TrimEnd() + "\n");
+            facts.Append($"Chosen copy of the game: {(Chosen is { } chosen ? chosen.ToString() : "none")}\n");
+
+            foreach (var game in m_games) {
+                facts.Append($"Found: {game}\n");
+            }
+
+            facts.Append($"Wait for the main menu before entering VR: {(m_settings.WaitForMenu ? "on" : "off")}\n");
+            facts.Append(m_running is { } running
+                ? $"The game is running (process {running.Pid}, {running.Image}); {(InVr ? "UEVR is in it" : "UEVR is not in it")}; VR state: {m_vrState}\n"
+                : "The game is not running\n");
+            return facts.ToString();
+        }
+
+        async void CreateReport_Click(object sender, RoutedEventArgs e) {
+            if (m_reporting) {
+                return;
+            }
+
+            m_reporting = true;
+            m_createReport.IsEnabled = false;
+            m_reportStatus.Text = "Making the report...";
+            m_log.Write("making a problem report" + (m_reportDump.IsChecked == true ? ", with the crash dump" : ""));
+
+            var request = new ReportRequest {
+                Profile = ProfileFolder,
+                Description = m_reportText.Text,
+                WithDump = m_reportDump.IsChecked == true,
+                LauncherFolder = Folder,
+                LauncherFacts = LauncherFacts(),
+                Game = Chosen,
+                GamePid = m_running?.Pid ?? 0,
+            };
+
+            try {
+                var made = await Task.Run(() => ProblemReport.Create(request));
+                m_log.Write($"problem report: {made.FileName}, {made.Entries.Count} files, {made.Size} bytes{(made.DumpIncluded ? ", crash dump included" : "")}");
+                var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                var shown = Path.GetDirectoryName(made.FilePath)!;
+
+                if (shown.StartsWith(appData, StringComparison.OrdinalIgnoreCase)) {
+                    shown = "%APPDATA%" + shown[appData.Length..]; // the same place, without the Windows user name on screen
+                }
+
+                m_reportStatus.Text = $"Made {made.FileName} ({SizeText(made.Size)}) in {shown}. Attach it where you ask for help." +
+                                      (request.WithDump && !made.DumpIncluded ? " There was no crash dump to include, or it was too large." : "");
+            } catch (Exception ex) { // a report that fails must never take the launcher down with it
+                m_log.Write("ERROR: the problem report could not be made | " + ex.Message);
+                m_reportStatus.Text = "The report could not be made: " + ex.Message;
+            } finally {
+                m_reporting = false;
+                m_createReport.IsEnabled = true;
+            }
+        }
+
+        static string SizeText(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1048576.0:0.0} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+        void OpenReports_Click(object sender, RoutedEventArgs e) {
+            var reports = ProblemReport.ReportsFolder(ProfileFolder);
+
+            if (!Directory.Exists(reports)) {
+                m_reportStatus.Text = "There are no reports yet. Press Create report to make one.";
+                return;
+            }
+
+            OpenInExplorer($"\"{reports}\"");
+        }
+
         void Link_Clicked(object sender, RoutedEventArgs e) {
             if (sender is FrameworkElement { Tag: string url } && url.StartsWith("https://", StringComparison.Ordinal)) {
                 Attempt("No web browser opened the link.", () => {
