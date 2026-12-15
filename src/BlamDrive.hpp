@@ -7,7 +7,10 @@
 //
 // WHAT IT DOES
 //   Drives the sim's ANGULAR CONTROL STATE, the (yaw,pitch) pair the Blam simulation keeps per
-//   player at TLS block +0xB8, stride 0x198, yaw at +0x94 wrapped into [0,2pi), pitch at +0x98.
+//   player in a table hung off its TLS block: yaw wrapped into [0,2pi), then pitch. The table's
+//   offset in the block, the record size and the yaw offset are build properties, decoded from the
+//   sim's own code at install (+0xC0 / 0x1C0 / +0x94 since the 2026-12-15 update, +0xB8 / 0x198 /
+//   +0x94 before it).
 //
 //   That location is the one worth having, and the reason is its position in the chain:
 //     * AFTER input conditioning. Acceleration, deadzone and magnetism are all applied upstream,

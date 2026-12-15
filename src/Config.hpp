@@ -2673,9 +2673,9 @@ struct Config {
     // Needs blamwrite != 5, or we overwrite the value we are trying to read. Dev builds only.
     int   blam_node = 0;
 
-    // BLAMANGLES: drive the sim's ANGULAR CONTROL STATE (the player control record at
-    // TLS+0xB8, stride 0x198, yaw at +0x94 wrapped [0,2pi), pitch at +0x98) from the
-    // controller every frame. The address is resolved deterministically -- no scan needed.
+    // BLAMANGLES: drive the sim's ANGULAR CONTROL STATE (the player control record in the
+    // sim's TLS block: yaw wrapped [0,2pi), then pitch) from the controller every frame. The
+    // record's layout is read out of the sim's own code at install (BlamDrive.cpp).
     //   0 = off, 1 = drive from the controller, 3 = pin a fixed angle (probe; PINS THE VIEW).
     // This is the injection point that is past input conditioning (acceleration, deadzone,
     // magnetism) but upstream of the aim vector and of replication -- i.e. 1:1 and it
@@ -2748,6 +2748,13 @@ struct Config {
     //          are refused too                        UNRESOLVED ... Arms stay stock", and the arm driver
     //                                                 falls back. Install-time: set it before the first
     //                                                 mission of the session
+    //   0x100000 the control record layout is not   -> a recorded layout is used, and only because the
+    //          decoded from the sim (BlamDrive.cpp)   sim's code still indexes the table that way:
+    //                                                 "control record layout NOT decoded ... using the
+    //                                                 recorded". Aim must still work
+    //   0x200000 with 0x100000: no recorded layout  -> "control record layout UNRESOLVED", the hook
+    //          is accepted either                     installs as "aim write OFF" and nothing is
+    //                                                 written. Install-time, like 0x002..0x020
     //
     // The throttle bits act only while the guard is still measuring (you walk with the stick held
     // past the deadzone), and the verdict is decided once per session: arm them before you first
