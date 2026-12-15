@@ -216,9 +216,9 @@
 # 0 = the menus use the stick and buttons only (as in 0.9).
 #menupointer=1
 #
-# How the trigger's click reaches the menu. 1 = it presses A on the item you point at (the default; since the
-# game's December 15, 2026 update a mouse click there only highlights). 0 = a mouse click, as before.
-# Holding the trigger and moving still drags either way.
+# What the trigger's click does in the menu. 1 = it clicks the item you point at, then presses A to accept it
+# (the default; since the game's December 15, 2026 update a click alone only highlights). 0 = the click alone,
+# as before. Holding the trigger and moving still drags either way.
 #menuclick=1
 
 
