@@ -588,6 +588,10 @@ bool resolve_chain(HMODULE sim, uintptr_t builder) {
 } // namespace
 
 const char*   palettehook_resolution() { return s_resolution; }
+std::uintptr_t palettehook_shared_capture() {
+    if (s_hook_id < 0 || s_capture_ptr == nullptr) return 0;
+    return reinterpret_cast<std::uintptr_t>(*s_capture_ptr);
+}
 bool          palettehook_installed()  { return s_hook_id >= 0; }
 std::uint64_t palettehook_call_count() { return s_calls.load(std::memory_order_relaxed); }
 std::uint64_t palettehook_capture_calls()   { return s_calls_capture.load(std::memory_order_relaxed); }

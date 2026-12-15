@@ -4,6 +4,8 @@
 #include "Config.hpp"
 #include "core/Services.hpp"
 #include "core/UnitState.hpp"   // resolve_object_by_datum: the weapon object through the sim's table
+#include "addrcascade/AddressCascade.hpp"
+#include "palettearm/PaletteHook.hpp"   // palettehook_shared_capture: the capture record, resolved per build
 #include "uevr/API.hpp"
 
 #include <Windows.h>
@@ -11,6 +13,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 
 using namespace uevr;
 
@@ -34,13 +38,10 @@ static_assert(sizeof(PaletteNode) == 0x34, "palette node must be 52 bytes");
 
 bool readable(const void* p, size_t n) { return p != nullptr && !IsBadReadPtr(p, n); }
 
-// The shared render capture pointer and the capture context stride (BlamPalette.cpp documents both);
-// the copy scan below searches the capture region for copies of the weapon's nodes.
-// ADDR-HYGIENE: UNGUARDED (read-only) -- nothing checks it at runtime. It only bounds the region the
-// wpnnodecopyscan dev key (off by default) searches, behind IsBadReadPtr, so a wrong value finds no
-// copies; the copies wpnnodepoke then writes are ones whose contents matched the live node block.
-// The same .data pointer as PaletteHook.cpp's SHARED_CAPTURE_PTR_RVA and BlamPalette.cpp's copy.
-constexpr uintptr_t RVA_SHARED_CAPTURE_PTR = 0x1831220;
+// The capture context stride (BlamPalette.cpp documents it); the copy scan below searches the shared
+// render capture region for copies of the weapon's nodes. Where that region is comes from
+// palettehook_shared_capture(), which reads it out of the builder on the build that is running; with
+// the arm hook not installed the capture region is simply not searched.
 constexpr uintptr_t CAPTURE_CTX_STRIDE     = 0x30600;
 
 // THE RENDER CAPTURE OF OBJECT NODES (2026-09-03). Found by a read+write hardware watch on the
@@ -57,11 +58,38 @@ constexpr uintptr_t CAPTURE_CTX_STRIDE     = 0x30600;
 //     BlamMeshSynchronization renders, which is why writes to the live node never showed.
 // A PRE-hook applying the slide pull to the live node, for the weapon's datum only, just before
 // the original runs, is what makes the pull render. rax is returned through untouched.
-// ADDR-HYGIENE: guarded -- blam_capture_hook_tick() compares OBJ_CAPTURE_PROLOGUE (25 bytes, the 0x108
-// frame size included) at this address before hooking and refuses on a mismatch (SLIDEHOOK: PROLOGUE
-// MISMATCH, hook stays off). Not resolved: nothing scans for a moved function. Installed only while
-// the rack is available (slidevr, on by default) and slidehook is on.
+//
+// HOW IT IS FOUND. Its 25-byte prologue starts two functions, so the prologue alone cannot find it.
+// What is its own is the object-table walk right after: OBJ_CAPTURE_WALK_SIG below, the same
+// tls+0x20 -> +0x50 -> index*24+0x10 chain resolve_object_by_datum() reads, so a build where that
+// chain moved does not match and the hook stays off. resolve_capture_fn():
+//   rung 1  the walk must match exactly once in the sim DLL; the function that owns the match (the
+//           OS unwind table) must start with OBJ_CAPTURE_PROLOGUE;
+//   rung 2  the recorded address, only with the prologue there and the walk right behind it;
+//   else    refuse: SLIDEHOOK says so once and the hook stays off.
+// Steam and Game Pass before 2026-12-15: 0x5ADBC0. Both since that update: 0x5B3A60.
+// ADDR-HYGIENE: resolved -- fallback only, see the rungs above.
 constexpr uintptr_t RVA_OBJ_CAPTURE = 0x5ADBC0;
+constexpr unsigned char OBJ_CAPTURE_WALK_SIG[] = {
+    0x41,0xBF,0x20,0x00,0x00,0x00,                  // mov r15d, 0x20
+    0xC5,0xF8,0x29,0xB4,0x24,0xF0,0x00,0x00,0x00,   // vmovaps [rsp+0xf0], xmm6
+    0x4C,0x8B,0x34,0x00,                            // mov r14, [tls array + index*8]  (registers vary)
+    0x0F,0xB7,0xC3,                                 // movzx eax, bx            the datum's index
+    0x4C,0x89,0x74,0x24,0x78,                       // mov [rsp+0x78], r14
+    0x4B,0x8B,0x14,0x3E,                            // mov rdx, [r14+r15]       block + 0x20
+    0x4C,0x8D,0x24,0x40,                            // lea r12, [rax+rax*2]     index * 3
+    0x4C,0x89,0x65,0x58,                            // mov [rbp+0x58], r12
+    0x4C,0x8B,0x42,0x50,                            // mov r8, [rdx+0x50]       the object table
+    0x4B,0x8B,0x44,0xE0,0x10,                       // mov rax, [r8+r12*8+0x10] entry: index*24 + 0x10
+    0xF6,0x80,0xDC,0x00,0x00,0x00,0x01,             // test byte [rax+0xdc], 1
+};
+constexpr char OBJ_CAPTURE_WALK_MASK[] = "xxxxxx" "xxxxxxxxx" "xxx?" "xxx" "xxxxx" "xxxx" "xxxx" "xxxx" "xxxx" "xxxxx" "xxxxxxx";
+static_assert(sizeof(OBJ_CAPTURE_WALK_SIG) == sizeof(OBJ_CAPTURE_WALK_MASK) - 1, "signature and mask must pair up");
+// How far into the function the walk may start (0x2A on every build measured).
+constexpr size_t OBJ_CAPTURE_WALK_WITHIN = 0x60;
+// Fault-injection bits (blamfault), dev builds only.
+constexpr int FAULT_CAPTURE_NO_SCAN   = 0x400000;   // the walk scan finds nothing -> the recorded rung
+constexpr int FAULT_CAPTURE_NO_RECORD = 0x800000;   // ...and the recorded address is refused -> not hooked
 constexpr uint8_t OBJ_CAPTURE_PROLOGUE[] = {
     0x40, 0x55,                   // push rbp
     0x53, 0x56, 0x57,             // push rbx / rsi / rdi
@@ -231,11 +259,8 @@ void weapon_object_nodes_probe() {
                 }
             };
             scan(obj + 0x3000, 0x8000, "object");
-            const HMODULE simm = GetModuleHandleA("HaloSimulation_tag_release.dll");
-            if (simm != nullptr && !IsBadReadPtr((const void*)((uintptr_t)simm + RVA_SHARED_CAPTURE_PTR), 8)) {
-                auto* shared = *reinterpret_cast<uint8_t**>((uintptr_t)simm + RVA_SHARED_CAPTURE_PTR);
-                if (shared != nullptr) scan((uintptr_t)shared, (size_t)CAPTURE_CTX_STRIDE * 2, "capture");
-            }
+            const uintptr_t shared = palettearm::palettehook_shared_capture();
+            if (shared != 0) scan(shared, (size_t)CAPTURE_CTX_STRIDE * 2, "capture");
             if (s_nhits == 0) API::get()->log_info("[Halo-CampE-UEVR] WPNNODES copy: none found this second");
         }
         // Poke the copies too, every call, so the rendering one shows itself.
@@ -363,6 +388,53 @@ uint64_t hooked_capture(uint32_t datum) {
 }
 } // namespace
 
+namespace {
+
+bool starts_with_capture_prologue(uintptr_t at) {
+    return readable((const void*)at, sizeof(OBJ_CAPTURE_PROLOGUE)) &&
+           std::memcmp((const void*)at, OBJ_CAPTURE_PROLOGUE, sizeof(OBJ_CAPTURE_PROLOGUE)) == 0;
+}
+
+// The capture function on the build that is loaded, or 0. `how` receives which rung answered, or why none did.
+uintptr_t resolve_capture_fn(HMODULE sim, char* how, size_t how_size) {
+    const uintptr_t base = (uintptr_t)sim;
+    const addrcascade::Signature walk{OBJ_CAPTURE_WALK_SIG, OBJ_CAPTURE_WALK_MASK, sizeof(OBJ_CAPTURE_WALK_SIG)};
+    addrcascade::ScanResult hit = addrcascade::scan_signature(sim, walk);
+    if (addrcascade::fault(FAULT_CAPTURE_NO_SCAN)) hit = addrcascade::ScanResult{};
+    const char* misplaced = "";
+    if (hit.unique()) {
+        DWORD64 image = 0;
+        const PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry((DWORD64)hit.address, &image, nullptr);
+        const uintptr_t begin = (entry != nullptr && image == base) ? base + entry->BeginAddress : 0;
+        if (begin != 0 && hit.address - begin <= OBJ_CAPTURE_WALK_WITHIN && starts_with_capture_prologue(begin)) {
+            sprintf_s(how, how_size, "by its object-table walk, unique match%s",
+                      begin == base + RVA_OBJ_CAPTURE ? "" : "; the recorded address is stale");
+            return begin;
+        }
+        misplaced = ", not at the top of a function with this prologue";
+    }
+    const uintptr_t recorded = base + RVA_OBJ_CAPTURE;
+    if (!addrcascade::fault(FAULT_CAPTURE_NO_RECORD) && starts_with_capture_prologue(recorded)) {
+        const size_t span = addrcascade::readable_bytes((const void*)recorded, OBJ_CAPTURE_WALK_WITHIN + sizeof(OBJ_CAPTURE_WALK_SIG));
+        const auto* p = (const unsigned char*)recorded;
+        for (size_t i = sizeof(OBJ_CAPTURE_PROLOGUE); i + sizeof(OBJ_CAPTURE_WALK_SIG) <= span; ++i) {
+            bool same = true;
+            for (size_t k = 0; k < sizeof(OBJ_CAPTURE_WALK_SIG) && same; ++k) {
+                same = OBJ_CAPTURE_WALK_MASK[k] != 'x' || p[i + k] == OBJ_CAPTURE_WALK_SIG[k];
+            }
+            if (same) {
+                sprintf_s(how, how_size, "at the recorded address (the scan found %zu matches%s)", hit.matches, misplaced);
+                return recorded;
+            }
+        }
+    }
+    sprintf_s(how, how_size, "its object-table walk matched %zu times%s and the recorded dll+0x%llX is not it",
+              hit.matches, misplaced, (unsigned long long)RVA_OBJ_CAPTURE);
+    return 0;
+}
+
+} // namespace
+
 bool blam_capture_hook_active() { return g_capture_hook_id >= 0; }
 
 void blam_capture_hook_tick() {
@@ -396,29 +468,24 @@ void blam_capture_hook_tick() {
     if (s_refused) return;
     HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (sim == nullptr) return;
-    void* target = (void*)((uintptr_t)sim + RVA_OBJ_CAPTURE);
-    if (!readable(target, sizeof(OBJ_CAPTURE_PROLOGUE))) {
-        API::get()->log_info("[Halo-CampE-UEVR] SLIDEHOOK: dll+0x%llX unreadable -- not hooking", (unsigned long long)RVA_OBJ_CAPTURE);
+    // One scan of the sim DLL's code, once: a refusal is final for the session.
+    char how[160] = {};
+    const uintptr_t fn = resolve_capture_fn(sim, how, sizeof(how));
+    if (fn == 0) {
+        API::get()->log_info("[Halo-CampE-UEVR] SLIDEHOOK: NOT FOUND on this build -- %s. NOT hooking: the palette-node slide will not render its pull.", how);
         s_refused = true;
         return;
     }
-    const uint8_t* got = (const uint8_t*)target;
-    for (size_t i = 0; i < sizeof(OBJ_CAPTURE_PROLOGUE); ++i) {
-        if (got[i] != OBJ_CAPTURE_PROLOGUE[i]) {
-            API::get()->log_info("[Halo-CampE-UEVR] SLIDEHOOK: PROLOGUE MISMATCH at dll+0x%llX byte %zu (expected 0x%02X, found 0x%02X) -- the game build moved this function. NOT hooking.",
-                                 (unsigned long long)RVA_OBJ_CAPTURE, i, OBJ_CAPTURE_PROLOGUE[i], got[i]);
-            s_refused = true;
-            return;
-        }
-    }
+    const unsigned long long rva = (unsigned long long)(fn - (uintptr_t)sim);
+    void* target = (void*)fn;
     const int id = API::get()->param()->functions->register_inline_hook(target, (void*)&hooked_capture, (void**)&g_capture_original);
     if (id < 0 || g_capture_original == nullptr) {
-        API::get()->log_info("[Halo-CampE-UEVR] SLIDEHOOK: register_inline_hook FAILED (id=%d) on dll+0x%llX", id, (unsigned long long)RVA_OBJ_CAPTURE);
+        API::get()->log_info("[Halo-CampE-UEVR] SLIDEHOOK: register_inline_hook FAILED (id=%d) on dll+0x%llX", id, rva);
         s_refused = true;
         return;
     }
     g_capture_hook_id = id;
-    API::get()->log_info("[Halo-CampE-UEVR] SLIDEHOOK: installed on dll+0x%llX id=%d", (unsigned long long)RVA_OBJ_CAPTURE, id);
+    API::get()->log_info("[Halo-CampE-UEVR] SLIDEHOOK: installed on dll+0x%llX id=%d (%s)", rva, id, how);
 }
 
 } // namespace halo

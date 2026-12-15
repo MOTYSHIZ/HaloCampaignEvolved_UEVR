@@ -1850,7 +1850,7 @@
     // ADDR-HYGIENE: resolved -- a HINT only (0 = off). ak_resolve() trusts it only where PostEvent's whole masked
     // signature (kAkSites, Engine_mag_anim_sound.inl) matches; else scan_signature finds the one place it does, off the
     // game thread, and an ambiguous or absent match hooks nothing (reloadakmute 4 then falls back to 1).
-    int   ak_post_rva = 0xA551FA0;
+    int   ak_post_rva = 0xAA20DB0;   // Steam exe since the 2026-12-15 update (0xA551FA0 before it)
     bool  ak_log = false;
     // FOLEY POSTED WITH THE RELOAD (aklog 2026-09-05, ids resolved by hashing the pak names): the
     // hands' weapongrab / weaponsettle / mechsettle events ride the sim's reload on the same
@@ -1978,13 +1978,13 @@
     char  ak_mimic4_event[96] = "Play_WEP_Magnum_DryFire";
     // ADDR-HYGIENE: resolved -- hints, exactly as ak_post_rva above: each is trusted only where its own masked signature
     // matches, else found by a unique scan, else not hooked (the recipe modes then do without it).
-    int   ak_setlisteners_rva = 0xA557A70;
-    int   ak_setswitch_rva = 0xA558E90;
-    int   ak_setrtpc_rva = 0xA558690;
-    int   ak_setposition_rva = 0xA5584D0;   // the inner function; the public one is a 12-byte stub
+    int   ak_setlisteners_rva = 0xAA26880;
+    int   ak_setswitch_rva = 0xAA27CA0;
+    int   ak_setrtpc_rva = 0xAA274A0;
+    int   ak_setposition_rva = 0xAA272E0;   // the inner function; the public one is a 12-byte stub
     // ADDR-HYGIENE: resolved -- hints, as above (each checked against its own signature, else a unique scan).
-    int   ak_register_rva = 0xA554C50;
-    int   ak_unregister_rva = 0xA55AA20;
+    int   ak_register_rva = 0xAA23A60;
+    int   ak_unregister_rva = 0xAA29830;
     // THE GAME SHIPS THE RELOAD AS SEPARATE PER-STEP WWISE EVENTS (pak index, 2026-09-05):
     // "006_chm_ge_weaanim_<weapon>_<step>_player" for the magnum, AR, BR, sniper, needler, plasma
     // pistol, sentinel beam and rocket launcher ("spnker"), and "Play_WEP_..._1P" for the shotgun,
