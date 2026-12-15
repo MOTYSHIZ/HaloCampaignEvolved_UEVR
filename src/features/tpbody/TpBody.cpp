@@ -2675,6 +2675,15 @@ bool fp_legs_gone() {
 // Every tick while applied, two reads a part and a call only when the game changed one. A part it hid again (a scope's
 // zoom does) is shown in the same tick, not up to half a second later; one it pointed back at the Body, whose own head
 // is shown for the shadow, would draw Chief's head in front of the eyes.
+// A game that keeps destroying our pose would have it re-created every second without end: past kPoseLossMax losses in
+// kPoseLossWindowMs the body stands down for the rest of the session (tpbody_game_tick_late), with one log line. Kept
+// outside State, which a stand-down clears.
+constexpr int kPoseLossMax = 10;
+constexpr ULONGLONG kPoseLossWindowMs = 60000;
+int g_pose_losses = 0;
+ULONGLONG g_pose_loss_from = 0;
+bool g_pose_gave_up = false;
+
 void shown_guard() {
     auto* pc = s.pose.get();
     if (!s.pose.empty() && (pc == nullptr || attach_parent(pc) != s.body.get())) {
@@ -2684,6 +2693,14 @@ void shown_guard() {
         const ULONGLONG t = GetTickCount64();
         const bool again = t - s.pose_lost_at < 1000;
         s.pose_lost_at = t;
+        if (t - g_pose_loss_from > kPoseLossWindowMs) { g_pose_loss_from = t; g_pose_losses = 0; }
+        if (++g_pose_losses > kPoseLossMax) {
+            g_pose_gave_up = true;
+            API::get()->log_info("%s the game removed the body's pose %d times in %llu s: the body stands down for the rest of "
+                                 "the session, and the game's own first-person legs stay", kTag, g_pose_losses,
+                                 kPoseLossWindowMs / 1000);
+            return;
+        }
         pose_remove("the game removed it");
         if (!again && g_cfg.tp_body_ik != 0) pose_create();
         pc = s.pose.get();
@@ -2979,6 +2996,7 @@ void tpbody_game_tick_late() {
         if (g_cfg.tp_body_shell != s.shell_applied) { restore("tpbodyshell changed", true); return; }   // re-applies next tick
         const ULONGLONG t = GetTickCount64();
         shown_guard();
+        if (g_pose_gave_up) { restore("the game keeps removing the body's pose", true); return; }
         if (t >= s.next_keep) { s.next_keep = t + 500; keep(); }
         const bool low = crouch_low();
         if (low && !s.crouch_swapped) crouch_swap(true);
@@ -3000,7 +3018,7 @@ void tpbody_game_tick_late() {
         s.head_due = true;
         return;
     }
-    if (!on || game_owned || g_in_menu.load()) return;
+    if (!on || game_owned || g_in_menu.load() || g_pose_gave_up) return;
     const ULONGLONG t = GetTickCount64();
     if (t < s.next_try) return;
     // The first fit needs the head: without it the chest would go to the arms' shoulders and then swing over. The view is
