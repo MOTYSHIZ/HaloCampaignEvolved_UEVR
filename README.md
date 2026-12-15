@@ -19,6 +19,12 @@ appropriately.
 > the mod, starts the game and puts it into VR, with [our UEVR build](#uevr-version) built in.
 > Works in multiplayer!
 
+> [!TIP]
+> **Supporting the mod.** I was recently caught up in layoffs, so I'm putting a lot of my time into
+> this mod right now. It will always be free, but if you're enjoying it and want to help keep the
+> updates coming, every bit helps: [Patreon](https://patreon.com/cw/NitsuJack) ·
+> [Ko-fi](https://ko-fi.com/nitsujack). Thanks for playing!
+
 ## Features
 
 - **True 1:1 motion aim** — the mod writes Halo's own aim state directly, upstream of the game's
