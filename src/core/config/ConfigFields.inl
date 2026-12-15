@@ -1365,8 +1365,8 @@
     // own first-person body is a legs stub with no chest; this shows the third-person mesh instead, with
     // its head and arms hidden, and hides the stub. tpbodyaimfwdoffset moves it forward along the biped's facing
     // (which turns with the aim, not the head), UE cm; tpbodyshadow 0 = your shadow is the game's own:
-    // Chief whole, in the game's pose, turned with the aim, and the gun in your hand; the shown body casts none. 1 = it
-    // casts too. With 0 and 1 the game's own invisible gun copy is hidden, so there is one gun shadow. 2 = your shadow
+    // Chief whole, in the game's pose, turned with the aim; the shown body casts none. 1 = it casts too. With 0 and 1
+    // the gun shadow is the game's own, and on missions where the game makes none the gun in your hand casts. 2 = your shadow
     // comes from what you see: the shown body, the first-person arms and the invisible helmet cast, and the game's
     // shadow body stops. tpbodyshell 1 = the body's own shield shell is shown, so the overshield covers it.
     int   tp_body = 1;
