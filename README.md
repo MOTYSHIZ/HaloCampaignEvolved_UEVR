@@ -701,6 +701,22 @@ carrying your fit into the next release, which we recommend installing fresh
 ([Updating](#updating-install-every-release-fresh)); if the restored fit feels wrong on a new build,
 delete it and recapture rather than fighting it.
 
+## Reporting a problem
+
+The quickest way to send everything we need is one zip, made for you:
+
+- **In the launcher (preferred):** open the **Report a Problem** tab, say what went wrong, and press
+  **Create report**. This works even when the game will not start or never gets into VR.
+- **In VR, from the game:** open the UEVR overlay, pick **Halo VR**, then **Support** >
+  **Report a problem**.
+
+Both make the same zip in `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\reports\`: what you wrote,
+your logs and settings, and a short description of your PC, with your Windows user name, PC name
+and account numbers taken out. Nothing is sent anywhere. Post the zip in the
+[Flat2VR Discord thread](https://discord.com/channels/747967102895390741/1513840962546434158) or attach it to a
+[GitHub issue](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/issues), and say whether you play
+on Steam or the Microsoft Store / Game Pass.
+
 ## Known issues
 
 - **Sudden 3DoF (frozen hands) that recovers when you press something.** Three separate causes, all

@@ -401,6 +401,11 @@ is meant to be inert outside this game.
 
 ## Logs
 
+The easiest way to send them is a report zip: the launcher's **Report a Problem** tab (preferred; it
+works even when the game will not start), or **Halo VR > Support > Report a problem** in the
+UEVR overlay in VR. Either one packs the files below, with your personal details taken out. See
+[Reporting a problem](../README.md#reporting-a-problem). If you would rather send files by hand:
+
 Nearly everything the mod does is logged with a `[Halo-CampE-UEVR]` prefix (the layer bridge logs as
 `[XRBRIDGE]`) in
 `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\log.txt`. Include the tail of that file in bug reports,
