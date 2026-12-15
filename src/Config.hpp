@@ -3895,6 +3895,10 @@ struct Config {
     // menupointer: 1 = point at the game's own menus with the aiming hand and click with its trigger. 0 = off.
     // See features/menupointer/MenuPointer.hpp.
     int   menu_pointer    = 1;
+    // menuclick: how a trigger click reaches the game's menu. 1 = as the pad's A on the pointed-at item (the
+    // default: since the game's 2026-12-15 update a mouse click there only highlights). 0 = a mouse click, as
+    // before. A drag is a mouse drag either way.
+    int   menu_click      = 1;
     // menupointerbehind (dev): 1 = it also works while another window is in front of the game. 0 = only with the
     // game in front.
     bool  menu_pointer_behind = true;

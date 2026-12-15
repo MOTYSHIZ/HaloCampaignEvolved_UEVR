@@ -215,6 +215,11 @@
 # The game's window does not need to be in front on your desktop. 1 is the default.
 # 0 = the menus use the stick and buttons only (as in 0.9).
 #menupointer=1
+#
+# How the trigger's click reaches the menu. 1 = it presses A on the item you point at (the default; since the
+# game's December 15, 2026 update a mouse click there only highlights). 0 = a mouse click, as before.
+# Holding the trigger and moving still drags either way.
+#menuclick=1
 
 
 # ==================================== RETICULE (world-space) ====================================
