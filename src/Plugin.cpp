@@ -191,7 +191,7 @@
 // Shipped version, logged at startup so a bug report identifies the build it came from. There is no
 // other build marker in the DLL, so this is the only thing tying a log.txt to a release.
 // BUMP THIS WITH THE RELEASE TAG -- CI publishes on `v*`, and the two are not linked automatically.
-#define HALO_VR_VERSION "0.9.0"
+#define HALO_VR_VERSION "0.95.0"
 
 // THE VERSION A PLAYER IS SHOWN (the menu window's title). Only the build CI makes from a release tag knows which
 // release it is: scripts\build.ps1 defines HALO_VR_TAGGED_BUILD there. Every other build sits somewhere between two
