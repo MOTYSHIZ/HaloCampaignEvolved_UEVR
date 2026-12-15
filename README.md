@@ -881,4 +881,6 @@ individual and shape of the end work.
 
 ### Support
 If you feel inclined to support me, please feel free to at:
-https://ko-fi.com/nitsujack
+- Patreon: https://patreon.com/cw/NitsuJack
+- Ko-fi: https://ko-fi.com/nitsujack
+- YouTube: https://youtube.com/@nitsujack7720
