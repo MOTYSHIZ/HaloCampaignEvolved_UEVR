@@ -20,6 +20,7 @@
 #include "WeaponCalib.hpp"   // weapon_key
 #include "features/palettewpn/PaletteReadbacks.hpp"   // rig_socket_world
 #include "features/palettewpn/PaletteCalib.hpp"   // pal_apply_aim_fix, pal_wpnfix_find
+#include "addrcascade/AddressCascade.hpp"
 #include "uevr/API.hpp"
 
 #include <Windows.h>
@@ -161,16 +162,41 @@ struct Candidate { uintptr_t at; int32_t nodes; };
 Candidate            g_cand[kMaxCandidates]{};
 std::atomic<int>     g_cand_count{0};
 
-// _tls_index for the sim module, read RAW at the RVA it had on one build. That is no longer what
-// BlamDrive does: BlamDrive reads the PE TLS directory and publishes that exact read as
-// sim_tls_index() (BlamDrive.hpp), so neither "the same place" nor "file-static" holds any more.
-// ADDR-HYGIENE: UNGUARDED -- nothing here compares it with the PE TLS directory. Nothing is written
-// through it unchecked: the pose and capture paths re-check what they reach (the value checks at
-// OFF_TLS_PLAYER_BANK and RVA_SHARED_CAPTURE_PTR below), so a stale value leaves the palette weapon
-// quietly finding nothing. BlamDrive's BUILD DIFFERS line tests the same number and would say so.
+// Where _tls_index sat in the sim module on the build every recorded offset in this file was measured
+// on (Steam and Game Pass before the 2026-12-15 update). The index itself is read from the PE TLS
+// directory; this constant is only the build's fingerprint.
+// ADDR-HYGIENE: guarded -- palettewpn_tls_index() compares it with the PE TLS directory. On a build
+// where they differ (the 2026-12-15 update: 0xD42EB0, and with it the TLS-block offsets and the capture
+// pointer below moved) it answers false, every reader in this file finds nothing, and one line says so.
 constexpr uintptr_t RVA_TLS_INDEX = 0xD72730;
 
 bool readable(const void* p, size_t n) { return p != nullptr && !IsBadReadPtr(p, n); }
+
+// The sim module's TLS index, on the measured build only. The PE read is done once per module load.
+bool palettewpn_tls_index(HMODULE sim, uint32_t* out) {
+    static std::atomic<HMODULE>  s_for{nullptr};
+    static std::atomic<uint32_t> s_index{0};
+    static std::atomic<int>      s_state{0};   // 0 unread, 1 good, 2 refused
+    if (sim == nullptr) return false;
+    if (s_for.load(std::memory_order_acquire) != sim || s_state.load(std::memory_order_relaxed) == 0) {
+        uint32_t  index = 0;
+        uintptr_t rva = 0;
+        const bool read = addrcascade::tls_index(sim, &index, &rva);
+        const bool good = read && rva == RVA_TLS_INDEX;
+        s_index.store(index, std::memory_order_relaxed);
+        s_state.store(good ? 1 : 2, std::memory_order_relaxed);
+        s_for.store(sim, std::memory_order_release);
+        if (!good) {
+            API::get()->log_info("[Halo-CampE-UEVR] PALETTEWPN: NOT THE MEASURED BUILD -- _tls_index is at "
+                                 "dll+0x%llX, this lane's offsets were measured where it is at dll+0x%llX. "
+                                 "The palette weapon reads nothing on this build.",
+                                 (unsigned long long)rva, (unsigned long long)RVA_TLS_INDEX);
+        }
+    }
+    if (s_state.load(std::memory_order_relaxed) != 1) return false;
+    *out = s_index.load(std::memory_order_relaxed);
+    return true;
+}
 
 inline float len2(const NodeMatrix& v) { return v.x * v.x + v.y * v.y + v.z * v.z; }
 inline float dot(const NodeMatrix& a, const NodeMatrix& b) {
@@ -303,7 +329,8 @@ int sim_tls_arrays(uintptr_t* out, int max_out) {
     int n = 0;
     const HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (sim == nullptr || out == nullptr || max_out <= 0) return 0;
-    const uint32_t tls_index = *(const uint32_t*)((uintptr_t)sim + RVA_TLS_INDEX);
+    uint32_t tls_index = 0;
+    if (!palettewpn_tls_index(sim, &tls_index)) return 0;
 
     // Current thread first, when it qualifies -- cheapest, and correct whenever we happen to be on it.
     const uintptr_t here = (uintptr_t)__readgsqword(0x58);
@@ -444,7 +471,8 @@ void blam_palette_scan() {
         API::get()->log_info("[Halo-CampE-UEVR] PALETTE: sim module not loaded");
         return;
     }
-    const uint32_t tls_index = *(const uint32_t*)((uintptr_t)sim + RVA_TLS_INDEX);
+    uint32_t tls_index = 0;
+    if (!palettewpn_tls_index(sim, &tls_index)) return;
 
     uintptr_t block = 0;
     if (!readable((const void*)(tls_array + (uintptr_t)tls_index * 8), 8)) {
@@ -1175,7 +1203,8 @@ PaletteNode* live_palette_for(int32_t local_player, int32_t weapon_slot, LiveSlo
     if (tls_array == 0) return nullptr;
     const HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (sim == nullptr) return nullptr;
-    const uint32_t tls_index = *(const uint32_t*)((uintptr_t)sim + RVA_TLS_INDEX);
+    uint32_t tls_index = 0;
+    if (!palettewpn_tls_index(sim, &tls_index)) return nullptr;
 
     if (!readable((const void*)(tls_array + (uintptr_t)tls_index * 8), 8)) return nullptr;
     const uintptr_t block = *reinterpret_cast<const uintptr_t*>(tls_array + (uintptr_t)tls_index * 8);
@@ -1229,7 +1258,8 @@ int collect_capture_banks(int32_t local_player, int32_t weapon_slot,
     if (tls_array == 0) return 0;
     const HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (sim == nullptr) return 0;
-    const uint32_t tls_index = *(const uint32_t*)((uintptr_t)sim + RVA_TLS_INDEX);
+    uint32_t tls_index = 0;
+    if (!palettewpn_tls_index(sim, &tls_index)) return 0;
     if (!readable((const void*)(tls_array + (uintptr_t)tls_index * 8), 8)) return 0;
     const uintptr_t block = *reinterpret_cast<const uintptr_t*>(tls_array + (uintptr_t)tls_index * 8);
     if (block == 0) return 0;
@@ -4041,7 +4071,8 @@ static void obscam_capture() {
     const HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
     if (sim == nullptr) return;
     const uintptr_t tls_array = (uintptr_t)__readgsqword(0x58);
-    const uint32_t tls_index = *(const uint32_t*)((uintptr_t)sim + RVA_TLS_INDEX);
+    uint32_t tls_index = 0;
+    if (!palettewpn_tls_index(sim, &tls_index)) return;
     if (!readable((const void*)(tls_array + (uintptr_t)tls_index * 8), 8)) return;
     const uintptr_t block = *reinterpret_cast<const uintptr_t*>(tls_array + (uintptr_t)tls_index * 8);
     if (block == 0 || !readable((const void*)(block + 0x4E8), 8)) return;
@@ -6756,7 +6787,9 @@ void blam_palette_hook_tick() {
         static uint32_t s_cap_gate = 0;
         if (!s_checked && (s_cap_gate++ % 8u) == 0u) {
             const HMODULE sim = GetModuleHandleA("HaloSimulation_tag_release.dll");
-            if (sim != nullptr) {
+            uint32_t measured_build = 0;
+            if (sim != nullptr && !palettewpn_tls_index(sim, &measured_build)) s_checked = true;
+            else if (sim != nullptr) {
                 const uintptr_t slot = (uintptr_t)sim + RVA_SHARED_CAPTURE_PTR;
                 if (readable((const void*)slot, 8)) {
                     const uintptr_t p = *reinterpret_cast<const uintptr_t*>(slot);
