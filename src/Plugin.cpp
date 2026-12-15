@@ -179,6 +179,7 @@
 // View-consumer fixes: the audio listener drive and the dev exec harness. The navpoint half
 // lives in this file (it shares the reticle widget scan below).
 #include "ViewFix.hpp"
+#include "LumenSoftware.hpp"
 #include "HeadCull.hpp"
 
 // Shipped version, logged at startup so a bug report identifies the build it came from. There is no
@@ -7481,6 +7482,8 @@ void update() {
         cull_fix_tick();
         // The muzzle flash fix (shipping code): the same aim-camera culling, in Niagara.
         fx_cull_fix_tick();
+        // Software Lumen (player performance option): one write on change, never re-applied.
+        lumen_software_tick();
         // Head-keyed culling (HeadCull.cpp): installs its hooks once the lookup is done, publishes the keys.
         headcull_tick(!g_in_menu.load() && API::get()->get_player_controller(0) != nullptr);
         // The fault-name lookup (fault_names_init) runs on its own thread; this logs its result once.
