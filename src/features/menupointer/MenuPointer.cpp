@@ -4,6 +4,7 @@
 #include <Xinput.h>
 
 #include "Config.hpp"
+#include "DevTools.hpp"
 #include "Math.hpp"                    // clampf
 #include "MotionAimControl.hpp"        // g_menu_active
 #include "XrLayer.hpp"
@@ -46,6 +47,20 @@ std::atomic<uint64_t> s_poll_ms{0};
 std::atomic<bool>     s_virtual{false};
 std::atomic<uint64_t> s_virtual_at{0};   // x low, y high, screen pixels
 
+#if HALO_VR_DEV
+// CURSOR TRAFFIC (dev builds): what the game asks of the cursor and what reaches its window, counted per second
+// while a menu is up. Says where the game's own cursor takes its place from when it does not follow ours.
+struct CursorTraffic {
+    std::atomic<uint32_t> get_ours{0}, get_real{0}, set_kept{0}, set_passed{0};
+    std::atomic<uint64_t> set_last{0};
+    std::atomic<uint32_t> msg_move{0}, msg_input{0}, msg_down{0}, posted_move{0}, posted_down{0};
+};
+CursorTraffic s_traffic;
+#define CURSOR_COUNT(field) s_traffic.field.fetch_add(1, std::memory_order_relaxed)
+#else
+#define CURSOR_COUNT(field) ((void)0)
+#endif
+
 uint64_t pack(POINT p) { return (uint64_t)(uint32_t)p.x | ((uint64_t)(uint32_t)p.y << 32); }
 POINT unpack(uint64_t w) { return {(LONG)(int32_t)(uint32_t)w, (LONG)(int32_t)(uint32_t)(w >> 32)}; }
 
@@ -77,11 +92,17 @@ BOOL put_real_cursor(int x, int y) {
 BOOL WINAPI game_get_cursor(LPPOINT out) {
     if (out != nullptr && s_virtual.load(std::memory_order_acquire)) {
         *out = unpack(s_virtual_at.load(std::memory_order_relaxed));
+        CURSOR_COUNT(get_ours);
         return TRUE;
     }
+    CURSOR_COUNT(get_real);
     return s_get_cursor(out);
 }
 BOOL WINAPI game_set_cursor(int x, int y) {
+#if HALO_VR_DEV
+    s_traffic.set_last.store(pack({x, y}), std::memory_order_relaxed);
+    if (s_virtual.load(std::memory_order_acquire)) CURSOR_COUNT(set_kept); else CURSOR_COUNT(set_passed);
+#endif
     if (!s_virtual.load(std::memory_order_acquire))
         return s_wanted.load(std::memory_order_relaxed) ? put_real_cursor(x, y) : s_set_cursor(x, y);
     // The pad has the menu: the game parks its cursor on what is selected. While the pointer has it, the
@@ -225,8 +246,8 @@ void send_mouse(HWND w, const menupoint::StepOut& o) {
         }
     }
     const LPARAM at = MAKELPARAM((WORD)(short)s_mouse_x, (WORD)(short)s_mouse_y);
-    if (have_rect && (o.move || o.down)) PostMessageW(w, WM_MOUSEMOVE, o.pressed && !o.down ? MK_LBUTTON : 0, at);
-    if (o.down) PostMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    if (have_rect && (o.move || o.down)) { PostMessageW(w, WM_MOUSEMOVE, o.pressed && !o.down ? MK_LBUTTON : 0, at); CURSOR_COUNT(posted_move); }
+    if (o.down) { PostMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at); CURSOR_COUNT(posted_down); }
     if (o.up)   PostMessageW(w, WM_LBUTTONUP, 0, at);
     if (o.wheel != 0) {
         const POINT p = unpack(s_virtual_at.load(std::memory_order_relaxed));
@@ -351,8 +372,38 @@ void stop_wanting() {
 }
 
 // GAME THREAD. Whether a menu is there to point at, and with which hand.
+#if HALO_VR_DEV
+// GAME THREAD. One line a second while a menu is up and anything moved; capped.
+void cursor_traffic_report() {
+    static ULONGLONG s_next = 0;
+    static int s_lines = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < s_next || s_lines >= 600) return;
+    s_next = now + 1000;
+    auto& t = s_traffic;
+    const uint32_t go = t.get_ours.exchange(0), gr = t.get_real.exchange(0), sk = t.set_kept.exchange(0),
+                   sp = t.set_passed.exchange(0), mm = t.msg_move.exchange(0), mi = t.msg_input.exchange(0),
+                   md = t.msg_down.exchange(0), pm = t.posted_move.exchange(0), pd = t.posted_down.exchange(0);
+    if (sk + sp + mm + mi + md + pm + pd == 0 && !s_pointer_awake.load(std::memory_order_relaxed)) return;
+    ++s_lines;
+    POINT real{};
+    if (s_get_cursor != nullptr) s_get_cursor(&real); else GetCursorPos(&real);
+    const POINT v = unpack(s_virtual_at.load(std::memory_order_relaxed)), sl = unpack(t.set_last.load());
+    API::get()->log_info("%s traffic/s: GetCursorPos ours %u real %u | SetCursorPos kept %u passed %u (last %ld,%ld) | "
+                         "window saw move %u raw-input %u lbutton %u | we posted move %u down %u | awake %d virtual %d "
+                         "at %ld,%ld, real cursor %ld,%ld",
+                         kTag, go, gr, sk, sp, (long)sl.x, (long)sl.y, mm, mi, md, pm, pd,
+                         (int)s_pointer_awake.load(std::memory_order_relaxed),
+                         (int)s_virtual.load(std::memory_order_relaxed), (long)v.x, (long)v.y, (long)real.x,
+                         (long)real.y);
+}
+#endif
+
 void menupointer_tick() {
     s_tick_ms.store(GetTickCount64(), std::memory_order_relaxed);
+#if HALO_VR_DEV
+    if (g_menu_active.load(std::memory_order_relaxed)) cursor_traffic_report();
+#endif
     if (g_cfg.menu_pointer == 0 || !g_cfg.enabled || !g_menu_active.load(std::memory_order_relaxed)) {
         stop_wanting();
         return;
@@ -406,6 +457,11 @@ void menupointer_released() {
 void menupointer_on_message(HWND__* window, uint32_t msg, uint64_t wparam) {
     if (s_window.load(std::memory_order_relaxed) != window) s_window.store(window, std::memory_order_relaxed);
     if (msg == WM_ACTIVATEAPP) s_told_active.store(wparam != 0 ? 1 : 0, std::memory_order_relaxed);
+#if HALO_VR_DEV
+    if (msg == WM_MOUSEMOVE) CURSOR_COUNT(msg_move);
+    else if (msg == WM_INPUT) CURSOR_COUNT(msg_input);
+    else if (msg == WM_LBUTTONDOWN) CURSOR_COUNT(msg_down);
+#endif
 }
 
 bool menupointer_has_menu() { return s_wanted.load(std::memory_order_acquire); }
