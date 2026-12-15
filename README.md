@@ -1,5 +1,12 @@
 # HaloCampaignEvolved_UEVR
 
+> [!CAUTION]
+> **The December 15, 2026 game update has broken this mod entirely.** The Firefight update added
+> Easy Anti-Cheat to Halo: Campaign Evolved, on both Steam and Game Pass, and the VR mod can no longer
+> be injected into the game. Please don't try to force it or to work around the anti-cheat: that could
+> put your account at risk. I'm working on options and will post updates here and in the
+> [Flat2VR Discord thread](https://discord.com/channels/747967102895390741/1513840962546434158).
+
 **[UEVR](https://github.com/praydog/UEVR) mod for Halo: Campaign Evolved.**
 
 [![Halo Campaign Evolved VR — VR aiming and movement test](https://img.youtube.com/vi/0A8k74tC-SY/maxresdefault.jpg)](https://www.youtube.com/watch?v=0A8k74tC-SY)
