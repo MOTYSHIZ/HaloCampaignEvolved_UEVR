@@ -2740,6 +2740,14 @@ struct Config {
     //          read (dev builds)                      the old rate, as rigfast=0 does with no gun held
     //   0x20000 that list reads, but misses the gun -> its rare confirming sweep must find the gun, log
     //          (dev builds)                           WEAPON LOOKUP, and stop trusting the list
+    //   0x40000 the palette arms decode nothing from -> each of the two TLS offsets and the capture
+    //          their builder (PaletteHook.cpp)        pointer falls back to its recorded value, which the
+    //                                                 builder must still use ("builder chain resolved --
+    //                                                 ... recorded, still ...")
+    //   0x80000 with 0x40000: the recorded values    -> the arm hook is NOT installed: "builder chain
+    //          are refused too                        UNRESOLVED ... Arms stay stock", and the arm driver
+    //                                                 falls back. Install-time: set it before the first
+    //                                                 mission of the session
     //
     // The throttle bits act only while the guard is still measuring (you walk with the stick held
     // past the deadzone), and the verdict is decided once per session: arm them before you first
