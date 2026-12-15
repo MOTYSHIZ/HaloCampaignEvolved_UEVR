@@ -503,7 +503,7 @@
                         <TextBlock Style="{StaticResource AboutText}"><Run Text="The mod's log is "/><Run Style="{StaticResource AboutStrong}" Text="log.txt"/><Run Text=" in %APPDATA%\UnrealVRMod\HaloCampaignEvolved\. When you report a bug, attach that file and say whether you play on Steam or Game Pass. If the crosshair or waypoints misbehave, also attach "/><Run Style="{StaticResource AboutStrong}" Text="apilayer\halo_vr_layer.log"/><Run Text=" from the same folder."/></TextBlock>
                         <TextBlock Style="{StaticResource AboutText}" Text="Ask questions and send feedback here:"/>
                         <WrapPanel>
-                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="https://discord.com/channels/747967102895390741/1513840962546434158" Click="Link_Clicked"/>
+                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="{x:Static local:Links.Discord}" Click="Link_Clicked"/>
                         </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -535,6 +535,7 @@
                     <StackPanel Margin="14,10,12,10">
                         <TextBlock Style="{StaticResource AboutText}" Text="Makes one ZIP file to attach when you ask for help: the mod's logs, your mod and UEVR settings and calibration, the game's own settings, a short description of your PC (Windows, graphics card and driver, OpenXR runtime), and this launcher's log and settings. It is the same report as Report a problem in the Halo VR menu, so it works even when the game never starts or never reaches VR."/>
                         <TextBlock Style="{StaticResource AboutText}"><Run Style="{StaticResource AboutStrong}" Text="Nothing is sent anywhere."/><Run Text=" The file stays on your PC until you attach it yourself. Your Windows user name, your computer's name and your Steam or Xbox account numbers are taken out of every file in it."/></TextBlock>
+                        <TextBlock Style="{StaticResource AboutText}"><Run Text="Post the zip in the "/><Hyperlink Tag="{x:Static local:Links.Discord}" Click="Link_Clicked" Foreground="{StaticResource BrandBlueBrightBrush}" ToolTip="{x:Static local:Links.Discord}"><Run Text="Flat2VR Discord thread"/></Hyperlink><Run Text="."/></TextBlock>
                         <TextBlock Style="{StaticResource AboutMinorHead}" Text="What went wrong?"/>
                         <TextBox x:Name="m_reportText" Style="{StaticResource MaterialDesignOutlinedTextBox}" AcceptsReturn="True" TextWrapping="Wrap"
                                  MinHeight="96" MaxHeight="220" Padding="8" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Margin="0,0,0,10"
@@ -607,7 +608,7 @@
                         <TextBlock Style="{StaticResource AboutText}" Text="I've applied my experiences from working on VR games for years, and it's been fulfilling to take a personal project to this level of completion. I hope that level of effort is obvious as you play with it and that it gives you a fantastic experience!"/>
                         <TextBlock Style="{StaticResource AboutText}" Text="If you have issues, please see the Troubleshooting section! Also, Halo Campaign Evolved is a very difficult game to run in VR on today's hardware, so if you'd like tips on how to get a smoother play experience, please see the Performance subsection of Troubleshooting. If your issue isn't covered, please feel free to ask questions or provide feedback at the Discord channel provided below."/>
                         <WrapPanel>
-                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="https://discord.com/channels/747967102895390741/1513840962546434158" Click="Link_Clicked"/>
+                            <Button Style="{StaticResource AboutBadge}" Background="#5865F2" Content="Flat2VR Discord" Tag="{x:Static local:Links.Discord}" Click="Link_Clicked"/>
                         </WrapPanel>
                         <Border Margin="0,4,0,10" Padding="10,8,10,4" BorderBrush="#F4C552" BorderThickness="3,1,1,1" Background="#14F4C552">
                             <StackPanel>

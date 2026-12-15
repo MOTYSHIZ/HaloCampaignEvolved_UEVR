@@ -1022,7 +1022,9 @@ namespace HaloCEVR {
         }
 
         void Link_Clicked(object sender, RoutedEventArgs e) {
-            if (sender is FrameworkElement { Tag: string url } && url.StartsWith("https://", StringComparison.Ordinal)) {
+            var url = sender switch { FrameworkElement { Tag: string tag } => tag, FrameworkContentElement { Tag: string tag } => tag, _ => null }; // a button, or a link in text
+
+            if (url != null && url.StartsWith("https://", StringComparison.Ordinal)) {
                 Attempt("No web browser opened the link.", () => {
                     try {
                         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
