@@ -1617,10 +1617,11 @@
     // follows the same rule as on foot: drawn every frame on the pointing ray at the traced depth.
     bool  veh_aim_ray = true;
     // vehaimfar: cm, how far the pointing ray is traced; also the range the reticle uses before anything
-    // is hit. 1 km (was 100 m until 2026-09-27): a surface beyond it counts as a MISS, and on a miss the
-    // aim can only run parallel to the hand -- right at infinity, off by the game camera's offset over the
-    // range at any real distance. A tank engages well past 100 m, so reach them as hits.
-    float veh_aim_far = 100000.0f;
+    // is hit. 5 km (1 km until 2026-12-15, 100 m until 2026-09-27): a surface beyond it counts as a MISS,
+    // and on a miss the aim can only run parallel to the hand -- right at infinity, off by the game
+    // camera's offset (metres above and behind the vehicle) at any real distance, so the shots pass high.
+    // A tank on Assault on the Control Room engages uphill targets past 1 km; 5 km was better in a headset.
+    float veh_aim_far = 500000.0f;
     // vehaimships: the Seraph's guns cross your line at the ship or turret you point at (VehTargets.hpp). 0 = only
     // at what the trace hits, else at 300 m.
     bool  veh_aim_ships = true;
