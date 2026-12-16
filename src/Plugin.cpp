@@ -3677,8 +3677,11 @@ NavwKind navw_classify(const std::wstring& cn) {
     // Not NAVW_OBJECTIVE: several drops are live at once and must not outrank the objective for
     // a marker slot.
     if (cn.find(L"Ordnance")     != std::wstring::npos) return NAVW_ORDNANCE;
+    // KING OF THE HILL (Firefight): WBP_NavpointKOTHCapturePoint_C marks the hill to hold, which is the
+    // round's objective.
     if (cn.find(L"Objective")    != std::wstring::npos
-     || cn.find(L"Scripted")     != std::wstring::npos) return NAVW_OBJECTIVE;
+     || cn.find(L"Scripted")     != std::wstring::npos
+     || cn.find(L"CapturePoint") != std::wstring::npos) return NAVW_OBJECTIVE;
     // CO-OP PARTNERS / allies. The pak carries WBP_NavpointWidgetPlayer and the
     // MI_UI_Navmarker_Ally_* materials; without this they classify as "other" and draw at FULL
     // base size -- bigger than the objectives, which is backwards.
