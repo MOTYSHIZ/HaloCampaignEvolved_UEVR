@@ -28,9 +28,10 @@ Start the campaign co-op game from VR and invite your friends to it.
 
 1. From the main menu, open **Firefight**, then **Custom Games**.
 2. Under **Hosting**, choose **Serverless**.
-3. Invite your friends to your fireteam with **Invite +**, then press **Play**.
 
-![Firefight Custom Games with Serverless chosen under Hosting](images/firefight-custom-games-serverless.jpg)
+   ![Firefight Custom Games with Serverless chosen under Hosting](images/firefight-custom-games-serverless.jpg)
+
+3. Invite your friends to your fireteam with **Invite +**, then press **Play**.
 
 The game says challenge progress cannot be made in Serverless mode.
 
