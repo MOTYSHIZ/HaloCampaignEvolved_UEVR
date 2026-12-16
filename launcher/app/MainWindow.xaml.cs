@@ -323,8 +323,7 @@ namespace HaloCEVR {
                 m_busy = "";
                 m_cancel?.Dispose();
                 m_cancel = null;
-                m_direct.IsEnabled = true;
-                m_direct.Visibility = m_cancelLaunch.Visibility = m_download.Visibility = Visibility.Collapsed;
+                m_cancelLaunch.Visibility = m_download.Visibility = Visibility.Collapsed;
                 Refresh();
             }
         }
@@ -396,7 +395,7 @@ namespace HaloCEVR {
 
             int pid = await WaitForGame(game, m_cancel.Token);
             m_log.Write("game process: " + pid);
-            m_cancelLaunch.Visibility = m_direct.Visibility = Visibility.Collapsed;
+            m_cancelLaunch.Visibility = Visibility.Collapsed;
             Refresh(); // knows about the game before anything is said about it
 
             if (m_waitForMenu.IsChecked == true) {
@@ -414,28 +413,10 @@ namespace HaloCEVR {
                     return running.Pid;
                 }
 
-                if (game.Route == Route.Steam && waited.Elapsed > TimeSpan.FromSeconds(45) && m_direct.Visibility != Visibility.Visible) {
-                    m_direct.Visibility = Visibility.Visible;
-                    Say("Steam has not started the game yet. If Steam shows it as already running, or stuck on Stopping, press Start without Steam.");
-                }
-
                 await Task.Delay(100, cancel);
             }
 
             throw new LauncherException("Halo: Campaign Evolved did not appear within 3 minutes. Start it once without the launcher to check that it runs, then try again.");
-        }
-
-        void Direct_Click(object sender, RoutedEventArgs e) {
-            if (Chosen is { Route: Route.Steam } game) {
-                m_log.Write("starting the exe directly");
-
-                try {
-                    Game.StartExe(game);
-                    m_direct.IsEnabled = false;
-                } catch (LauncherException ex) {
-                    PromptDialog.Show(this, "The game could not be started.", ex.Message);
-                }
-            }
         }
 
         void CancelLaunch_Click(object sender, RoutedEventArgs e) => m_cancel?.Cancel();
