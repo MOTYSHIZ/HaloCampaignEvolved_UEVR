@@ -2819,6 +2819,24 @@ void reticle_rescan(uint32_t tick) {
 // clicks by it. Logged on change while a menu is up, beside the MENU POINTER lines, so a pointer that only
 // highlights can be matched against the game flipping back to the gamepad. GAME THREAD.
 TrackedObject g_common_input;
+
+// The last pad handed to the game that held anything at all (a button, a stick off centre, a trigger), and
+// what arrived from UEVR for it. Written on the XInput hook thread, read when the UI flips to the gamepad.
+std::mutex g_pad_spoke_mx;
+XINPUT_GAMEPAD g_pad_spoke_out{}, g_pad_spoke_raw{};
+ULONGLONG g_pad_spoke_ms = 0;
+void pad_spoke_note(const XINPUT_GAMEPAD& raw, const XINPUT_GAMEPAD& out) {
+    constexpr int kStick = 1000;   // ~3% of travel: the game's own analog thresholds are not known here
+    const bool spoke = out.wButtons != 0 || out.bLeftTrigger != 0 || out.bRightTrigger != 0 ||
+                       std::abs((int)out.sThumbLX) > kStick || std::abs((int)out.sThumbLY) > kStick ||
+                       std::abs((int)out.sThumbRX) > kStick || std::abs((int)out.sThumbRY) > kStick;
+    if (!spoke) return;
+    std::lock_guard<std::mutex> lock(g_pad_spoke_mx);
+    g_pad_spoke_out = out;
+    g_pad_spoke_raw = raw;
+    g_pad_spoke_ms = GetTickCount64();
+}
+
 void menu_input_type_report() {
     static ULONGLONG s_next_sweep = 0;
     auto* ci = g_common_input.get_checked(L"CommonInputSubsystem");
@@ -2848,6 +2866,19 @@ void menu_input_type_report() {
     static const char* const kType[3] = {"mouse and keyboard", "gamepad", "touch"};
     API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: the game's menus now take %s (%u)",
                          params[0] < 3 ? kType[params[0]] : "an unknown type", (unsigned)params[0]);
+    if (params[0] != 1) return;
+    XINPUT_GAMEPAD o{}, r{};
+    ULONGLONG at = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_pad_spoke_mx);
+        o = g_pad_spoke_out; r = g_pad_spoke_raw; at = g_pad_spoke_ms;
+    }
+    if (at == 0) { API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: ...and the game was never handed a pad holding anything"); return; }
+    API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: ...the last pad handed to the game that held anything, %llu ms ago: "
+                         "buttons 0x%04X LX %d LY %d RX %d RY %d LT %u RT %u (from UEVR: buttons 0x%04X LX %d LY %d RX %d RY %d LT %u RT %u)",
+                         (unsigned long long)(GetTickCount64() - at),
+                         o.wButtons, o.sThumbLX, o.sThumbLY, o.sThumbRX, o.sThumbRY, o.bLeftTrigger, o.bRightTrigger,
+                         r.wButtons, r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY, r.bLeftTrigger, r.bRightTrigger);
 }
 #endif
 
@@ -14883,7 +14914,12 @@ public:
         struct InputHoldReport {
             XINPUT_STATE*  st;
             XINPUT_GAMEPAD raw;
-            ~InputHoldReport() { input_hold_report(raw, st->Gamepad); }
+            ~InputHoldReport() {
+                input_hold_report(raw, st->Gamepad);
+#if HALO_VR_DEV
+                pad_spoke_note(raw, st->Gamepad);
+#endif
+            }
         } input_hold{state, state->Gamepad};
 
         // Sample the player's own stick BEFORE we overwrite it -- this is the turn input.
