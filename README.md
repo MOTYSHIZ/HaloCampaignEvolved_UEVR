@@ -1,11 +1,12 @@
 # HaloCampaignEvolved_UEVR
 
-> [!CAUTION]
-> **The December 15, 2026 game update has broken this mod entirely.** The Firefight update added
-> Easy Anti-Cheat to Halo: Campaign Evolved, on both Steam and Game Pass, and the VR mod can no longer
-> be injected into the game. Please don't try to force it or to work around the anti-cheat: that could
-> put your account at risk. I'm working on options and will post updates here and in the
-> [Flat2VR Discord thread](https://discord.com/channels/747967102895390741/1513840962546434158).
+> [!IMPORTANT]
+> **Since the December 15, 2026 game update, the mod plays with the game's anti-cheat switched off.**
+> The update added Easy Anti-Cheat, and a VR mod cannot run alongside it. From v0.95.1 the launcher
+> starts the game with the game's own `-noeac` option: the campaign and serverless Firefight games
+> work, and matchmaking such as Firefight Quick Play does not. To play Firefight with friends, see
+> [Playing Firefight Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_FIREFIGHT_ONLINE.md).
+> Please don't try to make the mod run with the anti-cheat on: that could put your account at risk.
 
 **[UEVR](https://github.com/praydog/UEVR) mod for Halo: Campaign Evolved.**
 
