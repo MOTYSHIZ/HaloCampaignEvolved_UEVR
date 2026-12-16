@@ -88,7 +88,7 @@ help, download the zip again and unzip **all** of it into an empty folder: openi
 inside the zip without unzipping does not work.
 
 **"The launcher is inside UEVR's own folder" / "The launcher is inside the game's folder."**
-Move the launcher's whole folder somewhere of its own, for example `Documents\HaloCEVR`, and run it
+Move the launcher's whole folder somewhere of its own, for example `C:\Games\HaloCEVR`, and run it
 from there. Inside `%APPDATA%\UnrealVRMod\` a fresh install would rename the launcher aside along with
 the old profile, and inside the game's folder a game update or uninstall would remove it.
 
