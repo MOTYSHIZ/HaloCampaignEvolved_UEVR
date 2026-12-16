@@ -90,7 +90,17 @@ BOOL put_real_cursor(int x, int y) {
     return ok;
 }
 
+// Another hook on these entries can save ours as the function it passes calls on to, and ours passes on to it (see
+// retake_imports): a call that comes back into ours goes straight to the system's function.
+thread_local int t_in_hook = 0;
+struct InHook {
+    InHook() { ++t_in_hook; }
+    ~InHook() { --t_in_hook; }
+};
+
 BOOL WINAPI game_get_cursor(LPPOINT out) {
+    if (t_in_hook > 0) return GetCursorPos(out);
+    InHook in;
     if (out != nullptr && s_virtual.load(std::memory_order_acquire)) {
         *out = unpack(s_virtual_at.load(std::memory_order_relaxed));
         CURSOR_COUNT(get_ours);
@@ -100,6 +110,8 @@ BOOL WINAPI game_get_cursor(LPPOINT out) {
     return s_get_cursor(out);
 }
 BOOL WINAPI game_set_cursor(int x, int y) {
+    if (t_in_hook > 0) return SetCursorPos(x, y);
+    InHook in;
 #if HALO_VR_DEV
     s_traffic.set_last.store(pack({x, y}), std::memory_order_relaxed);
     if (s_virtual.load(std::memory_order_acquire)) CURSOR_COUNT(set_kept); else CURSOR_COUNT(set_passed);
@@ -112,6 +124,8 @@ BOOL WINAPI game_set_cursor(int x, int y) {
     return TRUE;
 }
 HWND WINAPI game_window_from_point(POINT p) {
+    if (t_in_hook > 0) return WindowFromPoint(p);
+    InHook in;
     // The game asks this to know whether its cursor is over its own window or one lying on top of it.
     if (s_virtual.load(std::memory_order_acquire) && pack(p) == s_virtual_at.load(std::memory_order_relaxed)) {
         const HWND w = s_window.load(std::memory_order_relaxed);
@@ -120,6 +134,8 @@ HWND WINAPI game_window_from_point(POINT p) {
     return s_window_from_point(p);
 }
 BOOL WINAPI game_clip_cursor(const RECT* r) {
+    if (t_in_hook > 0) return ClipCursor(r);
+    InHook in;
     // Told it is active while another window is in front, the game may fence the player's real cursor in.
     if (r != nullptr && s_virtual.load(std::memory_order_acquire) && !game_in_front()) return TRUE;
     return s_clip_cursor(r);
@@ -197,6 +213,29 @@ void take_imports() {
     API::get()->log_info("%s %s", kTag, ok ? "ready; the real cursor is left alone"
                                            : "the game's cursor functions could not be taken over -- it works only with "
                                              "the game's window in front");
+}
+
+// GAME THREAD, every tick while a menu is up. Since the game's anti-cheat update, the Epic Online Services overlay
+// rewrites the same four entries at a moment of its own (seen 5 s after the menu opened, on some launches and not
+// others) and calls the system's functions directly, so from then on no cursor call of the game's reaches us and its
+// cursor stops following the pointer. Ours goes back in front of whatever is there now, and passes calls on to it.
+void retake_imports() {
+    if (s_imports_state != Imports::Ours) return;
+    uint32_t lost = 0;
+    for (size_t i = 0; i < std::size(s_imports); ++i)
+        if (*s_imports[i].slot != s_imports[i].ours) lost |= 1u << i;
+    if (lost == 0) return;
+    bool ok = true;
+    for (Import& m : s_imports) {
+        if (*m.slot == m.ours) continue;
+        *m.original = *m.slot;   // before the entry leads to ours, so ours never passes on to a stale function
+        ok = write_import_slot(m.slot, m.ours) && ok;
+    }
+    static uint32_t s_times = 0;
+    if (++s_times <= 5 || (s_times % 100) == 0)
+        API::get()->log_info("%s another module took over the game's cursor functions (mask 0x%X); ours %s in front of "
+                             "it again (%u time%s)", kTag, lost, ok ? "are" : "could NOT all be put", s_times,
+                             s_times == 1 ? "" : "s");
 }
 
 // ============================================================================================
@@ -445,6 +484,7 @@ void menupointer_tick() {
         return;
     }
     take_imports();
+    retake_imports();
     s_works_behind.store(g_cfg.menu_pointer_behind, std::memory_order_relaxed);
 
     // UEVR's "swap controllers" swaps which controller is the pad's left; the headset layer names the physical
