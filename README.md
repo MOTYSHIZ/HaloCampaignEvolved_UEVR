@@ -4,8 +4,8 @@
 > **Since the December 15, 2026 game update, the mod plays with the game's anti-cheat switched off.**
 > The update added Easy Anti-Cheat, and a VR mod cannot run alongside it. From v0.95.1 the launcher
 > starts the game with the game's own `-noeac` option: the campaign and serverless Firefight games
-> work, and matchmaking such as Firefight Quick Play does not. To play Firefight with friends, see
-> [Playing Firefight Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_FIREFIGHT_ONLINE.md).
+> work, and matchmaking such as Firefight Quick Play does not. To play co-op or Firefight with friends, see
+> [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 > Please don't try to make the mod run with the anti-cheat on: that could put your account at risk.
 
 **[UEVR](https://github.com/praydog/UEVR) mod for Halo: Campaign Evolved.**

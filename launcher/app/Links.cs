@@ -6,6 +6,6 @@ namespace HaloCEVR {
 
         // What playing online without the game's anti-cheat means, for players and their friends. It is read from the
         // main branch, so it can change as more is known without a new release of the mod.
-        public const string FirefightOnline = "https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_FIREFIGHT_ONLINE.md";
+        public const string PlayingOnline = "https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md";
     }
 }
