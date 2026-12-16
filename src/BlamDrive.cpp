@@ -32,11 +32,13 @@ namespace {
 // .pdata function start, end 0x5A6B67, whose mov r9d resolves to _tls_index at 0xD72730). The old
 // address holds the previous function's epilogue (5F 5E 5D 5B C3). The scan finds the new address
 // either way; this keeps the fallback and the self-test's AGREE line honest.
+// 2026-12-15 game update (Firefight): the getter moved 0x5A6AE0 -> 0x5ACA50. GETTER_SIG matches
+// exactly once there in both the Steam and the Microsoft Store DLL, which are laid out alike.
 // ADDR-HYGIENE: resolved -- find_getter_by_signature() locates this function by SHAPE at startup and
 // refuses an ambiguous match; this constant is only the fallback when the scan does not find exactly
 // one, and the watchdog below catches the case where the fallback is also wrong (installed but never
 // called). The fallback itself is hooked with no prologue check.
-constexpr uintptr_t RVA_GET_ORIENTATION = 0x5A6AE0;
+constexpr uintptr_t RVA_GET_ORIENTATION = 0x5ACA50;
 
 // Where _tls_index sat on the build these offsets were derived from. NO LONGER USED TO READ IT --
 // the PE TLS directory is the canonical source and is exact on any build (see
@@ -50,7 +52,7 @@ constexpr uintptr_t RVA_GET_ORIENTATION = 0x5A6AE0;
 // ADDR-HYGIENE: resolved -- the live value comes from the PE TLS directory via
 // addrcascade::tls_index(); this is only the EXPECTATION it is compared against, so a build that
 // differs says so out loud instead of reading through a stale address.
-constexpr uintptr_t EXPECTED_TLS_INDEX_RVA = 0xD72730;
+constexpr uintptr_t EXPECTED_TLS_INDEX_RVA = 0xD42EB0;   // 0xD72730 before the 2026-12-15 update
 
 // Ceiling for a believable _tls_index. Windows tops out around 1088 TLS slots per process and a
 // module's own index is single digits in practice, so this is deliberately far above anything
