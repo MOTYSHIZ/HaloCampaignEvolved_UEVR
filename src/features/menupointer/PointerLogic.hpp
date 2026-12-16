@@ -83,8 +83,15 @@ public:
                 anchored_ = false;
             }
             if (in.have_pad && !trig_down_) armed_ = true;
+            // A squeeze that starts while the hand points at the screen is the pointer's from its first
+            // travel, not from kPull: the game reads any trigger travel as the gamepad speaking and switches
+            // its menus to gamepad, which hides its cursor and moves the highlight back to its own focus.
+            if (in.have_pad && armed_ && in.tracked && in.on_screen && hand_ == Hand::Off &&
+                prev_trigger_ <= kOff && in.pad.trigger > kOff)
+                owned_ = true;
             inside_step(in, pull && armed_, out);
         }
+        if (in.have_pad) prev_trigger_ = in.pad.trigger;
 
         // A pull the pointer took is kept from the game until the finger is right off the trigger, however
         // the menu ended meanwhile.
@@ -287,6 +294,7 @@ private:
     double   last_ms_ = -1.0, pad_at_ = 0.0, mouse_at_ = -1.0, down_ms_ = 0.0, off_since_ = -1.0;
     uint16_t prev_buttons_ = 0;
     bool     prev_stick_ = false;
+    float    prev_trigger_ = 0.0f;
     float    scroll_ = 0.0f;
     Hand     hand_ = Hand::Off;
     double   hand_at_ = 0.0;
