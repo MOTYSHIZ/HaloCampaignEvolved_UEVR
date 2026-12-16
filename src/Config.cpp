@@ -879,6 +879,7 @@ static bool parse_viewfix_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "navsizeclass")  == 0) { copy_trim(g_cfg.nav_size_class, sizeof(g_cfg.nav_size_class), val); return true; }
     if (_stricmp(key, "navsizeenemy")  == 0) { g_cfg.nav_size_enemy  = clampf((float)v, 0.01f, 10.0f); return true; }
     if (_stricmp(key, "navsizeitem")   == 0) { g_cfg.nav_size_item   = clampf((float)v, 0.01f, 10.0f); return true; }
+    if (_stricmp(key, "navsizeordnance") == 0) { g_cfg.nav_size_ordnance = clampf((float)v, 0.01f, 10.0f); return true; }
     if (_stricmp(key, "navworldback")  == 0) { g_cfg.nav_world_back  = clampf((float)v, 0.0f, 10000.0f); return true; }
     if (_stricmp(key, "navworldimg")   == 0) { g_cfg.nav_world_img   = (int)clampf((float)v, 0.0f, 7.0f); return true; }
     if (_stricmp(key, "navworldclass") == 0) { copy_trim(g_cfg.nav_world_class, sizeof(g_cfg.nav_world_class), val); return true; }

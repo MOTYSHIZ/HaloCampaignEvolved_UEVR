@@ -3593,7 +3593,8 @@ void* g_navw_slot_class[8] = {};
 
 // What KIND of navpoint each slot is showing, classified from its widget class name. Drives
 // per-kind sizing: an objective wants to be seen from anywhere, a floor weapon should not shout.
-enum NavwKind : uint8_t { NAVW_OTHER = 0, NAVW_OBJECTIVE, NAVW_ALLY, NAVW_ENEMY, NAVW_ITEM };
+enum NavwKind : uint8_t { NAVW_OTHER = 0, NAVW_OBJECTIVE, NAVW_ALLY, NAVW_ENEMY, NAVW_ITEM,
+                          NAVW_ORDNANCE };
 NavwKind g_navw_slot_kind[8] = {};
 
 // The size multiplier each slot RESOLVED to, decided once at host time where the class name is
@@ -3670,6 +3671,12 @@ uint32_t g_navw_gone_tick = 0;
 NavwCensus g_navw_census = {};
 
 NavwKind navw_classify(const std::wstring& cn) {
+    // ORDNANCE DROPS (Firefight): WBP_NavpointOrdnance_C and WBP_NavpointOrdnanceVehicle_C. Their
+    // own kind, tested first so no later substring can claim them. Not NAVW_ITEM: the map entry
+    // of an ordnance drop carries no widget, and a widget-less item is suppressed as a phantom.
+    // Not NAVW_OBJECTIVE: several drops are live at once and must not outrank the objective for
+    // a marker slot.
+    if (cn.find(L"Ordnance")     != std::wstring::npos) return NAVW_ORDNANCE;
     if (cn.find(L"Objective")    != std::wstring::npos
      || cn.find(L"Scripted")     != std::wstring::npos) return NAVW_OBJECTIVE;
     // CO-OP PARTNERS / allies. The pak carries WBP_NavpointWidgetPlayer and the
@@ -3717,6 +3724,7 @@ const char* navw_kind_name(NavwKind k) {
     case NAVW_ALLY:      return "ally";
     case NAVW_ENEMY:     return "enemy";
     case NAVW_ITEM:      return "item";
+    case NAVW_ORDNANCE:  return "ordnance";
     default:             return "other";
     }
 }
@@ -3754,6 +3762,7 @@ float navw_kind_size(NavwKind k) {
     case NAVW_ALLY:      return g_cfg.nav_size_ally;
     case NAVW_ENEMY:     return g_cfg.nav_size_enemy;
     case NAVW_ITEM:      return g_cfg.nav_size_item;
+    case NAVW_ORDNANCE:  return g_cfg.nav_size_ordnance;
     default:             return g_cfg.nav_size_other;
     }
 }
@@ -4723,8 +4732,12 @@ bool navw_entry_shown_w(API::UObject* w, int* out_vis, NavwKind kind) {
         // The silent-hiding risk is answered by TELEMETRY instead of by policy -- see the
         // unclassified-suppression log at the call site. A fifth class announces itself by name the
         // first time it is seen, which is what the inversion was really protecting against.
+        // ORDNANCE is on the list for the same reason as the objective: its entries are live in
+        // the allocation bitmap, hold a steady position and never carry a widget, while the game
+        // draws its own flat marker for each.
         if (g_cfg.nav_world_visgate >= 3) {
-            return (kind == NAVW_OBJECTIVE) || (kind == NAVW_ENEMY) || (kind == NAVW_ALLY);
+            return (kind == NAVW_OBJECTIVE) || (kind == NAVW_ENEMY) || (kind == NAVW_ALLY)
+                || (kind == NAVW_ORDNANCE);
         }
         if (g_cfg.nav_world_visgate >= 2) return false;
         return true;                                                           // no widget: open

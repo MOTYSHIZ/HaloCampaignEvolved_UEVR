@@ -1341,6 +1341,9 @@ struct Config {
     float nav_size_ally    = 0.17f;
     float nav_size_enemy   = 0.25f;   // 0.3 read slightly large in headset; trimmed 2026-08-16
     float nav_size_item    = 0.2f;
+    // Ordnance drops (Firefight weapon and vehicle pods). Between a floor weapon and the
+    // objective: worth crossing the map for, but several are live at once.
+    float nav_size_ordnance = 0.4f;
     // Anything the classifier does not recognise. NOT 1.0: an unknown navpoint drawing larger
     // than every classified one is the wrong failure -- default it to the objective size and let
     // the log's [kind=other] tell us a class name we should be classifying.
@@ -1403,7 +1406,7 @@ struct Config {
     int   nav_world_visgate  = 3;
     // STOPGAP kind filter, a fallback for the day the visibility flag cannot be resolved -- NOT
     // the primary gate. 0 (default) = draw all kinds. Otherwise a bitmask of NavwKind bits to
-    // ALLOW: 1<<0 other, 1<<1 objective, 1<<2 ally, 1<<3 enemy, 1<<4 item. e.g. 0x0C = enemy+ally
+    // ALLOW: 1<<0 other, 1<<1 objective, 1<<2 ally, 1<<3 enemy, 1<<4 item, 1<<5 ordnance. e.g. 0x0C = enemy+ally
     // only (drops objective + item, the two phantom-prone kinds), 0x08 = enemy only.
     int   nav_world_kindmask = 0;
 
