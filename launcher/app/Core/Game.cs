@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 namespace HaloCEVR {
     enum Route {
-        Steam,  // a copy Steam has installed: Steam starts it
+        Steam,  // a copy Steam has installed: its own program is started, with Steam running
         Store,  // the copy the Xbox app has installed: Windows starts it as a packaged app
         Direct, // any other copy, which neither knows about: its own program is started
     }
@@ -29,6 +29,12 @@ namespace HaloCEVR {
         const string ProcessName = "HaloCampaignEvolved";
         public const string StoreFamily = "Microsoft.198377053870B_8wekyb3d8bbwe";
         const string StoreAppIdFallback = "AppHaloCampaignEvolvedShipping"; // this package's id, used when its manifest is unreadable
+
+        // The game's own switch, since the December 2026 update (CU5) added Easy Anti-Cheat: the game runs without the
+        // anti-cheat and refuses only its protected online play ("Protected multiplayer is unavailable because Easy
+        // Anti-Cheat was disabled with -noeac"). The campaign and serverless Firefight still play. UEVR cannot be
+        // loaded into a game running the anti-cheat, so every launch passes it. Older builds ignore it.
+        public const string NoAntiCheat = "-noeac";
 
         // Every copy Steam and the Xbox app have installed, then the folders the player added.
         public static List<GameInstall> Detect(IEnumerable<string> added) {
@@ -178,38 +184,75 @@ namespace HaloCEVR {
             return match.Success ? match.Groups[1].Value : StoreAppIdFallback;
         }
 
-        // Steam: its own steam:// route. Store: packaged activation, the route the Start menu uses; a packaged game started
-        // from its exe would have no package identity, so no licence. Any other copy: its exe.
+        // Steam: its exe, with Steam running; Steam's own route goes through the anti-cheat's launcher. Store: packaged
+        // activation, the route the Start menu uses; a packaged game started from its exe would have no package identity,
+        // so no licence. Its argument goes to the package's launch helper, which should pass it on to the game. Any other
+        // copy: its exe.
         public static void Start(GameInstall game) {
-            if (game.Route == Route.Direct) {
+            if (game.Route != Route.Store) {
+                if (game.Route == Route.Steam) {
+                    WaitForSteam();
+                }
+
                 StartExe(game);
                 return;
             }
 
-            if (game.Route == Route.Store) {
-                var manager = (IApplicationActivationManager)new ApplicationActivationManager();
-                int result = manager.ActivateApplication(game.Aumid!, null, 0, out _);
-                Marshal.ReleaseComObject(manager);
+            var manager = (IApplicationActivationManager)new ApplicationActivationManager();
+            int result = manager.ActivateApplication(game.Aumid!, NoAntiCheat, 0, out _);
+            Marshal.ReleaseComObject(manager);
 
-                if (result < 0) {
-                    throw new LauncherException($"Windows could not start the Xbox app's copy of the game (0x{result:X8}).");
-                }
+            if (result < 0) {
+                throw new LauncherException($"Windows could not start the Xbox app's copy of the game (0x{result:X8}).");
+            }
+        }
 
+        // Steam has to be running and signed in before the game starts, or Steamworks has no account to check the game
+        // against. Starts Steam if it is not running, and waits for the sign-in.
+        static void WaitForSteam() {
+            if (SteamSignedIn()) {
                 return;
             }
 
             try {
-                Process.Start(new ProcessStartInfo("steam://rungameid/" + SteamAppId) { UseShellExecute = true })?.Dispose();
+                Process.Start(new ProcessStartInfo("steam://open/main") { UseShellExecute = true })?.Dispose();
             } catch (Win32Exception ex) {
-                throw new LauncherException("Windows could not hand the launch to Steam (" + ex.Message + "). Is Steam installed?", false, ex);
+                throw new LauncherException("Windows could not start Steam (" + ex.Message + "). Is Steam installed?", false, ex);
+            }
+
+            var waited = Stopwatch.StartNew();
+
+            while (!SteamSignedIn()) {
+                if (waited.Elapsed > TimeSpan.FromMinutes(2)) {
+                    throw new LauncherException("Steam did not finish starting within 2 minutes. Start Steam, sign in, then press Launch again.");
+                }
+
+                System.Threading.Thread.Sleep(500);
             }
         }
 
-        // The exe itself: for a copy neither store knows about, and for when Steam refuses to launch because it thinks the
-        // game is still running. The app id in its environment tells Steamworks which game this is, so it does not ask Steam
-        // to start it again; Steam still has to be running, and to own the game. Nothing is written into the game folder.
+        // Steam keeps its running process and signed-in account under ActiveProcess in the current user's registry.
+        static bool SteamSignedIn() {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\ActiveProcess");
+
+            if (key?.GetValue("pid") is not int pid || pid == 0 || key.GetValue("ActiveUser") is not int user || user == 0) {
+                return false;
+            }
+
+            try {
+                using var steam = Process.GetProcessById(pid);
+                return steam.ProcessName.Equals("steam", StringComparison.OrdinalIgnoreCase);
+            } catch (ArgumentException) {
+                return false; // a pid left behind by a Steam that has exited
+            }
+        }
+
+        // The exe itself, without the anti-cheat. The app id in its environment tells Steamworks which game this is, so it
+        // does not ask Steam to start it again; Steam still has to be running, and to own the game. Nothing is written into
+        // the game folder.
         public static void StartExe(GameInstall game) {
             var info = new ProcessStartInfo(game.Exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(game.Exe) };
+            info.ArgumentList.Add(NoAntiCheat);
             info.Environment.Remove("__COMPAT_LAYER");
             info.Environment["SteamAppId"] = SteamAppId;
             info.Environment["SteamGameId"] = SteamAppId;

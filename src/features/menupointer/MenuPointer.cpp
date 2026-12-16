@@ -4,6 +4,7 @@
 #include <Xinput.h>
 
 #include "Config.hpp"
+#include "DevTools.hpp"
 #include "Math.hpp"                    // clampf
 #include "MotionAimControl.hpp"        // g_menu_active
 #include "XrLayer.hpp"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -46,6 +48,20 @@ std::atomic<uint64_t> s_poll_ms{0};
 std::atomic<bool>     s_virtual{false};
 std::atomic<uint64_t> s_virtual_at{0};   // x low, y high, screen pixels
 
+#if HALO_VR_DEV
+// CURSOR TRAFFIC (dev builds): what the game asks of the cursor and what reaches its window, counted per second
+// while a menu is up. Says where the game's own cursor takes its place from when it does not follow ours.
+struct CursorTraffic {
+    std::atomic<uint32_t> get_ours{0}, get_real{0}, set_kept{0}, set_passed{0};
+    std::atomic<uint64_t> set_last{0};
+    std::atomic<uint32_t> msg_move{0}, msg_input{0}, msg_down{0}, posted_move{0}, posted_down{0};
+};
+CursorTraffic s_traffic;
+#define CURSOR_COUNT(field) s_traffic.field.fetch_add(1, std::memory_order_relaxed)
+#else
+#define CURSOR_COUNT(field) ((void)0)
+#endif
+
 uint64_t pack(POINT p) { return (uint64_t)(uint32_t)p.x | ((uint64_t)(uint32_t)p.y << 32); }
 POINT unpack(uint64_t w) { return {(LONG)(int32_t)(uint32_t)w, (LONG)(int32_t)(uint32_t)(w >> 32)}; }
 
@@ -74,14 +90,32 @@ BOOL put_real_cursor(int x, int y) {
     return ok;
 }
 
+// Another hook on these entries can save ours as the function it passes calls on to, and ours passes on to it (see
+// retake_imports): a call that comes back into ours goes straight to the system's function.
+thread_local int t_in_hook = 0;
+struct InHook {
+    InHook() { ++t_in_hook; }
+    ~InHook() { --t_in_hook; }
+};
+
 BOOL WINAPI game_get_cursor(LPPOINT out) {
+    if (t_in_hook > 0) return GetCursorPos(out);
+    InHook in;
     if (out != nullptr && s_virtual.load(std::memory_order_acquire)) {
         *out = unpack(s_virtual_at.load(std::memory_order_relaxed));
+        CURSOR_COUNT(get_ours);
         return TRUE;
     }
+    CURSOR_COUNT(get_real);
     return s_get_cursor(out);
 }
 BOOL WINAPI game_set_cursor(int x, int y) {
+    if (t_in_hook > 0) return SetCursorPos(x, y);
+    InHook in;
+#if HALO_VR_DEV
+    s_traffic.set_last.store(pack({x, y}), std::memory_order_relaxed);
+    if (s_virtual.load(std::memory_order_acquire)) CURSOR_COUNT(set_kept); else CURSOR_COUNT(set_passed);
+#endif
     if (!s_virtual.load(std::memory_order_acquire))
         return s_wanted.load(std::memory_order_relaxed) ? put_real_cursor(x, y) : s_set_cursor(x, y);
     // The pad has the menu: the game parks its cursor on what is selected. While the pointer has it, the
@@ -90,6 +124,8 @@ BOOL WINAPI game_set_cursor(int x, int y) {
     return TRUE;
 }
 HWND WINAPI game_window_from_point(POINT p) {
+    if (t_in_hook > 0) return WindowFromPoint(p);
+    InHook in;
     // The game asks this to know whether its cursor is over its own window or one lying on top of it.
     if (s_virtual.load(std::memory_order_acquire) && pack(p) == s_virtual_at.load(std::memory_order_relaxed)) {
         const HWND w = s_window.load(std::memory_order_relaxed);
@@ -98,6 +134,8 @@ HWND WINAPI game_window_from_point(POINT p) {
     return s_window_from_point(p);
 }
 BOOL WINAPI game_clip_cursor(const RECT* r) {
+    if (t_in_hook > 0) return ClipCursor(r);
+    InHook in;
     // Told it is active while another window is in front, the game may fence the player's real cursor in.
     if (r != nullptr && s_virtual.load(std::memory_order_acquire) && !game_in_front()) return TRUE;
     return s_clip_cursor(r);
@@ -177,6 +215,29 @@ void take_imports() {
                                              "the game's window in front");
 }
 
+// GAME THREAD, every tick while a menu is up. Since the game's anti-cheat update, the Epic Online Services overlay
+// rewrites the same four entries at a moment of its own (seen 5 s after the menu opened, on some launches and not
+// others) and calls the system's functions directly, so from then on no cursor call of the game's reaches us and its
+// cursor stops following the pointer. Ours goes back in front of whatever is there now, and passes calls on to it.
+void retake_imports() {
+    if (s_imports_state != Imports::Ours) return;
+    uint32_t lost = 0;
+    for (size_t i = 0; i < std::size(s_imports); ++i)
+        if (*s_imports[i].slot != s_imports[i].ours) lost |= 1u << i;
+    if (lost == 0) return;
+    bool ok = true;
+    for (Import& m : s_imports) {
+        if (*m.slot == m.ours) continue;
+        *m.original = *m.slot;   // before the entry leads to ours, so ours never passes on to a stale function
+        ok = write_import_slot(m.slot, m.ours) && ok;
+    }
+    static uint32_t s_times = 0;
+    if (++s_times <= 5 || (s_times % 100) == 0)
+        API::get()->log_info("%s another module took over the game's cursor functions (mask 0x%X); ours %s in front of "
+                             "it again (%u time%s)", kTag, lost, ok ? "are" : "could NOT all be put", s_times,
+                             s_times == 1 ? "" : "s");
+}
+
 // ============================================================================================
 // One step: the pad in, the game's mouse out
 // ============================================================================================
@@ -225,8 +286,8 @@ void send_mouse(HWND w, const menupoint::StepOut& o) {
         }
     }
     const LPARAM at = MAKELPARAM((WORD)(short)s_mouse_x, (WORD)(short)s_mouse_y);
-    if (have_rect && (o.move || o.down)) PostMessageW(w, WM_MOUSEMOVE, o.pressed && !o.down ? MK_LBUTTON : 0, at);
-    if (o.down) PostMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    if (have_rect && (o.move || o.down)) { PostMessageW(w, WM_MOUSEMOVE, o.pressed && !o.down ? MK_LBUTTON : 0, at); CURSOR_COUNT(posted_move); }
+    if (o.down) { PostMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at); CURSOR_COUNT(posted_down); }
     if (o.up)   PostMessageW(w, WM_LBUTTONUP, 0, at);
     if (o.wheel != 0) {
         const POINT p = unpack(s_virtual_at.load(std::memory_order_relaxed));
@@ -294,12 +355,21 @@ void step(XINPUT_STATE* pad) {
     }
     xrlayer_menu_point_draw(!out.awake ? MenuRing::Hidden : (out.hold_still ? MenuRing::Held : MenuRing::Follow),
                             out.cursor.u, out.cursor.v, out.pressed);
-#if HALO_VR_DEV
-    if (out.down || out.up) {
-        API::get()->log_info("%s %s at %d,%d (%.3f %.3f)%s", kTag, out.down ? "press" : "release", s_mouse_x, s_mouse_y,
-                             out.cursor.u, out.cursor.v, in_front ? "" : ", another window in front");
+    // State changes and clicks, in player builds too: a report of "pointing does nothing" or "a click only
+    // highlights" needs the pointer's side in the log. Menus only, and capped.
+    static int s_lines = 0;
+    if (s_lines < 400 && (out.event != nullptr || out.down || out.up)) {
+        ++s_lines;
+        if (out.event != nullptr && out.event_buttons != 0)
+            API::get()->log_info("%s %s (0x%04X)", kTag, out.event, (unsigned)out.event_buttons);
+        else if (out.event != nullptr)
+            API::get()->log_info("%s %s%s", kTag, out.event,
+                                 (!in.allowed && menu && !in_front) ? " [the game is not in front]" : "");
+        if (out.down || out.up)
+            API::get()->log_info("%s %s at %d,%d (%.3f %.3f)%s", kTag, out.down ? "press" : "release", s_mouse_x,
+                                 s_mouse_y, out.cursor.u, out.cursor.v, in_front ? "" : ", another window in front");
+        if (s_lines == 400) API::get()->log_info("%s (no more pointer lines this session)", kTag);
     }
-#endif
     if (pad == nullptr || !out.pad_changed) return;
     ++pad->dwPacketNumber;
     XINPUT_GAMEPAD& g = pad->Gamepad;
@@ -342,8 +412,61 @@ void stop_wanting() {
 }
 
 // GAME THREAD. Whether a menu is there to point at, and with which hand.
+#if HALO_VR_DEV
+// GAME THREAD. One line a second while a menu is up and anything moved; capped.
+void cursor_traffic_report() {
+    static ULONGLONG s_next = 0;
+    static int s_lines = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < s_next || s_lines >= 600) return;
+    s_next = now + 1000;
+    auto& t = s_traffic;
+    const uint32_t go = t.get_ours.exchange(0), gr = t.get_real.exchange(0), sk = t.set_kept.exchange(0),
+                   sp = t.set_passed.exchange(0), mm = t.msg_move.exchange(0), mi = t.msg_input.exchange(0),
+                   md = t.msg_down.exchange(0), pm = t.posted_move.exchange(0), pd = t.posted_down.exchange(0);
+    // Do the four import entries still lead to us? Something else in the process may have rewritten one: say
+    // once, on each change, which module it leads to now.
+    char owners[160] = "";
+    if (s_imports_state == Imports::Ours) {
+        static uint32_t s_lost_mask = 0;
+        uint32_t lost = 0;
+        for (size_t i = 0; i < std::size(s_imports); ++i) {
+            const Import& m = s_imports[i];
+            if (m.slot == nullptr || *m.slot == m.ours) continue;
+            lost |= 1u << i;
+            if (s_lost_mask & (1u << i)) continue;
+            HMODULE mod = nullptr;
+            char path[MAX_PATH] = "?";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   (LPCSTR)*m.slot, &mod) && mod != nullptr)
+                GetModuleFileNameA(mod, path, MAX_PATH);
+            API::get()->log_info("%s the game's %s entry no longer leads to us: it points at %p in %s%s", kTag, m.name,
+                                 *m.slot, path, *m.slot == *m.original ? " (the original function)" : "");
+        }
+        if (lost != s_lost_mask && lost == 0) API::get()->log_info("%s the import entries lead to us again", kTag);
+        s_lost_mask = lost;
+        std::snprintf(owners, sizeof owners, " | entries ours: %s", lost == 0 ? "all" : "NOT ALL");
+    }
+    if (sk + sp + mm + mi + md + pm + pd == 0 && !s_pointer_awake.load(std::memory_order_relaxed)) return;
+    ++s_lines;
+    POINT real{};
+    if (s_get_cursor != nullptr) s_get_cursor(&real); else GetCursorPos(&real);
+    const POINT v = unpack(s_virtual_at.load(std::memory_order_relaxed)), sl = unpack(t.set_last.load());
+    API::get()->log_info("%s traffic/s: GetCursorPos ours %u real %u | SetCursorPos kept %u passed %u (last %ld,%ld) | "
+                         "window saw move %u raw-input %u lbutton %u | we posted move %u down %u | awake %d virtual %d "
+                         "at %ld,%ld, real cursor %ld,%ld%s",
+                         kTag, go, gr, sk, sp, (long)sl.x, (long)sl.y, mm, mi, md, pm, pd,
+                         (int)s_pointer_awake.load(std::memory_order_relaxed),
+                         (int)s_virtual.load(std::memory_order_relaxed), (long)v.x, (long)v.y, (long)real.x,
+                         (long)real.y, owners);
+}
+#endif
+
 void menupointer_tick() {
     s_tick_ms.store(GetTickCount64(), std::memory_order_relaxed);
+#if HALO_VR_DEV
+    if (g_menu_active.load(std::memory_order_relaxed)) cursor_traffic_report();
+#endif
     if (g_cfg.menu_pointer == 0 || !g_cfg.enabled || !g_menu_active.load(std::memory_order_relaxed)) {
         stop_wanting();
         return;
@@ -361,6 +484,7 @@ void menupointer_tick() {
         return;
     }
     take_imports();
+    retake_imports();
     s_works_behind.store(g_cfg.menu_pointer_behind, std::memory_order_relaxed);
 
     // UEVR's "swap controllers" swaps which controller is the pad's left; the headset layer names the physical
@@ -397,6 +521,11 @@ void menupointer_released() {
 void menupointer_on_message(HWND__* window, uint32_t msg, uint64_t wparam) {
     if (s_window.load(std::memory_order_relaxed) != window) s_window.store(window, std::memory_order_relaxed);
     if (msg == WM_ACTIVATEAPP) s_told_active.store(wparam != 0 ? 1 : 0, std::memory_order_relaxed);
+#if HALO_VR_DEV
+    if (msg == WM_MOUSEMOVE) CURSOR_COUNT(msg_move);
+    else if (msg == WM_INPUT) CURSOR_COUNT(msg_input);
+    else if (msg == WM_LBUTTONDOWN) CURSOR_COUNT(msg_down);
+#endif
 }
 
 bool menupointer_has_menu() { return s_wanted.load(std::memory_order_acquire); }

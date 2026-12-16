@@ -192,7 +192,7 @@
 // Shipped version, logged at startup so a bug report identifies the build it came from. There is no
 // other build marker in the DLL, so this is the only thing tying a log.txt to a release.
 // BUMP THIS WITH THE RELEASE TAG -- CI publishes on `v*`, and the two are not linked automatically.
-#define HALO_VR_VERSION "0.95.0"
+#define HALO_VR_VERSION "0.95.1"
 
 // THE VERSION A PLAYER IS SHOWN (the menu window's title). Only the build CI makes from a release tag knows which
 // release it is: scripts\build.ps1 defines HALO_VR_TAGGED_BUILD there. Every other build sits somewhere between two
@@ -2814,8 +2814,79 @@ void reticle_rescan(uint32_t tick) {
 // Ask the candidates whether any is actually on screen. Polled faster than the object-array scan
 // (which is expensive) but far slower than every frame: a menu opening 10 ticks late is
 // imperceptible, while an IsInViewport call per candidate per frame is not free.
+#if HALO_VR_DEV
+// WHICH INPUT THE GAME'S UI BELIEVES IN (dev builds): CommonUI keeps one current input type and judges hover and
+// clicks by it. Logged on change while a menu is up, beside the MENU POINTER lines, so a pointer that only
+// highlights can be matched against the game flipping back to the gamepad. GAME THREAD.
+TrackedObject g_common_input;
+
+// The last pad handed to the game that held anything at all (a button, a stick off centre, a trigger), and
+// what arrived from UEVR for it. Written on the XInput hook thread, read when the UI flips to the gamepad.
+std::mutex g_pad_spoke_mx;
+XINPUT_GAMEPAD g_pad_spoke_out{}, g_pad_spoke_raw{};
+ULONGLONG g_pad_spoke_ms = 0;
+void pad_spoke_note(const XINPUT_GAMEPAD& raw, const XINPUT_GAMEPAD& out) {
+    constexpr int kStick = 1000;   // ~3% of travel: the game's own analog thresholds are not known here
+    const bool spoke = out.wButtons != 0 || out.bLeftTrigger != 0 || out.bRightTrigger != 0 ||
+                       std::abs((int)out.sThumbLX) > kStick || std::abs((int)out.sThumbLY) > kStick ||
+                       std::abs((int)out.sThumbRX) > kStick || std::abs((int)out.sThumbRY) > kStick;
+    if (!spoke) return;
+    std::lock_guard<std::mutex> lock(g_pad_spoke_mx);
+    g_pad_spoke_out = out;
+    g_pad_spoke_raw = raw;
+    g_pad_spoke_ms = GetTickCount64();
+}
+
+void menu_input_type_report() {
+    static ULONGLONG s_next_sweep = 0;
+    auto* ci = g_common_input.get_checked(L"CommonInputSubsystem");
+    if (ci == nullptr) {
+        if (GetTickCount64() < s_next_sweep) return;
+        s_next_sweep = GetTickCount64() + 30000;   // a miss walks the object array: once per 30 s at most
+        auto* arr = API::get()->get_uobject_array();
+        if (arr == nullptr) return;
+        const int32_t n = arr->get_object_count();
+        for (int32_t i = 0; i < n && ci == nullptr; ++i) {
+            auto* o = arr->get_object(i);
+            if (o == nullptr || class_name_of(o).find(L"CommonInputSubsystem") == std::wstring::npos) continue;
+            auto* cls = o->get_class();
+            if (cls != nullptr && o == cls->get_class_default_object()) continue;
+            g_common_input.set_at(o, i);
+            ci = o;
+            API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: %s acquired", narrow(class_name_of(o)).c_str());
+        }
+        if (ci == nullptr) return;
+    }
+    alignas(16) uint8_t params[RIG_PARAM_BUF] = {0};
+    params[0] = 0xFF;
+    ci->call_function(L"GetCurrentInputType", params);
+    static uint8_t s_last = 0xFE;
+    if (params[0] == s_last) return;
+    s_last = params[0];
+    static const char* const kType[3] = {"mouse and keyboard", "gamepad", "touch"};
+    API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: the game's menus now take %s (%u)",
+                         params[0] < 3 ? kType[params[0]] : "an unknown type", (unsigned)params[0]);
+    if (params[0] != 1) return;
+    XINPUT_GAMEPAD o{}, r{};
+    ULONGLONG at = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_pad_spoke_mx);
+        o = g_pad_spoke_out; r = g_pad_spoke_raw; at = g_pad_spoke_ms;
+    }
+    if (at == 0) { API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: ...and the game was never handed a pad holding anything"); return; }
+    API::get()->log_info("[Halo-CampE-UEVR] UI INPUT: ...the last pad handed to the game that held anything, %llu ms ago: "
+                         "buttons 0x%04X LX %d LY %d RX %d RY %d LT %u RT %u (from UEVR: buttons 0x%04X LX %d LY %d RX %d RY %d LT %u RT %u)",
+                         (unsigned long long)(GetTickCount64() - at),
+                         o.wButtons, o.sThumbLX, o.sThumbLY, o.sThumbRX, o.sThumbRY, o.bLeftTrigger, o.bRightTrigger,
+                         r.wButtons, r.sThumbLX, r.sThumbLY, r.sThumbRX, r.sThumbRY, r.bLeftTrigger, r.bRightTrigger);
+}
+#endif
+
 void menu_poll(uint32_t tick) {
     if (!g_cfg.menu_detect) { g_menu_widget_open = false; return; }
+#if HALO_VR_DEV
+    if (g_menu_widget_open.load() && g_cfg.menu_pointer != 0) menu_input_type_report();
+#endif
 
     // While the menu pointer is on and a menu is up, every tick: the pointer has the trigger until the menu is seen
     // to be gone, and 10 ticks of that would swallow the first shot after closing it. Only while the UI manager is
@@ -3522,7 +3593,8 @@ void* g_navw_slot_class[8] = {};
 
 // What KIND of navpoint each slot is showing, classified from its widget class name. Drives
 // per-kind sizing: an objective wants to be seen from anywhere, a floor weapon should not shout.
-enum NavwKind : uint8_t { NAVW_OTHER = 0, NAVW_OBJECTIVE, NAVW_ALLY, NAVW_ENEMY, NAVW_ITEM };
+enum NavwKind : uint8_t { NAVW_OTHER = 0, NAVW_OBJECTIVE, NAVW_ALLY, NAVW_ENEMY, NAVW_ITEM,
+                          NAVW_ORDNANCE };
 NavwKind g_navw_slot_kind[8] = {};
 
 // The size multiplier each slot RESOLVED to, decided once at host time where the class name is
@@ -3599,8 +3671,17 @@ uint32_t g_navw_gone_tick = 0;
 NavwCensus g_navw_census = {};
 
 NavwKind navw_classify(const std::wstring& cn) {
+    // ORDNANCE DROPS (Firefight): WBP_NavpointOrdnance_C and WBP_NavpointOrdnanceVehicle_C. Their
+    // own kind, tested first so no later substring can claim them. Not NAVW_ITEM: the map entry
+    // of an ordnance drop carries no widget, and a widget-less item is suppressed as a phantom.
+    // Not NAVW_OBJECTIVE: several drops are live at once and must not outrank the objective for
+    // a marker slot.
+    if (cn.find(L"Ordnance")     != std::wstring::npos) return NAVW_ORDNANCE;
+    // KING OF THE HILL (Firefight): WBP_NavpointKOTHCapturePoint_C marks the hill to hold, which is the
+    // round's objective.
     if (cn.find(L"Objective")    != std::wstring::npos
-     || cn.find(L"Scripted")     != std::wstring::npos) return NAVW_OBJECTIVE;
+     || cn.find(L"Scripted")     != std::wstring::npos
+     || cn.find(L"CapturePoint") != std::wstring::npos) return NAVW_OBJECTIVE;
     // CO-OP PARTNERS / allies. The pak carries WBP_NavpointWidgetPlayer and the
     // MI_UI_Navmarker_Ally_* materials; without this they classify as "other" and draw at FULL
     // base size -- bigger than the objectives, which is backwards.
@@ -3646,6 +3727,7 @@ const char* navw_kind_name(NavwKind k) {
     case NAVW_ALLY:      return "ally";
     case NAVW_ENEMY:     return "enemy";
     case NAVW_ITEM:      return "item";
+    case NAVW_ORDNANCE:  return "ordnance";
     default:             return "other";
     }
 }
@@ -3683,6 +3765,7 @@ float navw_kind_size(NavwKind k) {
     case NAVW_ALLY:      return g_cfg.nav_size_ally;
     case NAVW_ENEMY:     return g_cfg.nav_size_enemy;
     case NAVW_ITEM:      return g_cfg.nav_size_item;
+    case NAVW_ORDNANCE:  return g_cfg.nav_size_ordnance;
     default:             return g_cfg.nav_size_other;
     }
 }
@@ -4652,8 +4735,12 @@ bool navw_entry_shown_w(API::UObject* w, int* out_vis, NavwKind kind) {
         // The silent-hiding risk is answered by TELEMETRY instead of by policy -- see the
         // unclassified-suppression log at the call site. A fifth class announces itself by name the
         // first time it is seen, which is what the inversion was really protecting against.
+        // ORDNANCE is on the list for the same reason as the objective: its entries are live in
+        // the allocation bitmap, hold a steady position and never carry a widget, while the game
+        // draws its own flat marker for each.
         if (g_cfg.nav_world_visgate >= 3) {
-            return (kind == NAVW_OBJECTIVE) || (kind == NAVW_ENEMY) || (kind == NAVW_ALLY);
+            return (kind == NAVW_OBJECTIVE) || (kind == NAVW_ENEMY) || (kind == NAVW_ALLY)
+                || (kind == NAVW_ORDNANCE);
         }
         if (g_cfg.nav_world_visgate >= 2) return false;
         return true;                                                           // no widget: open
@@ -12921,6 +13008,60 @@ struct ApiLayerEarlyInit {
     ApiLayerEarlyInit() { enable_api_layer_for_this_process(); }
 };
 const ApiLayerEarlyInit g_api_layer_early_init;
+
+// INPUT HOLD REPORT (player builds too). Field reports of "fire / jump / walking was ignored" left no trace
+// in a player's log: the controller arrived, and either the mod kept it from the game or the XR runtime
+// never delivered it. This tells the two apart. One line when the mod has kept the trigger, A or the left
+// stick from the game for over half a second while the player was pressing it, naming what was active,
+// and one when it lets go. Silence while inputs were ignored means they never reached the mod.
+// XINPUT HOOK THREAD only. Capped per session.
+void input_hold_report(const XINPUT_GAMEPAD& raw, const XINPUT_GAMEPAD& out) {
+    constexpr ULONGLONG kHoldMs = 500;
+    static int s_lines = 0;
+    if (s_lines >= 200) return;
+    const auto stick = [](const XINPUT_GAMEPAD& g) {
+        const float x = g.sThumbLX / 32767.0f, y = g.sThumbLY / 32767.0f;
+        return std::sqrt(x * x + y * y);
+    };
+    const float raw_stick = stick(raw), out_stick = stick(out);
+    const bool held[3] = {
+        raw.bRightTrigger > 100 && out.bRightTrigger < 30,
+        (raw.wButtons & XINPUT_GAMEPAD_A) != 0 && (out.wButtons & XINPUT_GAMEPAD_A) == 0,
+        raw_stick > 0.5f && out_stick < raw_stick * 0.25f,
+    };
+    static const char* const kName[3] = {"right trigger", "A", "left stick"};
+    static ULONGLONG s_since[3] = {0, 0, 0};
+    static bool s_said[3] = {false, false, false};
+    const ULONGLONG now = GetTickCount64();
+    for (int i = 0; i < 3; ++i) {
+        if (!held[i]) {
+            if (s_said[i]) {
+                ++s_lines;
+                API::get()->log_info("[Halo-CampE-UEVR] INPUT HOLD: %s reaches the game again after %llu ms",
+                                     kName[i], (unsigned long long)(now - s_since[i]));
+            }
+            s_since[i] = 0;
+            s_said[i] = false;
+            continue;
+        }
+        if (s_since[i] == 0) s_since[i] = now;
+        if (s_said[i] || now - s_since[i] < kHoldMs) continue;
+        s_said[i] = true;
+        ++s_lines;
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] INPUT HOLD: the mod has kept the %s from the game for %llu ms while you press it "
+            "(in: trigger %u, buttons 0x%04X, stick %.2f; out: trigger %u, buttons 0x%04X, stick %.2f). Active: "
+            "menu=%d pointer=%d stickmode=%d calib=%d aimcalib=%d melee=%d reloadpress=%d reload=%d supporthand=%d "
+            "offhand=%d",
+            kName[i], (unsigned long long)(now - s_since[i]), (unsigned)raw.bRightTrigger, (unsigned)raw.wButtons,
+            raw_stick, (unsigned)out.bRightTrigger, (unsigned)out.wButtons, out_stick,
+            (int)g_in_menu.load(), (int)halo::menupointer_has_menu(), (int)g_stick_mode.load(),
+            (int)(halo::calib_hold_active() || halo::wpn_calib_held()),
+            (int)halo::g_aim_calibrating.load(std::memory_order_relaxed), (int)halo::melee_press_active(),
+            (int)halo::reload_press_active(), (int)halo::reload_engine_reload_busy(),
+            (int)halo::reload_engine_support_hand_busy(), (int)halo::holster_offhand_busy());
+    }
+}
 }   // namespace
 
 class HaloAimDriverPlugin : public uevr::Plugin {
@@ -14785,6 +14926,18 @@ public:
             if (GetTickCount64() < s_pt_until) state->Gamepad.wButtons |= (WORD)(s_pt_last & 0xFFFF);
         }
 #endif
+        // Compares what arrived with what the game is handed, on every way out of this hook.
+        struct InputHoldReport {
+            XINPUT_STATE*  st;
+            XINPUT_GAMEPAD raw;
+            ~InputHoldReport() {
+                input_hold_report(raw, st->Gamepad);
+#if HALO_VR_DEV
+                pad_spoke_note(raw, st->Gamepad);
+#endif
+            }
+        } input_hold{state, state->Gamepad};
+
         // Sample the player's own stick BEFORE we overwrite it -- this is the turn input.
         g_raw_stick_x = (float)state->Gamepad.sThumbRX / 32767.0f;
 
@@ -15842,6 +15995,41 @@ public:
                     // is the one the player is actively steering with and any lag there is felt
                     // immediately (that is what move_live addresses).
                     delta = wrap180(g_render_view_yaw.load() - g_move_aim_smooth.load());
+                }
+
+                // MOVEDIR 1/2: walk where a HAND points instead of where the head faces.
+                //
+                // delta above makes stick-forward follow the head. A hand's heading is the head's
+                // plus the yaw between that hand and the head, and both come from one pair of room
+                // poses read here -- no second frame, and the recenter turn cancels in the
+                // difference. Same sign as the view term: room yaw atan2(x,-z) grows turning
+                // right, as UE yaw does, which is how the aim setpoint already uses it.
+                //
+                // The offset is HELD, not zeroed, when it cannot be measured: a lost pose reads as
+                // an identity rotation at the origin, and a direction near vertical has no heading
+                // (its yaw swings through 180 degrees as it crosses straight down). Dropping to the
+                // head for those moments would swing the walk mid-stride.
+                if (g_cfg.move_dir == 1 || g_cfg.move_dir == 2) {
+                    static std::atomic<float> s_hand_minus_head{0.0f};
+                    const bool aim_left  = g_cfg.aim_left_hand != 0;
+                    const bool want_left = (g_cfg.move_dir == 2) ? aim_left : !aim_left;
+                    const auto hand_idx  = want_left ? API::VR::get_left_controller_index()
+                                                     : API::VR::get_right_controller_index();
+                    Vec3 hand_pos{}, head_pos{};
+                    Quat hand_rot{}, head_rot{};
+                    if (get_pose(hand_idx, &hand_pos, &hand_rot, /*use_aim=*/true)
+                        && get_pose(API::VR::get_hmd_index(), &head_pos, &head_rot, /*use_aim=*/false)
+                        && (hand_pos.x != 0.0f || hand_pos.y != 0.0f || hand_pos.z != 0.0f)) {
+                        const Vec3 hand_fwd = quat_forward(hand_rot);
+                        const Vec3 head_fwd = quat_forward(head_rot);
+                        constexpr float MIN_FLAT_SQ = 0.35f * 0.35f;   // ~20 deg short of vertical
+                        if (hand_fwd.x * hand_fwd.x + hand_fwd.z * hand_fwd.z > MIN_FLAT_SQ
+                            && head_fwd.x * head_fwd.x + head_fwd.z * head_fwd.z > MIN_FLAT_SQ) {
+                            s_hand_minus_head = wrap180((std::atan2(hand_fwd.x, -hand_fwd.z)
+                                                         - std::atan2(head_fwd.x, -head_fwd.z)) * RAD2DEG);
+                        }
+                    }
+                    delta = wrap180(delta + s_hand_minus_head.load());
                 }
                 const float th = delta * g_cfg.move_rot * DEG2RAD;
                 const float c = std::cos(th), s = std::sin(th);

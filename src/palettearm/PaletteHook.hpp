@@ -126,4 +126,8 @@ bool palettehook_watchdog_tick(bool gameplay_active);
 // One-line human-readable account of how the address was resolved, for the log and for support.
 const char* palettehook_resolution();
 
+// Where the shared render capture record lives on this build: the value of the pointer the builder
+// itself loads, resolved at install. 0 until the hook is installed (or when the pointer is null).
+std::uintptr_t palettehook_shared_capture();
+
 } // namespace halo::palettearm

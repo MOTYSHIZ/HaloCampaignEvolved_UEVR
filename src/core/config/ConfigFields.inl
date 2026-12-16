@@ -1617,10 +1617,11 @@
     // follows the same rule as on foot: drawn every frame on the pointing ray at the traced depth.
     bool  veh_aim_ray = true;
     // vehaimfar: cm, how far the pointing ray is traced; also the range the reticle uses before anything
-    // is hit. 1 km (was 100 m until 2026-09-27): a surface beyond it counts as a MISS, and on a miss the
-    // aim can only run parallel to the hand -- right at infinity, off by the game camera's offset over the
-    // range at any real distance. A tank engages well past 100 m, so reach them as hits.
-    float veh_aim_far = 100000.0f;
+    // is hit. 5 km (1 km until 2026-12-15, 100 m until 2026-09-27): a surface beyond it counts as a MISS,
+    // and on a miss the aim can only run parallel to the hand -- right at infinity, off by the game
+    // camera's offset (metres above and behind the vehicle) at any real distance, so the shots pass high.
+    // A tank on Assault on the Control Room engages uphill targets past 1 km; 5 km was better in a headset.
+    float veh_aim_far = 500000.0f;
     // vehaimships: the Seraph's guns cross your line at the ship or turret you point at (VehTargets.hpp). 0 = only
     // at what the trace hits, else at 300 m.
     bool  veh_aim_ships = true;
@@ -1850,7 +1851,7 @@
     // ADDR-HYGIENE: resolved -- a HINT only (0 = off). ak_resolve() trusts it only where PostEvent's whole masked
     // signature (kAkSites, Engine_mag_anim_sound.inl) matches; else scan_signature finds the one place it does, off the
     // game thread, and an ambiguous or absent match hooks nothing (reloadakmute 4 then falls back to 1).
-    int   ak_post_rva = 0xA551FA0;
+    int   ak_post_rva = 0xAA20DB0;   // Steam exe since the 2026-12-15 update (0xA551FA0 before it)
     bool  ak_log = false;
     // FOLEY POSTED WITH THE RELOAD (aklog 2026-09-05, ids resolved by hashing the pak names): the
     // hands' weapongrab / weaponsettle / mechsettle events ride the sim's reload on the same
@@ -1978,13 +1979,13 @@
     char  ak_mimic4_event[96] = "Play_WEP_Magnum_DryFire";
     // ADDR-HYGIENE: resolved -- hints, exactly as ak_post_rva above: each is trusted only where its own masked signature
     // matches, else found by a unique scan, else not hooked (the recipe modes then do without it).
-    int   ak_setlisteners_rva = 0xA557A70;
-    int   ak_setswitch_rva = 0xA558E90;
-    int   ak_setrtpc_rva = 0xA558690;
-    int   ak_setposition_rva = 0xA5584D0;   // the inner function; the public one is a 12-byte stub
+    int   ak_setlisteners_rva = 0xAA26880;
+    int   ak_setswitch_rva = 0xAA27CA0;
+    int   ak_setrtpc_rva = 0xAA274A0;
+    int   ak_setposition_rva = 0xAA272E0;   // the inner function; the public one is a 12-byte stub
     // ADDR-HYGIENE: resolved -- hints, as above (each checked against its own signature, else a unique scan).
-    int   ak_register_rva = 0xA554C50;
-    int   ak_unregister_rva = 0xA55AA20;
+    int   ak_register_rva = 0xAA23A60;
+    int   ak_unregister_rva = 0xAA29830;
     // THE GAME SHIPS THE RELOAD AS SEPARATE PER-STEP WWISE EVENTS (pak index, 2026-09-05):
     // "006_chm_ge_weaanim_<weapon>_<step>_player" for the magnum, AR, BR, sniper, needler, plasma
     // pistol, sentinel beam and rocket launcher ("spnker"), and "Play_WEP_..._1P" for the shotgun,

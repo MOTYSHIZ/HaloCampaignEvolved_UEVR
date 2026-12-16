@@ -498,6 +498,7 @@ do   -- merged into HINTS and LABELS; a block of its own keeps the chunk under L
 -- Widget shapes for the rows the menu shows up front (the curated pages below). Only what the table above
 -- does not already say: a 0/1 setting is a checkbox, a mode is a dropdown of named choices, a range is a slider.
 local MORE_HINTS = {
+    movedir        = { t = "enum", items = { "Where you look", "Where your other hand points", "Where your aim hand points" }, values = { 0, 1, 2 } },
     dpadhead       = { t = "bool" },
     pausehead      = { t = "bool" },
     pausechord     = { t = "bool" },
@@ -551,6 +552,7 @@ for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 
 -- Plain names for rows the table above leaves to the catalog's wording (which reads as documentation, not a label).
 local MORE_LABELS = {
+    movedir = "Stick forward walks",
     dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause", pausechord = "Press Y+B together to pause",
     maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
     bindgswitch = "Switch grenade button", bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
@@ -740,6 +742,7 @@ end
 -- One short line under each up-front setting, in the secondary colour: what it does for you, not how it works.
 -- The catalog's full text stays in the tooltip. Search reads these too.
 local HELP = {
+    movedir = "Which way pushing the left stick forward walks you: where your head faces, or where one of your hands points. A hand pointing almost straight up or down keeps its last direction.",
     hudreservescale = "The small spare-ammo number beside your rounds: brightened to match them, and this many times its own size.",
     vrmapping = "The VR controls keep doing the same thing whatever button layout the game is set to (Bumper Jumper, Recon...).",
     roomscalerecenterjump = "Walking in your room can leave your view beside Chief instead of over him. This slides it back while you jump, when it is hard to notice. Turn it off if the slide feels strange.",
@@ -3412,7 +3415,7 @@ local function num_of(key) return tonumber(user_value(key)) end
 local PRESET_DIR = "Controls Presets"
 local SCHEME = {
     -- Turning.
-    "turnmode", "snapdeg", "smoothdps", "turndz",
+    "turnmode", "snapdeg", "smoothdps", "turndz", "movedir",
     -- Buttons: remaps, the mod's action buttons, and which button each action sends.
     "vrmapping", "maprstickup", "mapdpadshift", "maprstickdown", "mapfrom", "mapto", "rgripswallow", "rgripmask",
     "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "bindgswitch", "binddpadshift",
@@ -4522,6 +4525,7 @@ local PAGES = {
           { items = { ACT.presets_full } },
           { name = "Turning", items = { "turnmode", { key = "snapdeg", show = when_turn(1) },
                                         { key = "smoothdps", show = when_turn(2) } } },
+          { name = "Walking direction", items = { "movedir" } },
           { name = "Moving in your room", items = { "roomscale",
                                                     { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
           { name = "Crouching", items = { "heightcrouch" } },
@@ -5027,6 +5031,7 @@ local KEYWORDS = {
                        "flickering shimmer shimmering low res lower res administrator admin 6dof arms not moving " ..
                        "arm fixed which uevr",
     roomscale = "walk walking physical room movement play space furniture bump bumping",
+    movedir = "walk walking move movement direction head hand controller forward strafe locomotion head-relative hand-relative off hand",
     headblock = "clip clipping lean wall",
     hmdleash = "leash recenter", handsmooth = "jitter jittery shake shaking shaky wobble wobbly stabilise stabilize smoothing aim sensitivity " ..
                                          "sensitive overshoot unstable hover hovers hovering steadier precise",

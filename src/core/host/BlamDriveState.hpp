@@ -14,7 +14,8 @@ struct BlamDriveState {
     uint32_t* tls_index;                              // g_tls_index: the sim module's _tls_index
     std::atomic<uintptr_t>* ctl_rec;                  // g_ctl_rec: the resolved control record (at its yaw field)
     uintptr_t (*resolve_control_record)(const char** why, int* out_index);   // resolve_control_record()
-    uintptr_t off_ctl_yaw;                            // OFF_CTL_YAW: the yaw field's offset in the record
+    const uintptr_t* off_ctl_yaw;                     // g_ctl_yaw_off: the yaw field's offset in the record
+    const uintptr_t* ctl_stride;                      // g_ctl_stride: one record's size (0 until resolved)
 };
 
 extern const BlamDriveState g_blamdrive_state;
@@ -29,5 +30,6 @@ extern const BlamDriveState g_blamdrive_state;
         &g_tls_index,                                                               \
         &g_ctl_rec,                                                                 \
         &resolve_control_record,                                                    \
-        OFF_CTL_YAW,                                                                \
+        &g_ctl_yaw_off,                                                             \
+        &g_ctl_stride,                                                              \
     };

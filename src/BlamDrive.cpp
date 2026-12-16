@@ -1,5 +1,6 @@
 ﻿#include "BlamDrive.hpp"
 
+#include "BlamCtlLayout.hpp"
 #include "Config.hpp"
 #include "features/hooks/BlamDriveHooks.hpp"
 #include "Math.hpp"
@@ -31,11 +32,13 @@ namespace {
 // .pdata function start, end 0x5A6B67, whose mov r9d resolves to _tls_index at 0xD72730). The old
 // address holds the previous function's epilogue (5F 5E 5D 5B C3). The scan finds the new address
 // either way; this keeps the fallback and the self-test's AGREE line honest.
+// 2026-12-15 game update (Firefight): the getter moved 0x5A6AE0 -> 0x5ACA50. GETTER_SIG matches
+// exactly once there in both the Steam and the Microsoft Store DLL, which are laid out alike.
 // ADDR-HYGIENE: resolved -- find_getter_by_signature() locates this function by SHAPE at startup and
 // refuses an ambiguous match; this constant is only the fallback when the scan does not find exactly
 // one, and the watchdog below catches the case where the fallback is also wrong (installed but never
 // called). The fallback itself is hooked with no prologue check.
-constexpr uintptr_t RVA_GET_ORIENTATION = 0x5A6AE0;
+constexpr uintptr_t RVA_GET_ORIENTATION = 0x5ACA50;
 
 // Where _tls_index sat on the build these offsets were derived from. NO LONGER USED TO READ IT --
 // the PE TLS directory is the canonical source and is exact on any build (see
@@ -49,7 +52,7 @@ constexpr uintptr_t RVA_GET_ORIENTATION = 0x5A6AE0;
 // ADDR-HYGIENE: resolved -- the live value comes from the PE TLS directory via
 // addrcascade::tls_index(); this is only the EXPECTATION it is compared against, so a build that
 // differs says so out loud instead of reading through a stale address.
-constexpr uintptr_t EXPECTED_TLS_INDEX_RVA = 0xD72730;
+constexpr uintptr_t EXPECTED_TLS_INDEX_RVA = 0xD42EB0;   // 0xD72730 before the 2026-12-15 update
 
 // Ceiling for a believable _tls_index. Windows tops out around 1088 TLS slots per process and a
 // module's own index is single digits in practice, so this is deliberately far above anything
@@ -72,6 +75,9 @@ constexpr int FAULT_LOG_RERESOLVE = 0x040;
 // blamfault value can describe a fault anywhere in the aim stack.
 constexpr int FAULT_LAYOUT_STUCK  = 0x200;
 constexpr int FAULT_LAYOUT_SHIFTED = 0x800;
+// 0x1000..0x80000 belong to roomscale, the rig and the palette arms.
+constexpr int FAULT_CTL_NO_DECODE = 0x100000;   // the layout decode finds nothing -> the recorded rung
+constexpr int FAULT_CTL_NO_RECORD = 0x200000;   // ...and no recorded layout is accepted -> write off
 
 // âš ï¸ THE UNIT HERE IS blam_drive_tick() CALLS, AND IT IS NOT A FRAME.
 //
@@ -127,23 +133,22 @@ constexpr unsigned char GETTER_SIG[] = {
 constexpr char GETTER_MASK[] = "xx" "xxx????" "xxx????" "xxx" "xxxxxxxxx";
 static_assert(sizeof(GETTER_SIG) == sizeof(GETTER_MASK) - 1, "signature and mask must pair up");
 
-// The player control table: tls_block + 0xB8, record = table + index * 0x198, yaw at +0x94 and
-// pitch at +0x98. Aim reconstructs as (cos p * cos y, -cos p * sin y, sin p) -- the Blam Y
-// negation, which is why the yaw sign knob below exists.
-// ADDR-HYGIENE: guarded -- resolve_control_record() only accepts a table whose entries pass a
-// structural scan, and the layout guard then proves the yaw/pitch fields below actually hold this
-// build's aim before a single write is armed. A wrong table cannot survive both.
-constexpr uintptr_t OFF_CTL_TABLE  = 0xB8;
-constexpr uintptr_t CTL_REC_STRIDE = 0x198;
-// ADDR-HYGIENE: guarded -- layout_gate() holds the write off until this field's VALUE agrees with
-// the game's own aim (see LAYOUT_TOLERANCE_DEG). Value, not motion: the likeliest patch failure is
-// landing on the NEIGHBOURING field, which moves just as much and is completely wrong.
-constexpr uintptr_t OFF_CTL_YAW    = 0x94;
-// Pitch sits immediately after yaw. The write path reaches it as fp[1] rather than through this
-// name; it exists so the layout guard and its log can say WHICH field it validated.
-// ADDR-HYGIENE: guarded -- second independent witness in layout_gate(). An inserted struct member
-// shifts yaw AND pitch, so requiring both to agree makes a coincidental pass vanishingly unlikely.
-constexpr uintptr_t OFF_CTL_PITCH  = 0x98;
+// The player control table: record = [tls_block + table] + index * stride, with yaw at +yaw and
+// pitch 4 bytes after it. Aim reconstructs as (cos p * cos y, -cos p * sin y, sin p) -- the Blam Y
+// negation, which is why the yaw sign knob below exists. The three numbers are resolved from the
+// sim's own code at install: see BlamCtlLayout.hpp for how, and for the layouts recorded so far.
+//
+// The layout in use. Written by resolve_ctl_layout() on the game thread while the hook is not
+// installed, read by the resolvers afterwards. Nothing walks the table until g_ctl_layout_ok is set.
+// g_ctl_yaw_off starts at the recorded value because core/UnitState rebases through it.
+uintptr_t g_ctl_table_off  = 0;
+uintptr_t g_ctl_stride     = 0;
+uintptr_t g_ctl_yaw_off    = ctl_layout::OFF_CTL_YAW_RECORDED;
+bool      g_ctl_layout_ok  = false;
+// The layout came from rung 2 (a recorded layout the code still uses), not from this build's own angle
+// store. Rung 2 proves the table and stride but not which field is the yaw, so layout_gate() writes
+// through such a layout only once the yaw field's value has been CONFIRMED, never unverified.
+bool      g_ctl_layout_recorded = false;
 
 // The wrap the game itself applies after its own store: yaw is kept in [0,2pi). Named locally
 // because it is a property of THIS record's encoding, not general maths. DEG2RAD comes from
@@ -256,7 +261,7 @@ void blam_ctl_dump_table(uintptr_t table, int chosen) {
     API::get()->log_info("[Halo-CampE-UEVR] BLAMCTL TABLE at 0x%llX (chose idx %d):",
                          (unsigned long long)table, chosen);
     for (int i = 0; i < 16; ++i) {
-        const uintptr_t rec = table + (uintptr_t)i * CTL_REC_STRIDE + OFF_CTL_YAW;
+        const uintptr_t rec = table + (uintptr_t)i * g_ctl_stride + g_ctl_yaw_off;
         if (IsBadReadPtr((const void*)rec, 8)) continue;
         const float y = ((const float*)rec)[0], p = ((const float*)rec)[1];
         if (!std::isfinite(y) || !std::isfinite(p)) continue;
@@ -328,6 +333,66 @@ void log_module_identity(uintptr_t base) {
                          id.size_of_image, id.timestamp, id.pdb_guid, id.pdb_age);
 }
 
+// Resolve the control record layout for the loaded sim module (BlamCtlLayout.hpp does the work;
+// this applies it and says what happened). GAME THREAD, at install, with the hook not yet
+// registered. Leaves g_ctl_layout_ok false -- and so the aim write off -- when no rung answers.
+bool resolve_ctl_layout(uintptr_t base) {
+    g_ctl_layout_ok = false;
+    g_ctl_layout_recorded = false;
+    const ctl_layout::Resolution r = ctl_layout::resolve(
+        base, /*skip_decode=*/addrcascade::fault(FAULT_CTL_NO_DECODE),
+        /*skip_recorded=*/addrcascade::fault(FAULT_CTL_NO_RECORD));
+
+    if (r.implausible) {
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] BLAMDRIVE: the angle store at dll+0x%llX decoded to an implausible "
+            "layout (table +0x%llX, stride 0x%llX, yaw +0x%llX) -- not using it.",
+            (unsigned long long)(r.decoded_at - base), (unsigned long long)r.rejected.table,
+            (unsigned long long)r.rejected.stride, (unsigned long long)r.rejected.yaw);
+    }
+
+    switch (r.rung) {
+    case ctl_layout::Rung::Decoded: {
+        const ctl_layout::Layout& newest = ctl_layout::RECORDED[0];
+        const bool known = r.layout.table == newest.table && r.layout.stride == newest.stride
+                        && r.layout.yaw == newest.yaw;
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] BLAMDRIVE: control record layout resolved -- table +0x%llX, "
+            "stride 0x%llX, yaw +0x%llX, decoded from the angle store at dll+0x%llX%s",
+            (unsigned long long)r.layout.table, (unsigned long long)r.layout.stride,
+            (unsigned long long)r.layout.yaw, (unsigned long long)(r.decoded_at - base),
+            known ? "" : " (not the newest recorded layout: this build differs)");
+        break;
+    }
+    case ctl_layout::Rung::Recorded:
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] BLAMDRIVE: control record layout NOT decoded (%zu matches of the "
+            "angle store, need exactly 1) -- using the recorded table +0x%llX, stride 0x%llX, "
+            "yaw +0x%llX, which this build's code still uses (%u sites, %u reaching the yaw).",
+            r.decode_matches, (unsigned long long)r.layout.table,
+            (unsigned long long)r.layout.stride, (unsigned long long)r.layout.yaw,
+            r.use_sites, r.use_sites_with_yaw);
+        break;
+    case ctl_layout::Rung::None:
+    default:
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] BLAMDRIVE: control record layout UNRESOLVED -- the angle store "
+            "matched %zu times (need exactly 1) and this build's code uses none of the recorded "
+            "layouts. The sim aim write is OFF rather than aimed at a guessed field: expect shots "
+            "and movement NOT to follow the controller. This is a game build the mod does not "
+            "know yet.",
+            r.decode_matches);
+        return false;
+    }
+
+    g_ctl_table_off = r.layout.table;
+    g_ctl_stride    = r.layout.stride;
+    g_ctl_yaw_off   = r.layout.yaw;
+    g_ctl_layout_recorded = r.rung == ctl_layout::Rung::Recorded;
+    g_ctl_layout_ok = true;
+    return true;
+}
+
 // SIM THREAD ONLY. gs:[0x58] is the TEB's TLS pointer, so off the sim thread this resolves to zero
 // or garbage.
 //
@@ -349,12 +414,15 @@ uintptr_t record_from_block(uintptr_t block, const char** why, int* out_index) {
     // Published for the navpoint hunt's TLS-graph walker (see BlamDrive.hpp). Both resolution
     // tiers funnel through here, so this is the one site that always knows the live block.
     g_sim_tls_block.store(block, std::memory_order_relaxed);
-    if (!read_ptr(block + OFF_CTL_TABLE, &table) || table == 0) {
+    // Without a layout proven against this build's code there is no table to walk. Refusing here
+    // covers both resolvers, since the sim-thread path and the TEB scan both end in this function.
+    if (!g_ctl_layout_ok) { *why = "the control record layout is unresolved on this build"; return 0; }
+    if (!read_ptr(block + g_ctl_table_off, &table) || table == 0) {
         *why = "control table null"; return 0;
     }
 
     for (int i = 0; i < 16; ++i) {
-        const uintptr_t rec = table + (uintptr_t)i * CTL_REC_STRIDE + OFF_CTL_YAW;
+        const uintptr_t rec = table + (uintptr_t)i * g_ctl_stride + g_ctl_yaw_off;
         if (IsBadReadPtr((const void*)rec, 8)) continue;
         const float yaw = ((const float*)rec)[0], pitch = ((const float*)rec)[1];
         if (!std::isfinite(yaw) || !std::isfinite(pitch)) continue;
@@ -612,7 +680,7 @@ bool sim_tls_index(uintptr_t module_base, uint32_t* out_index, uintptr_t* out_rv
 // ===================================================================== LAYOUT GUARD
 //
 // The cascade above protects the CODE address -- the getter RVA, the TLS index. It says nothing
-// about OFF_CTL_YAW/OFF_CTL_PITCH, the struct offsets we then write through. A patch that moves
+// about the yaw and pitch offsets we then write through as VALUES. A patch that moves
 // that field by four bytes defeats every check we have: the signature still finds the function, the
 // record still resolves, IsBadWritePtr still passes, and reading back our own write still returns
 // our own value. We would write into the neighbouring field, forever, silently.
@@ -635,7 +703,10 @@ bool sim_tls_index(uintptr_t module_base, uint32_t* out_index, uintptr_t* out_rv
 // race and close our sampling window for good. If that happens we arm ANYWAY and say the layout is
 // unverified. Never let "could not test it" degrade into "refuse to work" -- that turns a
 // diagnostic into an outage, which is the trade this whole lane exists to avoid.
-enum class Layout { Unproven, Proven, Wrong, Unverified };
+// Held: a rung 2 layout that could not be confirmed before the chance to check it ended. It is not known
+// to be wrong, but nothing in the code says which of its neighbouring fields is the yaw, so it is not
+// written through this session.
+enum class Layout { Unproven, Proven, Wrong, Unverified, Held };
 Layout g_layout = Layout::Unproven;
 
 // ONE definition of the look-around threshold. It appears in the config below AND in the message
@@ -698,6 +769,18 @@ constexpr uint32_t LAYOUT_STRIKE_SAMPLES = 600;
 // transient, which is the noisiest instant in the session and the one every threshold was
 // accidentally being tuned against.
 constexpr uint32_t LAYOUT_SETTLE_SAMPLES = 160;
+// CONFIRMING WITHOUT MOVEMENT. The window above only ever confirmed after LAYOUT_REF_DEG of aim
+// movement made by the game's own input, with neither driver writing -- and a VR player aims with the
+// hand, which moves nothing until a driver is armed. So no field log ever showed a confirmation: it gave
+// up, or aimdirect armed first, every time (the CU5 test sampled for 90 s at 0.00 deg apart and still
+// gave up). A healthy record reads the game's aim EXACTLY while nothing moves (0.00-0.01 deg measured),
+// so a settled stretch of near-exact agreement on both angles is itself the proof, provided the yaw is
+// not near zero, where an empty field would agree too. A neighbouring field holding another angle does
+// not agree to half a degree on both yaw and pitch by chance.
+constexpr double   LAYOUT_STILL_TOL_DEG     = 0.5;
+constexpr uint32_t LAYOUT_STILL_SAMPLES     = 160;   // ~2 s at the sampling rate
+constexpr double   LAYOUT_STILL_MIN_YAW_DEG = 5.0;
+uint32_t g_layout_still_run = 0;
 
 // Yaw is the primary: it wraps, and it is what the player swings. Pitch is a second, independent
 // witness on the SAME struct -- an inserted member shifts both, so requiring both to agree makes a
@@ -727,6 +810,18 @@ void layout_reset() {
     g_layout_yaw.reset();
     g_layout_pitch.reset();
     g_layout_strikes = 0;
+    g_layout_still_run = 0;
+}
+
+// A rung 2 layout whose check cannot finish: hold the write for the session, and say so once.
+bool layout_hold(const char* why) {
+    g_layout = Layout::Held;
+    API::get()->log_info(
+        "[Halo-CampE-UEVR] BLAMLAYOUT: %s, and this layout is a recorded one, not read from this build's "
+        "code, so nothing proves which field is the yaw. The sim aim write stays OFF this session: your "
+        "own aim is unaffected, but other players will not see where you point. blamlayout=0 writes "
+        "anyway.", why);
+    return false;
 }
 
 bool layout_gate(uintptr_t rec, bool off_thread) {
@@ -735,11 +830,11 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
     // production the two callers are mutually exclusive (tier 2 only runs once the hook is ruled
     // dead, and then tier 1 never fires), but clearing a fault mid-session makes both live, so make
     // the exclusion explicit rather than depending on it. Tier 2 is already the degraded path.
-    if (off_thread) return true;
     if (g_cfg.blam_layout == 0)        return true;    // escape hatch, and the A/B for this guard
+    if (off_thread) return !g_ctl_layout_recorded || g_layout == Layout::Proven;
     if (g_layout == Layout::Proven)    return true;
     if (g_layout == Layout::Unverified) return true;
-    if (g_layout == Layout::Wrong)     return false;
+    if (g_layout == Layout::Wrong || g_layout == Layout::Held) return false;
 
     // A VEHICLE RIDE CANNOT VERIFY, so it must not wait for a verdict. The check needs LAYOUT_REF_DEG of
     // ControlRotation movement while this write is held, and a player aiming the vehicle by hand makes
@@ -749,6 +844,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
     // Write UNVERIFIED for the ride -- the doctrine above: could not verify is not known-bad -- and
     // leave the state Unproven, so on-foot play still verifies it and a Wrong verdict still stops this.
     if (g_stick_mode_active.load(std::memory_order_relaxed) && veh_tp_motion_aim_active()) {
+        if (g_ctl_layout_recorded) return false;   // a recorded layout waits for on-foot play to confirm it
         // ...but only into something that at least HOLDS angles. Unverified is not unchecked: a yaw and a
         // pitch in radians are small finite numbers, and a field that is not (a pointer, a count, a
         // position in world units) means the layout moved. Held then, and said once (review, 2026-10-05).
@@ -776,6 +872,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
 
     // Once aimdirect owns the view the comparison is no longer meaningful -- see above.
     if (aim_direct_ready()) {
+        if (g_ctl_layout_recorded) return layout_hold("the record layout was not confirmed before aimdirect armed");
         g_layout = Layout::Unverified;
         API::get()->log_info(
             "[Halo-CampE-UEVR] BLAMLAYOUT: could not verify the record layout before aimdirect "
@@ -800,6 +897,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
         constexpr uint32_t GIVE_UP_CALLS = 2600u * 90u;   // getter runs ~2600/s
         static uint32_t s_trying = 0;
         if (++s_trying > GIVE_UP_CALLS) {
+            if (g_ctl_layout_recorded) return layout_hold("the record layout was not confirmed within ~90 s of gameplay");
             g_layout = Layout::Unverified;
             API::get()->log_info(
                 "[Halo-CampE-UEVR] BLAMLAYOUT: gave up trying to verify the record layout after "
@@ -829,6 +927,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
 
     auto stalled = [](const char* why) -> bool {
         g_layout_settle = 0;   // whatever blocked us will teleport the view again on its way out
+        g_layout_still_run = 0;
         static uint32_t s_n = 0;
         static const char* s_last = nullptr;
         // Report on the first tick, whenever the REASON changes, and then rarely.
@@ -890,6 +989,26 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
     const auto vy = g_layout_yaw.sample(rec_yaw_ue, cr_yaw);
     const auto vp = g_layout_pitch.sample(rec_pitch_ue, cr_pitch);
 
+    // Standing still: see LAYOUT_STILL_TOL_DEG.
+    const double still_yaw_err   = std::fabs(std::remainder((double)rec_yaw_ue - cr_yaw, 360.0));
+    const double still_pitch_err = std::fabs((double)rec_pitch_ue - cr_pitch);
+    const bool   yaw_away_from_0 = std::fabs(std::remainder(cr_yaw, 360.0)) > LAYOUT_STILL_MIN_YAW_DEG;
+    if (still_yaw_err <= LAYOUT_STILL_TOL_DEG && still_pitch_err <= LAYOUT_STILL_TOL_DEG && yaw_away_from_0) {
+        ++g_layout_still_run;
+    } else {
+        g_layout_still_run = 0;
+    }
+    if (g_layout_still_run >= LAYOUT_STILL_SAMPLES && vy != addrcascade::ValueAgreement::Verdict::Mismatch &&
+        vp != addrcascade::ValueAgreement::Verdict::Mismatch) {
+        g_layout = Layout::Proven;
+        API::get()->log_info(
+            "[Halo-CampE-UEVR] BLAMLAYOUT: record layout CONFIRMED -- yaw at +0x%llX and pitch after it held "
+            "the game's own aim to within %.1f deg for %u samples in a row with no driver writing (yaw %.1f, "
+            "pitch %.1f deg). Arming the sim write.",
+            (unsigned long long)g_ctl_yaw_off, LAYOUT_STILL_TOL_DEG, g_layout_still_run, cr_yaw, cr_pitch);
+        return true;
+    }
+
     // Combine: either witness disagreeing is a mismatch (an inserted member moves BOTH fields, so a
     // real shift shows up in whichever one the player happened to exercise). Confirmation needs both
     // -- pitch has no motion requirement, so on its own it could pass on a window that proved little.
@@ -913,7 +1032,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
             "[Halo-CampE-UEVR] BLAMLAYOUT: record layout CONFIRMED -- yaw at +0x%llX AGREED with the "
             "game's own aim over %.1f deg of movement (worst spike yaw %.1f / pitch %.1f deg, "
             "longest disagreement RUN yaw %u / pitch %u of %u allowed). Arming the sim write.",
-            (unsigned long long)OFF_CTL_YAW, g_layout_yaw.reference_motion(),
+            (unsigned long long)g_ctl_yaw_off, g_layout_yaw.reference_motion(),
             g_layout_yaw.worst_error(), g_layout_pitch.worst_error(),
             g_layout_yaw.worst_run(), g_layout_pitch.worst_run(), LAYOUT_STRIKE_SAMPLES);
         return true;
@@ -926,7 +1045,7 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
                 "[Halo-CampE-UEVR] BLAMLAYOUT: the field at +0x%llX disagreed with the aim by up to "
                 "%.1f deg this window (pitch by %.1f) -- strike %d of %d, re-measuring before "
                 "condemning the layout.",
-                (unsigned long long)OFF_CTL_YAW, g_layout_yaw.worst_error(),
+                (unsigned long long)g_ctl_yaw_off, g_layout_yaw.worst_error(),
                 g_layout_pitch.worst_error(), g_layout_strikes, LAYOUT_MISMATCH_STRIKES);
             g_layout_yaw.reset();
             g_layout_pitch.reset();
@@ -939,8 +1058,8 @@ bool layout_gate(uintptr_t rec, bool off_thread) {
             "movement. Those offsets are not this build's aim, so the sim write is DISABLED rather "
             "than corrupting whatever now lives there. Almost certainly a patched or different-store "
             "binary -- aim falls back to the stick loop. Set blamlayout=0 to override this check.",
-            (unsigned long long)OFF_CTL_YAW, g_layout_yaw.worst_error(),
-            (unsigned long long)OFF_CTL_PITCH, g_layout_pitch.worst_error(),
+            (unsigned long long)g_ctl_yaw_off, g_layout_yaw.worst_error(),
+            (unsigned long long)(g_ctl_yaw_off + 4), g_layout_pitch.worst_error(),
             g_layout_yaw.reference_motion());
         return false;
 
@@ -1030,8 +1149,12 @@ static void drive_angles_impl(bool off_thread) {
                 if (off_thread) _snprintf_s(via, sizeof(via), _TRUNCATE, "TEB scan, tid %u", tid);
                 else            _snprintf_s(via, sizeof(via), _TRUNCATE, "sim thread gs:[0x58]");
                 API::get()->log_info("[Halo-CampE-UEVR] BLAMCTL: control record resolved at 0x%llX "
-                                     "(index %d, yaw +0x94, pitch +0x98) via %s",
-                                     (unsigned long long)rec, index, via);
+                                     "(index %d, table +0x%llX, stride 0x%llX, yaw +0x%llX, pitch +0x%llX) "
+                                     "via %s",
+                                     (unsigned long long)rec, index,
+                                     (unsigned long long)g_ctl_table_off, (unsigned long long)g_ctl_stride,
+                                     (unsigned long long)g_ctl_yaw_off,
+                                     (unsigned long long)(g_ctl_yaw_off + 4), via);
             }
         } else {
             // NEVER fail silently here -- see the note on resolve_control_record().
@@ -1155,6 +1278,7 @@ void blam_drive_tick() {
     if (g_layout != Layout::Proven && g_layout != Layout::Unverified
         && g_stick_mode_active.load(std::memory_order_relaxed)) {
         g_layout_settle = 0;
+        g_layout_still_run = 0;
     }
 
     // NOTE the layout guard is deliberately NOT reset by the periodic re-resolve below. The record
@@ -1452,6 +1576,10 @@ void blam_drive_tick() {
     g_getter_via     = via;
     g_getter_matches = sig_matches;
 
+    // The record layout, before the hook can run. A failure here does not stop the install: the
+    // hook carries other sim-thread work, and the resolvers refuse on their own without a layout.
+    resolve_ctl_layout(g_sim_base);
+
     void* target = (void*)getter;
     const int id = API::get()->param()->functions->register_inline_hook(
         target, (void*)&hooked_get_orientation, (void**)&g_original);
@@ -1472,9 +1600,10 @@ void blam_drive_tick() {
     // The RVA printed here is the RESOLVED one, not the recorded constant -- otherwise two reports
     // from different builds would show the same number while pointing at different code.
     API::get()->log_info("[Halo-CampE-UEVR] BLAMDRIVE: installed on 0x%llX (dll+0x%llX, via %s) "
-                         "id=%d tlsIndex=%u -- aim write live",
+                         "id=%d tlsIndex=%u -- %s",
                          (unsigned long long)target, (unsigned long long)(getter - g_sim_base),
-                         via, id, g_tls_index);
+                         via, id, g_tls_index,
+                         g_ctl_layout_ok ? "aim write live" : "aim write OFF (record layout unresolved)");
 }
 
 

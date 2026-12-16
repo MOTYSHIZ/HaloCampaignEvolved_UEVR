@@ -1341,6 +1341,9 @@ struct Config {
     float nav_size_ally    = 0.17f;
     float nav_size_enemy   = 0.25f;   // 0.3 read slightly large in headset; trimmed 2026-08-16
     float nav_size_item    = 0.2f;
+    // Ordnance drops (Firefight weapon and vehicle pods). Between a floor weapon and the
+    // objective: worth crossing the map for, but several are live at once.
+    float nav_size_ordnance = 0.4f;
     // Anything the classifier does not recognise. NOT 1.0: an unknown navpoint drawing larger
     // than every classified one is the wrong failure -- default it to the objective size and let
     // the log's [kind=other] tell us a class name we should be classifying.
@@ -1403,7 +1406,7 @@ struct Config {
     int   nav_world_visgate  = 3;
     // STOPGAP kind filter, a fallback for the day the visibility flag cannot be resolved -- NOT
     // the primary gate. 0 (default) = draw all kinds. Otherwise a bitmask of NavwKind bits to
-    // ALLOW: 1<<0 other, 1<<1 objective, 1<<2 ally, 1<<3 enemy, 1<<4 item. e.g. 0x0C = enemy+ally
+    // ALLOW: 1<<0 other, 1<<1 objective, 1<<2 ally, 1<<3 enemy, 1<<4 item, 1<<5 ordnance. e.g. 0x0C = enemy+ally
     // only (drops objective + item, the two phantom-prone kinds), 0x08 = enemy only.
     int   nav_world_kindmask = 0;
 
@@ -2278,6 +2281,14 @@ struct Config {
     // A/B), hence the default.
     float move_rot     = -1.0f;
 
+    // MOVEDIR: whose heading "stick forward" follows.
+    //   0 = the head (default), 1 = the hand that is NOT aiming, 2 = the aim hand.
+    // A hand's heading is the head's plus the yaw between that hand and the head, both read in
+    // room space from one pair of poses in the XInput hook -- so it rides the same view-minus-aim
+    // correction move_rot applies and needs no calibration of its own. A hand (or head) pointing
+    // within ~20 degrees of straight up or down has no usable heading and keeps the last one.
+    int   move_dir     = 0;
+
     // Which view-yaw source feeds the movement frame:
     //   0 = UEVR's post-stereo rotation (unconfirmed whether it carries the head term)
     //   1 = rebuilt as pinned + turn + HMD yaw (definitely carries it)
@@ -2673,9 +2684,9 @@ struct Config {
     // Needs blamwrite != 5, or we overwrite the value we are trying to read. Dev builds only.
     int   blam_node = 0;
 
-    // BLAMANGLES: drive the sim's ANGULAR CONTROL STATE (the player control record at
-    // TLS+0xB8, stride 0x198, yaw at +0x94 wrapped [0,2pi), pitch at +0x98) from the
-    // controller every frame. The address is resolved deterministically -- no scan needed.
+    // BLAMANGLES: drive the sim's ANGULAR CONTROL STATE (the player control record in the
+    // sim's TLS block: yaw wrapped [0,2pi), then pitch) from the controller every frame. The
+    // record's layout is read out of the sim's own code at install (BlamDrive.cpp).
     //   0 = off, 1 = drive from the controller, 3 = pin a fixed angle (probe; PINS THE VIEW).
     // This is the injection point that is past input conditioning (acceleration, deadzone,
     // magnetism) but upstream of the aim vector and of replication -- i.e. 1:1 and it
@@ -2740,6 +2751,27 @@ struct Config {
     //          read (dev builds)                      the old rate, as rigfast=0 does with no gun held
     //   0x20000 that list reads, but misses the gun -> its rare confirming sweep must find the gun, log
     //          (dev builds)                           WEAPON LOOKUP, and stop trusting the list
+    //   0x40000 the palette arms decode nothing from -> each of the two TLS offsets and the capture
+    //          their builder (PaletteHook.cpp)        pointer falls back to its recorded value, which the
+    //                                                 builder must still use ("builder chain resolved --
+    //                                                 ... recorded, still ...")
+    //   0x80000 with 0x40000: the recorded values    -> the arm hook is NOT installed: "builder chain
+    //          are refused too                        UNRESOLVED ... Arms stay stock", and the arm driver
+    //                                                 falls back. Install-time: set it before the first
+    //                                                 mission of the session
+    //   0x100000 the control record layout is not   -> a recorded layout is used, and only because the
+    //          decoded from the sim (BlamDrive.cpp)   sim's code still indexes the table that way:
+    //                                                 "control record layout NOT decoded ... using the
+    //                                                 recorded", and the sim write waits for BLAMLAYOUT
+    //                                                 to CONFIRM it (standing still is enough)
+    //   0x200000 with 0x100000: no recorded layout  -> "control record layout UNRESOLVED", the hook
+    //          is accepted either                     installs as "aim write OFF" and nothing is
+    //                                                 written. Install-time, like 0x002..0x020
+    //   0x400000 the slide capture function is not   -> it falls back to its recorded address, which must
+    //          found by its code (WeaponObject.cpp)   still hold the same code ("SLIDEHOOK: installed ...
+    //                                                 at the recorded address")
+    //   0x800000 with 0x400000: the recorded address -> the hook is NOT installed: "SLIDEHOOK: NOT FOUND
+    //          is refused too                         on this build". Needs slideparthide other than 7
     //
     // The throttle bits act only while the guard is still measuring (you walk with the stick held
     // past the deadzone), and the verdict is decided once per session: arm them before you first

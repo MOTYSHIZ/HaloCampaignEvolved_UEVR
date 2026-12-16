@@ -453,38 +453,59 @@ API::UObject* resolve_rig() {
 // (it looks authoritative); and the measured offset is the fallback when reflection declines.
 // Which one is in force is logged once, so "the fix silently did nothing" is never a diagnosis
 // anyone has to reach for.
+//
+// ASKED ONCE PER PAWN CLASS, not once per session. The first pawn a session sees is the main menu's,
+// which is not a BlamPawn and has no such property; a one-shot lookup latched that miss and left the
+// mission's pawn on the measured offset for good. The game's own property table for BlamPawn gives
+// 0x3C1 on the Steam exe both before and after the 2026-12-15 update, so the measured value is still
+// the right fallback there.
 // ADDR-HYGIENE: resolved -- resolve_perspective_offset() prefers UE reflection, range-checks the
 // answer, and falls back to this measured value only when reflection declines (logged either way).
 constexpr uintptr_t PERSPECTIVE_OFFSET_EXPECTED = 0x3C1;   // BlamPawn+961, measured 2026-08-02
 static std::atomic<size_t> g_persp_offset{PERSPECTIVE_OFFSET_EXPECTED};
 
 static void resolve_perspective_offset(API::UObject* pawn) {
-    static bool s_done = false;
-    if (s_done || pawn == nullptr) return;
-    s_done = true;
+    if (pawn == nullptr) return;
+    static const void* s_class = nullptr;
+    const void* cls = pawn->get_class();
+    if (cls == nullptr || cls == s_class) return;
+    s_class = cls;
+    // A handful of pawn classes exist (menu, mission, cinematic); the cap only bounds a surprise.
+    static int s_lines = 0;
+    const bool say = s_lines < 8;
+    if (say) ++s_lines;
 
     auto* p = pawn->get_property_data<uint8_t>(L"CurrentBlamCameraPerspective");
     if (p == nullptr) {
-        API::get()->log_info("[Halo-CampE-UEVR] PERSP: reflection could not find "
-                             "CurrentBlamCameraPerspective -- using the measured offset +0x%llX",
-                             (unsigned long long)PERSPECTIVE_OFFSET_EXPECTED);
+        g_persp_offset.store(PERSPECTIVE_OFFSET_EXPECTED, std::memory_order_relaxed);
+        if (say) {
+            API::get()->log_info("[Halo-CampE-UEVR] PERSP: reflection could not find "
+                                 "CurrentBlamCameraPerspective on this pawn's class -- using the measured "
+                                 "offset +0x%llX (expected at the main menu, whose pawn has no such property)",
+                                 (unsigned long long)PERSPECTIVE_OFFSET_EXPECTED);
+        }
         return;
     }
     const uintptr_t off = (uintptr_t)p - (uintptr_t)pawn;
     // A one-byte enum has no alignment to check, so the plausibility gate is position alone: past
     // the UObject header, inside a pawn a few KB long.
     if (off < 0x40 || off > 0x4000) {
-        API::get()->log_info("[Halo-CampE-UEVR] PERSP: reflection returned an implausible offset "
-                             "+0x%llX -- keeping the measured +0x%llX",
-                             (unsigned long long)off,
-                             (unsigned long long)PERSPECTIVE_OFFSET_EXPECTED);
+        g_persp_offset.store(PERSPECTIVE_OFFSET_EXPECTED, std::memory_order_relaxed);
+        if (say) {
+            API::get()->log_info("[Halo-CampE-UEVR] PERSP: reflection returned an implausible offset "
+                                 "+0x%llX -- keeping the measured +0x%llX",
+                                 (unsigned long long)off,
+                                 (unsigned long long)PERSPECTIVE_OFFSET_EXPECTED);
+        }
         return;
     }
     g_persp_offset.store((size_t)off, std::memory_order_relaxed);
-    API::get()->log_info("[Halo-CampE-UEVR] PERSP: CurrentBlamCameraPerspective at +0x%llX "
-                         "(reflection; the measured expectation is +0x%llX)",
-                         (unsigned long long)off,
-                         (unsigned long long)PERSPECTIVE_OFFSET_EXPECTED);
+    if (say) {
+        API::get()->log_info("[Halo-CampE-UEVR] PERSP: CurrentBlamCameraPerspective at +0x%llX "
+                             "(reflection; the measured expectation is +0x%llX)",
+                             (unsigned long long)off,
+                             (unsigned long long)PERSPECTIVE_OFFSET_EXPECTED);
+    }
 }
 
 // EBlamCameraPerspective declares three members, so a live value above this is not the enum -- it

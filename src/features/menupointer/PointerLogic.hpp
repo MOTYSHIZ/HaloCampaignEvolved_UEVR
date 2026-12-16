@@ -51,6 +51,8 @@ struct StepOut {
     bool     pressed = false;
     PadState pad;                  // what the game is to see
     bool     pad_changed = false;
+    const char* event = nullptr;   // the step's state change, for the log (the last one if several)
+    uint16_t event_buttons = 0;    // the pad buttons behind an "asleep" event
 };
 
 class PointerLogic {
@@ -67,9 +69,11 @@ public:
         const bool pull = trig_down_ && !was_down;
 
         if (!in.allowed) {
+            if (inside_) out.event = "off: no menu of the game's is ours now (closed, or the game is not in front)";
             leave(out);
         } else {
             if (!inside_) {
+                out.event = "ready: a menu is up";
                 // A trigger held since before the menu belongs to whatever it was pressed for.
                 inside_ = true;
                 armed_ = false;
@@ -79,8 +83,15 @@ public:
                 anchored_ = false;
             }
             if (in.have_pad && !trig_down_) armed_ = true;
+            // A squeeze that starts while the hand points at the screen is the pointer's from its first
+            // travel, not from kPull: the game reads any trigger travel as the gamepad speaking and switches
+            // its menus to gamepad, which hides its cursor and moves the highlight back to its own focus.
+            if (in.have_pad && armed_ && in.tracked && in.on_screen && hand_ == Hand::Off &&
+                prev_trigger_ <= kOff && in.pad.trigger > kOff)
+                owned_ = true;
             inside_step(in, pull && armed_, out);
         }
+        if (in.have_pad) prev_trigger_ = in.pad.trigger;
 
         // A pull the pointer took is kept from the game until the finger is right off the trigger, however
         // the menu ended meanwhile.
@@ -157,9 +168,10 @@ private:
 
         if (!in.tracked) {   // no answer about the hand: let go and give the menu back
             let_go(out);
-            if (awake_) sleep(in.now_ms, out);
+            if (awake_) { sleep(in.now_ms, out); out.event = "asleep: the controller's pointing is not tracked"; }
         }
         if (in.real_mouse) {
+            if (awake_) out.event = "asleep: the real mouse moved";
             let_go(out);
             awake_ = anchored_ = false;   // the mouse already has the menu: nothing to hand back
             mouse_at_ = in.now_ms;
@@ -177,6 +189,8 @@ private:
         if (awake_ && pad_spoke) {
             sleep(in.now_ms, out);
             kept_.buttons = fresh;
+            out.event = fresh != 0 ? "asleep: a pad button was pressed" : "asleep: the left stick was pushed";
+            out.event_buttons = fresh;
         }
         hand_back(in, out);
 
@@ -190,6 +204,8 @@ private:
             const bool moved = in.now_ms - pad_at_ > kWakeAfterPadMs && span(in.at, anchor_, in.aspect) > kWakeSpan;
             if (pull) owned_ = true;   // it shows the ring; the next pull clicks, where the player can see it
             if (moved || pull) {
+                out.event = pull ? "awake: trigger pull (it places the cursor; the next pull clicks)"
+                                 : "awake: the controller pointed somewhere new";
                 awake_ = true;
                 cursor_ = in.at;
                 off_since_ = -1.0;
@@ -209,6 +225,7 @@ private:
         else if (off_since_ < 0.0) off_since_ = in.now_ms;
         if (!lmb_ && off_since_ >= 0.0 && in.now_ms - off_since_ > kOffScreenMs) {
             sleep(in.now_ms, out);
+            out.event = "asleep: pointing off the screen";
             hand_back(in, out);
             return;
         }
@@ -277,6 +294,7 @@ private:
     double   last_ms_ = -1.0, pad_at_ = 0.0, mouse_at_ = -1.0, down_ms_ = 0.0, off_since_ = -1.0;
     uint16_t prev_buttons_ = 0;
     bool     prev_stick_ = false;
+    float    prev_trigger_ = 0.0f;
     float    scroll_ = 0.0f;
     Hand     hand_ = Hand::Off;
     double   hand_at_ = 0.0;

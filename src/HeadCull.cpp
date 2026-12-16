@@ -97,7 +97,7 @@ struct InFlight {
 constexpr int     OBJ_OFF_VIEWS     = 0x20;    // lea rdi, [rcx+0x20]
 constexpr int     OBJ_OFF_VIEWCOUNT = 0x8E0;   // movsxd rax, [rcx+0x8e0]
 constexpr int     OBJ_OFF_VIEWFWD   = 0x220;   // vfmadd231ss .., [rax+0x220]  (FVector3f)
-constexpr int     OBJ_OFF_RECSEEN   = 0x0D;    // cmp byte [rbx+0xd], 0
+constexpr int     OBJ_OFF_RECSEEN   = 0x0D;    // cmp byte [rec+0xd], 0
 constexpr int     OBJ_OFF_RECRAD    = 0x04;    // vsubss .., [rdx+4]  (cm)
 // ADDR-HYGIENE: guarded -- as above (OBJ_BODY3).
 constexpr int     OBJ_OFF_RECPOS    = 0x10;    // vmovsd .., [rdx+0x10]  (FVector, cm)
@@ -112,8 +112,11 @@ constexpr unsigned char OBJ_SIG[] = {
     0xC5,0x7A,0x10,0x05,0x00,0x00,0x00,0x00,0x4C,0x69,0xC0,0x30,0x02,0x00,0x00,0x48,
     0x8B,0xDA,0x4C,0x8D,0x49,0x20
 };
+// The `mov rbx,rdx` after the imul is not compared: which register keeps the record is the compiler's
+// choice (the 2026-12-15 game update moved it to r11), and no offset is encoded there.
 constexpr char OBJ_SIG_MASK[] =
-    "xxxxxxxxxxxxxxx????xxxx?xxxx?xxxx?xxxx?xxxx?xxxx?xxxx?xxxxx?xxxx?xxxxxxxxxxxxxxxxxxx????xxxx????xxxx????xxxxxxxxxxxxxx";
+    "xxxxxxxxxxxxxxx????xxxx?xxxx?xxxx?xxxx?xxxx?xxxx?xxxx?xxxxx?xxxx?xxxxxxxxxxxxxxxxxxx????xxxx????xxxx????xxxxxxx"
+    "???" "xxxx";
 static_assert(sizeof(OBJ_SIG) == sizeof(OBJ_SIG_MASK) - 1, "signature and mask must pair up");
 
 using ObjScoreFn = float (*)(void* ctx, void* rec);
@@ -287,15 +290,19 @@ uintptr_t hooked_nia_init(void* self, const void* world_view) {
 
 // ---- FINDING THE THREE FUNCTIONS ----------------------------------------------------------------
 
-struct BodyCheck { const unsigned char* bytes; size_t size; };
+// `care`, when given, holds one bit mask per byte: only those bits are compared, and `bytes` holds the
+// wanted value of those bits. It lets a pattern pin an opcode and a displacement while leaving the
+// base register, which is the compiler's choice, open.
+struct BodyCheck { const unsigned char* bytes; size_t size; const unsigned char* care = nullptr; };
 
 // The OBJ, FX and NIA layout patterns, each required inside the function its signature found (by the
 // OS's unwind table, see owning_function), not merely within some span after its start.
 constexpr unsigned char OBJ_B0[] = {0xC4,0xE2,0x71,0xB9,0x90,0x20,0x02,0x00,0x00};   // vfmadd231ss xmm2,xmm1,[rax+0x220]
-constexpr unsigned char OBJ_B1[] = {0x80,0x7B,0x0D,0x00};                            // cmp byte [rbx+0xd],0
+constexpr unsigned char OBJ_B1[]      = {0x80,0x78,0x0D,0x00};                       // cmp byte [any+0xd],0
+constexpr unsigned char OBJ_B1_CARE[] = {0xFF,0xF8,0xFF,0xFF};                       // (rbx before 2026-12-15, r11 since)
 constexpr unsigned char OBJ_B2[] = {0xC5,0xCA,0x5C,0x42,0x04};                       // vsubss xmm0,xmm6,[rdx+4]
 constexpr unsigned char OBJ_B3[] = {0xC5,0x7B,0x10,0x4A,0x10};                       // vmovsd xmm9,[rdx+0x10]
-constexpr BodyCheck OBJ_BODY[] = {{OBJ_B0, sizeof(OBJ_B0)}, {OBJ_B1, sizeof(OBJ_B1)},
+constexpr BodyCheck OBJ_BODY[] = {{OBJ_B0, sizeof(OBJ_B0)}, {OBJ_B1, sizeof(OBJ_B1), OBJ_B1_CARE},
                                   {OBJ_B2, sizeof(OBJ_B2)}, {OBJ_B3, sizeof(OBJ_B3)}};
 
 constexpr unsigned char FX_B0[] = {0xC5,0xF8,0x11,0x84,0x37,0xB0,0x02,0x00,0x00};    // vmovups [rdi+rsi+0x2b0],xmm0
@@ -340,10 +347,14 @@ bool body_has(uintptr_t fn, size_t span, const BodyCheck& c) {
     if (n < c.size) return false;
     const auto* p = reinterpret_cast<const unsigned char*>(fn);
     for (size_t i = 0; i + c.size <= n; ++i) {
-        if (p[i] == c.bytes[0] && std::memcmp(p + i, c.bytes, c.size) == 0 &&
-            owning_function(fn + i) == fn) {
-            return true;
+        bool same;
+        if (c.care == nullptr) {
+            same = p[i] == c.bytes[0] && std::memcmp(p + i, c.bytes, c.size) == 0;
+        } else {
+            same = true;
+            for (size_t k = 0; k < c.size && same; ++k) same = (p[i + k] & c.care[k]) == c.bytes[k];
         }
+        if (same && owning_function(fn + i) == fn) return true;
     }
     return false;
 }

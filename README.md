@@ -1,11 +1,12 @@
 # HaloCampaignEvolved_UEVR
 
-> [!CAUTION]
-> **The December 15, 2026 game update has broken this mod entirely.** The Firefight update added
-> Easy Anti-Cheat to Halo: Campaign Evolved, on both Steam and Game Pass, and the VR mod can no longer
-> be injected into the game. Please don't try to force it or to work around the anti-cheat: that could
-> put your account at risk. I'm working on options and will post updates here and in the
-> [Flat2VR Discord thread](https://discord.com/channels/747967102895390741/1513840962546434158).
+> [!IMPORTANT]
+> **Since the December 15, 2026 game update, the mod plays with the game's anti-cheat switched off.**
+> The update added Easy Anti-Cheat, and a VR mod cannot run alongside it. From v0.95.1 the launcher
+> starts the game with the game's own `-noeac` option: the campaign and serverless Firefight games
+> work, and matchmaking such as Firefight Quick Play does not. To play co-op or Firefight with friends, see
+> [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
+> Please don't try to make the mod run with the anti-cheat on: that could put your account at risk.
 
 **[UEVR](https://github.com/praydog/UEVR) mod for Halo: Campaign Evolved.**
 
@@ -21,10 +22,10 @@ For Halo Campaign Evolved, Unreal is essentially the presentation layer, and a l
 on Blam. So a number of workarounds were required to get aim and movement working in VR
 appropriately.
 
-> **Status: early access.** Built and tested against both the Steam and the Game Pass / Microsoft
-> Store releases of Halo: Campaign Evolved. **[Install it with the launcher](#install)**: it installs
+> **Status: early access.** Built for both the Steam and the Game Pass / Microsoft Store releases of
+> Halo: Campaign Evolved (the Store version has not been tested since the December 15 update). **[Install it with the launcher](#install)**: it installs
 > the mod, starts the game and puts it into VR, with [our UEVR build](#uevr-version) built in.
-> Works in multiplayer!
+> Works in campaign co-op and serverless Firefight: see [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 
 > [!TIP]
 > **Supporting the mod.** I was recently caught up in layoffs, so I'm putting a lot of my time into
@@ -45,7 +46,8 @@ appropriately.
   available too; both are configurable.
 - **Waypoints in the world** — objective markers sit out in the world in the direction of the
   objective instead of sliding around with your aim, and they're compositor-drawn too, so a wall
-  can't hide them.
+  can't hide them. In Firefight, ordnance drops and the King of the Hill hill are marked in the world
+  too.
 - **Motion tracker follows your head** — up on the tracker is where you look, not where the gun
   points.
 - **Two-handed aiming** — bring your off hand to the weapon's front handle and squeeze its grip: the
@@ -88,7 +90,8 @@ appropriately.
   shoulder and squeeze the grip to switch weapons; over your left shoulder to put the weapon away and
   free your gun hand for gestures (squeeze there again to bring it back).
 - **Head-relative movement** — push the stick where you look, walk where you look, independent of
-  where the gun points. Snap turn supported.
+  where the gun points; or walk where a hand points instead (Controls > Walking direction,
+  `movedir`). Snap turn supported.
 - **Roomscale** — walk around your play space and Chief walks with you, through the game's own
   movement, so walls and collision still hold him. Standing straight, you see from Chief's eyes, and
   your view follows your head down from there. Ducking in the room crouches him, and your head is kept
@@ -111,7 +114,8 @@ appropriately.
   — all armed from the in-game menu and persisting across sessions, with per-weapon adjustments on
   top (see [Custom calibration](#custom-calibration)). The shipped defaults work without it.
 - **Point and click in the game's menus** — point your weapon hand at the main menu, the pause menu
-  or the settings, and pull the trigger to click. Hold it to drag; the right stick scrolls. The left
+  or the settings, and pull the trigger to click; the game's own cursor follows where you point.
+  Hold it to drag; the right stick scrolls. The left
   stick, d-pad and buttons still work (`menupointer=0` for those only).
 - **In-game settings** — a settings menu in the UEVR overlay (its own **Halo VR** page) edits your personal
   `halo_vr_user.cfg` live, no restart, and the mod never writes over your choices. Calibration can be
@@ -200,8 +204,8 @@ already in your `log.txt` — but please do not assume it is the cause and reins
 
 ## Install
 
-1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.95.0.zip`.
-2. Unzip **all** of it into a folder of its own, for example `Documents\HaloCEVR`, and keep that
+1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.95.1.zip`.
+2. Unzip **all** of it into a folder of its own, for example `C:\Games\HaloCEVR`, and keep that
    folder: the launcher runs from it every time. Not inside the game's folder or inside
    `%APPDATA%\UnrealVRMod\` (the launcher refuses to run from either).
 3. Open `HaloCEVRLauncher.exe` in that folder. It is not code-signed yet, so Windows may show
@@ -231,8 +235,10 @@ Settings**).
   `HaloCampaignEvolved.replaced-<date>-<time>` beside it and never deletes it. A tick box carries
   your settings and calibration across into the new install; see [Updating](#updating-install-every-release-fresh)
   for why that is a convenience and not a guarantee.
-- **It writes nothing into the game's folder.** It starts the game the way Steam or the Xbox app
-  would, then puts UEVR into it with `HaloCEVRInject.exe`, a small helper beside UEVR's files that
+- **It writes nothing into the game's folder.** It starts the game without the game's anti-cheat,
+  with the game's own `-noeac` option: the Steam copy by starting the game's own program (Steam must
+  be running and signed in), the Xbox app's copy through Windows as the Start menu does. Then it puts
+  UEVR into it with `HaloCEVRInject.exe`, a small helper beside UEVR's files that
   loads only UEVR's own files from its own folder, and only into Halo: Campaign Evolved.
 - **It needs no administrator rights, no installer and no registry changes.** Its own log and
   settings (`HaloCEVRLauncher.log`, `HaloCEVRLauncher.settings.json`) stay in its own folder, and
@@ -252,7 +258,11 @@ If you would rather use UEVR's own injector:
 3. In the UEVR frontend, click **Import Config** and select `HaloCampaignEvolved.zip`.
    - **Without Import Config:** extract `HaloCampaignEvolved.zip` into
      `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` so that `config.txt` sits directly in that folder.
-4. Launch Halo: Campaign Evolved flat, and wait at the **main menu**.
+4. Start Halo: Campaign Evolved **without Easy Anti-Cheat**, and wait at the **main menu**. Since the
+   December 15 game update, starting it from Steam or the Xbox app as usual starts the anti-cheat, and
+   UEVR must never be injected into the game then. The launcher starts it the right way: tick **Wait
+   for the main menu before entering VR**, press **Launch**, and inject from UEVR at the main menu
+   instead of pressing **Enter VR**. Steps for starting it without the launcher are coming.
 5. In UEVR, select `HaloCampaignEvolved` and click **Inject**.
 
 > **Inject at the main menu only.** Injecting mid-mission is more likely to result in rendering
@@ -732,6 +742,9 @@ on Steam or the Microsoft Store / Game Pass.
 
 ## Known issues
 
+- **Game Pass / Microsoft Store: starting without anti-cheat has not been tested yet.** Since the
+  December 15 game update the mod needs the game started with `-noeac`; the launcher does this for the
+  Xbox app's copy too, but nobody has confirmed it works there.
 - **Sudden 3DoF (frozen hands) that recovers when you press something.** Three separate causes, all
   with the same symptom:
   1. **Motion controllers going to sleep.** If you set the controllers down or hold still long

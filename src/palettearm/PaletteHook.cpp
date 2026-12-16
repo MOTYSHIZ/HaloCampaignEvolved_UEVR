@@ -10,7 +10,9 @@
 #include <intrin.h>
 
 #include <atomic>
+#include <cstdarg>
 #include <cstdio>
+#include <cstring>
 
 using uevr::API;
 
@@ -63,8 +65,15 @@ constexpr uintptr_t TLS_INDEX_RVA = 0xD72730;
 //
 // Each constant carries its own marker because Check-AddressHygiene.ps1 looks within 6 lines of
 // the declaration; one block comment above the group does not cover the tail of it.
+//
+// Every offset here that is too large to hide in a one-byte displacement is also checked at install
+// against the builder's own code (check_builder_immediates): the builder uses each of them as a
+// 32-bit immediate, so a build whose builder no longer contains one has changed this layout, and the
+// hook is not installed. A presence check, not a proof -- the value checks below still apply.
 
-// ADDR-HYGIENE: UNGUARDED -- see the chain note above; value-checked in derive_palette(), not resolved.
+// ADDR-HYGIENE: resolved -- fallback only. resolve_chain() reads it from the builder's own
+// `mov eax,<this>` directly before `imul r9,rcx,PLAYER_STRIDE`. 0x4F8 on Steam and Game Pass 1.112,
+// 0x4D0 on Game Pass 1.117. Then value-checked in derive_palette().
 constexpr size_t TLS_PLAYER_BANK_OFF   = 0x4F8;
 // ADDR-HYGIENE: UNGUARDED -- stride, same chain. NOTE: *_STRIDE names do not match the audit's
 // pattern (it keys on RVA/OFF/ADDR/BASE), so these two would have gone unlisted. Worth widening
@@ -108,14 +117,26 @@ constexpr size_t FINAL_PALETTE_OFF     = 0x1094;
 // pose into both endpoints collapses the blend for our nodes while stock nodes interpolate as
 // usual.
 //
-// ADDR-HYGIENE: UNGUARDED -- the capture chain, measured on the same foreign build as the slot
-// chain above. NOT written blind: each record must match BOTH the model tag and the node count of
-// the palette the builder just produced before anything is written through it, and the context
-// itself is range-checked (context[0] < 2, context[2] != 0). That is a value check on two
-// independent fields, the same standard derive_palette() is held to -- but it is a measurement and
-// it will rot on a repack. Re-derive, never nudge.
+// WHERE THE SHARED POINTER LIVES is resolved, not assumed. The builder itself loads it, in two
+// places, into two different argument registers (`mov rdx,[rip+X]` and `mov r8,[rip+X]`), and no
+// other global in the builder is loaded both ways. resolve_capture_ptr() reads those two
+// instructions out of whichever builder the hook resolved, so a patch that moves the global moves
+// the answer with it. Measured on three builds: Steam and Game Pass 1.112 both load 0x1831220 (at
+// builder +0xDE4 and +0xF9F), and Game Pass 1.117 (the 2026-12-15 Firefight update) loads 0x17C5260
+// (at +0xD05 and +0xEC0) -- the update that left the old constant pointing at unrelated data.
+//
+// Every record is still value-checked before a write: it must match BOTH the model tag and the node
+// count of the palette the builder just produced, and the context is range-checked (context[0] < 2,
+// context[2] != 0) -- the same standard derive_palette() is held to.
+//
+// ADDR-HYGIENE: resolved -- fallback only. resolve_capture_ptr() decodes it from the builder first;
+// this RVA is used only when that finds no unique answer AND the builder still references it.
+// Otherwise the hook is not installed and the arm driver falls back.
 constexpr uintptr_t SHARED_CAPTURE_PTR_RVA  = 0x1831220;
-// ADDR-HYGIENE: UNGUARDED -- see the capture-chain note above.
+// ADDR-HYGIENE: resolved -- fallback only. resolve_chain() reads it from the builder's own
+// `mov r14d,<this>` directly before `cmp eax,-1 / je`. 0x5B8 on Steam and Game Pass 1.112, 0x550 on
+// Game Pass 1.117 -- it moved by a different amount than TLS_PLAYER_BANK_OFF, so neither can be
+// derived from the other.
 constexpr size_t TLS_CAPTURE_CONTEXT_OFF    = 0x5B8;
 // ADDR-HYGIENE: UNGUARDED -- see the capture-chain note above.
 constexpr size_t CAPTURE_CONTEXT_STRIDE     = 0x30600;
@@ -138,6 +159,11 @@ BuildFn          s_original{};
 PaletteDriveFn   s_drive{};
 int              s_hook_id = -1;
 uint8_t*         s_sim_base = nullptr;
+// The shared capture pointer's own address (the global, not what it points to), resolved at install.
+uint8_t* const*  s_capture_ptr = nullptr;
+// The two TLS-block offsets in use: resolved at install, initialised to the recorded values.
+size_t           s_tls_player_bank_off = TLS_PLAYER_BANK_OFF;
+size_t           s_tls_capture_ctx_off = TLS_CAPTURE_CONTEXT_OFF;
 uint32_t         s_tls_index = 0;
 bool             s_tls_index_ok = false;
 std::atomic<uint64_t> s_calls{0};
@@ -190,7 +216,7 @@ bool derive_palette(std::int32_t local_player, std::int32_t weapon_slot, Palette
     auto* const tls = static_cast<uint8_t*>(tls_slots[s_tls_index]);
     if (tls == nullptr) return false;
 
-    auto* const player_bank = *reinterpret_cast<uint8_t**>(tls + TLS_PLAYER_BANK_OFF);
+    auto* const player_bank = *reinterpret_cast<uint8_t**>(tls + s_tls_player_bank_off);
     if (player_bank == nullptr) return false;
 
     uint8_t* const slot = player_bank +
@@ -229,15 +255,15 @@ bool derive_palette(std::int32_t local_player, std::int32_t weapon_slot, Palette
 // Each record is only touched when its OWN tag and node count match the palette the builder just
 // produced -- a record for a different weapon, or a stale one, is left alone.
 int drive_capture_banks(const PaletteAccess& live, PaletteDriveFn drive) {
-    if (s_sim_base == nullptr || !s_tls_index_ok || drive == nullptr) return 0;
+    if (s_sim_base == nullptr || s_capture_ptr == nullptr || !s_tls_index_ok || drive == nullptr) return 0;
 
     auto** const tls_slots = reinterpret_cast<void**>(__readgsqword(0x58));
     if (tls_slots == nullptr) return 0;
     auto* const tls = static_cast<uint8_t*>(tls_slots[s_tls_index]);
     if (tls == nullptr) { HALO_CAPCENSUS(s_cap_no_tls); return 0; }
 
-    auto* const context = *reinterpret_cast<uint8_t**>(tls + TLS_CAPTURE_CONTEXT_OFF);
-    auto* const shared  = *reinterpret_cast<uint8_t**>(s_sim_base + SHARED_CAPTURE_PTR_RVA);
+    auto* const context = *reinterpret_cast<uint8_t**>(tls + s_tls_capture_ctx_off);
+    auto* const shared  = *s_capture_ptr;
     if (context == nullptr || shared == nullptr) {
         HALO_CAPCENSUS(s_cap_no_ctx); return 0;
     }
@@ -312,9 +338,260 @@ void hooked_build(std::int32_t local_player, std::int32_t weapon_slot, bool capt
     ::halo::features_pose_hook_end(probe_t0, 2);
 }
 
+// ---- RESOLVING THE CHAIN FROM THE BUILDER ------------------------------------------------------
+//
+// The builder reads the same TLS fields, strides and capture pointer this file does: it is the code
+// that fills them. So the right values for whichever build is loaded are in the builder's own
+// instructions, and the hook has already resolved the builder by signature when this runs.
+// resolve_chain() reads three of them out, each through the same cascade:
+//   rung 1  decode from a pattern that must match exactly once in the builder;
+//   rung 2  the recorded constant, only if the builder's code still uses it the same way;
+//   else    refuse: the hook is not installed and the arm driver falls back.
+// Then every larger struct offset must still appear in the builder (check_builder_immediates).
+//
+// Measured on three builds of the sim DLL: Steam and Game Pass 1.112 decode to the recorded values;
+// Game Pass 1.117 (the 2026-12-15 Firefight update) moved all three, by different amounts.
+
+// Fault-injection bits (blamfault), dev builds only: each forces a rung below to run on a healthy
+// machine so it can be watched working. Kept clear of the aim stack's bits.
+constexpr int FAULT_CHAIN_NO_DECODE = 0x40000;   // every decode finds nothing -> the recorded rung
+constexpr int FAULT_CHAIN_NO_RECORD = 0x80000;   // ...and every recorded value is refused -> not installed
+
+char s_chain_resolution[384] = "not resolved";
+
+void chain_note(const char* fmt, ...) {
+    const size_t used = std::strlen(s_chain_resolution);
+    if (used + 1 >= sizeof(s_chain_resolution)) return;
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(s_chain_resolution + used, sizeof(s_chain_resolution) - used, fmt, args);
+    va_end(args);
+}
+
+struct BuilderCode {
+    uintptr_t      at   = 0;
+    const uint8_t* code = nullptr;
+    size_t         size = 0;
+};
+
+// The builder's body. Its extent comes from its .pdata entry (the unwind table every x64 function
+// has), so nothing here depends on a measured function length. Without one, a bounded window
+// instead: generous next to the ~4 KB builder measured so far, and clipped to what is readable.
+bool builder_code(HMODULE sim, uintptr_t builder, BuilderCode* out) {
+    constexpr size_t kMaxBody = 0x4000;
+    size_t size = 0x1800;
+    DWORD64 image_base = 0;
+    const PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(builder, &image_base, nullptr);
+    if (entry != nullptr && image_base == reinterpret_cast<uintptr_t>(sim) &&
+        image_base + entry->BeginAddress == builder && entry->EndAddress > entry->BeginAddress) {
+        size = entry->EndAddress - entry->BeginAddress;
+    }
+    if (size > kMaxBody) size = kMaxBody;
+    size = addrcascade::readable_bytes(reinterpret_cast<const void*>(builder), size);
+    if (size < 16) return false;
+    *out = BuilderCode{builder, reinterpret_cast<const uint8_t*>(builder), size};
+    return true;
+}
+
+uint32_t read_u32(const uint8_t* p) {
+    uint32_t value = 0;
+    std::memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+// Matches of `pattern` ('x' in mask = must match, anything else = any byte). *first = first offset.
+size_t find_pattern(const BuilderCode& c, const uint8_t* pattern, const char* mask, size_t len,
+                    size_t* first) {
+    size_t matches = 0;
+    for (size_t i = 0; i + len <= c.size; ++i) {
+        bool hit = true;
+        for (size_t k = 0; k < len && hit; ++k) hit = mask[k] != 'x' || c.code[i + k] == pattern[k];
+        if (!hit) continue;
+        if (matches++ == 0) *first = i;
+    }
+    return matches;
+}
+
+// The value as a 32-bit immediate or displacement anywhere in the builder.
+bool contains_u32(const BuilderCode& c, uint32_t value) {
+    for (size_t i = 0; i + 4 <= c.size; ++i) {
+        if (read_u32(c.code + i) == value) return true;
+    }
+    return false;
+}
+
+// The value as the operand of `mov r32, imm32` (B8+r, with or without a REX prefix before it).
+bool has_mov_imm32(const BuilderCode& c, uint32_t value) {
+    for (size_t i = 0; i + 5 <= c.size; ++i) {
+        if (c.code[i] >= 0xB8 && c.code[i] <= 0xBF && read_u32(c.code + i + 1) == value) return true;
+    }
+    return false;
+}
+
+// One TLS-block offset, loaded by the builder as a `mov r32, imm32` found by `pattern`.
+bool resolve_tls_offset(const BuilderCode& c, const char* name, const uint8_t* pattern,
+                        const char* mask, size_t len, size_t imm_at, size_t recorded, size_t* out) {
+    if (!addrcascade::fault(FAULT_CHAIN_NO_DECODE)) {
+        size_t first = 0;
+        const size_t matches = find_pattern(c, pattern, mask, len, &first);
+        if (matches == 1) {
+            const uint32_t value = read_u32(c.code + first + imm_at);
+            // A TLS-block field: small and pointer-aligned. Anything else is not what this pattern means.
+            if (value != 0 && value < 0x10000 && (value & 7) == 0) {
+                *out = value;
+                chain_note("%s +0x%X decoded%s; ", name, value,
+                           value == recorded ? "" : " (recorded value is stale)");
+                return true;
+            }
+        }
+        chain_note("%s decode found %zu matches; ", name, matches);
+    }
+    if (has_mov_imm32(c, static_cast<uint32_t>(recorded)) && !addrcascade::fault(FAULT_CHAIN_NO_RECORD)) {
+        *out = recorded;
+        chain_note("%s +0x%zX recorded, still loaded by the builder; ", name, recorded);
+        return true;
+    }
+    chain_note("%s UNRESOLVED (the builder no longer loads the recorded +0x%zX); ", name, recorded);
+    return false;
+}
+
+// A writable, committed page of the sim DLL's own image: where a global pointer can live. Anything
+// else (code, read-only data, another module) cannot be the capture pointer.
+bool is_module_global(uintptr_t p, const addrcascade::ModuleRange& module) {
+    if (p < module.base || p + sizeof(void*) > module.end) return false;
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQuery(reinterpret_cast<const void*>(p), &info, sizeof(info)) == 0) return false;
+    const DWORD protect = info.Protect & 0xFF;
+    return info.State == MEM_COMMIT && (protect == PAGE_READWRITE || protect == PAGE_WRITECOPY);
+}
+
+// The shared capture pointer: the one global the builder loads both as `mov rdx,[rip+X]` (48 8B 15)
+// and as `mov r8,[rip+X]` (4C 8B 05). Rung 2: the recorded RVA, if a RIP-relative operand in the
+// builder still points at it.
+uint8_t* const* resolve_capture_ptr(HMODULE sim, const BuilderCode& c) {
+    const auto base = reinterpret_cast<uintptr_t>(sim);
+    addrcascade::ModuleRange module{};
+    if (!addrcascade::module_range(sim, &module)) {
+        chain_note("capture pointer UNRESOLVED (image range unreadable); ");
+        return nullptr;
+    }
+    auto rip_target = [&](size_t disp_at, size_t insn_end) -> uintptr_t {
+        return c.at + insn_end + static_cast<intptr_t>(static_cast<int32_t>(read_u32(c.code + disp_at)));
+    };
+
+    if (!addrcascade::fault(FAULT_CHAIN_NO_DECODE)) {
+        constexpr size_t kMaxLoads = 16;
+        uintptr_t via_rdx[kMaxLoads]{}, via_r8[kMaxLoads]{};
+        size_t n_rdx = 0, n_r8 = 0;
+        for (size_t i = 0; i + 7 <= c.size; ++i) {
+            const bool rdx = c.code[i] == 0x48 && c.code[i + 1] == 0x8B && c.code[i + 2] == 0x15;
+            const bool r8  = c.code[i] == 0x4C && c.code[i + 1] == 0x8B && c.code[i + 2] == 0x05;
+            if (!rdx && !r8) continue;
+            const uintptr_t target = rip_target(i + 3, i + 7);
+            if (!is_module_global(target, module)) continue;
+            if (rdx && n_rdx < kMaxLoads) via_rdx[n_rdx++] = target;
+            if (r8  && n_r8  < kMaxLoads) via_r8[n_r8++]   = target;
+        }
+        uintptr_t found = 0;
+        bool ambiguous = false;
+        for (size_t a = 0; a < n_rdx; ++a) {
+            bool in_r8 = false;
+            for (size_t b = 0; b < n_r8 && !in_r8; ++b) in_r8 = via_r8[b] == via_rdx[a];
+            if (!in_r8) continue;
+            if (found == 0) found = via_rdx[a];
+            else if (via_rdx[a] != found) ambiguous = true;
+        }
+        if (found != 0 && !ambiguous) {
+            chain_note("capture pointer dll+0x%llX decoded%s; ", (unsigned long long)(found - base),
+                       found - base == SHARED_CAPTURE_PTR_RVA ? "" : " (recorded RVA is stale)");
+            return reinterpret_cast<uint8_t* const*>(found);
+        }
+        chain_note("capture pointer decode found %s; ", ambiguous ? "several" : "none");
+    }
+
+    // Any RIP-relative operand aimed at the recorded global: a 4-byte displacement followed by 0, 1,
+    // 2 or 4 immediate bytes before the instruction ends.
+    const uintptr_t recorded = base + SHARED_CAPTURE_PTR_RVA;
+    bool referenced = false;
+    for (size_t i = 0; i + 4 <= c.size && !referenced; ++i) {
+        for (const size_t tail : {size_t{0}, size_t{1}, size_t{2}, size_t{4}}) {
+            if (rip_target(i, i + 4 + tail) == recorded) { referenced = true; break; }
+        }
+    }
+    if (referenced && is_module_global(recorded, module) && !addrcascade::fault(FAULT_CHAIN_NO_RECORD)) {
+        chain_note("capture pointer dll+0x%llX recorded, still referenced by the builder; ",
+                   (unsigned long long)SHARED_CAPTURE_PTR_RVA);
+        return reinterpret_cast<uint8_t* const*>(recorded);
+    }
+    chain_note("capture pointer UNRESOLVED (the builder no longer references the recorded dll+0x%llX); ",
+               (unsigned long long)SHARED_CAPTURE_PTR_RVA);
+    return nullptr;
+}
+
+// Every struct offset large enough to need a 32-bit immediate must still appear in the builder. A
+// build that dropped one has changed the layout this file walks.
+bool check_builder_immediates(const BuilderCode& c) {
+    struct Named { const char* name; size_t value; };
+    static constexpr Named kOffsets[] = {
+        {"PLAYER_STRIDE", PLAYER_STRIDE},                   {"WEAPON_SLOT_STRIDE", WEAPON_SLOT_STRIDE},
+        {"SLOT_MODEL_TAG_OFF", SLOT_MODEL_TAG_OFF},         {"SOURCE_NODE_COUNT_OFF", SOURCE_NODE_COUNT_OFF},
+        {"FINAL_NODE_COUNT_OFF", FINAL_NODE_COUNT_OFF},     {"FINAL_PALETTE_OFF", FINAL_PALETTE_OFF},
+        {"CAPTURE_CONTEXT_STRIDE", CAPTURE_CONTEXT_STRIDE}, {"CAPTURE_PLAYER_STRIDE", CAPTURE_PLAYER_STRIDE},
+        {"CAPTURE_SLOT_STRIDE", CAPTURE_SLOT_STRIDE},       {"CAPTURE_TAG_OFF", CAPTURE_TAG_OFF},
+        {"CAPTURE_COUNT_OFF", CAPTURE_COUNT_OFF},           {"CAPTURE_PALETTE_OFF", CAPTURE_PALETTE_OFF},
+    };
+    bool all = true;
+    for (const Named& offset : kOffsets) {
+        if (contains_u32(c, static_cast<uint32_t>(offset.value))) continue;
+        if (all) chain_note("not in this builder:");
+        chain_note(" %s=0x%zX", offset.name, offset.value);
+        all = false;
+    }
+    if (all) chain_note("struct offsets present (%zu)", sizeof(kOffsets) / sizeof(kOffsets[0]));
+    return all;
+}
+
+// Resolve everything the drive reads through, from the builder at `builder`. On success the
+// s_tls_* offsets and s_capture_ptr are set; on failure nothing the drive uses has changed.
+bool resolve_chain(HMODULE sim, uintptr_t builder) {
+    s_chain_resolution[0] = '\0';
+    BuilderCode c{};
+    if (!builder_code(sim, builder, &c)) {
+        chain_note("the builder's code is not readable");
+        return false;
+    }
+
+    // mov eax, <TLS_PLAYER_BANK_OFF> ; imul r9, rcx, PLAYER_STRIDE
+    const uint32_t stride = static_cast<uint32_t>(PLAYER_STRIDE);
+    const uint8_t bank_pattern[] = {0xB8, 0, 0, 0, 0, 0x4C, 0x69, 0xC9,
+                                    static_cast<uint8_t>(stride), static_cast<uint8_t>(stride >> 8),
+                                    static_cast<uint8_t>(stride >> 16), static_cast<uint8_t>(stride >> 24)};
+    // mov r14d, <TLS_CAPTURE_CONTEXT_OFF> ; cmp eax, -1 ; je rel32
+    const uint8_t context_pattern[] = {0x41, 0xBE, 0, 0, 0, 0, 0x83, 0xF8, 0xFF, 0x0F, 0x84};
+
+    size_t bank_off = 0, context_off = 0;
+    const bool bank_ok = resolve_tls_offset(c, "player bank", bank_pattern, "x????xxxxxxx",
+                                            sizeof(bank_pattern), 1, TLS_PLAYER_BANK_OFF, &bank_off);
+    const bool context_ok = resolve_tls_offset(c, "capture context", context_pattern, "xx????xxxxx",
+                                               sizeof(context_pattern), 2, TLS_CAPTURE_CONTEXT_OFF,
+                                               &context_off);
+    uint8_t* const* const capture = resolve_capture_ptr(sim, c);
+    const bool offsets_ok = check_builder_immediates(c);
+    if (!bank_ok || !context_ok || capture == nullptr || !offsets_ok) return false;
+
+    s_tls_player_bank_off = bank_off;
+    s_tls_capture_ctx_off = context_off;
+    s_capture_ptr         = capture;
+    return true;
+}
+
 } // namespace
 
 const char*   palettehook_resolution() { return s_resolution; }
+std::uintptr_t palettehook_shared_capture() {
+    if (s_hook_id < 0 || s_capture_ptr == nullptr) return 0;
+    return reinterpret_cast<std::uintptr_t>(*s_capture_ptr);
+}
 bool          palettehook_installed()  { return s_hook_id >= 0; }
 std::uint64_t palettehook_call_count() { return s_calls.load(std::memory_order_relaxed); }
 std::uint64_t palettehook_capture_calls()   { return s_calls_capture.load(std::memory_order_relaxed); }
@@ -427,6 +704,16 @@ HookInstall palettehook_install(PaletteDriveFn drive) {
         }
     }
 
+    // The TLS offsets, capture pointer and struct offsets, from the builder just resolved. A drive
+    // reading a moved field writes nothing useful (and writing the live slot without the capture
+    // banks is invisible, see the capture-chain note), so without all of them the hook is not
+    // installed at all.
+    if (!resolve_chain(sim, target)) {
+        API::get()->log_info("[Halo-CampE-UEVR] PALETTEARM: builder chain UNRESOLVED -- %s. "
+                             "Arms stay stock.", s_chain_resolution);
+        return HookInstall::Failed;
+    }
+
     s_drive = drive;
     const int id = API::get()->param()->functions->register_inline_hook(
         reinterpret_cast<void*>(target), reinterpret_cast<void*>(&hooked_build),
@@ -443,6 +730,7 @@ HookInstall palettehook_install(PaletteDriveFn drive) {
     API::get()->log_info("[Halo-CampE-UEVR] PALETTEARM: hook installed on 0x%llX via %s (id=%d). "
                          "INSTALLED IS NOT RUNNING -- watch for the first-call line.",
                          (unsigned long long)target, s_resolution, id);
+    API::get()->log_info("[Halo-CampE-UEVR] PALETTEARM: builder chain resolved -- %s", s_chain_resolution);
     return HookInstall::Installed;
 }
 

@@ -224,7 +224,7 @@ void publish_unit_state(uintptr_t rec_base) {
             // records: the one holding a plausible datum identifies the live slot directly.
             uint32_t nb[4] = {0, 0, 0, 0};
             for (int k = 0; k < 4; ++k) {
-                const uintptr_t r2 = rec_base + (uintptr_t)k * 0x198;
+                const uintptr_t r2 = rec_base + (uintptr_t)k * *host::g_blamdrive_state.ctl_stride;
                 if (!IsBadReadPtr((const void*)(r2 + 0x80), 4)) nb[k] = *(const uint32_t*)(r2 + 0x80);
             }
             API::get()->log_info("[Halo-CampE-UEVR] UNITREC: rec 0x%llX rec+0x70..0x8C=[%08X %08X %08X %08X %08X %08X %08X %08X] -> datum 0x%08X | +0x80 of records 0..3 = [%08X %08X %08X %08X]",
@@ -285,7 +285,7 @@ void publish_unit_state(uintptr_t rec_base) {
 void unit_state_stick_mode_publish(bool off_thread) {
     CFG_HOOK_READ;   // off the game thread: see core/config/CfgRead.hpp
     std::atomic<uintptr_t>& g_ctl_rec = *host::g_blamdrive_state.ctl_rec;
-    const uintptr_t OFF_CTL_YAW = host::g_blamdrive_state.off_ctl_yaw;
+    const uintptr_t OFF_CTL_YAW = *host::g_blamdrive_state.off_ctl_yaw;
     const auto resolve_control_record = host::g_blamdrive_state.resolve_control_record;
         // The aim write holds off; the seat publish must not. The 0.2.0 tree published unit state
         // from the hook independently of this gate. With it behind the gate, mounting froze the
@@ -325,7 +325,7 @@ void unit_state_stick_mode_publish(bool off_thread) {
 }
 
 void unit_state_record_ready(uintptr_t rec, bool off_thread) {
-    const uintptr_t OFF_CTL_YAW = host::g_blamdrive_state.off_ctl_yaw;
+    const uintptr_t OFF_CTL_YAW = *host::g_blamdrive_state.off_ctl_yaw;
     // Holster inputs (mounted, grenade type/counts), published beside the write. Sim thread only:
     // the unit resolve walks gs:[0x58], which reads zero from any other thread -- the off-thread
     // TEB path skips it and the atomics simply hold.

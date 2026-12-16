@@ -14,7 +14,7 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 ```
 [PluginLoader] Loaded ...\UnrealVRMod\HaloCampaignEvolved\plugins\halo_vr.dll
-[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.95.0  (halo_vr.dll)
+[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.95.1  (halo_vr.dll)
 [Halo-CampE-UEVR] UEVR backend: tag=... branch=... commit=...
 ```
 
@@ -49,9 +49,9 @@ shipped defaults.
 
 **I have the Game Pass / Microsoft Store version.**
 
-It is supported, and we test on it as well as on Steam. The launcher finds the Xbox app's copy and
-starts it the way the Start menu does; if that does not work for you, see
-[The Xbox app's copy does not start from the launcher](#the-launcher). Installing by hand, no
+It is supported, but starting it without anti-cheat (`-noeac`, needed since the December 15 game
+update) has not been tested yet. The launcher finds the Xbox app's copy and starts it through Windows
+as the Start menu does, adding `-noeac`; please tell us whether it works for you. Installing by hand, no
 renaming is needed. UEVR names the profile
 folder after the executable with its extension stripped, and this game's executable is
 `HaloCampaignEvolved.exe` in both the `Win64` (Steam) and `WinGDK` (Game Pass) builds — so the
@@ -88,7 +88,7 @@ help, download the zip again and unzip **all** of it into an empty folder: openi
 inside the zip without unzipping does not work.
 
 **"The launcher is inside UEVR's own folder" / "The launcher is inside the game's folder."**
-Move the launcher's whole folder somewhere of its own, for example `Documents\HaloCEVR`, and run it
+Move the launcher's whole folder somewhere of its own, for example `C:\Games\HaloCEVR`, and run it
 from there. Inside `%APPDATA%\UnrealVRMod\` a fresh install would rename the launcher aside along with
 the old profile, and inside the game's folder a game update or uninstall would remove it.
 
@@ -98,10 +98,11 @@ installing the game, or **Browse** and pick the game's folder (the one that has 
 copy that neither Steam nor the Xbox app lists shows as **Other**: the launcher starts its program
 directly, but only the Steam and Xbox app copies are tested and supported.
 
-**"Steam has not started the game yet."**
-Steam sometimes believes the game is still running after it closed, shows it as **Stopping**, and
-will not start it again. Press **Start without Steam**: the launcher starts the game's own program
-instead (Steam still has to be running). Restarting Steam also clears it.
+**"Steam did not finish starting within 2 minutes."**
+Since the December 2026 update the launcher starts the game's own program with `-noeac`, the game's
+switch for playing without Easy Anti-Cheat, so Steam itself no longer starts the game. Steam still
+has to be running and signed in, and the launcher starts it if it is not. Start Steam, sign in, then
+press **Launch** again.
 
 **"VR did not start: your headset was not connected."**
 UEVR found no headset, so the game is running flat. Press **Quit game**, then check that the headset
@@ -132,9 +133,20 @@ The profile folder holds another release, or files you changed. **Install** rena
 carries a different release.
 
 **The Xbox app's copy does not start from the launcher.**
-Start the game from the Xbox app or the Start menu instead. The launcher sees it running and offers
-**Enter VR**: press it at the game's main menu. The Xbox app's copy needs the Xbox app signed in, and
-on its first start it can ask you to sign in, in the game's window.
+Starting the Xbox app's copy without anti-cheat has not been tested since the December 15 game update.
+Don't start it from the Xbox app or the Start menu and then press **Enter VR**: started that way it
+runs Easy Anti-Cheat, and the mod must never be put into it. Tell us what the launcher said in the
+Discord thread. The Xbox app's copy needs the Xbox app signed in, and on its first start it can ask
+you to sign in, in the game's window.
+
+**Matchmaking (Firefight Quick Play) says protected multiplayer is unavailable.**
+Expected: the launcher starts the game without its anti-cheat (`-noeac`), and the game refuses its
+protected online play then. The campaign, co-op and serverless Firefight work; see
+[Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
+
+**Since the December 15 game update, an older launcher cannot put the game into VR.**
+Launchers before 0.95.1 start the game with Easy Anti-Cheat. Update the launcher: **Check for
+updates**, with **Also update this launcher from the selected version** ticked.
 
 **"GitHub is limiting requests from your network right now."**
 Updates use GitHub's public list of releases, which allows a limited number of requests an hour. Try
@@ -195,9 +207,8 @@ worth reporting upstream to UEVR rather than here.
 UEVR asks Windows' default OpenXR runtime for your headset. If that default is not the app you play
 through, the runtime has no headset to offer: `log.txt` says
 `Could not create openxr system: XR_ERROR_FORM_FACTOR_UNAVAILABLE`, and the mod's lines keep
-repeating `hmd not active`. The Store version is the one that usually hits this, because the Xbox app
-starts it with the Windows default, while a launch from Steam can end up on SteamVR anyway. So the
-same PC can work on Steam and fail on the Store version. A common case: Meta Horizon Link (the Oculus app) is the default,
+repeating `hmd not active`. Both copies are started with the Windows default runtime, so check it
+whichever version you have. A common case: Meta Horizon Link (the Oculus app) is the default,
 but you play through Steam Link or Virtual Desktop.
 
 The launcher says *VR did not start: your headset was not connected* in this case. Close the game
