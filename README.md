@@ -258,7 +258,11 @@ If you would rather use UEVR's own injector:
 3. In the UEVR frontend, click **Import Config** and select `HaloCampaignEvolved.zip`.
    - **Without Import Config:** extract `HaloCampaignEvolved.zip` into
      `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` so that `config.txt` sits directly in that folder.
-4. Launch Halo: Campaign Evolved flat, and wait at the **main menu**.
+4. Start Halo: Campaign Evolved **without Easy Anti-Cheat**, and wait at the **main menu**. Since the
+   December 15 game update, starting it from Steam or the Xbox app as usual starts the anti-cheat, and
+   UEVR must never be injected into the game then. The launcher starts it the right way: tick **Wait
+   for the main menu before entering VR**, press **Launch**, and inject from UEVR at the main menu
+   instead of pressing **Enter VR**. Steps for starting it without the launcher are coming.
 5. In UEVR, select `HaloCampaignEvolved` and click **Inject**.
 
 > **Inject at the main menu only.** Injecting mid-mission is more likely to result in rendering
