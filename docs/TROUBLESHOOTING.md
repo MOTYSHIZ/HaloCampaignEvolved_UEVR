@@ -193,6 +193,24 @@ stereo is already running. Its signature in `log.txt` is `Hooked DirectX 12` fol
 If you can reproduce either reliably — especially a sequence that triggers it every time — that is
 worth reporting upstream to UEVR rather than here.
 
+**On an AMD Radeon card, the game crashes or freezes the moment the headset picture starts.**
+The game's crash reporter says `Interfaces.CopyCommandList->Close() failed` with `E_INVALIDARG`, or
+the game stops responding at its main menu as soon as VR starts, every time. We have one report of
+this so far, on an RX 9070 XT. The likely cause is the game's own **FSR** upscaler, which is the
+game's usual choice on AMD cards, running with two eyes. **This is not confirmed yet**: we test on
+NVIDIA cards, where the game uses DLSS, so we have never seen FSR run in VR. Things to try, in order:
+
+1. **Set the game's upscaler to TSR.** Start the game from Steam without the launcher, so it runs
+   flat. Under Settings > Graphics, set **Upscaler** to **TSR** (Unreal's own upscaler), then quit and
+   launch through the launcher again. Or edit the setting by hand: open
+   `%LOCALAPPDATA%\Meteorite\Saved\Config`, then the folder named with a long number, and in
+   `HaloLocalGameUserSettings.ini` change the line **Upscaler=FSR** to **Upscaler=TSR**.
+2. If it still crashes, turn off AMD Software's FSR 4 upgrade (override) for Halo: Campaign Evolved.
+3. If it still crashes, go back to the AMD driver you had before.
+
+Whatever the result, please send a report from the launcher's **Report a Problem** tab, saying what
+you tried. It is what will confirm or rule out this cause.
+
 **The game injects, but nothing shows in the headset (most often on the Microsoft Store / Game Pass version).**
 UEVR asks Windows' default OpenXR runtime for your headset. If that default is not the app you play
 through, the runtime has no headset to offer: `log.txt` says
