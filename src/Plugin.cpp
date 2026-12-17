@@ -5078,8 +5078,13 @@ void nav_world_tick(bool engaged, uint32_t tick) {
 
         // ---- PASS A: RESOLVE. Collect entries that read like a live navpoint the game is showing.
         struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; float rank; };
+        // NAVW_SCAN_MAX bounds the index scan when the allocation bitmap did NOT validate.
+        // NAVW_CAND_MAX bounds how many live entries one sweep collects (Firefight has had 27 live
+        // at once). NAVW_LIVE_SCAN_MAX bounds the index scan when the bitmap DID validate.
         constexpr int NAVW_SCAN_MAX = 32;
-        NavwCand cand[NAVW_SCAN_MAX];
+        constexpr int NAVW_CAND_MAX = 64;
+        constexpr int32_t NAVW_LIVE_SCAN_MAX = 256;
+        NavwCand cand[NAVW_CAND_MAX];
         int n_cand = 0, seen_entries = 0;
 
         // POPULATION CAP: `max` IS CAPACITY, NOT POPULATION. FScriptArray's ArrayMax is the
@@ -5101,9 +5106,19 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // in excess of what the map says exists, i.e. a direct measurement of how much garbage the
         // old unbounded scan was feeding in. Zero means the bound never mattered.
         // The space mission has had 17 navpoints live at once, so there the scan goes past 16.
-        const int32_t scan_cap = high_level ? NAVW_SCAN_MAX : 16;
-        const int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
-        const int32_t pop_cap = (map->num > 0 && map->num < scan_hi) ? map->num : scan_hi;
+        //
+        // WITH A VALIDATED ALLOCATION BITMAP THE INDEX CAP IS NOT NEEDED, AND IT WAS HIDING MARKERS.
+        // The bitmap names every live slot, so free slots are skipped before they cost anything and
+        // garbage cannot get in; the scan covers every slot the bitmap covers. Without this, a busy
+        // map (Firefight: num=27, measured 2026-12-17) left its live entries above index 16 while
+        // the 16 below were all free: the sweep found nothing, the flat navpoint layer came back,
+        // and ordnance and last-enemy markers showed in screen space.
+        // Without a validated bitmap, the old index cap stands.
+        const int32_t scan_cap = alloc_ok ? NAVW_LIVE_SCAN_MAX : (high_level ? NAVW_SCAN_MAX : 16);
+        int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
+        if (alloc_ok && alloc->num_bits < scan_hi) scan_hi = alloc->num_bits;
+        const int32_t pop_cap = alloc_ok ? alloc_live
+                              : ((map->num > 0 && map->num < scan_hi) ? map->num : scan_hi);
 
 #if HALO_VR_DEV
         // Per-entry census cadence, decided ONCE for the whole sweep and armed here rather than
@@ -5117,7 +5132,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         const bool census_fast = (g_cfg.nav_world_log != 0) && ((tick % 64) == 0);
 #endif
 
-        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_SCAN_MAX; ++s) {
+        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_CAND_MAX; ++s) {
             const uint8_t* elem = reinterpret_cast<const uint8_t*>(map->data) + (size_t)s * stride;
             if (IsBadReadPtr(elem, (size_t)stride)) continue;
             // A FREED SLOT IS SKIPPED BEFORE IT COSTS ANYTHING -- deliberately above the pop_cap
@@ -5401,8 +5416,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // entries accepted last tick are re-checked here: freed by the game, live with no
         // position, or live with a position and dropped by a filter (the census deltas name it).
         {
-            static int32_t    s_prev_s[NAVW_SCAN_MAX] = {};
-            static char       s_prev_cls[NAVW_SCAN_MAX][48] = {};
+            static int32_t    s_prev_s[NAVW_CAND_MAX] = {};
+            static char       s_prev_cls[NAVW_CAND_MAX][48] = {};
             static int        s_prev_n = 0;
             static NavwCensus s_prev_census = {};
             if (n_cand == 0 && s_prev_n > 0) {
@@ -5448,7 +5463,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // one, giving free slots to the rest, retiring slots whose identity is not among the
         // chosen. A given navpoint keeps its slot for its lifetime; a short slot budget (>8 live
         // navpoints) sheds the lowest-priority ones, never an objective.
-        int order[NAVW_SCAN_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
+        int order[NAVW_CAND_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
         for (int i = 1; i < n_cand; ++i) {          // insertion sort by (prio, rank, ident), all asc
             const int key = order[i]; int j = i - 1;
             auto worse = [&](int a, int b) {
