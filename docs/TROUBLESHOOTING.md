@@ -20,9 +20,7 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 If `Loading plugins...` is followed by **no `Loaded` lines at all**, the plugin is not installed, and
 nothing else in this document applies — a profile can look completely correct in the UEVR frontend
-while `plugins\` is empty. In the launcher, press **Install** under **Mod version**. Installing by
-hand, re-run **Import Config** on the release zip, or copy `halo_vr.dll` into
-`%APPDATA%\UnrealVRMod\HaloCampaignEvolved\plugins\` yourself.
+while `plugins\` is empty. In the launcher, press **Install** under **Mod version**.
 
 Searching `log.txt` for `Halo-CampE-UEVR` is the quickest form of this check: no matches means the
 mod never ran, whatever else the log says.
@@ -33,16 +31,12 @@ every launch, including ones where the plugin loads perfectly. It is not evidenc
 **I'm installing a new release over an older one.**
 
 The launcher does this for you: its **Install update**, and the first Launch of a new launcher, rename
-the old profile folder and install the new release fresh. By hand, don't install over the top — delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` first, then install the new release as if
-it were your first time. Installing over the top only adds and overwrites files, so anything an
+the old profile folder and install the new release fresh. Installing over the top only adds and overwrites files, so anything an
 earlier version left behind stays and keeps applying, and that mixed folder is not what any release
 was tested as. If the mod behaves oddly right after an update, this is the first thing to rule out.
 
-The launcher's tick box *Keep my settings and calibration* carries your own files across; by hand,
-you can copy `halo_vr_user.cfg` (your settings) and your calibration files — `halo_vr_calib.cfg`,
-`halo_vr_weapons.cfg`, `halo_vr_handposes.json`, `halo_vr_reloads.json` (how each weapon reloads by
-hand), `halo_vr_restposes.txt`, `halo_vr_vehcams.json` if you edited your vehicle
-cameras, and the `data\Controls Presets` folder if you saved presets — out first and put them back afterwards, but that is
+The launcher's tick box *Keep my settings and calibration* carries your own files across
+(`halo_vr_user.cfg`, your calibration files and your saved controls presets), but that is
 a convenience and not a guarantee: settings change between releases, and an old value can behave
 differently on a new build. If anything feels wrong after restoring them, delete them and use the
 shipped defaults.
@@ -51,7 +45,7 @@ shipped defaults.
 
 It is supported, but starting it without anti-cheat (`-noeac`, needed since the December 15 game
 update) has not been tested yet. The launcher finds the Xbox app's copy and starts it through Windows
-as the Start menu does, adding `-noeac`; please tell us whether it works for you. Installing by hand, no
+as the Start menu does, adding `-noeac`; please tell us whether it works for you. No
 renaming is needed. UEVR names the profile
 folder after the executable with its extension stripped, and this game's executable is
 `HaloCampaignEvolved.exe` in both the `Win64` (Steam) and `WinGDK` (Game Pass) builds — so the
@@ -172,8 +166,7 @@ It switches seat now, because left X steps the camera's tethering mode. The righ
 ## Injection
 
 **The game hangs when I inject.**
-With the launcher, see [the game hangs while it starts](#the-launcher). Injecting by hand, inject at
-the **main menu**, never mid-mission. If it hung, kill the game and start over.
+See [the game hangs while it starts](#the-launcher).
 
 **Injection failed even though I did it at the main menu.**
 It happens, and it is intermittent rather than a setup problem. Two shapes:
@@ -182,17 +175,14 @@ It happens, and it is intermittent rather than a setup problem. Two shapes:
 - it comes up **rendering only one eye**.
 
 Same remedy for both: close the game (the launcher's **Quit game**, or Task Manager) and launch
-again; by hand, relaunch and inject again at the main menu. A retry normally works, and nothing needs
+again. A retry normally works, and nothing needs
 reconfiguring in between.
 
 If one eye keeps coming up black, check that UEVR's own **Native Stereo Fix** is off (UEVR's
 **Unreal** page, under **Native Stereo Fix**). The mod ships it off; with it on, one eye can go black.
 
-**For the hang, use our UEVR build.** The launcher always does. Injecting by hand, it is
-`UEVR-HaloVR-AFW-01139.zip`, attached to each release: it fixes the
-causes we found for it, and injecting has been far more reliable with it — see
-[Our UEVR build](../README.md#our-uevr-build-recommended) in the README. If you are on stock UEVR,
-switching is the first thing to try.
+**The launcher always uses our UEVR build**, which fixes the causes we found for the hang — see
+[Our UEVR build](../README.md#our-uevr-build-recommended) in the README.
 
 This is a **UEVR-side problem, not a mod bug**, on the evidence we have. The hang has been seen with
 the plugin removed from the profile entirely, so it happens with no mod code loaded at all; and

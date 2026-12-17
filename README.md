@@ -155,8 +155,7 @@ appropriately.
 
 ### Our UEVR build (recommended)
 
-**Built into the launcher**, and attached to each release as `UEVR-HaloVR-AFW-01139.zip` for
-[installing by hand](#install-by-hand-without-the-launcher). It is stock UEVR nightly-01139 plus
+**Built into the launcher**, which downloads it from each release as `UEVR-HaloVR-AFW-01139.zip`. It is stock UEVR nightly-01139 plus
 changes made for this mod (all source diffs ship inside it, in its `patches` folder):
 
 - **PureDark's Alternate Frame Warping (AFW)**, from his beta 6 build, as an optional Rendering
@@ -177,30 +176,8 @@ changes made for this mod (all source diffs ship inside it, in its `patches` fol
   some laptops with two graphics chips.
 - **OpenXR only**, like the mod (see [Runtime](#runtime-use-openxr)).
 
-The launcher uses it with nothing for you to set up. Installing by hand, unzip it into a folder of its
-own (not inside your normal UEVR) and inject with its `UEVRInjector.exe`. It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
+The launcher uses it with nothing for you to set up. It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
 to the UEVR project or to PureDark.
-
-### Stock UEVR
-
-**Stock UEVR also works** if you [install by hand](#install-by-hand-without-the-launcher). The
-launcher always uses our build. The minimum is below.
-
-**Minimum: [nightly-01138](https://github.com/praydog/UEVR-nightly/releases/tag/nightly-01138-158232aa0703f39014931a8a2320e0633c3c47d4).
-Newer is fine.**
-
-**Anything older will not work**, and this is the one hard rule here. Halo: Campaign Evolved runs a
-nonstandard UE 5.5.4 that needs the double-precision view-matrix handling introduced in 01138 —
-before that, the scene renders black with a working HUD. That is a floor, not a ceiling.
-
-**Newer nightlies and forks work in practice.** 01138 is what the mod is *developed against*, so it
-is the safest answer if something is behaving oddly and you want to remove a variable. But later
-nightlies (01139 among them) and PureDark's **AFW** fork are in regular use with this mod, including
-by the people who build it. Being on one of those is not a red flag and is not the first thing to
-suspect when something breaks.
-
-If you do hit a problem, the version is worth *mentioning* — the mod logs it at startup, so it is
-already in your `log.txt` — but please do not assume it is the cause and reinstall on that basis.
 
 ## Install
 
@@ -247,26 +224,12 @@ Settings**).
   It downloads only from this repo's releases on GitHub, checks every download against the checksum
   GitHub publishes for it, and installs nothing that does not match.
 
-### Install by hand (without the launcher)
+### No installing by hand for now
 
-If you would rather use UEVR's own injector:
-
-1. From this repo's **Releases** page, download both `HaloCampaignEvolved.zip` (the mod) and
-   `UEVR-HaloVR-AFW-01139.zip` (our [UEVR build](#uevr-version), recommended).
-2. Extract `UEVR-HaloVR-AFW-01139.zip` into a folder of its own and run its `UEVRInjector.exe` once so
-   it creates its folders. (Stock [UEVR nightly-01138 or newer](#uevr-version) works too.)
-3. In the UEVR frontend, click **Import Config** and select `HaloCampaignEvolved.zip`.
-   - **Without Import Config:** extract `HaloCampaignEvolved.zip` into
-     `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` so that `config.txt` sits directly in that folder.
-4. Start Halo: Campaign Evolved **without Easy Anti-Cheat**, and wait at the **main menu**. Since the
-   December 15 game update, starting it from Steam or the Xbox app as usual starts the anti-cheat, and
-   UEVR must never be injected into the game then. The launcher starts it the right way: tick **Wait
-   for the main menu before entering VR**, press **Launch**, and inject from UEVR at the main menu
-   instead of pressing **Enter VR**. Steps for starting it without the launcher are coming.
-5. In UEVR, select `HaloCampaignEvolved` and click **Inject**.
-
-> **Inject at the main menu only.** Injecting mid-mission is more likely to result in rendering
-> issues or hangs.
+Since the December 15, 2026 game update, the launcher is the only way to play: it starts the game
+without Easy Anti-Cheat and puts it into VR in one step, and UEVR's own injector does not work with a
+game started that way. The mod and UEVR zips stay attached to each release because the launcher
+downloads them when it updates.
 
 ## Updating: install every release fresh
 
@@ -276,9 +239,7 @@ one starts clean. Leave **Also update this launcher from the selected version** 
 release. You can also download the new `HaloCEVR-Launcher-<version>.zip` from the Releases page and
 unzip it into an empty folder; on first Launch it offers the same fresh install.
 
-**Installing by hand:** **delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` before you install a
-new release**, then follow the steps above as if it were your first time. Every release is built and
-tested as a fresh install, and that is how we recommend you run it.
+Every release is built and tested as a fresh install, and that is how we recommend you run it.
 
 Why: installing over the top only *adds and overwrites* — it never removes anything. Files a later
 release retired, settings that changed meaning, and leftovers from older experiments all stay in the
@@ -286,8 +247,7 @@ folder and keep applying. A profile that has been updated in place several times
 anyone has tested.
 
 **You can try to keep your settings, but we can't guarantee they carry over.** The launcher's tick
-box copies these across for you; by hand, copy them out of the folder before deleting it and put them
-back afterwards:
+box *Keep my settings and calibration* copies these across for you:
 
 | File | What it holds |
 |---|---|
@@ -343,11 +303,9 @@ launcher says VR did not start because no headset was found, see
 Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers and the
 text notes all need OpenXR, and your controller buttons come through mapped wrong, so the control
 layout below won't match what your controllers do. The mod says so: a panel under UEVR's screen at
-the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. Two ways you end up on OpenVR, both
-when installing by hand: you installed an earlier build, or your UEVR frontend has a runtime selected
-from another game.
+the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. The usual cause is an older install, or a UEVR frontend with a runtime selected from another game.
 
-To fix it, use the launcher, or pick **OpenXR** in the UEVR frontend before injecting, or set this in
+To fix it, use this release's launcher, or set this in
 `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\config.txt`:
 
 ```
@@ -786,8 +744,7 @@ on Steam or the Microsoft Store / Game Pass.
   controls back, and please tell us.
 - **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
   **only one eye** once a mission is entered. **[Our UEVR build](#our-uevr-build-recommended), which
-  the launcher uses, addresses the hang**, so if you inject stock UEVR by hand, switching to it is the
-  first thing to try. Otherwise quit the game (the launcher's **Quit game**, or Task Manager) and
+  the launcher uses, addresses the hang.** If it still happens, quit the game (the launcher's **Quit game**, or Task Manager) and
   launch again — it's intermittent, and a retry normally works. If it keeps happening, tick **Wait
   for the main menu before entering VR**. As far as we
   can tell this is a UEVR issue rather than a mod bug: the hang has been observed with the plugin
