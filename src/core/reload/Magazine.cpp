@@ -250,17 +250,28 @@ int broadcast(API::UObject* comp, const wchar_t* prop_name, std::string* names) 
 // THE HUD'S OWN REFRESH. The weapon component's rounds-changed delegates reach only the weapon actors
 // (measured: one handler each, on BP_FP_*_WeaponActor and BP_*_WeaponActor), while the HUD cradle and the
 // reticle listen to the HUD data asset, which the component feeds through a native binding no broadcast of
-// ours reaches. So their own events are called -- the events the game's broadcast ends in, and the ones
-// the measurement pass drove by hand: WBP_WeaponCradle_C OnRoundsLoadedChanged + OnRoundInventoryChanged,
+// ours reaches. So their own events are called: WBP_WeaponCradle_C OnRoundsLoadedChanged and
 // WBP_FirstPersonReticle_C OnRoundsChanged. Both re-read GetMagazine, which the hook answers.
+// ONE CRADLE EVENT, NOT TWO. Read from the cradle's bytecode: OnRoundsLoadedChanged runs UpdateAmmoText +
+// UpdateAmmoImage and nothing else, and UpdateAmmoText draws BOTH numbers (rounds and reserve) from one
+// GetMagazine. OnRoundInventoryChanged runs the same two and then drives the "+N" pickup banner from its
+// parameters: called with them zeroed it STOPS the banner, so a refresh of ours after every ammo pickup cut
+// the game's own pickup banner off.
 // The widgets are found through UWidgetBlueprintLibrary::GetAllWidgetsOfClass (the engine's own lookup,
-// limited to this world's user widgets: no walk of the object array), filtered by class name, cached, and
-// looked for again only when none is alive, at most every 2 s.
+// limited to this world's user widgets: no walk of the object array), filtered by class name and cached.
+// THE CACHE GOES STALE WITHOUT DYING: the game builds a new WBP_HUD_Main mid-level (seven in one co-op
+// Firefight session, two of them alive at once), and the old one's widgets stay valid objects until garbage
+// collection. A cache that was looked for again only once every widget in it had died kept refreshing the
+// old, unseen cradle; the one on screen then redrew only on the game's own events (a shot, a pickup, the
+// game's reload), each read through the hook BEFORE that tick's count had been taken -- the counter one action
+// behind. So while the count is presented the widgets are looked for again every 2 s (hud_poll), each find
+// keeps the slots of the widgets it finds again, and a widget new to the cache is refreshed at once.
 struct HudWidget { TrackedObject w; bool cradle; int tint = -1; };   // tint: what magazine_hud_tint last set (-1 = never)
-constexpr int kHud = 8;
+constexpr int kHud = 16;
 HudWidget s_hud[kHud];
-int       s_hud_n = 0;
+int       s_hud_n = 0;          // slots in use: the high-water mark (a dead or dropped slot reads nullptr)
 uint64_t  s_hud_find_ms = 0;
+int       s_tint_want = 0;      // what magazine_hud_tint was last asked for: a cradle found later gets it too
 
 int hud_live() {
     int n = 0;
@@ -272,9 +283,16 @@ bool hud_cradle_live() {
     return false;
 }
 
-void hud_find() {
+void hud_tint_apply(HudWidget& h, int want);   // below, with magazine_hud_tint
+
+// Looks for the HUD widgets of this world. Widgets already cached keep their slot (the reserve restyle keys
+// its "as the game drew it" record on the slot); a cached widget the lookup no longer returns is dropped; new
+// ones take free slots and are marked in `added` (by slot), which the caller refreshes. Returns how many are
+// new. A failed lookup leaves the cache as it was and returns 0.
+int hud_find(bool added[kHud] = nullptr) {
     static API::UClass* s_lib = nullptr; static API::UFunction* s_fn = nullptr; static API::UClass* s_uw = nullptr;
     static bool s_tried = false;
+    if (added != nullptr) for (int i = 0; i < kHud; ++i) added[i] = false;
     if (!s_tried) {
         s_tried = true;
         s_lib = API::get()->find_uobject<API::UClass>(L"Class /Script/UMG.WidgetBlueprintLibrary");
@@ -283,40 +301,81 @@ void hud_find() {
         if (s_fn == nullptr || s_uw == nullptr)
             API::get()->log_error("[Halo-CampE-UEVR] MAGAZINE: no GetAllWidgetsOfClass -- the HUD redraws only on the game's own events");
     }
-    if (s_fn == nullptr || s_uw == nullptr) return;
+    if (s_fn == nullptr || s_uw == nullptr) return 0;
     auto* cdo = s_lib->get_class_default_object();
     auto* pc = API::get()->get_player_controller(0);
-    if (cdo == nullptr || pc == nullptr) return;
+    if (cdo == nullptr || pc == nullptr) return 0;
     auto* p_ctx = s_fn->find_property(L"WorldContextObject");
     auto* p_out = s_fn->find_property(L"FoundWidgets");
     auto* p_cls = s_fn->find_property(L"WidgetClass");
-    if (p_ctx == nullptr || p_out == nullptr || p_cls == nullptr || s_fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) return;
+    if (p_ctx == nullptr || p_out == nullptr || p_cls == nullptr || s_fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) return 0;
     alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
     *reinterpret_cast<API::UObject**>(p + p_ctx->get_offset()) = pc;
     *reinterpret_cast<API::UClass**>(p + p_cls->get_offset()) = s_uw;   // TopLevelOnly stays false
     cdo->process_event(s_fn, p);
     struct TArr { API::UObject** data; int32_t num; int32_t max; };
     auto* a = reinterpret_cast<TArr*>(p + p_out->get_offset());
-    s_hud_n = 0;
+    // This lookup's HUD widgets, in the order the engine returned them.
+    API::UObject* found[kHud]; int32_t found_idx[kHud]; bool found_cradle[kHud]; int nf = 0;
     int seen = 0;
     if (a->data != nullptr && a->num > 0 && a->num < 100000 && !IsBadReadPtr(a->data, (size_t)a->num * sizeof(void*))) {
         seen = a->num;
-        for (int32_t i = 0; i < a->num && s_hud_n < kHud; ++i) {
+        for (int32_t i = 0; i < a->num && nf < kHud; ++i) {
             auto* w = a->data[i];
             if (w == nullptr || !uobject_slot_valid(w)) continue;
             const std::wstring cn = class_name_of(w);
             const bool cradle = cn == L"WBP_WeaponCradle_C";
             if (!cradle && cn != L"WBP_FirstPersonReticle_C") continue;
-            s_hud[s_hud_n].w.set(w); s_hud[s_hud_n].cradle = cradle; s_hud[s_hud_n].tint = -1; ++s_hud_n;
+            const int32_t idx = uobject_slot_index(w);
+            if (idx < 0) continue;
+            found[nf] = w; found_idx[nf] = idx; found_cradle[nf] = cradle; ++nf;
         }
     }
     if (a->data != nullptr) { if (auto* fm = API::FMalloc::get()) fm->free(a->data); }
-    static int s_said = 0;
-    if (s_said < 4) {
-        ++s_said;
-        int nc = 0; for (int i = 0; i < s_hud_n; ++i) if (s_hud[i].cradle) ++nc;
-        API::get()->log_info("[Halo-CampE-UEVR] MAGAZINE: HUD widgets found: %d cradle(s), %d reticle(s) among %d user widgets", nc, s_hud_n - nc, seen);
+    // Keep what is found again in its slot; drop what is not.
+    bool kept[kHud] = {};
+    for (int s = 0; s < s_hud_n; ++s) {
+        auto* w = s_hud[s].w.get();
+        int hit = -1;
+        for (int k = 0; k < nf && w != nullptr; ++k) if (found[k] == w) { hit = k; break; }
+        if (hit >= 0) kept[hit] = true;
+        else if (w != nullptr) s_hud[s].w.set_at(nullptr, -1);
     }
+    // The new ones into free slots.
+    int fresh = 0;
+    for (int k = 0; k < nf; ++k) {
+        if (kept[k]) continue;
+        int s = 0;
+        while (s < s_hud_n && s_hud[s].w.get() != nullptr) ++s;
+        if (s >= kHud) break;
+        if (s == s_hud_n) ++s_hud_n;
+        s_hud[s].w.set_at(found[k], found_idx[k]); s_hud[s].cradle = found_cradle[k]; s_hud[s].tint = -1;
+        if (added != nullptr) added[s] = true;
+        ++fresh;
+        // The empty-chamber tint is set on change only, so a cradle that turns up while it is on gets it here.
+        if (found_cradle[k] && s_tint_want != 0) hud_tint_apply(s_hud[s], s_tint_want);
+    }
+    while (s_hud_n > 0 && s_hud[s_hud_n - 1].w.get() == nullptr) --s_hud_n;
+    static int s_said = 0;
+    if (s_said < 4 || (fresh > 0 && s_said < 24)) {
+        ++s_said;
+        int nc = 0, nr = 0;
+        for (int i = 0; i < s_hud_n; ++i) if (s_hud[i].w.get() != nullptr) { if (s_hud[i].cradle) ++nc; else ++nr; }
+        API::get()->log_info("[Halo-CampE-UEVR] MAGAZINE: HUD widgets: %d cradle(s), %d reticle(s) among %d user widgets (%d new)", nc, nr, seen, fresh);
+    }
+    return fresh;
+}
+
+// The refresh events of one cached widget. Returns the number of events run.
+int hud_refresh_one(HudWidget& h) {
+    auto* w = h.w.get();
+    if (w == nullptr) return 0;
+    auto* cls = w->get_class(); if (cls == nullptr) return 0;
+    auto* fn = cls->find_function(h.cradle ? L"OnRoundsLoadedChanged" : L"OnRoundsChanged");
+    if (fn == nullptr || fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) return 0;
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};   // MagazineIndex 0, no delta, reason 0
+    w->process_event(fn, p);
+    return 1;
 }
 
 int hud_refresh() {
@@ -327,22 +386,19 @@ int hud_refresh() {
         hud_find();
     }
     int ran = 0;
-    for (int i = 0; i < s_hud_n; ++i) {
-        auto* w = s_hud[i].w.get();
-        if (w == nullptr) continue;
-        auto* cls = w->get_class(); if (cls == nullptr) continue;
-        const wchar_t* evs[2] = { s_hud[i].cradle ? L"OnRoundsLoadedChanged" : L"OnRoundsChanged",
-                                  s_hud[i].cradle ? L"OnRoundInventoryChanged" : nullptr };
-        for (const wchar_t* ev : evs) {
-            if (ev == nullptr) continue;
-            auto* fn = cls->find_function(ev);
-            if (fn == nullptr || fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) continue;
-            alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};   // MagazineIndex 0, no delta, reason 0
-            w->process_event(fn, p);
-            ++ran;
-        }
-    }
+    for (int i = 0; i < s_hud_n; ++i) ran += hud_refresh_one(s_hud[i]);
     return ran;
+}
+
+// While the count is presented: the HUD looked for again every 2 s, and anything new refreshed at once, so a
+// HUD the game rebuilt shows our count without waiting for the next change of it.
+void hud_poll() {
+    const uint64_t now = GetTickCount64();
+    if (s_hud_find_ms != 0 && now - s_hud_find_ms < 2000) return;
+    s_hud_find_ms = now;
+    bool added[kHud];
+    if (hud_find(added) == 0) return;
+    for (int i = 0; i < s_hud_n; ++i) if (added[i]) hud_refresh_one(s_hud[i]);
 }
 
 } // namespace
@@ -353,6 +409,7 @@ void magazine_present(bool on, int32_t datum, int loaded, int reserve) {
     s_pr_loaded.store(loaded, std::memory_order_relaxed);
     s_pr_reserve.store(reserve, std::memory_order_relaxed);
     s_pr_on.store(on, std::memory_order_relaxed);
+    if (on && s_pr_hooked) hud_poll();
     if (!on || s_pr_hooked || !s_l.ok || s_l.fn == nullptr) return;
     s_pr_hooked = true;
     const bool ok = s_l.fn->hook_ptr(nullptr, &present_post);
@@ -365,39 +422,41 @@ bool magazine_presenting() { return s_pr_on.load(std::memory_order_relaxed) && s
 // the chamber is a gun that will not fire until it is racked, and the counter alone cannot say so -- it
 // shows the rounds that are there. The cradle widget is tinted through UUserWidget::SetColorAndOpacity,
 // on change only, and back to white when the round is chambered.
+namespace {
+void hud_tint_apply(HudWidget& h, int want) {
+    auto* w = h.w.get();
+    if (!h.cradle || w == nullptr || h.tint == want) return;
+    auto* cls = w->get_class(); if (cls == nullptr) return;
+    auto* fn = cls->find_function(L"SetColorAndOpacity");
+    if (fn == nullptr || fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) { h.tint = want; return; }
+    auto* prop = fn->find_property(L"InColorAndOpacity");
+    if (prop == nullptr) { h.tint = want; return; }
+    alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
+    float* c = reinterpret_cast<float*>(p + prop->get_offset());
+    // YELLOW OVER CYAN AND GREEN. The tint MULTIPLIES the widget's own colours, so it can only scale
+    // what each part already has. The cradle's art is not one colour: measured from a headset capture
+    // under the old (4, 0.9, 0.15) tint (2026-11-15), the grenade and infinity icons have red >= 0.25
+    // (linear) and came out amber-yellow, while the weapon icon and ammo bars have red ~0.04 and came
+    // out lime green. A red gain of 26 brings the bars to ~0.94 red, the icons clip at 1, and green at
+    // 0.8 puts both on the same yellow.
+    if (want != 0) { c[0] = 26.0f; c[1] = 0.8f; c[2] = 0.15f; c[3] = 1.0f; }   // the chamber is empty
+    else           { c[0] = 1.0f; c[1] = 1.0f;  c[2] = 1.0f;  c[3] = 1.0f; }
+    w->process_event(fn, p);
+    h.tint = want;
+}
+}  // namespace
+
 void magazine_hud_tint(bool warn) {
     const int want = warn ? 1 : 0;
-    bool any = false;
-    for (int i = 0; i < s_hud_n; ++i) if (s_hud[i].cradle && s_hud[i].w.get() != nullptr) any = true;
-    if (!any) {
+    s_tint_want = want;
+    if (!hud_cradle_live()) {
         if (!warn) return;   // nothing tinted, nothing to undo
         const uint64_t now = GetTickCount64();
         if (s_hud_find_ms != 0 && now - s_hud_find_ms < 2000) return;
         s_hud_find_ms = now;
-        hud_find();
+        hud_find();   // a cradle it adds is tinted there
     }
-    for (int i = 0; i < s_hud_n; ++i) {
-        HudWidget& h = s_hud[i];
-        auto* w = h.w.get();
-        if (!h.cradle || w == nullptr || h.tint == want) continue;
-        auto* cls = w->get_class(); if (cls == nullptr) continue;
-        auto* fn = cls->find_function(L"SetColorAndOpacity");
-        if (fn == nullptr || fn->get_properties_size() > (int32_t)RIG_PARAM_BUF) { h.tint = want; continue; }
-        auto* prop = fn->find_property(L"InColorAndOpacity");
-        if (prop == nullptr) { h.tint = want; continue; }
-        alignas(16) uint8_t p[RIG_PARAM_BUF] = {0};
-        float* c = reinterpret_cast<float*>(p + prop->get_offset());
-        // YELLOW OVER CYAN AND GREEN. The tint MULTIPLIES the widget's own colours, so it can only scale
-        // what each part already has. The cradle's art is not one colour: measured from a headset capture
-        // under the old (4, 0.9, 0.15) tint (2026-11-15), the grenade and infinity icons have red >= 0.25
-        // (linear) and came out amber-yellow, while the weapon icon and ammo bars have red ~0.04 and came
-        // out lime green. A red gain of 26 brings the bars to ~0.94 red, the icons clip at 1, and green at
-        // 0.8 puts both on the same yellow.
-        if (warn) { c[0] = 26.0f; c[1] = 0.8f; c[2] = 0.15f; c[3] = 1.0f; }   // the chamber is empty
-        else      { c[0] = 1.0f; c[1] = 1.0f;  c[2] = 1.0f;  c[3] = 1.0f; }
-        w->process_event(fn, p);
-        h.tint = want;
-    }
+    for (int i = 0; i < s_hud_n; ++i) hud_tint_apply(s_hud[i], want);
 }
 
 // ---- THE RESERVE NUMBER, READABLE (hudreservescale; user 2026-11-28: "so hard to read reserve ammo in the HUD"). The
