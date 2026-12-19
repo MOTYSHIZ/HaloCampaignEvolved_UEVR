@@ -267,7 +267,11 @@ int broadcast(API::UObject* comp, const wchar_t* prop_name, std::string* names) 
 // behind. So while the count is presented the widgets are looked for again every 2 s (hud_poll), each find
 // keeps the slots of the widgets it finds again, and a widget new to the cache is refreshed at once.
 struct HudWidget { TrackedObject w; bool cradle; int tint = -1; };   // tint: what magazine_hud_tint last set (-1 = never)
-constexpr int kHud = 16;
+// ROOM FOR THE OLD HUDS TOO. A rebuilt HUD's predecessor stays a live widget until garbage collection and is
+// still returned by the lookup, so several HUDs' widgets can be alive at once. A cache that filled with old ones
+// left the visible cradle out: the counter one action behind again. 64 is far past anything measured (two HUDs,
+// four widgets); the refresh walks only the slots in use, so the extra room costs nothing until it is needed.
+constexpr int kHud = 64;
 HudWidget s_hud[kHud];
 int       s_hud_n = 0;          // slots in use: the high-water mark (a dead or dropped slot reads nullptr)
 uint64_t  s_hud_find_ms = 0;
@@ -320,7 +324,7 @@ int hud_find(bool added[kHud] = nullptr) {
     int seen = 0;
     if (a->data != nullptr && a->num > 0 && a->num < 100000 && !IsBadReadPtr(a->data, (size_t)a->num * sizeof(void*))) {
         seen = a->num;
-        for (int32_t i = 0; i < a->num && nf < kHud; ++i) {
+        for (int32_t i = 0; i < a->num; ++i) {
             auto* w = a->data[i];
             if (w == nullptr || !uobject_slot_valid(w)) continue;
             const std::wstring cn = class_name_of(w);
@@ -328,6 +332,14 @@ int hud_find(bool added[kHud] = nullptr) {
             if (!cradle && cn != L"WBP_FirstPersonReticle_C") continue;
             const int32_t idx = uobject_slot_index(w);
             if (idx < 0) continue;
+            if (nf >= kHud) {
+                static bool s_full_said = false;
+                if (!s_full_said) {
+                    s_full_said = true;
+                    API::get()->log_error("[Halo-CampE-UEVR] MAGAZINE: more than %d HUD ammo widgets alive at once -- the rest are not refreshed, and a counter may lag one action", kHud);
+                }
+                break;
+            }
             found[nf] = w; found_idx[nf] = idx; found_cradle[nf] = cradle; ++nf;
         }
     }
@@ -339,7 +351,11 @@ int hud_find(bool added[kHud] = nullptr) {
         int hit = -1;
         for (int k = 0; k < nf && w != nullptr; ++k) if (found[k] == w) { hit = k; break; }
         if (hit >= 0) kept[hit] = true;
-        else if (w != nullptr) s_hud[s].w.set_at(nullptr, -1);
+        else if (w != nullptr) {
+            // Still alive but no longer listed: put back the white it had before a tint of ours, in case it shows.
+            if (s_hud[s].tint > 0) hud_tint_apply(s_hud[s], 0);
+            s_hud[s].w.set_at(nullptr, -1);
+        }
     }
     // The new ones into free slots.
     int fresh = 0;

@@ -4958,8 +4958,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // NumBits == num then num is the SLOT COUNT, the popcount is the live count, and the gap
         // between them is exactly the phantom population.
         struct FBitArrayRaw {
-            uint32_t  inline_bits[4];   // TInlineAllocator<4>: bits 0..127 live here
-            uint32_t* secondary;        // only used above 128 bits
+            uint32_t  inline_bits[4];   // TInlineAllocator<4>: the bits while there are <= 128 of them
+            uint32_t* secondary;        // non-null: ALL the bits live here (the inline words are stale)
             int32_t   num_bits;
             int32_t   max_bits;
         };
@@ -4967,20 +4967,25 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                                 reinterpret_cast<const uint8_t*>(map) + sizeof(FMapRaw));
         bool    alloc_ok   = false;
         int32_t alloc_live = 0;
+        // ONE STORAGE AT A TIME. TInlineAllocator keeps every element inline OR every element in the
+        // secondary block, never a split: once the array has outgrown 128 bits the secondary block holds
+        // bits 0..127 too, and stays in use if the array later shrinks back under 128 with its slack kept.
+        const uint32_t* alloc_words = nullptr;
         if (!IsBadReadPtr(alloc, sizeof(FBitArrayRaw))) {
             // NumBits tracks Data.Num() one-for-one in TSparseArray::Add, so this is a tight
             // structural check: a wrong offset almost never lands on a value that equals num.
             alloc_ok = (alloc->num_bits == map->num)
                     && (alloc->max_bits >= alloc->num_bits)
-                    && (alloc->num_bits > 0) && (alloc->num_bits <= 4096)
-                    && (alloc->num_bits <= 128 ? alloc->secondary == nullptr
-                                               : !IsBadReadPtr(alloc->secondary, 8));
+                    && (alloc->num_bits > 0) && (alloc->num_bits <= 4096);
             if (alloc_ok) {
-                for (int32_t i2 = 0; i2 < alloc->num_bits; ++i2) {
-                    const uint32_t w = (i2 < 128) ? alloc->inline_bits[i2 >> 5]
-                                                  : alloc->secondary[i2 >> 5];
-                    if ((w >> (i2 & 31)) & 1u) ++alloc_live;
-                }
+                const size_t word_bytes = (size_t)((alloc->num_bits + 31) >> 5) * sizeof(uint32_t);
+                if (alloc->secondary != nullptr)  alloc_words = IsBadReadPtr(alloc->secondary, word_bytes) ? nullptr : alloc->secondary;
+                else if (alloc->num_bits <= 128)  alloc_words = alloc->inline_bits;
+                alloc_ok = alloc_words != nullptr;   // > 128 bits with no secondary block is not this layout
+            }
+            if (alloc_ok) {
+                for (int32_t i2 = 0; i2 < alloc->num_bits; ++i2)
+                    if ((alloc_words[i2 >> 5] >> (i2 & 31)) & 1u) ++alloc_live;
                 // At least one live entry, never more than there are slots. All-zeros or all-ones
                 // is what an unrelated field looks like -- UNTIL the layout has proven itself once.
                 // AN EMPTY MAP IS ALL ZEROS TOO. When every navpoint is freed (between waves, after a
@@ -4997,9 +5002,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         }
         auto entry_live = [&](int32_t idx) -> bool {
             if (!alloc_ok || idx < 0 || idx >= alloc->num_bits) return true;   // fail OPEN
-            const uint32_t w = (idx < 128) ? alloc->inline_bits[idx >> 5]
-                                           : alloc->secondary[idx >> 5];
-            return ((w >> (idx & 31)) & 1u) != 0;
+            return ((alloc_words[idx >> 5] >> (idx & 31)) & 1u) != 0;
         };
         {
             // Say it once, and again whenever the answer changes. "Resolved" here is a claim about
