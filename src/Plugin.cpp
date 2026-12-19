@@ -4982,8 +4982,17 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                     if ((w >> (i2 & 31)) & 1u) ++alloc_live;
                 }
                 // At least one live entry, never more than there are slots. All-zeros or all-ones
-                // is what an unrelated field looks like.
-                alloc_ok = (alloc_live > 0) && (alloc_live <= alloc->num_bits);
+                // is what an unrelated field looks like -- UNTIL the layout has proven itself once.
+                // AN EMPTY MAP IS ALL ZEROS TOO. When every navpoint is freed (between waves, after a
+                // checkpoint reload) num stays at the slot count and every bit is clear. Refusing that
+                // fell open and drew every freed slot's stale position: in a co-op Firefight session
+                // one ally marker stayed frozen in place for ~56 minutes. The structural checks above
+                // still have to pass every tick; only the "at least one live" half is waived, and only
+                // after a validation with live entries, since the layout is the engine's and does not
+                // change between maps.
+                static bool s_layout_proven = false;
+                if (alloc_live > 0 && alloc_live <= alloc->num_bits) s_layout_proven = true;
+                alloc_ok = (alloc_live > 0 || s_layout_proven) && (alloc_live <= alloc->num_bits);
             }
         }
         auto entry_live = [&](int32_t idx) -> bool {
