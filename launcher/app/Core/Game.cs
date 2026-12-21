@@ -290,6 +290,54 @@ namespace HaloCEVR {
             }
         }
 
+        // Whether UEVR can be loaded into the game. Protected: it opens, but without the rights to load anything (the
+        // anti-cheat takes them away), or Windows runs it as a protected process. Elevated: it runs as administrator and
+        // this program does not, so it does not open at all. Asks only for rights; changes nothing in the game.
+        public enum Access { Open, Protected, Elevated, Unknown }
+
+        public static Access CanLoadInto(int pid) {
+            const int load = 0x0002 /* CREATE_THREAD */ | 0x0008 /* VM_OPERATION */ | 0x0020 /* VM_WRITE */ | 0x1000 /* QUERY_LIMITED_INFORMATION */;
+            var handle = OpenProcess(load, false, pid);
+
+            if (handle == IntPtr.Zero) {
+                return Marshal.GetLastWin32Error() == 5 && IsElevated(pid) == true && IsElevated(Environment.ProcessId) == false ? Access.Elevated : Access.Unknown;
+            }
+
+            try {
+                if (GetProcessInformation(handle, 7 /* ProcessProtectionLevelInfo */, out uint level, 4) && level != 0xFFFFFFFE /* PROTECTION_LEVEL_NONE */) {
+                    return Access.Protected;
+                }
+
+                var basic = new byte[56]; // PUBLIC_OBJECT_BASIC_INFORMATION: Attributes, then GrantedAccess
+                return NtQueryObject(handle, 0 /* ObjectBasicInformation */, basic, basic.Length, out _) == 0 && (BitConverter.ToInt32(basic, 4) & load) != load
+                    ? Access.Protected : Access.Open;
+            } finally {
+                CloseHandle(handle);
+            }
+        }
+
+        static bool? IsElevated(int pid) {
+            var process = OpenProcess(0x1000, false, pid);
+
+            if (process == IntPtr.Zero) {
+                return null;
+            }
+
+            try {
+                if (!OpenProcessToken(process, 0x0008 /* TOKEN_QUERY */, out var token)) {
+                    return null;
+                }
+
+                try {
+                    return GetTokenInformation(token, 20 /* TokenElevation */, out int elevated, 4, out _) ? elevated != 0 : null;
+                } finally {
+                    CloseHandle(token);
+                }
+            } finally {
+                CloseHandle(process);
+            }
+        }
+
         public static bool IsGameImage(string image) =>
             image.EndsWith(@"\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase) ||
             image.EndsWith(@"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase);
@@ -345,6 +393,18 @@ namespace HaloCEVR {
 
         [DllImport("user32.dll")]
         static extern bool SetForegroundWindow(IntPtr window);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetProcessInformation(IntPtr process, int infoClass, out uint information, int size);
+
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryObject(IntPtr handle, int infoClass, byte[] information, int size, out int returned);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetTokenInformation(IntPtr token, int infoClass, out int information, int size, out int returned);
 
         [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IApplicationActivationManager {

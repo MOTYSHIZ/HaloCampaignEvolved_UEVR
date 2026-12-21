@@ -421,14 +421,32 @@ namespace HaloCEVR {
 
         void CancelLaunch_Click(object sender, RoutedEventArgs e) => m_cancel?.Cancel();
 
+        const string ProtectedAdvice =
+            "Halo: Campaign Evolved is running with its anti-cheat, which keeps VR out. Close the game, then start it with Launch here: " +
+            "the launcher starts it without the anti-cheat. Starting it from Steam, the Xbox app or the Start menu turns the anti-cheat on.";
+
+        const string AdminAdvice = "The game runs as administrator, and the launcher does not. Close the game and start it normally.";
+
         async Task EnterVr(int pid) {
             Say("Entering VR...");
+            var access = await Task.Run(() => Game.CanLoadInto(pid));
+            m_log.Write("access to the game: " + access);
+
+            if (access == Game.Access.Protected) {
+                throw new LauncherException(ProtectedAdvice);
+            }
+
+            if (access == Game.Access.Elevated) {
+                throw new LauncherException(AdminAdvice);
+            }
+
             ConfigFile.Set(ConfigPath, "Frontend_RequestedRuntime", "openxr_loader.dll");
 
             try {
                 await Injection.Run(m_package!, pid, m_log.Write);
             } catch (LauncherException ex) when (ex.Message.Contains("(5)")) { // access denied, by its number: the words are in Windows' language
-                throw new LauncherException(ex.Message + "\n\nIf the game runs as administrator, close it and start it normally.", false, ex);
+                bool shielded = await Task.Run(() => Game.CanLoadInto(pid)) == Game.Access.Protected;
+                throw new LauncherException(ex.Message + "\n\n" + (shielded ? ProtectedAdvice : "If the game runs as administrator, close it and start it normally."), false, ex);
             }
 
             m_vrPid = pid;
