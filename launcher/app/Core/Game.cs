@@ -7,6 +7,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace HaloCEVR {
@@ -184,22 +186,25 @@ namespace HaloCEVR {
             return match.Success ? match.Groups[1].Value : StoreAppIdFallback;
         }
 
-        // Steam: its exe, with Steam running; Steam's own route goes through the anti-cheat's launcher. Store: packaged
-        // activation, the route the Start menu uses; a packaged game started from its exe would have no package identity,
-        // so no licence. Its argument goes to the package's launch helper, which should pass it on to the game. Any other
-        // copy: its exe.
+        // Steam: its exe, with Steam running; Steam's own route goes through the anti-cheat's launcher. Any other copy: its
+        // exe. The Xbox app's copy has its own two steps (StoreStart and MainWindow.LaunchStore).
         public static void Start(GameInstall game) {
-            if (game.Route != Route.Store) {
-                if (game.Route == Route.Steam) {
-                    WaitForSteam();
-                }
-
-                StartExe(game);
-                return;
+            if (game.Route == Route.Store) {
+                throw new InvalidOperationException("The Xbox app's copy starts through StoreStart.");
             }
 
+            if (game.Route == Route.Steam) {
+                WaitForSteam();
+            }
+
+            StartExe(game);
+        }
+
+        // The Xbox app's copy, the way the Start menu starts it: packaged activation, which reaches the anti-cheat's starter
+        // and so starts the game WITH the anti-cheat. Used only to have Windows put a fresh licence on the PC.
+        public static void StartStoreNormally(GameInstall game) {
             var manager = (IApplicationActivationManager)new ApplicationActivationManager();
-            int result = manager.ActivateApplication(game.Aumid!, NoAntiCheat, 0, out _);
+            int result = manager.ActivateApplication(game.Aumid!, null, 0, out _);
             Marshal.ReleaseComObject(manager);
 
             if (result < 0) {
@@ -335,6 +340,34 @@ namespace HaloCEVR {
                 }
             } finally {
                 CloseHandle(process);
+            }
+        }
+
+        // Asks the game to close (its window), then ends it if it is still there after `grace`. False if it stays.
+        public static async Task<bool> Close(int pid, TimeSpan grace) {
+            try {
+                using var process = Process.GetProcessById(pid);
+                process.CloseMainWindow();
+
+                if (await Exited(process, grace)) {
+                    return true;
+                }
+
+                process.Kill();
+                return await Exited(process, TimeSpan.FromSeconds(10));
+            } catch (ArgumentException) {
+                return true; // gone already
+            } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                return FindRunning()?.Pid != pid;
+            }
+        }
+
+        static async Task<bool> Exited(Process process, TimeSpan limit) {
+            try {
+                await process.WaitForExitAsync(new CancellationTokenSource(limit).Token);
+                return true;
+            } catch (OperationCanceledException) {
+                return false;
             }
         }
 

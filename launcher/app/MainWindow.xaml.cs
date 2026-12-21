@@ -390,10 +390,20 @@ namespace HaloCEVR {
             m_cancel = new CancellationTokenSource();
             m_cancelLaunch.Visibility = Visibility.Visible;
             m_log.Write("starting the game: " + game);
-            Say($"Starting Halo: Campaign Evolved ({game.Label})...");
-            await Task.Run(() => Game.Start(game));
+            int pid;
 
-            int pid = await WaitForGame(game, m_cancel.Token);
+            if (game.Route == Route.Store) {
+                if (await LaunchStore(game, m_cancel.Token) is not int started) {
+                    return; // the player said no to the two starts
+                }
+
+                pid = started;
+            } else {
+                Say($"Starting Halo: Campaign Evolved ({game.Label})...");
+                await Task.Run(() => Game.Start(game));
+                pid = await WaitForGame(game, m_cancel.Token);
+            }
+
             m_log.Write("game process: " + pid);
             m_cancelLaunch.Visibility = Visibility.Collapsed;
             Refresh(); // knows about the game before anything is said about it
@@ -420,6 +430,126 @@ namespace HaloCEVR {
         }
 
         void CancelLaunch_Click(object sender, RoutedEventArgs e) => m_cancel?.Cancel();
+
+        // ------------------------------------------------------------------------------- the Xbox app's copy (Store)
+
+        const string StoreTwoStartsHeading = "The game will start twice";
+
+        const string StoreTwoStartsText =
+            "This happens only with the Xbox app / Game Pass copy of the game.\n\n" +
+            "The launcher starts the game once, closes it, then starts it again:\n" +
+            "\u2022  The first start picks up the game's licence from Windows.\n" +
+            "\u2022  The second start runs the game without its anti-cheat, so VR can attach to it.\n\n" +
+            "If the first start shows an anti-cheat error, or closes by itself, that is expected.\n\n" +
+            "It takes a few minutes. The launcher shows each step here as it goes.";
+
+        // Its packaged start always runs the anti-cheat, which keeps VR out, and its exe started with -noeac inside its
+        // package finds a licence only for a few minutes after a packaged start. So: a packaged start first unless Windows
+        // put a licence on the PC just now, then the exe with -noeac. One attempt; a failure stops with a message.
+        // Null when the player declined the two starts.
+        async Task<int?> LaunchStore(GameInstall game, CancellationToken cancel) {
+            var licensed = await Task.Run(StoreStart.LastLicenceUtc, cancel);
+            bool fresh = StoreStart.LicenceFresh(licensed, DateTime.UtcNow);
+            m_log.Write("Xbox app copy: last licence " + (licensed is { } at ? at.ToString("u") : "none in the last hour") + (fresh ? ", still fresh: one start" : ": two starts"));
+            var step = "";
+
+            if (!fresh) {
+                if (PromptDialog.Show(this, StoreTwoStartsHeading, StoreTwoStartsText, "Start the game", "Cancel") != 0) {
+                    m_log.Write("the player cancelled the two starts");
+                    Say("Not started.");
+                    return null;
+                }
+
+                await StoreLicence(game, cancel);
+                step = "Step 2 of 2: ";
+            }
+
+            Say(step + "starting the game without its anti-cheat. Windows takes about 2 minutes to bring it up...");
+            var startedAt = DateTime.Now;
+            using var shell = await Task.Run(() => StoreStart.StartInPackage(game), cancel);
+            var said = shell.StandardError.ReadToEndAsync();
+            _ = shell.StandardOutput.ReadToEndAsync();
+            int pid = await WaitForStoreGame(shell, said, startedAt, cancel);
+
+            // Without a licence the game quits about 20 seconds in. Injecting into it before then would only hide why.
+            Say(step + "the game is up. Checking that it keeps running...");
+            var alive = Stopwatch.StartNew();
+
+            while (alive.Elapsed < TimeSpan.FromSeconds(40)) {
+                await Task.Delay(1000, cancel);
+
+                if (Game.FindRunning()?.Pid != pid) {
+                    m_log.Write("the game quit " + (int)alive.Elapsed.TotalSeconds + " s after it appeared");
+                    throw new LauncherException(fresh
+                        ? "The game closed by itself right after it started: the licence from the last start had already run out. Press Launch again; the launcher will start the game twice this time."
+                        : "The game closed by itself right after it started, so the licence from the first start was not enough. Press Launch to try once more. If it keeps happening, start the game from the Xbox app once to check that it runs.");
+                }
+            }
+
+            return pid;
+        }
+
+        // Step 1: the packaged start, until Windows reports the licence; then whatever game it brought up is closed.
+        async Task StoreLicence(GameInstall game, CancellationToken cancel) {
+            const string step = "Step 1 of 2: ";
+            var since = DateTime.UtcNow;
+            Say(step + "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here...");
+            await Task.Run(() => Game.StartStoreNormally(game), cancel);
+
+            if (!await StoreStart.WaitForLicence(since, TimeSpan.FromMinutes(2), cancel)) {
+                throw new LauncherException("Windows did not report a licence for the game within 2 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again.");
+            }
+
+            m_log.Write("licence installed");
+            Say(step + "licence picked up. Closing that start of the game...");
+            var waited = Stopwatch.StartNew();
+
+            // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it.
+            while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
+                if (Game.FindRunning() is { } first) {
+                    await CloseExtraGame(first.Pid);
+                    break;
+                }
+
+                await Task.Delay(500, cancel);
+            }
+        }
+
+        async Task CloseExtraGame(int pid) {
+            m_log.Write("closing the game the anti-cheat started: " + pid);
+
+            if (!await Game.Close(pid, TimeSpan.FromSeconds(10))) {
+                throw new LauncherException("The game from the first start did not close. End HaloCampaignEvolved.exe in Task Manager, then press Launch again.");
+            }
+        }
+
+        // Step 2's game: started after `startedAt` and open to UEVR. A game with the anti-cheat that turns up late from
+        // step 1 is closed, not taken.
+        async Task<int> WaitForStoreGame(Process shell, Task<string> said, DateTime startedAt, CancellationToken cancel) {
+            var waited = Stopwatch.StartNew();
+
+            while (waited.Elapsed < TimeSpan.FromMinutes(4)) {
+                if (shell.HasExited && shell.ExitCode != 0) {
+                    var why = (await said).Trim();
+                    m_log.Write("Invoke-CommandInDesktopPackage failed: " + why);
+                    throw new LauncherException(StoreStart.PackageFailure(why));
+                }
+
+                if (await Task.Run(Game.FindRunning, cancel) is { } running) {
+                    bool late = Game.StartTime(running.Pid) is { } began && began < startedAt;
+
+                    if (!late && await Task.Run(() => Game.CanLoadInto(running.Pid), cancel) != Game.Access.Protected) {
+                        return running.Pid;
+                    }
+
+                    await CloseExtraGame(running.Pid);
+                }
+
+                await Task.Delay(500, cancel);
+            }
+
+            throw new LauncherException("The game did not appear within 4 minutes of starting it without its anti-cheat. Press Launch to try again.");
+        }
 
         const string ProtectedAdvice =
             "Halo: Campaign Evolved is running with its anti-cheat, which keeps VR out. Close the game, then start it with Launch here: " +

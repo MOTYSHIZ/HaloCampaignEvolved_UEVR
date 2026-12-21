@@ -595,6 +595,30 @@ namespace HaloCEVR {
             Check(LauncherSettings.Load(root).GameFolders.SequenceEqual(new[] { @"C:\Halo" }));
         }
 
+        static void StoreStarts() {
+            static string Event(int id, string time, string name, string package) =>
+                $"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>{id}</EventID><TimeCreated SystemTime='{time}'/></System>" +
+                $"<EventData><Data Name='{name}'>{package}</Data><Data Name='UserId'>NULL</Data></EventData></Event>\r\n";
+            var events = Event(117, "2026-12-20T20:45:42.9527707Z", "PackageName", Game.StoreFamily) +
+                         Event(116, "2026-12-20T20:45:42.2833844Z", "PackageName", Game.StoreFamily.ToLowerInvariant()) +
+                         Event(117, "2026-12-20T21:00:00Z", "PackageName", "Some.OtherGame_8wekyb3d8bbwe");
+            var times = StoreStart.LicenceTimes(events, Game.StoreFamily);
+            Check(times.Count == 2 && times.Max() == new DateTime(2026, 12, 20, 20, 45, 42, DateTimeKind.Utc).AddTicks(9527707) && times.All(t => t.Kind == DateTimeKind.Utc));
+            Check(StoreStart.LicenceTimes("not xml <", Game.StoreFamily).Count == 0 && StoreStart.LicenceTimes("", Game.StoreFamily).Count == 0);
+
+            var now = new DateTime(2026, 12, 20, 21, 0, 0, DateTimeKind.Utc);
+            Check(StoreStart.LicenceFresh(now.AddSeconds(-90), now) && !StoreStart.LicenceFresh(now.AddMinutes(-3), now) && !StoreStart.LicenceFresh(null, now));
+            Check(!StoreStart.LicenceFresh(now.AddMinutes(5), now)); // a clock that disagrees is not a fresh licence
+
+            var script = StoreStart.PackageScript(Game.StoreFamily, "AppHaloCampaignEvolvedShipping", @"D:\Games\Bob's Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe");
+            Check(script.Contains(@"-Command 'D:\Games\Bob''s Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe'") && script.Contains("-Args '-noeac'") &&
+                  script.Contains("-PackageFamilyName 'Microsoft.198377053870B_8wekyb3d8bbwe'") && script.Contains("exit 1"));
+            Check(StoreStart.PackageFailure("The term 'Invoke-CommandInDesktopPackage' is not recognized as the name of a cmdlet").Contains("1809") &&
+                  StoreStart.PackageFailure("Access is denied.").EndsWith("Access is denied."));
+
+            Check(Game.CanLoadInto(Environment.ProcessId) == Game.Access.Open && Game.CanLoadInto(int.MaxValue - 1) == Game.Access.Unknown);
+        }
+
         static void BigButton() {
             (string, MainAction) In(double seconds, string busy = "", bool restart = false) => MainButton.State(busy, restart, true, TimeSpan.FromSeconds(seconds), !restart && busy == "", true);
             Check(MainButton.State("", false, false, null, true, true) == ("Launch", MainAction.Launch));
@@ -778,6 +802,7 @@ namespace HaloCEVR {
                 Paths();
                 Lists();
                 ReleaseLists();
+                StoreStarts();
                 BigButton();
                 ReportCleanUp();
 
