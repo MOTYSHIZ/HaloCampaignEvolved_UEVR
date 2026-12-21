@@ -17,8 +17,9 @@ namespace HaloCEVR {
     // not, "no applicable licenses", and the game quit about 20 seconds in). So a normal start goes first unless one did
     // just now. Nothing here touches the anti-cheat or any game file.
     static class StoreStart {
-        // How long after a licence a start without the anti-cheat is still expected to find it.
-        public static readonly TimeSpan LicenceFreshFor = TimeSpan.FromMinutes(2);
+        // How old a licence may be for step 1 to be skipped. The start without the anti-cheat takes about 2 more minutes
+        // before the game checks it, and a licence about 3 minutes old has worked while 7 did not.
+        public static readonly TimeSpan LicenceFreshFor = TimeSpan.FromSeconds(45);
 
         const string LicensingLog = "Microsoft-Client-Licensing-Platform/Admin";
 

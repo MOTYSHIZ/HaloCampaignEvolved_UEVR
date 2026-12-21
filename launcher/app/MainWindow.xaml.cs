@@ -445,7 +445,7 @@ namespace HaloCEVR {
 
         // Its packaged start always runs the anti-cheat, which keeps VR out, and its exe started with -noeac inside its
         // package finds a licence only for a few minutes after a packaged start. So: a packaged start first unless Windows
-        // put a licence on the PC just now, then the exe with -noeac. One attempt; a failure stops with a message.
+        // put a licence on the PC in the last 45 seconds, then the exe with -noeac. One attempt; a failure stops with a message.
         // Null when the player declined the two starts.
         async Task<int?> LaunchStore(GameInstall game, CancellationToken cancel) {
             var licensed = await Task.Run(StoreStart.LastLicenceUtc, cancel);
