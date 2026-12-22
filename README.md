@@ -155,8 +155,7 @@ appropriately.
 
 ### Our UEVR build (recommended)
 
-**Built into the launcher**, and attached to each release as `UEVR-HaloVR-AFW-01139.zip` for
-[installing by hand](#install-by-hand-without-the-launcher). It is stock UEVR nightly-01139 plus
+**Built into the launcher.** It is stock UEVR nightly-01139 plus
 changes made for this mod (all source diffs ship inside it, in its `patches` folder):
 
 - **PureDark's Alternate Frame Warping (AFW)**, from his beta 6 build, as an optional Rendering
@@ -177,14 +176,14 @@ changes made for this mod (all source diffs ship inside it, in its `patches` fol
   some laptops with two graphics chips.
 - **OpenXR only**, like the mod (see [Runtime](#runtime-use-openxr)).
 
-The launcher uses it with nothing for you to set up. Installing by hand, unzip it into a folder of its
-own (not inside your normal UEVR) and inject with its `UEVRInjector.exe`. It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
+The launcher uses it with nothing for you to set up. It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
 to the UEVR project or to PureDark.
 
 ### Stock UEVR
 
-**Stock UEVR also works** if you [install by hand](#install-by-hand-without-the-launcher). The
-launcher always uses our build. The minimum is below.
+The launcher always uses our build, and since the December 15 game update the launcher is the way to
+play (see [No installing by hand](#no-installing-by-hand)). For anyone injecting UEVR themselves, the
+minimum is below.
 
 **Minimum: [nightly-01138](https://github.com/praydog/UEVR-nightly/releases/tag/nightly-01138-158232aa0703f39014931a8a2320e0633c3c47d4).
 Newer is fine.**
@@ -248,26 +247,12 @@ Settings**).
   It downloads only from this repo's releases on GitHub, checks every download against the checksum
   GitHub publishes for it, and installs nothing that does not match.
 
-### Install by hand (without the launcher)
+### No installing by hand
 
-If you would rather use UEVR's own injector:
-
-1. From this repo's **Releases** page, download both `HaloCampaignEvolved.zip` (the mod) and
-   `UEVR-HaloVR-AFW-01139.zip` (our [UEVR build](#uevr-version), recommended).
-2. Extract `UEVR-HaloVR-AFW-01139.zip` into a folder of its own and run its `UEVRInjector.exe` once so
-   it creates its folders. (Stock [UEVR nightly-01138 or newer](#uevr-version) works too.)
-3. In the UEVR frontend, click **Import Config** and select `HaloCampaignEvolved.zip`.
-   - **Without Import Config:** extract `HaloCampaignEvolved.zip` into
-     `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` so that `config.txt` sits directly in that folder.
-4. Start Halo: Campaign Evolved **without Easy Anti-Cheat**, and wait at the **main menu**. Since the
-   December 15 game update, starting it from Steam or the Xbox app as usual starts the anti-cheat, and
-   UEVR must never be injected into the game then. The launcher starts it the right way: tick **Wait
-   for the main menu before entering VR**, press **Launch**, and inject from UEVR at the main menu
-   instead of pressing **Enter VR**. Steps for starting it without the launcher are coming.
-5. In UEVR, select `HaloCampaignEvolved` and click **Inject**.
-
-> **Inject at the main menu only.** Injecting mid-mission is more likely to result in rendering
-> issues or hangs.
+Since the December 15 game update, the launcher is the way to play. The game has to be started
+without its anti-cheat before UEVR can go in, and the launcher does that for you, on both the Steam
+and the Xbox app copies. The mod and our UEVR build come inside the launcher's zip, so releases no
+longer attach them as separate downloads.
 
 ## Updating: install every release fresh
 
@@ -277,9 +262,7 @@ one starts clean. Leave **Also update this launcher from the selected version** 
 release. You can also download the new `HaloCEVR-Launcher-<version>.zip` from the Releases page and
 unzip it into an empty folder; on first Launch it offers the same fresh install.
 
-**Installing by hand:** **delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` before you install a
-new release**, then follow the steps above as if it were your first time. Every release is built and
-tested as a fresh install, and that is how we recommend you run it.
+Every release is built and tested as a fresh install, and that is how we recommend you run it.
 
 Why: installing over the top only *adds and overwrites* — it never removes anything. Files a later
 release retired, settings that changed meaning, and leftovers from older experiments all stay in the
@@ -287,8 +270,7 @@ folder and keep applying. A profile that has been updated in place several times
 anyone has tested.
 
 **You can try to keep your settings, but we can't guarantee they carry over.** The launcher's tick
-box copies these across for you; by hand, copy them out of the folder before deleting it and put them
-back afterwards:
+box copies these across for you, or copy them yourself from the renamed folder into the new one:
 
 | File | What it holds |
 |---|---|
@@ -321,8 +303,8 @@ If — and only if — you registered the OpenXR layer by hand under the v0.4.0�
 (see [Crisp reticule and waypoints](#crisp-reticule-and-waypoints)), run
 `apilayer\Unregister-XrApiLayer.ps1` from inside that folder **before** deleting it. That
 registration is the one thing this mod ever put outside its own folder, and the script is the way to
-take it back out. If you have already deleted the folder, re-extract the zip anywhere and run the
-script from there with `-All`.
+take it back out. If you have already deleted the folder, unzip the launcher's zip anywhere and run the
+script from its `ModFiles\apilayer` folder with `-All`.
 
 ## Required game settings
 

@@ -20,9 +20,7 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 If `Loading plugins...` is followed by **no `Loaded` lines at all**, the plugin is not installed, and
 nothing else in this document applies — a profile can look completely correct in the UEVR frontend
-while `plugins\` is empty. In the launcher, press **Install** under **Mod version**. Installing by
-hand, re-run **Import Config** on the release zip, or copy `halo_vr.dll` into
-`%APPDATA%\UnrealVRMod\HaloCampaignEvolved\plugins\` yourself.
+while `plugins\` is empty. In the launcher, press **Install** under **Mod version**.
 
 Searching `log.txt` for `Halo-CampE-UEVR` is the quickest form of this check: no matches means the
 mod never ran, whatever else the log says.
@@ -55,7 +53,7 @@ once the usual way, so Windows gives the game its licence, then again without it
 hand, no renaming is needed. UEVR names the profile
 folder after the executable with its extension stripped, and this game's executable is
 `HaloCampaignEvolved.exe` in both the `Win64` (Steam) and `WinGDK` (Game Pass) builds — so the
-profile is `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` either way and the release zip imports to the
+profile is `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` either way and the mod installs to the
 right place unmodified.
 
 The advice you may have seen to swap `Win64` for `WinGDK` is real, but it belongs to games whose Game
@@ -196,8 +194,7 @@ reconfiguring in between.
 If one eye keeps coming up black, check that UEVR's own **Native Stereo Fix** is off (UEVR's
 **Unreal** page, under **Native Stereo Fix**). The mod ships it off; with it on, one eye can go black.
 
-**For the hang, use our UEVR build.** The launcher always does. Injecting by hand, it is
-`UEVR-HaloVR-AFW-01139.zip`, attached to each release: it fixes the
+**For the hang, use our UEVR build.** The launcher always does: it fixes the
 causes we found for it, and injecting has been far more reliable with it — see
 [Our UEVR build](../README.md#our-uevr-build-recommended) in the README. If you are on stock UEVR,
 switching is the first thing to try.
@@ -391,7 +388,7 @@ directions:
 - **No file at all** — the layer never loaded. `log.txt` has an `XRLAYER:` line from the mod saying
   what it did at startup:
   - `HALOVR_LAYER_DISABLE is set` — that environment variable switches the layer off; remove it.
-  - `no apilayer\ in the profile` — the layer files are missing. Reinstall the release zip.
+  - `no apilayer\ in the profile` — the layer files are missing. Install the mod again from the launcher.
   - `API layer enabled for THIS PROCESS ONLY` — the mod did its part, so the OpenXR loader declined.
     Most likely the game is running on **OpenVR** rather than OpenXR (the layer only exists on the
     OpenXR side — see *Runtime: use OpenXR* in the README), or it is being run **as
@@ -409,7 +406,7 @@ That registration is no longer needed, and it still points at whichever copy of 
 registered — possibly an older one than the release you now run. Run
 `apilayer\Unregister-XrApiLayer.ps1` once (right-click → **Run with PowerShell**) — it removes only
 what it added and leaves other software's OpenXR layers alone. If you have since deleted or moved
-the folder you registered from, run it with `-All` from any copy of the release zip.
+the folder you registered from, run it with `-All` from the `ModFiles\apilayer` folder of any copy of the launcher's zip.
 
 **Another VR game started behaving oddly.**
 The layer checks which program it is in the moment it starts and does nothing at all outside this
