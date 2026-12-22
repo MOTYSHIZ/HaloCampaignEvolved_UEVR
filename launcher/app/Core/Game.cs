@@ -394,8 +394,8 @@ namespace HaloCEVR {
         // Nothing here needs a handle to the game: a game the anti-cheat accepted can refuse the rights a handle-based
         // wait needs, and ending it is the right anti-cheats most often refuse. So it watches the process list, and a
         // refused end is logged and watched past, never taken as "it did not close" on the spot.
-        public static Task<bool> Close(int pid, TimeSpan grace, Action<string>? log = null, CancellationToken cancel = default) =>
-            CloseWith(() => AskToClose(pid), () => !InProcessList(pid), () => TryEnd(pid, log), grace, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(500), cancel);
+        public static Task<bool> Close(int pid, TimeSpan grace, Action<string>? log = null, CancellationToken cancel = default, TimeSpan? afterEnd = null) =>
+            CloseWith(() => AskToClose(pid), () => !InProcessList(pid), () => TryEnd(pid, log), grace, afterEnd ?? TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(500), cancel);
 
         // Close's steps, apart from the process they act on, so they can be tested with fakes.
         public static async Task<bool> CloseWith(Func<bool> askToClose, Func<bool> gone, Func<bool> end, TimeSpan grace, TimeSpan afterEnd, TimeSpan poll, CancellationToken cancel) {
