@@ -445,13 +445,16 @@ namespace HaloCEVR {
 
         const string StoreTwoStartsHide = "Don't show this again";
 
-        const string StoreTwoStartsText =
+        string StoreTwoStartsText => StoreTwoStartsIntro + (m_waitForMenu.IsChecked == true
+            ? "It can take a few minutes. The launcher shows each step here as it goes."
+            : "It can take a few minutes. The launcher shows each step here as it goes. VR comes on about 40 seconds after the second start is up: stay at the title screen or main menu until then.");
+
+        const string StoreTwoStartsIntro =
             "This happens only with the Xbox app / Game Pass copy of the game.\n\n" +
             "The launcher starts the game once, closes it, then starts it again:\n" +
             "\u2022  The first start picks up the game's licence from Windows.\n" +
             "\u2022  The second start runs the game without its anti-cheat, so VR can attach to it.\n\n" +
-            "If the first start shows an anti-cheat error, or closes by itself, that is expected. If it stays open, the launcher may ask you to close it.\n\n" +
-            "It can take a few minutes. The launcher shows each step here as it goes. VR comes on about 40 seconds after the second start is up: stay at the title screen or main menu until then.";
+            "If the first start shows an anti-cheat error, or closes by itself, that is expected. If it stays open, the launcher may ask you to close it.\n\n";
 
         // Its packaged start always runs the anti-cheat, which keeps VR out, and its exe started with -noeac inside its
         // package finds a licence only for a few minutes after a packaged start. So: a packaged start first unless Windows
@@ -485,47 +488,71 @@ namespace HaloCEVR {
             }
 
             var asked = DateTime.Now;
+            var run = new StoreRun();
             Process? shell = null;
 
             try {
                 if (!fresh) {
-                    firstStart = await StoreLicence(game, cancel);
+                    firstStart = await StoreLicence(game, run, cancel);
                     step = "Step 2 of 2: ";
+
+                    // The licence lasts only minutes, and step 2's game checks it about 2 minutes after step 2 starts. If
+                    // closing step 1's game took long (the player had to), it is too old by then, and the game would quit
+                    // with a message blaming the licence for the wrong reason. Normally step 2 starts within ~20 s of it.
+                    if (await Task.Run(StoreStart.LastLicenceUtc, cancel) is { } got && !StoreStart.LicenceUsableForStepTwo(got, DateTime.UtcNow)) {
+                        m_log.Write("the licence from " + got.ToString("u") + " is too old to start step 2");
+                        throw new LauncherException("Closing the first start took too long, so the licence it picked up is too old for the second start. Press Launch again.");
+                    }
                 }
 
                 Say(step + "starting the game without its anti-cheat. Windows can take up to 2 minutes to bring it up...");
                 var startedAt = DateTime.Now;
+                run.SecondPending = true;
                 shell = await Task.Run(() => StoreStart.StartInPackage(game), cancel);
                 var said = shell.StandardError.ReadToEndAsync();
                 _ = shell.StandardOutput.ReadToEndAsync();
-                int pid = await WaitForStoreGame(shell, said, startedAt, cancel);
-                Say(step + "the game is up. VR comes on in about 40 seconds, once the launcher has checked that it keeps running. Stay at the title screen or main menu until then.");
+                int pid = await WaitForStoreGame(game, run, shell, said, startedAt, cancel);
+                run.SecondPending = false;
+                Say(step + (m_waitForMenu.IsChecked == true
+                    ? "the game is up. Checking that it keeps running..."
+                    : "the game is up. VR comes on in about 40 seconds, once the launcher has checked that it keeps running. Stay at the title screen or main menu until then."));
                 await WatchStoreGame(pid, fresh, game, firstStart, cancel);
                 return pid;
-            } catch (OperationCanceledException) {
+            } catch (Exception ex) when (ex is OperationCanceledException or LauncherException) {
                 try {
                     if (shell is { HasExited: false }) {
                         shell.Kill();
                     }
-                } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                } catch (Exception gone) when (gone is InvalidOperationException or Win32Exception) {
                     // gone already
                 }
 
-                _ = CloseAfterCancel(asked);
+                // Whatever stopped the launch, a start Windows is still working on would bring the game up later without VR.
+                if (run.FirstPending || run.SecondPending) {
+                    _ = CloseAfterStop(game, asked, ex is OperationCanceledException);
+                }
+
                 throw;
             } finally {
                 shell?.Dispose();
             }
         }
 
-        // Cancel cannot stop a start Windows is already working on: the game would still come up a minute or two later,
-        // without VR. So the first game that starts after Launch was pressed, within 4 minutes, is closed, and the status
-        // line says so first. Pressing anything that starts work in the launcher ends this.
-        async Task CloseAfterCancel(DateTime since) {
+        // Which of the launch's starts may still bring a game up: one asked of Windows whose game has not been dealt with.
+        sealed class StoreRun {
+            public bool FirstPending, SecondPending;
+        }
+
+        // A stopped launch (Cancel, or a failure) cannot stop a start Windows is already working on: the game would still
+        // come up a minute or two later, without VR. So the first copy of the Xbox app's game that starts after Launch was
+        // pressed, within 4 minutes, is closed; after Cancel the status line says so first. Only that copy's own exe is
+        // closed, never Steam's. Pressing anything that starts work in the launcher ends this, and so does closing the
+        // launcher (accepted: the player then sees the game come up and can close it).
+        async Task CloseAfterStop(GameInstall game, DateTime since, bool cancelled) {
             m_log.Write("launch stopped: a game Windows was already starting is closed if it turns up");
             await Task.Delay(500);
 
-            if (m_busy.Length == 0) {
+            if (cancelled && m_busy.Length == 0) {
                 Say("Stopped. Windows may still bring the game up in the next few minutes; if it does, the launcher closes it.");
             }
 
@@ -538,12 +565,15 @@ namespace HaloCEVR {
                     return; // a new launch, or anything else, takes over from here
                 }
 
-                foreach (var other in Game.RunningPids()) {
+                foreach (var other in Game.RunningPids().Where(other => Game.IsStoreGame(other, game))) {
                     // A game the anti-cheat accepted may not tell its start time; Launch only runs with no game up, so it is ours.
                     if (Game.StartTime(other) is not { } began || began >= since) {
-                        m_log.Write("closing the game that came up after Cancel: " + other);
+                        m_log.Write("closing the game that came up after the launch stopped: " + other);
+
                         if (await Game.Close(other, TimeSpan.FromSeconds(10), m_log.Write)) {
-                            Say("Stopped. The game that was already starting has been closed.");
+                            if (cancelled) {
+                                Say("Stopped. The game that was already starting has been closed.");
+                            }
                         } else {
                             m_log.Write("it did not close: " + other);
                             SayStressed("Close the game window that just opened.", "Launch was stopped, and that game did not close by itself.");
@@ -592,16 +622,20 @@ namespace HaloCEVR {
 
         // Step 1: the packaged start, until Windows reports the licence; then whatever game it brought up is closed.
         // Returns when it started, in local time, so step 1's own anti-cheat starter can be told apart later.
-        async Task<DateTime> StoreLicence(GameInstall game, CancellationToken cancel) {
+        async Task<DateTime> StoreLicence(GameInstall game, StoreRun run, CancellationToken cancel) {
             const string step = "Step 1 of 2: ";
             var since = DateTime.UtcNow;
             var startedLocal = DateTime.Now;
             Say(step + "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here...");
+            run.FirstPending = true;
             await Task.Run(() => Game.StartStoreNormally(game), cancel);
 
             // The packaged start itself is slow: the licence arrived 2 min 7 s after it on a test PC, so 2 minutes was
             // too tight. The licence's short life counts from when it is installed, so waiting longer here costs nothing.
             if (!await StoreStart.WaitForLicence(since, TimeSpan.FromMinutes(4), cancel)) {
+                // Four minutes on, this start's game is up if it is coming at all, and the advice is to start the game from
+                // the Xbox app to check it: nothing is left for the clean-up after a stopped launch to close.
+                run.FirstPending = false;
                 throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again.");
             }
 
@@ -613,6 +647,7 @@ namespace HaloCEVR {
             while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
                 if (Game.FindRunning() is { } first) {
                     await CloseExtraGame(first.Pid, cancel);
+                    run.FirstPending = false;
                     break;
                 }
 
@@ -644,32 +679,62 @@ namespace HaloCEVR {
             Say(before);
         }
 
-        // Step 2's game: started after `startedAt` and open to UEVR. A game with the anti-cheat that turns up late from
-        // step 1 is closed, not taken.
-        async Task<int> WaitForStoreGame(Process shell, Task<string> said, DateTime startedAt, CancellationToken cancel) {
+        // Step 2's game: this copy's exe, started after `startedAt`, asked to run without the anti-cheat (its command line
+        // says -noeac; when that cannot be read, not protected decides), and open to UEVR. Any other copy that turns up,
+        // such as step 1's game arriving late, is closed, never taken; time the player spends closing it is not counted
+        // against step 2's 4 minutes, and one last look is taken before giving up.
+        async Task<int> WaitForStoreGame(GameInstall game, StoreRun run, Process shell, Task<string> said, DateTime startedAt, CancellationToken cancel) {
+            var budget = TimeSpan.FromMinutes(4);
             var waited = Stopwatch.StartNew();
 
-            while (waited.Elapsed < TimeSpan.FromMinutes(4)) {
+            while (waited.Elapsed < budget) {
                 if (shell.HasExited && shell.ExitCode != 0) {
                     var why = (await said).Trim();
-                    m_log.Write("Invoke-CommandInDesktopPackage failed: " + why);
+                    m_log.Write("Invoke-CommandInDesktopPackage failed: " + why.Replace("\r", " ").Replace("\n", " | "));
+                    run.SecondPending = false; // Windows did not take it: no game is coming from it
                     throw new LauncherException(StoreStart.PackageFailure(why));
                 }
 
-                if (await Task.Run(Game.FindRunning, cancel) is { } running) {
-                    bool late = Game.StartTime(running.Pid) is { } began && began < startedAt;
+                var (take, other, note) = await Task.Run(() => FindStepTwoGame(game, startedAt), cancel);
 
-                    if (!late && await Task.Run(() => Game.CanLoadInto(running.Pid), cancel) != Game.Access.Protected) {
-                        return running.Pid;
-                    }
+                if (take is int pid) {
+                    m_log.Write(note);
+                    return pid;
+                }
 
-                    await CloseExtraGame(running.Pid, cancel);
+                if (other is int extra) {
+                    var closing = Stopwatch.StartNew();
+                    await CloseExtraGame(extra, cancel);
+                    budget += closing.Elapsed;
                 }
 
                 await Task.Delay(500, cancel);
             }
 
+            if (await Task.Run(() => FindStepTwoGame(game, startedAt), cancel) is { Take: int last } found) {
+                m_log.Write(found.Note + " (found at the last look)");
+                return last;
+            }
+
             throw new LauncherException("The game did not appear within 4 minutes of starting it without its anti-cheat. Press Launch to try again.");
+        }
+
+        // Step 2's game if it is up (Take, with a line for the log), else another copy of this game to close (Other).
+        static (int? Take, int? Other, string Note) FindStepTwoGame(GameInstall game, DateTime startedAt) {
+            int? other = null;
+
+            foreach (var pid in Game.RunningPids().Where(pid => Game.IsStoreGame(pid, game))) {
+                bool late = Game.StartTime(pid) is { } began && began < startedAt;
+                bool? asksNoAntiCheat = Game.CommandLine(pid) is { } line ? Game.AsksNoAntiCheat(line) : null;
+
+                if (!late && asksNoAntiCheat != false && Game.CanLoadInto(pid) != Game.Access.Protected) {
+                    return (pid, null, "step 2's game: " + pid + (asksNoAntiCheat == true ? ", started with " + Game.NoAntiCheat : ", command line unreadable"));
+                }
+
+                other ??= pid;
+            }
+
+            return (null, other, "");
         }
 
         const string ProtectedAdvice =

@@ -493,7 +493,65 @@ namespace HaloCEVR {
 
         public static bool IsStarterOf(string image, string folder) =>
             string.Equals(Path.GetFileName(image), "start_protected_game.exe", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(Path.GetFileName(Path.GetDirectoryName(image)), Path.GetFileName(folder.TrimEnd('\\')), StringComparison.OrdinalIgnoreCase);
+            InPackage(Path.GetDirectoryName(image) ?? "", folder);
+
+        const string StoreExeTail = @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe";
+
+        // The Xbox app copy's own game exe, of the copy installed in `folder` (never Steam's Win64 one).
+        public static bool IsStoreGameOf(string image, string folder) =>
+            image.EndsWith(StoreExeTail, StringComparison.OrdinalIgnoreCase) && InPackage(image[..^StoreExeTail.Length], folder);
+
+        public static bool IsStoreGame(int pid, GameInstall game) => ImagePath(pid) is { } image && IsStoreGameOf(image, game.Folder);
+
+        // Whether `root`, the folder a running program of the package is in, is the package installed in `folder`. Windows
+        // can show one package under more than one path (C:\Program Files\WindowsApps\<package> and a drive's own
+        // WindowsApps folder, or an XboxGames\<game>\Content folder), so it is: the same folder, or a folder named after
+        // this game's package (its family name up to the first '_', then '_'). Not just any folder with the same last name:
+        // every XboxGames install's is "Content".
+        static bool InPackage(string root, string folder) {
+            var name = Path.GetFileName(root.TrimEnd('\\'));
+            return SameFolder(root, folder) ||
+                   name.StartsWith(StoreFamily[..(StoreFamily.IndexOf('_') + 1)], StringComparison.OrdinalIgnoreCase);
+        }
+
+        // The command line a process was started with, or null when it cannot be read. Asks only for the limited
+        // query right, as ImagePath does. Windows 8.1 and later.
+        public static string? CommandLine(int pid) {
+            var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+
+            if (handle == IntPtr.Zero) {
+                return null;
+            }
+
+            try {
+                NtQueryInformationProcess(handle, 60 /* ProcessCommandLineInformation */, IntPtr.Zero, 0, out int size);
+
+                if (size <= 0 || size > 1 << 20) {
+                    return null;
+                }
+
+                var buffer = Marshal.AllocHGlobal(size);
+
+                try {
+                    if (NtQueryInformationProcess(handle, 60, buffer, size, out _) != 0) {
+                        return null;
+                    }
+
+                    // A UNICODE_STRING: its length in bytes, then (aligned) a pointer to the text, which sits in the buffer.
+                    int length = (ushort)Marshal.ReadInt16(buffer);
+                    var text = Marshal.ReadIntPtr(buffer, IntPtr.Size);
+                    return text == IntPtr.Zero ? "" : Marshal.PtrToStringUni(text, length / 2);
+                } finally {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            } finally {
+                CloseHandle(handle);
+            }
+        }
+
+        // Whether a command line asks the game to run without its anti-cheat.
+        public static bool AsksNoAntiCheat(string commandLine) =>
+            Regex.IsMatch(commandLine, @"(^|\s)" + Regex.Escape(NoAntiCheat) + @"(\s|$)", RegexOptions.IgnoreCase);
 
         public static bool IsGameImage(string image) =>
             image.EndsWith(@"\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase) ||
@@ -553,6 +611,9 @@ namespace HaloCEVR {
 
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetProcessInformation(IntPtr process, int infoClass, out uint information, int size);
+
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr information, int size, out int returned);
 
         [DllImport("ntdll.dll")]
         static extern int NtQueryObject(IntPtr handle, int infoClass, byte[] information, int size, out int returned);
