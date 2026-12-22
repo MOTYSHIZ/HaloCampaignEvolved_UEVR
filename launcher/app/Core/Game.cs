@@ -269,6 +269,35 @@ namespace HaloCEVR {
             }
         }
 
+        // Every running copy of the game, by process id. More than one can be up for a moment while the Xbox app's copy
+        // starts twice.
+        public static List<int> RunningPids() {
+            var found = new List<int>();
+
+            foreach (var process in Process.GetProcessesByName(ProcessName)) {
+                using (process) {
+                    if (ImagePath(process.Id) is { } image && IsGameImage(image)) {
+                        found.Add(process.Id);
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        // Whether this process is still running. True when that cannot be told, so a game is never reported as gone
+        // only because it could not be asked.
+        public static bool IsRunning(int pid) {
+            try {
+                using var process = Process.GetProcessById(pid);
+                return !process.HasExited;
+            } catch (ArgumentException) {
+                return false;
+            } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                return true;
+            }
+        }
+
         // The running game, matched by its image path (either store's build), or null.
         public static (int Pid, string Image)? FindRunning() {
             (int, string)? found = null;

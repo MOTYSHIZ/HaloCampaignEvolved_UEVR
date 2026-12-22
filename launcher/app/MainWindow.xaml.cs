@@ -494,7 +494,12 @@ namespace HaloCEVR {
             while (alive.Elapsed < TimeSpan.FromSeconds(40)) {
                 await Task.Delay(1000, cancel);
 
-                if (Game.FindRunning()?.Pid != pid) {
+                // Step 1's game, started with the anti-cheat, can still turn up late; it is closed, never taken for this one.
+                foreach (var other in Game.RunningPids().Where(other => other != pid)) {
+                    await CloseExtraGame(other);
+                }
+
+                if (!Game.IsRunning(pid)) {
                     m_log.Write("the game quit " + (int)alive.Elapsed.TotalSeconds + " s after it appeared");
                     throw new LauncherException(fresh
                         ? "The game closed by itself right after it started: the licence from the last start had already run out. Press Launch again; the launcher will start the game twice this time."

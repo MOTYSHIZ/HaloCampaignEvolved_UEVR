@@ -624,6 +624,7 @@ namespace HaloCEVR {
                   StoreStart.PackageFailure("Access is denied.").EndsWith("Access is denied."));
 
             Check(Game.CanLoadInto(Environment.ProcessId) == Game.Access.Open && Game.CanLoadInto(int.MaxValue - 1) == Game.Access.Unknown);
+            Check(Game.IsRunning(Environment.ProcessId) && !Game.IsRunning(int.MaxValue - 1));
         }
 
         static void BigButton() {
