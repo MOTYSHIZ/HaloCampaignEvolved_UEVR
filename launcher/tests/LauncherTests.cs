@@ -652,6 +652,18 @@ namespace HaloCEVR {
             Check(Game.IsStarterOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\"));
             Check(!Game.IsStarterOf(@"C:\Program Files\WindowsApps\Some.OtherGame_1.0_x64__abc\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
             Check(!Game.IsStarterOf(@"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\HaloCampaignEvolved.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
+            // An XboxGames install: its folder's last name is "Content", which another game's Content folder must not match.
+            Check(Game.IsStarterOf(@"E:\XboxGames\Halo- Campaign Evolved\Content\start_protected_game.exe", @"E:\XboxGames\Halo- Campaign Evolved\Content"));
+            Check(!Game.IsStarterOf(@"E:\XboxGames\Other Game\Content\start_protected_game.exe", @"E:\XboxGames\Halo- Campaign Evolved\Content"));
+            Check(Game.IsStarterOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\start_protected_game.exe", @"E:\XboxGames\Halo- Campaign Evolved\Content"));
+            // The Xbox copy's own exe only: never Steam's, never another package's.
+            const string store = @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe";
+            Check(Game.IsStoreGameOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", store));
+            Check(!Game.IsStoreGameOf(@"D:\Steam\steamapps\common\Halo Campaign Evolved\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", store));
+            Check(!Game.IsStoreGameOf(@"C:\Program Files\WindowsApps\Some.OtherGame_1.0_x64__abc\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", store));
+            // -noeac in a command line, as its own argument only.
+            Check(Game.AsksNoAntiCheat("\"C:\\x\\HaloCampaignEvolved.exe\" -noeac") && Game.AsksNoAntiCheat("x.exe -NoEAC -log") && !Game.AsksNoAntiCheat("x.exe -noeacx") && !Game.AsksNoAntiCheat("x.exe"));
+            Check(Game.CommandLine(Environment.ProcessId) is { } own && own.Contains("LauncherTests", StringComparison.OrdinalIgnoreCase) && Game.CommandLine(int.MaxValue - 1) == null);
         }
 
         // Closing step 1's game without a handle to it: the process list decides, and a refused end is watched past.
