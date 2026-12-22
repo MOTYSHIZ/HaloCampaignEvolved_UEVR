@@ -506,12 +506,14 @@ namespace HaloCEVR {
         // Whether `root`, the folder a running program of the package is in, is the package installed in `folder`. Windows
         // can show one package under more than one path (C:\Program Files\WindowsApps\<package> and a drive's own
         // WindowsApps folder, or an XboxGames\<game>\Content folder), so it is: the same folder, or a folder named after
-        // this game's package (its family name up to the first '_', then '_'). Not just any folder with the same last name:
-        // every XboxGames install's is "Content".
+        // this game's package (its family name up to the first '_', then '_'), or the folder either one is a junction to.
+        // A drive's WindowsApps\<package> folder is a junction to XboxGames\<game>\Content, and a running game reports
+        // that target as its path. Not just any folder with the same last name: every XboxGames install's is "Content".
         static bool InPackage(string root, string folder) {
             var name = Path.GetFileName(root.TrimEnd('\\'));
             return SameFolder(root, folder) ||
-                   name.StartsWith(StoreFamily[..(StoreFamily.IndexOf('_') + 1)], StringComparison.OrdinalIgnoreCase);
+                   name.StartsWith(StoreFamily[..(StoreFamily.IndexOf('_') + 1)], StringComparison.OrdinalIgnoreCase) ||
+                   SameFolder(RealFolder(root), RealFolder(folder));
         }
 
         // The command line a process was started with, or null when it cannot be read. Asks only for the limited

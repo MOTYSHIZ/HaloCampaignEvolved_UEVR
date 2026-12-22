@@ -684,6 +684,26 @@ namespace HaloCEVR {
             Check(Game.IsStoreGameOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", store));
             Check(!Game.IsStoreGameOf(@"D:\Steam\steamapps\common\Halo Campaign Evolved\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", store));
             Check(!Game.IsStoreGameOf(@"C:\Program Files\WindowsApps\Some.OtherGame_1.0_x64__abc\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", store));
+            // The package folder a junction to XboxGames\<game>\Content: the running game reports the junction's target.
+            {
+                var junctionRoot = Path.Combine(Path.GetTempPath(), "hcevr-junction-" + Guid.NewGuid().ToString("N"));
+                var content = Path.Combine(junctionRoot, "XboxGames", "Halo- Campaign Evolved", "Content");
+                var package = Path.Combine(junctionRoot, "WindowsApps", "Some.Package_1.0_x64__abc");
+                Directory.CreateDirectory(content);
+                Directory.CreateDirectory(Path.GetDirectoryName(package)!);
+                using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{package}\" \"{content}\"") { CreateNoWindow = true, UseShellExecute = false })) {
+                    mklink!.WaitForExit();
+                }
+
+                try {
+                    Check(Directory.Exists(package));
+                    Check(Game.IsStoreGameOf(content + @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", package));
+                    Check(!Game.IsStoreGameOf(Path.Combine(junctionRoot, "XboxGames", "Other Game", "Content") + @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", package));
+                } finally {
+                    Directory.Delete(package);
+                    Directory.Delete(junctionRoot, true);
+                }
+            }
             // -noeac in a command line, as its own argument only.
             Check(Game.AsksNoAntiCheat("\"C:\\x\\HaloCampaignEvolved.exe\" -noeac") && Game.AsksNoAntiCheat("x.exe -NoEAC -log") && !Game.AsksNoAntiCheat("x.exe -noeacx") && !Game.AsksNoAntiCheat("x.exe"));
             Check(Game.CommandLine(Environment.ProcessId) is { } own && own.Contains("LauncherTests", StringComparison.OrdinalIgnoreCase) && Game.CommandLine(int.MaxValue - 1) == null);
