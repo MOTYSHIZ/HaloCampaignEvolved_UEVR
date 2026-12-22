@@ -400,6 +400,44 @@ namespace HaloCEVR {
             }
         }
 
+        // After step 1 of the Xbox app copy's two starts, the anti-cheat's starter can sit on its own error window
+        // ("Unrecognized game client") for the whole session. This asks that window to close, exactly as its Exit button
+        // does, and nothing more: no process is ended, and only a starter from this game's package that was started at
+        // or after `since` is asked. The package is matched by its folder name, because Windows shows the same package
+        // under more than one path (C:\Program Files\WindowsApps and a drive's own WindowsApps folder). Returns how many
+        // windows were asked to close.
+        public static int CloseStarterWindows(GameInstall game, DateTime since) {
+            int asked = 0;
+
+            foreach (var process in Process.GetProcessesByName("start_protected_game")) {
+                using (process) {
+                    try {
+                        var image = ImagePath(process.Id);
+
+                        if (image == null || !IsStarterOf(image, game.Folder)) {
+                            continue;
+                        }
+
+                        if (process.StartTime < since || process.MainWindowHandle == IntPtr.Zero) {
+                            continue;
+                        }
+
+                        if (process.CloseMainWindow()) {
+                            asked++;
+                        }
+                    } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                        // gone, or not ours to ask: leave it
+                    }
+                }
+            }
+
+            return asked;
+        }
+
+        public static bool IsStarterOf(string image, string folder) =>
+            string.Equals(Path.GetFileName(image), "start_protected_game.exe", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Path.GetFileName(Path.GetDirectoryName(image)), Path.GetFileName(folder.TrimEnd('\\')), StringComparison.OrdinalIgnoreCase);
+
         public static bool IsGameImage(string image) =>
             image.EndsWith(@"\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase) ||
             image.EndsWith(@"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase);

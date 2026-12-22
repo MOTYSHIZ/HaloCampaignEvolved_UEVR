@@ -625,6 +625,10 @@ namespace HaloCEVR {
 
             Check(Game.CanLoadInto(Environment.ProcessId) == Game.Access.Open && Game.CanLoadInto(int.MaxValue - 1) == Game.Access.Unknown);
             Check(Game.IsRunning(Environment.ProcessId) && !Game.IsRunning(int.MaxValue - 1));
+            // The anti-cheat starter is matched by package folder name: Windows shows the same package under two paths.
+            Check(Game.IsStarterOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\"));
+            Check(!Game.IsStarterOf(@"C:\Program Files\WindowsApps\Some.OtherGame_1.0_x64__abc\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
+            Check(!Game.IsStarterOf(@"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\HaloCampaignEvolved.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
         }
 
         static void BigButton() {

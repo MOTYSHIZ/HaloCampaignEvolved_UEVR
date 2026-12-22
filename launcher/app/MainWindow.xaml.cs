@@ -454,6 +454,7 @@ namespace HaloCEVR {
             bool fresh = StoreStart.LicenceFresh(licensed, DateTime.UtcNow);
             m_log.Write("Xbox app copy: last licence " + (licensed is { } at ? at.ToString("u") : "none in the last hour") + (fresh ? ", still fresh: one start" : ": two starts"));
             var step = "";
+            DateTime? firstStart = null;
 
             if (!fresh) {
                 // The notice shows before every two-start launch until the player ticks "Don't show this again"; the
@@ -476,7 +477,7 @@ namespace HaloCEVR {
                     }
                 }
 
-                await StoreLicence(game, cancel);
+                firstStart = await StoreLicence(game, cancel);
                 step = "Step 2 of 2: ";
             }
 
@@ -507,13 +508,21 @@ namespace HaloCEVR {
                 }
             }
 
+            // Step 1's anti-cheat starter can leave its error window open behind VR; close it as its Exit button would.
+            if (firstStart is { } began) {
+                int closed = await Task.Run(() => Game.CloseStarterWindows(game, began), cancel);
+                m_log.Write("anti-cheat starter windows asked to close: " + closed);
+            }
+
             return pid;
         }
 
         // Step 1: the packaged start, until Windows reports the licence; then whatever game it brought up is closed.
-        async Task StoreLicence(GameInstall game, CancellationToken cancel) {
+        // Returns when it started, in local time, so step 1's own anti-cheat starter can be told apart later.
+        async Task<DateTime> StoreLicence(GameInstall game, CancellationToken cancel) {
             const string step = "Step 1 of 2: ";
             var since = DateTime.UtcNow;
+            var startedLocal = DateTime.Now;
             Say(step + "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here...");
             await Task.Run(() => Game.StartStoreNormally(game), cancel);
 
@@ -536,6 +545,8 @@ namespace HaloCEVR {
 
                 await Task.Delay(500, cancel);
             }
+
+            return startedLocal;
         }
 
         async Task CloseExtraGame(int pid) {
