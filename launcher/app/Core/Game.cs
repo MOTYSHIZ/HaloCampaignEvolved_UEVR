@@ -285,8 +285,8 @@ namespace HaloCEVR {
             return found;
         }
 
-        // Whether this process is still running. True when that cannot be told, so a game is never reported as gone
-        // only because it could not be asked.
+        // Whether this process is still running. When it cannot be asked (an anti-cheat can take the rights away that
+        // HasExited needs), the process list decides.
         public static bool IsRunning(int pid) {
             try {
                 using var process = Process.GetProcessById(pid);
@@ -294,9 +294,27 @@ namespace HaloCEVR {
             } catch (ArgumentException) {
                 return false;
             } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
-                return true;
+                return InProcessList(pid);
             }
         }
+
+        // Whether a process with this id is in Windows' process list. Needs no handle to the process, so it also works
+        // on a game whose anti-cheat strips the rights a handle-based wait (WaitForExit, HasExited) needs.
+        public static bool InProcessList(int pid) {
+            bool found = false;
+
+            foreach (var process in Process.GetProcesses()) {
+                using (process) {
+                    found |= process.Id == pid;
+                }
+            }
+
+            return found;
+        }
+
+        // Waits until the process is gone from the process list, or `limit` passes. False if it is still there.
+        public static Task<bool> WaitGone(int pid, TimeSpan limit, CancellationToken cancel) =>
+            WaitUntil(() => !InProcessList(pid), limit, TimeSpan.FromMilliseconds(500), cancel);
 
         // The running game, matched by its image path (either store's build), or null.
         public static (int Pid, string Image)? FindRunning() {
@@ -373,29 +391,57 @@ namespace HaloCEVR {
         }
 
         // Asks the game to close (its window), then ends it if it is still there after `grace`. False if it stays.
-        public static async Task<bool> Close(int pid, TimeSpan grace) {
-            try {
-                using var process = Process.GetProcessById(pid);
-                process.CloseMainWindow();
+        // Nothing here needs a handle to the game: a game the anti-cheat accepted can refuse the rights a handle-based
+        // wait needs, and ending it is the right anti-cheats most often refuse. So it watches the process list, and a
+        // refused end is logged and watched past, never taken as "it did not close" on the spot.
+        public static Task<bool> Close(int pid, TimeSpan grace, Action<string>? log = null, CancellationToken cancel = default) =>
+            CloseWith(() => AskToClose(pid), () => !InProcessList(pid), () => TryEnd(pid, log), grace, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(500), cancel);
 
-                if (await Exited(process, grace)) {
-                    return true;
+        // Close's steps, apart from the process they act on, so they can be tested with fakes.
+        public static async Task<bool> CloseWith(Func<bool> askToClose, Func<bool> gone, Func<bool> end, TimeSpan grace, TimeSpan afterEnd, TimeSpan poll, CancellationToken cancel) {
+            askToClose();
+
+            if (await WaitUntil(gone, grace, poll, cancel)) {
+                return true;
+            }
+
+            end(); // refused or not, what counts is whether it goes
+            return await WaitUntil(gone, afterEnd, poll, cancel);
+        }
+
+        static async Task<bool> WaitUntil(Func<bool> done, TimeSpan limit, TimeSpan poll, CancellationToken cancel) {
+            var waited = Stopwatch.StartNew();
+
+            while (!done()) {
+                if (waited.Elapsed >= limit) {
+                    return false;
                 }
 
-                process.Kill();
-                return await Exited(process, TimeSpan.FromSeconds(10));
-            } catch (ArgumentException) {
-                return true; // gone already
-            } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
-                return FindRunning()?.Pid != pid;
+                await Task.Delay(poll, cancel);
+            }
+
+            return true;
+        }
+
+        // Its main window is found by process id, so this needs no handle to the game either.
+        static bool AskToClose(int pid) {
+            try {
+                using var process = Process.GetProcessById(pid);
+                return process.CloseMainWindow();
+            } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception) {
+                return false; // gone, or no window to ask
             }
         }
 
-        static async Task<bool> Exited(Process process, TimeSpan limit) {
+        static bool TryEnd(int pid, Action<string>? log) {
             try {
-                await process.WaitForExitAsync(new CancellationTokenSource(limit).Token);
+                using var process = Process.GetProcessById(pid);
+                process.Kill();
                 return true;
-            } catch (OperationCanceledException) {
+            } catch (ArgumentException) {
+                return true; // gone already
+            } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                log?.Invoke("ending " + pid + " was refused (" + ex.Message + "); still watching for it to close");
                 return false;
             }
         }
