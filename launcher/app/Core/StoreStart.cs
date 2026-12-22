@@ -23,6 +23,12 @@ namespace HaloCEVR {
 
         const string LicensingLog = "Microsoft-Client-Licensing-Platform/Admin";
 
+        // How old the licence may be when step 2 starts. Step 2's game checks it about 2 to 2.5 minutes later, and a licence
+        // about 3 minutes old by then has worked while 7 did not. Normally step 2 starts within about 20 s of the licence.
+        public static readonly TimeSpan LicenceUsableFor = TimeSpan.FromSeconds(60);
+
+        public static bool LicenceUsableForStepTwo(DateTime licensedUtc, DateTime nowUtc) => nowUtc - licensedUtc < LicenceUsableFor;
+
         public static bool LicenceFresh(DateTime? licensedUtc, DateTime nowUtc) =>
             licensedUtc is { } at && nowUtc - at >= TimeSpan.FromSeconds(-5) && nowUtc - at < LicenceFreshFor;
 

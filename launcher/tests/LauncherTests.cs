@@ -631,6 +631,7 @@ namespace HaloCEVR {
             var now = new DateTime(2026, 12, 20, 21, 0, 0, DateTimeKind.Utc);
             Check(StoreStart.LicenceFresh(now.AddSeconds(-30), now) && !StoreStart.LicenceFresh(now.AddSeconds(-60), now) && !StoreStart.LicenceFresh(null, now));
             Check(!StoreStart.LicenceFresh(now.AddMinutes(5), now)); // a clock that disagrees is not a fresh licence
+            Check(StoreStart.LicenceUsableForStepTwo(now.AddSeconds(-20), now) && !StoreStart.LicenceUsableForStepTwo(now.AddSeconds(-90), now));
 
             var script = StoreStart.PackageScript(Game.StoreFamily, "AppHaloCampaignEvolvedShipping", @"D:\Games\Bob's Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe");
             Check(script.Contains(@"-Command 'D:\Games\Bob''s Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe'") && script.Contains("-Args '-noeac'") &&
