@@ -512,8 +512,10 @@ namespace HaloCEVR {
             Say(step + "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here...");
             await Task.Run(() => Game.StartStoreNormally(game), cancel);
 
-            if (!await StoreStart.WaitForLicence(since, TimeSpan.FromMinutes(2), cancel)) {
-                throw new LauncherException("Windows did not report a licence for the game within 2 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again.");
+            // The packaged start itself is slow: the licence arrived 2 min 7 s after it on a test PC, so 2 minutes was
+            // too tight. The licence's short life counts from when it is installed, so waiting longer here costs nothing.
+            if (!await StoreStart.WaitForLicence(since, TimeSpan.FromMinutes(4), cancel)) {
+                throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again.");
             }
 
             m_log.Write("licence installed");
