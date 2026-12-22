@@ -593,6 +593,42 @@ namespace HaloCEVR {
             Check(LauncherSettings.Load(root) is { Game: "", GameFolders.Length: 0, KeepProfileFor: "" });
             Put(Path.Combine(root, "HaloCEVRLauncher.settings.json"), "{\"GameFolders\":[null,\"C:\\\\Halo\",\" \"]}");
             Check(LauncherSettings.Load(root).GameFolders.SequenceEqual(new[] { @"C:\Halo" }));
+
+            // The two-start notice shows until the player hides it, and stays hidden across a restart.
+            Check(!LauncherSettings.Load(root).HideStoreTwoStarts && !new LauncherSettings().HideStoreTwoStarts);
+            new LauncherSettings { HideStoreTwoStarts = true }.Save(root);
+            Check(LauncherSettings.Load(root).HideStoreTwoStarts);
+            new LauncherSettings { HideStoreTwoStarts = false }.Save(root);
+            Check(!LauncherSettings.Load(root).HideStoreTwoStarts);
+        }
+
+        static void StoreStarts() {
+            static string Event(int id, string time, string name, string package) =>
+                $"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>{id}</EventID><TimeCreated SystemTime='{time}'/></System>" +
+                $"<EventData><Data Name='{name}'>{package}</Data><Data Name='UserId'>NULL</Data></EventData></Event>\r\n";
+            var events = Event(117, "2026-12-20T20:45:42.9527707Z", "PackageName", Game.StoreFamily) +
+                         Event(116, "2026-12-20T20:45:42.2833844Z", "PackageName", Game.StoreFamily.ToLowerInvariant()) +
+                         Event(117, "2026-12-20T21:00:00Z", "PackageName", "Some.OtherGame_8wekyb3d8bbwe");
+            var times = StoreStart.LicenceTimes(events, Game.StoreFamily);
+            Check(times.Count == 2 && times.Max() == new DateTime(2026, 12, 20, 20, 45, 42, DateTimeKind.Utc).AddTicks(9527707) && times.All(t => t.Kind == DateTimeKind.Utc));
+            Check(StoreStart.LicenceTimes("not xml <", Game.StoreFamily).Count == 0 && StoreStart.LicenceTimes("", Game.StoreFamily).Count == 0);
+
+            var now = new DateTime(2026, 12, 20, 21, 0, 0, DateTimeKind.Utc);
+            Check(StoreStart.LicenceFresh(now.AddSeconds(-30), now) && !StoreStart.LicenceFresh(now.AddSeconds(-60), now) && !StoreStart.LicenceFresh(null, now));
+            Check(!StoreStart.LicenceFresh(now.AddMinutes(5), now)); // a clock that disagrees is not a fresh licence
+
+            var script = StoreStart.PackageScript(Game.StoreFamily, "AppHaloCampaignEvolvedShipping", @"D:\Games\Bob's Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe");
+            Check(script.Contains(@"-Command 'D:\Games\Bob''s Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe'") && script.Contains("-Args '-noeac'") &&
+                  script.Contains("-PackageFamilyName 'Microsoft.198377053870B_8wekyb3d8bbwe'") && script.Contains("exit 1"));
+            Check(StoreStart.PackageFailure("The term 'Invoke-CommandInDesktopPackage' is not recognized as the name of a cmdlet").Contains("1809") &&
+                  StoreStart.PackageFailure("Access is denied.").EndsWith("Access is denied."));
+
+            Check(Game.CanLoadInto(Environment.ProcessId) == Game.Access.Open && Game.CanLoadInto(int.MaxValue - 1) == Game.Access.Unknown);
+            Check(Game.IsRunning(Environment.ProcessId) && !Game.IsRunning(int.MaxValue - 1));
+            // The anti-cheat starter is matched by package folder name: Windows shows the same package under two paths.
+            Check(Game.IsStarterOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\"));
+            Check(!Game.IsStarterOf(@"C:\Program Files\WindowsApps\Some.OtherGame_1.0_x64__abc\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
+            Check(!Game.IsStarterOf(@"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\HaloCampaignEvolved.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
         }
 
         static void BigButton() {
@@ -778,6 +814,7 @@ namespace HaloCEVR {
                 Paths();
                 Lists();
                 ReleaseLists();
+                StoreStarts();
                 BigButton();
                 ReportCleanUp();
 

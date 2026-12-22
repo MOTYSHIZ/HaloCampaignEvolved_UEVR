@@ -7,6 +7,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace HaloCEVR {
@@ -184,22 +186,25 @@ namespace HaloCEVR {
             return match.Success ? match.Groups[1].Value : StoreAppIdFallback;
         }
 
-        // Steam: its exe, with Steam running; Steam's own route goes through the anti-cheat's launcher. Store: packaged
-        // activation, the route the Start menu uses; a packaged game started from its exe would have no package identity,
-        // so no licence. Its argument goes to the package's launch helper, which should pass it on to the game. Any other
-        // copy: its exe.
+        // Steam: its exe, with Steam running; Steam's own route goes through the anti-cheat's launcher. Any other copy: its
+        // exe. The Xbox app's copy has its own two steps (StoreStart and MainWindow.LaunchStore).
         public static void Start(GameInstall game) {
-            if (game.Route != Route.Store) {
-                if (game.Route == Route.Steam) {
-                    WaitForSteam();
-                }
-
-                StartExe(game);
-                return;
+            if (game.Route == Route.Store) {
+                throw new InvalidOperationException("The Xbox app's copy starts through StoreStart.");
             }
 
+            if (game.Route == Route.Steam) {
+                WaitForSteam();
+            }
+
+            StartExe(game);
+        }
+
+        // The Xbox app's copy, the way the Start menu starts it: packaged activation, which reaches the anti-cheat's starter
+        // and so starts the game WITH the anti-cheat. Used only to have Windows put a fresh licence on the PC.
+        public static void StartStoreNormally(GameInstall game) {
             var manager = (IApplicationActivationManager)new ApplicationActivationManager();
-            int result = manager.ActivateApplication(game.Aumid!, NoAntiCheat, 0, out _);
+            int result = manager.ActivateApplication(game.Aumid!, null, 0, out _);
             Marshal.ReleaseComObject(manager);
 
             if (result < 0) {
@@ -264,6 +269,35 @@ namespace HaloCEVR {
             }
         }
 
+        // Every running copy of the game, by process id. More than one can be up for a moment while the Xbox app's copy
+        // starts twice.
+        public static List<int> RunningPids() {
+            var found = new List<int>();
+
+            foreach (var process in Process.GetProcessesByName(ProcessName)) {
+                using (process) {
+                    if (ImagePath(process.Id) is { } image && IsGameImage(image)) {
+                        found.Add(process.Id);
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        // Whether this process is still running. True when that cannot be told, so a game is never reported as gone
+        // only because it could not be asked.
+        public static bool IsRunning(int pid) {
+            try {
+                using var process = Process.GetProcessById(pid);
+                return !process.HasExited;
+            } catch (ArgumentException) {
+                return false;
+            } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                return true;
+            }
+        }
+
         // The running game, matched by its image path (either store's build), or null.
         public static (int Pid, string Image)? FindRunning() {
             (int, string)? found = null;
@@ -289,6 +323,131 @@ namespace HaloCEVR {
                 return null; // gone, or not ours to ask
             }
         }
+
+        // Whether UEVR can be loaded into the game. Protected: it opens, but without the rights to load anything (the
+        // anti-cheat takes them away), or Windows runs it as a protected process. Elevated: it runs as administrator and
+        // this program does not, so it does not open at all. Asks only for rights; changes nothing in the game.
+        public enum Access { Open, Protected, Elevated, Unknown }
+
+        public static Access CanLoadInto(int pid) {
+            const int load = 0x0002 /* CREATE_THREAD */ | 0x0008 /* VM_OPERATION */ | 0x0020 /* VM_WRITE */ | 0x1000 /* QUERY_LIMITED_INFORMATION */;
+            var handle = OpenProcess(load, false, pid);
+
+            if (handle == IntPtr.Zero) {
+                return Marshal.GetLastWin32Error() == 5 && IsElevated(pid) == true && IsElevated(Environment.ProcessId) == false ? Access.Elevated : Access.Unknown;
+            }
+
+            try {
+                if (GetProcessInformation(handle, 7 /* ProcessProtectionLevelInfo */, out uint level, 4) && level != 0xFFFFFFFE /* PROTECTION_LEVEL_NONE */) {
+                    return Access.Protected;
+                }
+
+                var basic = new byte[56]; // PUBLIC_OBJECT_BASIC_INFORMATION: Attributes, then GrantedAccess
+                return NtQueryObject(handle, 0 /* ObjectBasicInformation */, basic, basic.Length, out _) == 0 && (BitConverter.ToInt32(basic, 4) & load) != load
+                    ? Access.Protected : Access.Open;
+            } finally {
+                CloseHandle(handle);
+            }
+        }
+
+        static bool? IsElevated(int pid) {
+            var process = OpenProcess(0x1000, false, pid);
+
+            if (process == IntPtr.Zero) {
+                return null;
+            }
+
+            try {
+                if (!OpenProcessToken(process, 0x0008 /* TOKEN_QUERY */, out var token)) {
+                    return null;
+                }
+
+                try {
+                    return GetTokenInformation(token, 20 /* TokenElevation */, out int elevated, 4, out _) ? elevated != 0 : null;
+                } finally {
+                    CloseHandle(token);
+                }
+            } finally {
+                CloseHandle(process);
+            }
+        }
+
+        // Asks the game to close (its window), then ends it if it is still there after `grace`. False if it stays.
+        public static async Task<bool> Close(int pid, TimeSpan grace) {
+            try {
+                using var process = Process.GetProcessById(pid);
+                process.CloseMainWindow();
+
+                if (await Exited(process, grace)) {
+                    return true;
+                }
+
+                process.Kill();
+                return await Exited(process, TimeSpan.FromSeconds(10));
+            } catch (ArgumentException) {
+                return true; // gone already
+            } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                return FindRunning()?.Pid != pid;
+            }
+        }
+
+        static async Task<bool> Exited(Process process, TimeSpan limit) {
+            try {
+                await process.WaitForExitAsync(new CancellationTokenSource(limit).Token);
+                return true;
+            } catch (OperationCanceledException) {
+                return false;
+            }
+        }
+
+        // After step 1 of the Xbox app copy's two starts, the anti-cheat's starter can sit on its own error window
+        // ("Unrecognized game client") for the whole session. This asks that window to close, exactly as its Exit button
+        // does, and nothing more: no process is ended, and only a starter from this game's package that was started at
+        // or after `since` is asked. The package is matched by its folder name, because Windows shows the same package
+        // under more than one path (C:\Program Files\WindowsApps and a drive's own WindowsApps folder).
+        // Returns a log line for each starter it finds, once per starter, so a run that leaves the window open says why.
+        public static List<string> CloseStarterWindows(GameInstall game, DateTime since) {
+            var said = new List<string>();
+
+            foreach (var process in Process.GetProcessesByName("start_protected_game")) {
+                using (process) {
+                    if (s_starterSeen.Contains(process.Id)) {
+                        continue;
+                    }
+
+                    string? outcome;
+
+                    try {
+                        var image = ImagePath(process.Id);
+                        outcome = image == null ? "its path could not be read"
+                            : !IsStarterOf(image, game.Folder) ? null // another game's: not ours to mention
+                            : process.StartTime < since ? "it started before the first start"
+                            : process.MainWindowHandle == IntPtr.Zero ? "no window yet"
+                            : process.CloseMainWindow() ? "asked its window to close"
+                            : "its window did not take the close request";
+                    } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                        outcome = "gone, or not ours to ask (" + ex.Message + ")";
+                    }
+
+                    // "No window yet" is asked again next time; anything else is settled for this starter.
+                    if (outcome != "no window yet") {
+                        s_starterSeen.Add(process.Id);
+                    }
+
+                    if (outcome != null && outcome != "no window yet") {
+                        said.Add("anti-cheat starter " + process.Id + ": " + outcome);
+                    }
+                }
+            }
+
+            return said;
+        }
+
+        static readonly HashSet<int> s_starterSeen = new();
+
+        public static bool IsStarterOf(string image, string folder) =>
+            string.Equals(Path.GetFileName(image), "start_protected_game.exe", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Path.GetFileName(Path.GetDirectoryName(image)), Path.GetFileName(folder.TrimEnd('\\')), StringComparison.OrdinalIgnoreCase);
 
         public static bool IsGameImage(string image) =>
             image.EndsWith(@"\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", StringComparison.OrdinalIgnoreCase) ||
@@ -345,6 +504,18 @@ namespace HaloCEVR {
 
         [DllImport("user32.dll")]
         static extern bool SetForegroundWindow(IntPtr window);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetProcessInformation(IntPtr process, int infoClass, out uint information, int size);
+
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryObject(IntPtr handle, int infoClass, byte[] information, int size, out int returned);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetTokenInformation(IntPtr token, int infoClass, out int information, int size, out int returned);
 
         [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IApplicationActivationManager {

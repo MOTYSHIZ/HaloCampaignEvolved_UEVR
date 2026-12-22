@@ -38,6 +38,7 @@ namespace HaloCEVR {
         public string[] GameFolders { get; set; } = Array.Empty<string>(); // copies the player added with Browse
         public bool WaitForMenu { get; set; }           // enter VR from the main menu instead of at launch
         public string KeepProfileFor { get; set; } = ""; // the mod manifest the player chose to keep a different profile over
+        public bool HideStoreTwoStarts { get; set; }    // "Don't show this again" on the Xbox app copy's two-start notice
 
         public double Width { get; set; }                // the window as it was closed; 0 for none yet
         public double Height { get; set; }

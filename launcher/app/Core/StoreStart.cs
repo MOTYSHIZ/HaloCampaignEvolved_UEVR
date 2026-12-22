@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Xml.Linq;
+
+namespace HaloCEVR {
+    // Starting the Xbox app's copy without the anti-cheat. Its packaged start only reaches the anti-cheat's starter, which
+    // ignores -noeac, so the game's own exe is started with -noeac inside its package instead. That start finds a licence
+    // only for a few minutes after a normal packaged start has put one on the PC (about 3 minutes worked; 7 and 28 did
+    // not, "no applicable licenses", and the game quit about 20 seconds in). So a normal start goes first unless one did
+    // just now. Nothing here touches the anti-cheat or any game file.
+    static class StoreStart {
+        // How old a licence may be for step 1 to be skipped. The start without the anti-cheat takes about 2 more minutes
+        // before the game checks it, and a licence about 3 minutes old has worked while 7 did not.
+        public static readonly TimeSpan LicenceFreshFor = TimeSpan.FromSeconds(45);
+
+        const string LicensingLog = "Microsoft-Client-Licensing-Platform/Admin";
+
+        public static bool LicenceFresh(DateTime? licensedUtc, DateTime nowUtc) =>
+            licensedUtc is { } at && nowUtc - at >= TimeSpan.FromSeconds(-5) && nowUtc - at < LicenceFreshFor;
+
+        // The newest "Application license successfully installed" (116) or "Lease successfully installed" (117) for this
+        // package in the last hour, from Windows' licensing log. Null when there is none or the log cannot be read.
+        public static DateTime? LastLicenceUtc() {
+            var query = "*[System[(EventID=116 or EventID=117) and TimeCreated[timediff(@SystemTime) <= 3600000]]]";
+            // The query covers every package, and a licence sync can write events for many apps at once, so it reads far
+            // more than the handful this game writes.
+            var text = RunWevtutil("qe", LicensingLog, "/q:" + query, "/c:500", "/rd:true", "/f:xml");
+            return text == null ? null : LicenceTimes(text, Game.StoreFamily).Cast<DateTime?>().Max();
+        }
+
+        // Times of the licence events for `family` in wevtutil's output: <Event> elements one after another, with no root.
+        public static List<DateTime> LicenceTimes(string events, string family) {
+            var found = new List<DateTime>();
+
+            try {
+                var root = XElement.Parse("<Events>" + events + "</Events>");
+
+                foreach (var each in root.Elements()) {
+                    var data = each.Descendants().Where(e => e.Name.LocalName == "Data").ToList();
+                    var package = data.FirstOrDefault(d => (string?)d.Attribute("Name") is "PackageName" or "Package")?.Value ?? "";
+                    var created = each.Descendants().FirstOrDefault(e => e.Name.LocalName == "TimeCreated")?.Attribute("SystemTime")?.Value;
+
+                    if (package.Equals(family, StringComparison.OrdinalIgnoreCase) && created != null &&
+                        DateTime.TryParse(created, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at)) {
+                        found.Add(at);
+                    }
+                }
+            } catch (System.Xml.XmlException) {
+                // an answer that is not events: no licence known
+            }
+
+            return found;
+        }
+
+        static string? RunWevtutil(params string[] arguments) {
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wevtutil.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+            };
+
+            foreach (var argument in arguments) {
+                info.ArgumentList.Add(argument);
+            }
+
+            try {
+                using var process = Process.Start(info)!;
+                var output = process.StandardOutput.ReadToEndAsync();
+                _ = process.StandardError.ReadToEndAsync();
+
+                if (!process.WaitForExit(10000)) {
+                    process.Kill();
+                    return null;
+                }
+
+                return process.ExitCode == 0 ? output.Result : null;
+            } catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) {
+                return null;
+            }
+        }
+
+        // The PowerShell that starts the game's exe with -noeac inside its package. Invoke-CommandInDesktopPackage is
+        // Windows' own cmdlet (Appx module, Windows 10 1809 and later). Every value goes in as a single-quoted literal.
+        public static string PackageScript(string family, string appId, string exe) {
+            static string Literal(string value) => "'" + value.Replace("'", "''") + "'";
+            return "$ErrorActionPreference = 'Stop'\n" +
+                   "try {\n" +
+                   $"    Invoke-CommandInDesktopPackage -PackageFamilyName {Literal(family)} -AppId {Literal(appId)} -Command {Literal(exe)} -Args {Literal(Game.NoAntiCheat)}\n" +
+                   "} catch {\n" +
+                   "    [Console]::Error.WriteLine($_.Exception.Message)\n" +
+                   "    exit 1\n" +
+                   "}\n";
+        }
+
+        // Starts it, and returns the PowerShell process, whose exit code says whether Windows took the command. The game
+        // itself takes about 2 minutes to appear after that.
+        public static Process StartInPackage(GameInstall game) {
+            var parts = game.Aumid?.Split('!') ?? Array.Empty<string>();
+            var appId = parts.Length == 2 ? parts[1] : "";
+
+            if (appId.Length == 0) {
+                throw new LauncherException("The Xbox app's copy of the game has no app id, so it cannot be started without the anti-cheat.");
+            }
+
+            var script = PackageScript(Game.StoreFamily, appId, game.Exe);
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            info.ArgumentList.Add("-EncodedCommand");
+            info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+
+            try {
+                return Process.Start(info)!;
+            } catch (Win32Exception ex) {
+                throw new LauncherException("Windows PowerShell could not be started, so the Xbox app's copy cannot be started without the anti-cheat: " + ex.Message, false, ex);
+            }
+        }
+
+        // What a failed Invoke-CommandInDesktopPackage said, in the player's words.
+        public static string PackageFailure(string said) {
+            if (said.Contains("Invoke-CommandInDesktopPackage", StringComparison.OrdinalIgnoreCase) &&
+                (said.Contains("not recognized", StringComparison.OrdinalIgnoreCase) || said.Contains("CommandNotFound", StringComparison.OrdinalIgnoreCase))) {
+                return "This version of Windows does not have the command the launcher uses to start the Xbox app's copy without its anti-cheat (Invoke-CommandInDesktopPackage, Windows 10 version 1809 or later).";
+            }
+
+            return "Windows could not start the Xbox app's copy without its anti-cheat" + (said.Length > 0 ? ": " + said : ".");
+        }
+
+        // Waits for a licence event newer than `since`. True when one came.
+        public static async Task<bool> WaitForLicence(DateTime sinceUtc, TimeSpan limit, CancellationToken cancel) {
+            var waited = Stopwatch.StartNew();
+
+            while (waited.Elapsed < limit) {
+                if (await Task.Run(LastLicenceUtc, cancel) is { } at && at >= sinceUtc.AddSeconds(-2)) {
+                    return true;
+                }
+
+                await Task.Delay(1000, cancel);
+            }
+
+            return false;
+        }
+    }
+}

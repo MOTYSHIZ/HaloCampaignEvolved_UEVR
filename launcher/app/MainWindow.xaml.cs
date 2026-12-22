@@ -286,7 +286,7 @@ namespace HaloCEVR {
             m_launch.IsEnabled = m_action != MainAction.None;
             m_quitGame.Visibility = running && !vr && m_busy.Length == 0 ? Visibility.Visible : Visibility.Collapsed; // in VR the big button does it
             m_gameBox.IsEnabled = m_browse.IsEnabled = m_detect.IsEnabled = m_busy.Length == 0 && !running && !m_restart;
-            m_waitForMenu.IsEnabled = m_busy.Length == 0;
+            m_waitForMenu.IsEnabled = m_storeNotice.IsEnabled = m_busy.Length == 0;
 
             // Files can only be replaced while nothing uses them. A damaged copy can still be repaired by an update.
             bool still = m_busy.Length == 0 && !running && !m_restart;
@@ -390,10 +390,20 @@ namespace HaloCEVR {
             m_cancel = new CancellationTokenSource();
             m_cancelLaunch.Visibility = Visibility.Visible;
             m_log.Write("starting the game: " + game);
-            Say($"Starting Halo: Campaign Evolved ({game.Label})...");
-            await Task.Run(() => Game.Start(game));
+            int pid;
 
-            int pid = await WaitForGame(game, m_cancel.Token);
+            if (game.Route == Route.Store) {
+                if (await LaunchStore(game, m_cancel.Token) is not int started) {
+                    return; // the player said no to the two starts
+                }
+
+                pid = started;
+            } else {
+                Say($"Starting Halo: Campaign Evolved ({game.Label})...");
+                await Task.Run(() => Game.Start(game));
+                pid = await WaitForGame(game, m_cancel.Token);
+            }
+
             m_log.Write("game process: " + pid);
             m_cancelLaunch.Visibility = Visibility.Collapsed;
             Refresh(); // knows about the game before anything is said about it
@@ -421,14 +431,245 @@ namespace HaloCEVR {
 
         void CancelLaunch_Click(object sender, RoutedEventArgs e) => m_cancel?.Cancel();
 
+        // ------------------------------------------------------------------------------- the Xbox app's copy (Store)
+
+        const string StoreTwoStartsHeading = "The game will start twice";
+
+        const string StoreTwoStartsHide = "Don't show this again";
+
+        const string StoreTwoStartsText =
+            "This happens only with the Xbox app / Game Pass copy of the game.\n\n" +
+            "The launcher starts the game once, closes it, then starts it again:\n" +
+            "\u2022  The first start picks up the game's licence from Windows.\n" +
+            "\u2022  The second start runs the game without its anti-cheat, so VR can attach to it.\n\n" +
+            "If the first start shows an anti-cheat error, or closes by itself, that is expected.\n\n" +
+            "It can take a few minutes. The launcher shows each step here as it goes. VR comes on about 40 seconds after the second start is up: stay at the title screen or main menu until then.";
+
+        // Its packaged start always runs the anti-cheat, which keeps VR out, and its exe started with -noeac inside its
+        // package finds a licence only for a few minutes after a packaged start. So: a packaged start first unless Windows
+        // put a licence on the PC in the last 45 seconds, then the exe with -noeac. One attempt; a failure stops with a message.
+        // Returns once that game has kept running for 40 seconds (WatchStoreGame). Null when the player declined the two starts.
+        async Task<int?> LaunchStore(GameInstall game, CancellationToken cancel) {
+            var licensed = await Task.Run(StoreStart.LastLicenceUtc, cancel);
+            bool fresh = StoreStart.LicenceFresh(licensed, DateTime.UtcNow);
+            m_log.Write("Xbox app copy: last licence " + (licensed is { } at ? at.ToString("u") : "none in the last hour") + (fresh ? ", still fresh: one start" : ": two starts"));
+            var step = "";
+            DateTime? firstStart = null;
+
+            // The notice shows before every two-start launch until the player ticks "Don't show this again"; the
+            // launcher's own tick box under Launch brings it back. The step lines below show every time either way.
+            if (!fresh && !m_settings.HideStoreTwoStarts) {
+                bool hide = false;
+                int choice = PromptDialog.Show(this, StoreTwoStartsHeading, StoreTwoStartsText, new[] { "Start the game", "Cancel" }, StoreTwoStartsHide, ref hide);
+
+                if (hide) {
+                    m_settings.HideStoreTwoStarts = true;
+                    m_settings.Save(Folder);
+                    m_log.Write("the player hid the two-start notice");
+                    StoreNoticeBox();
+                }
+
+                if (choice != 0) {
+                    m_log.Write("the player cancelled the two starts");
+                    Say("Not started.");
+                    return null;
+                }
+            }
+
+            var asked = DateTime.Now;
+            Process? shell = null;
+
+            try {
+                if (!fresh) {
+                    firstStart = await StoreLicence(game, cancel);
+                    step = "Step 2 of 2: ";
+                }
+
+                Say(step + "starting the game without its anti-cheat. Windows can take up to 2 minutes to bring it up...");
+                var startedAt = DateTime.Now;
+                shell = await Task.Run(() => StoreStart.StartInPackage(game), cancel);
+                var said = shell.StandardError.ReadToEndAsync();
+                _ = shell.StandardOutput.ReadToEndAsync();
+                int pid = await WaitForStoreGame(shell, said, startedAt, cancel);
+                Say(step + "the game is up. VR comes on in about 40 seconds, once the launcher has checked that it keeps running. Stay at the title screen or main menu until then.");
+                await WatchStoreGame(pid, fresh, game, firstStart, cancel);
+                return pid;
+            } catch (OperationCanceledException) {
+                try {
+                    if (shell is { HasExited: false }) {
+                        shell.Kill();
+                    }
+                } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                    // gone already
+                }
+
+                _ = CloseAfterCancel(asked);
+                throw;
+            } finally {
+                shell?.Dispose();
+            }
+        }
+
+        // Cancel cannot stop a start Windows is already working on: the game would still come up a minute or two later,
+        // without VR. So the first game that starts after Launch was pressed, within 4 minutes, is closed, and the status
+        // line says so first. Pressing anything that starts work in the launcher ends this.
+        async Task CloseAfterCancel(DateTime since) {
+            m_log.Write("launch stopped: a game Windows was already starting is closed if it turns up");
+            await Task.Delay(500);
+
+            if (m_busy.Length == 0) {
+                Say("Stopped. Windows may still bring the game up in the next few minutes; if it does, the launcher closes it.");
+            }
+
+            var waited = Stopwatch.StartNew();
+
+            while (waited.Elapsed < TimeSpan.FromMinutes(4)) {
+                await Task.Delay(1000);
+
+                if (m_busy.Length > 0) {
+                    return; // a new launch, or anything else, takes over from here
+                }
+
+                foreach (var other in Game.RunningPids()) {
+                    if (Game.StartTime(other) is { } began && began >= since) {
+                        m_log.Write("closing the game that came up after Cancel: " + other);
+                        bool closed = await Game.Close(other, TimeSpan.FromSeconds(10));
+                        Say(closed ? "Stopped. The game that was already starting has been closed." : "Stopped, but the game that was already starting did not close. End HaloCampaignEvolved.exe in Task Manager.");
+                        return;
+                    }
+                }
+            }
+        }
+
+        static string StoreQuitAdvice(bool fresh) => fresh
+            ? "The game closed by itself right after it started: the licence from the last start had already run out. Press Launch again; the launcher will start the game twice this time."
+            : "The game closed by itself right after it started, so the licence from the first start was not enough. Press Launch to try once more. If it keeps happening, start the game from the Xbox app once to check that it runs.";
+
+        // The Xbox app copy's game, for its first 40 seconds, BEFORE VR goes in. Two reasons, and both are why VR waits:
+        // - Without a licence the game quits about 20 seconds in. Injecting into it first would only hide why it quit.
+        // - VR going in later on this copy is what has been tested: every run so far injected after this check, at or
+        //   near the main menu. Going in while the game is still starting is the riskier time (the launcher's own advice
+        //   for a game that closes while starting is "Wait for the main menu"), and it has not been tried on this copy.
+        //   Keep this wait unless runs on this copy show earlier injection is just as reliable.
+        // Meanwhile it closes step 1's game if it turns up late (never this one) and asks step 1's anti-cheat starter to
+        // close its leftover error window, as its Exit button would.
+        async Task WatchStoreGame(int pid, bool fresh, GameInstall game, DateTime? firstStart, CancellationToken cancel) {
+            var alive = Stopwatch.StartNew();
+
+            while (alive.Elapsed < TimeSpan.FromSeconds(40)) {
+                await Task.Delay(1000, cancel);
+
+                foreach (var other in Game.RunningPids().Where(other => other != pid)) {
+                    await CloseExtraGame(other);
+                }
+
+                if (firstStart is { } began) {
+                    foreach (var line in Game.CloseStarterWindows(game, began)) {
+                        m_log.Write(line);
+                    }
+                }
+
+                if (!Game.IsRunning(pid)) {
+                    m_log.Write("the game quit " + (int)alive.Elapsed.TotalSeconds + " s after it appeared");
+                    throw new LauncherException(StoreQuitAdvice(fresh));
+                }
+            }
+        }
+
+        // Step 1: the packaged start, until Windows reports the licence; then whatever game it brought up is closed.
+        // Returns when it started, in local time, so step 1's own anti-cheat starter can be told apart later.
+        async Task<DateTime> StoreLicence(GameInstall game, CancellationToken cancel) {
+            const string step = "Step 1 of 2: ";
+            var since = DateTime.UtcNow;
+            var startedLocal = DateTime.Now;
+            Say(step + "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here...");
+            await Task.Run(() => Game.StartStoreNormally(game), cancel);
+
+            // The packaged start itself is slow: the licence arrived 2 min 7 s after it on a test PC, so 2 minutes was
+            // too tight. The licence's short life counts from when it is installed, so waiting longer here costs nothing.
+            if (!await StoreStart.WaitForLicence(since, TimeSpan.FromMinutes(4), cancel)) {
+                throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again.");
+            }
+
+            m_log.Write("licence installed");
+            Say(step + "licence picked up. Closing that start of the game...");
+            var waited = Stopwatch.StartNew();
+
+            // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it.
+            while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
+                if (Game.FindRunning() is { } first) {
+                    await CloseExtraGame(first.Pid);
+                    break;
+                }
+
+                await Task.Delay(500, cancel);
+            }
+
+            return startedLocal;
+        }
+
+        async Task CloseExtraGame(int pid) {
+            m_log.Write("closing the game the anti-cheat started: " + pid);
+
+            if (!await Game.Close(pid, TimeSpan.FromSeconds(10))) {
+                throw new LauncherException("The game from the first start did not close. End HaloCampaignEvolved.exe in Task Manager, then press Launch again.");
+            }
+        }
+
+        // Step 2's game: started after `startedAt` and open to UEVR. A game with the anti-cheat that turns up late from
+        // step 1 is closed, not taken.
+        async Task<int> WaitForStoreGame(Process shell, Task<string> said, DateTime startedAt, CancellationToken cancel) {
+            var waited = Stopwatch.StartNew();
+
+            while (waited.Elapsed < TimeSpan.FromMinutes(4)) {
+                if (shell.HasExited && shell.ExitCode != 0) {
+                    var why = (await said).Trim();
+                    m_log.Write("Invoke-CommandInDesktopPackage failed: " + why);
+                    throw new LauncherException(StoreStart.PackageFailure(why));
+                }
+
+                if (await Task.Run(Game.FindRunning, cancel) is { } running) {
+                    bool late = Game.StartTime(running.Pid) is { } began && began < startedAt;
+
+                    if (!late && await Task.Run(() => Game.CanLoadInto(running.Pid), cancel) != Game.Access.Protected) {
+                        return running.Pid;
+                    }
+
+                    await CloseExtraGame(running.Pid);
+                }
+
+                await Task.Delay(500, cancel);
+            }
+
+            throw new LauncherException("The game did not appear within 4 minutes of starting it without its anti-cheat. Press Launch to try again.");
+        }
+
+        const string ProtectedAdvice =
+            "Halo: Campaign Evolved is running with its anti-cheat, which keeps VR out. Close the game, then start it with Launch here: " +
+            "the launcher starts it without the anti-cheat. Starting it from Steam, the Xbox app or the Start menu turns the anti-cheat on.";
+
+        const string AdminAdvice = "The game runs as administrator, and the launcher does not. Close the game and start it normally.";
+
         async Task EnterVr(int pid) {
             Say("Entering VR...");
+            var access = await Task.Run(() => Game.CanLoadInto(pid));
+            m_log.Write("access to the game: " + access);
+
+            if (access == Game.Access.Protected) {
+                throw new LauncherException(ProtectedAdvice);
+            }
+
+            if (access == Game.Access.Elevated) {
+                throw new LauncherException(AdminAdvice);
+            }
+
             ConfigFile.Set(ConfigPath, "Frontend_RequestedRuntime", "openxr_loader.dll");
 
             try {
                 await Injection.Run(m_package!, pid, m_log.Write);
             } catch (LauncherException ex) when (ex.Message.Contains("(5)")) { // access denied, by its number: the words are in Windows' language
-                throw new LauncherException(ex.Message + "\n\nIf the game runs as administrator, close it and start it normally.", false, ex);
+                bool shielded = await Task.Run(() => Game.CanLoadInto(pid)) == Game.Access.Protected;
+                throw new LauncherException(ex.Message + "\n\n" + (shielded ? ProtectedAdvice : "If the game runs as administrator, close it and start it normally."), false, ex);
             }
 
             m_vrPid = pid;
@@ -495,6 +736,17 @@ namespace HaloCEVR {
             m_settings.Save(Folder);
         }
 
+        // Only the Xbox app's copy starts twice, so only its players see the box that brings the notice back.
+        void StoreNoticeBox() {
+            m_storeNotice.IsChecked = !m_settings.HideStoreTwoStarts;
+            m_storeNotice.Visibility = Chosen?.Route == Route.Store ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void StoreNotice_Click(object sender, RoutedEventArgs e) {
+            m_settings.HideStoreTwoStarts = m_storeNotice.IsChecked != true;
+            m_settings.Save(Folder);
+        }
+
         // ---------------------------------------------------------------------------------------- game installations
 
         void FindGames(string choose) {
@@ -514,6 +766,7 @@ namespace HaloCEVR {
 
         void Game_SelectionChanged(object sender, SelectionChangedEventArgs e) {
             GameNote(null);
+            StoreNoticeBox();
 
             if (Chosen != null && m_gameBox.IsDropDownOpen) {
                 m_settings.Game = Chosen.Folder;
@@ -942,6 +1195,7 @@ namespace HaloCEVR {
             }
 
             facts.Append($"Wait for the main menu before entering VR: {(m_settings.WaitForMenu ? "on" : "off")}\n");
+            facts.Append($"Explain the Xbox app copy's two starts: {(m_settings.HideStoreTwoStarts ? "off" : "on")}\n");
             facts.Append(m_running is { } running
                 ? $"The game is running (process {running.Pid}, {running.Image}); {(InVr ? "UEVR is in it" : "UEVR is not in it")}; VR state: {m_vrState}\n"
                 : "The game is not running\n");
