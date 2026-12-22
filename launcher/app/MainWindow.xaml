@@ -414,6 +414,10 @@
                                       ToolTip="Use this if the game hangs or crashes while it starts. The game opens flat; at its main menu, press Enter VR here or Ctrl+Shift+F9.">
                                 <TextBlock Text="Wait for the main menu before entering VR" FontSize="13" />
                             </CheckBox>
+                            <CheckBox x:Name="m_storeNotice" Margin="0,6,0,0" Click="StoreNotice_Click" Visibility="Collapsed"
+                                      ToolTip="The Xbox app / Game Pass copy starts twice for VR. Tick this to have the launcher explain why before it does.">
+                                <TextBlock Text="Explain the Xbox app copy's two starts before launching" FontSize="13" />
+                            </CheckBox>
                         </StackPanel>
                     </Border>
             </Grid>

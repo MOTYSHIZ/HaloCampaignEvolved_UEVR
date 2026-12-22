@@ -593,6 +593,13 @@ namespace HaloCEVR {
             Check(LauncherSettings.Load(root) is { Game: "", GameFolders.Length: 0, KeepProfileFor: "" });
             Put(Path.Combine(root, "HaloCEVRLauncher.settings.json"), "{\"GameFolders\":[null,\"C:\\\\Halo\",\" \"]}");
             Check(LauncherSettings.Load(root).GameFolders.SequenceEqual(new[] { @"C:\Halo" }));
+
+            // The two-start notice shows until the player hides it, and stays hidden across a restart.
+            Check(!LauncherSettings.Load(root).HideStoreTwoStarts && !new LauncherSettings().HideStoreTwoStarts);
+            new LauncherSettings { HideStoreTwoStarts = true }.Save(root);
+            Check(LauncherSettings.Load(root).HideStoreTwoStarts);
+            new LauncherSettings { HideStoreTwoStarts = false }.Save(root);
+            Check(!LauncherSettings.Load(root).HideStoreTwoStarts);
         }
 
         static void StoreStarts() {

@@ -286,7 +286,7 @@ namespace HaloCEVR {
             m_launch.IsEnabled = m_action != MainAction.None;
             m_quitGame.Visibility = running && !vr && m_busy.Length == 0 ? Visibility.Visible : Visibility.Collapsed; // in VR the big button does it
             m_gameBox.IsEnabled = m_browse.IsEnabled = m_detect.IsEnabled = m_busy.Length == 0 && !running && !m_restart;
-            m_waitForMenu.IsEnabled = m_busy.Length == 0;
+            m_waitForMenu.IsEnabled = m_storeNotice.IsEnabled = m_busy.Length == 0;
 
             // Files can only be replaced while nothing uses them. A damaged copy can still be repaired by an update.
             bool still = m_busy.Length == 0 && !running && !m_restart;
@@ -435,6 +435,8 @@ namespace HaloCEVR {
 
         const string StoreTwoStartsHeading = "The game will start twice";
 
+        const string StoreTwoStartsHide = "Don't show this again";
+
         const string StoreTwoStartsText =
             "This happens only with the Xbox app / Game Pass copy of the game.\n\n" +
             "The launcher starts the game once, closes it, then starts it again:\n" +
@@ -454,10 +456,24 @@ namespace HaloCEVR {
             var step = "";
 
             if (!fresh) {
-                if (PromptDialog.Show(this, StoreTwoStartsHeading, StoreTwoStartsText, "Start the game", "Cancel") != 0) {
-                    m_log.Write("the player cancelled the two starts");
-                    Say("Not started.");
-                    return null;
+                // The notice shows before every two-start launch until the player ticks "Don't show this again"; the
+                // launcher's own tick box under Launch brings it back. The step lines below show every time either way.
+                if (!m_settings.HideStoreTwoStarts) {
+                    bool hide = false;
+                    int choice = PromptDialog.Show(this, StoreTwoStartsHeading, StoreTwoStartsText, new[] { "Start the game", "Cancel" }, StoreTwoStartsHide, ref hide);
+
+                    if (hide) {
+                        m_settings.HideStoreTwoStarts = true;
+                        m_settings.Save(Folder);
+                        m_log.Write("the player hid the two-start notice");
+                        StoreNoticeBox();
+                    }
+
+                    if (choice != 0) {
+                        m_log.Write("the player cancelled the two starts");
+                        Say("Not started.");
+                        return null;
+                    }
                 }
 
                 await StoreLicence(game, cancel);
@@ -643,6 +659,17 @@ namespace HaloCEVR {
             m_settings.Save(Folder);
         }
 
+        // Only the Xbox app's copy starts twice, so only its players see the box that brings the notice back.
+        void StoreNoticeBox() {
+            m_storeNotice.IsChecked = !m_settings.HideStoreTwoStarts;
+            m_storeNotice.Visibility = Chosen?.Route == Route.Store ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void StoreNotice_Click(object sender, RoutedEventArgs e) {
+            m_settings.HideStoreTwoStarts = m_storeNotice.IsChecked != true;
+            m_settings.Save(Folder);
+        }
+
         // ---------------------------------------------------------------------------------------- game installations
 
         void FindGames(string choose) {
@@ -662,6 +689,7 @@ namespace HaloCEVR {
 
         void Game_SelectionChanged(object sender, SelectionChangedEventArgs e) {
             GameNote(null);
+            StoreNoticeBox();
 
             if (Chosen != null && m_gameBox.IsDropDownOpen) {
                 m_settings.Game = Chosen.Folder;
@@ -1090,6 +1118,7 @@ namespace HaloCEVR {
             }
 
             facts.Append($"Wait for the main menu before entering VR: {(m_settings.WaitForMenu ? "on" : "off")}\n");
+            facts.Append($"Explain the Xbox app copy's two starts: {(m_settings.HideStoreTwoStarts ? "off" : "on")}\n");
             facts.Append(m_running is { } running
                 ? $"The game is running (process {running.Pid}, {running.Image}); {(InVr ? "UEVR is in it" : "UEVR is not in it")}; VR state: {m_vrState}\n"
                 : "The game is not running\n");
