@@ -472,40 +472,89 @@ namespace HaloCEVR {
             var step = "";
             DateTime? firstStart = null;
 
-            if (!fresh) {
-                // The notice shows before every two-start launch until the player ticks "Don't show this again"; the
-                // launcher's own tick box under Launch brings it back. The step lines below show every time either way.
-                if (!m_settings.HideStoreTwoStarts) {
-                    bool hide = false;
-                    int choice = PromptDialog.Show(this, StoreTwoStartsHeading, StoreTwoStartsText, new[] { "Start the game", "Cancel" }, StoreTwoStartsHide, ref hide);
+            // The notice shows before every two-start launch until the player ticks "Don't show this again"; the
+            // launcher's own tick box under Launch brings it back. The step lines below show every time either way.
+            if (!fresh && !m_settings.HideStoreTwoStarts) {
+                bool hide = false;
+                int choice = PromptDialog.Show(this, StoreTwoStartsHeading, StoreTwoStartsText, new[] { "Start the game", "Cancel" }, StoreTwoStartsHide, ref hide);
 
-                    if (hide) {
-                        m_settings.HideStoreTwoStarts = true;
-                        m_settings.Save(Folder);
-                        m_log.Write("the player hid the two-start notice");
-                        StoreNoticeBox();
-                    }
-
-                    if (choice != 0) {
-                        m_log.Write("the player cancelled the two starts");
-                        Say("Not started.");
-                        return null;
-                    }
+                if (hide) {
+                    m_settings.HideStoreTwoStarts = true;
+                    m_settings.Save(Folder);
+                    m_log.Write("the player hid the two-start notice");
+                    StoreNoticeBox();
                 }
 
-                firstStart = await StoreLicence(game, cancel);
-                step = "Step 2 of 2: ";
+                if (choice != 0) {
+                    m_log.Write("the player cancelled the two starts");
+                    Say("Not started.");
+                    return null;
+                }
             }
 
-            Say(step + "starting the game without its anti-cheat. Windows can take up to 2 minutes to bring it up...");
-            var startedAt = DateTime.Now;
-            using var shell = await Task.Run(() => StoreStart.StartInPackage(game), cancel);
-            var said = shell.StandardError.ReadToEndAsync();
-            _ = shell.StandardOutput.ReadToEndAsync();
-            int pid = await WaitForStoreGame(shell, said, startedAt, cancel);
-            Say(step + "the game is up.");
-            m_storeWatch = new StoreWatch(pid, DateTime.Now, fresh, game, firstStart);
-            return pid;
+            var asked = DateTime.Now;
+            Process? shell = null;
+
+            try {
+                if (!fresh) {
+                    firstStart = await StoreLicence(game, cancel);
+                    step = "Step 2 of 2: ";
+                }
+
+                Say(step + "starting the game without its anti-cheat. Windows can take up to 2 minutes to bring it up...");
+                var startedAt = DateTime.Now;
+                shell = await Task.Run(() => StoreStart.StartInPackage(game), cancel);
+                var said = shell.StandardError.ReadToEndAsync();
+                _ = shell.StandardOutput.ReadToEndAsync();
+                int pid = await WaitForStoreGame(shell, said, startedAt, cancel);
+                Say(step + "the game is up.");
+                m_storeWatch = new StoreWatch(pid, DateTime.Now, fresh, game, firstStart);
+                return pid;
+            } catch (OperationCanceledException) {
+                try {
+                    if (shell is { HasExited: false }) {
+                        shell.Kill();
+                    }
+                } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
+                    // gone already
+                }
+
+                _ = CloseAfterCancel(asked);
+                throw;
+            } finally {
+                shell?.Dispose();
+            }
+        }
+
+        // Cancel cannot stop a start Windows is already working on: the game would still come up a minute or two later,
+        // without VR. So the first game that starts after Launch was pressed, within 4 minutes, is closed, and the status
+        // line says so first. Pressing anything that starts work in the launcher ends this.
+        async Task CloseAfterCancel(DateTime since) {
+            m_log.Write("launch stopped: a game Windows was already starting is closed if it turns up");
+            await Task.Delay(500);
+
+            if (m_busy.Length == 0) {
+                Say("Stopped. Windows may still bring the game up in the next few minutes; if it does, the launcher closes it.");
+            }
+
+            var waited = Stopwatch.StartNew();
+
+            while (waited.Elapsed < TimeSpan.FromMinutes(4)) {
+                await Task.Delay(1000);
+
+                if (m_busy.Length > 0) {
+                    return; // a new launch, or anything else, takes over from here
+                }
+
+                foreach (var other in Game.RunningPids()) {
+                    if (Game.StartTime(other) is { } began && began >= since) {
+                        m_log.Write("closing the game that came up after Cancel: " + other);
+                        bool closed = await Game.Close(other, TimeSpan.FromSeconds(10));
+                        Say(closed ? "Stopped. The game that was already starting has been closed." : "Stopped, but the game that was already starting did not close. End HaloCampaignEvolved.exe in Task Manager.");
+                        return;
+                    }
+                }
+            }
         }
 
         record StoreWatch(int Pid, DateTime Appeared, bool Fresh, GameInstall Game, DateTime? FirstStart);
