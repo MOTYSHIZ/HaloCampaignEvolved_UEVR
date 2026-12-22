@@ -631,6 +631,50 @@ namespace HaloCEVR {
             Check(!Game.IsStarterOf(@"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\HaloCampaignEvolved.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
         }
 
+        // Closing step 1's game without a handle to it: the process list decides, and a refused end is watched past.
+        static void Closes() {
+            var quick = TimeSpan.FromMilliseconds(60);
+            var poll = TimeSpan.FromMilliseconds(5);
+            bool Close(Func<bool> ask, Func<bool> gone, Func<bool> end) =>
+                Game.CloseWith(ask, gone, end, quick, quick, poll, CancellationToken.None).GetAwaiter().GetResult();
+
+            // It closes when asked: never ended.
+            bool closed = false, ended = false;
+            Check(Close(() => closed = true, () => closed, () => ended = true) && !ended);
+
+            // It ignores the close request, and ending it works.
+            closed = ended = false;
+            Check(Close(() => false, () => ended, () => ended = true) && ended);
+
+            // It ignores the close request and ending it is refused: it stays, and Close says so.
+            int ends = 0;
+            Check(!Close(() => false, () => false, () => { ends++; return false; }) && ends == 1);
+
+            // Ending it is refused, but it goes a moment later anyway (the player closed it): that counts.
+            var refusedAt = System.Diagnostics.Stopwatch.StartNew();
+            bool refused = false;
+            Check(Close(() => false, () => refused && refusedAt.ElapsedMilliseconds > 20, () => { refused = true; refusedAt.Restart(); return false; }));
+
+            // Cancel stops the wait.
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            bool stopped = false;
+
+            try {
+                Game.CloseWith(() => false, () => false, () => false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), poll, cancel.Token).GetAwaiter().GetResult();
+            } catch (OperationCanceledException) {
+                stopped = true;
+            }
+
+            Check(stopped);
+
+            // The real thing, on a throwaway process with no window: the close request does nothing, ending it works.
+            Check(Game.InProcessList(Environment.ProcessId) && !Game.InProcessList(int.MaxValue - 1));
+            using var ping = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+            Check(Game.Close(ping.Id, TimeSpan.FromMilliseconds(300)).GetAwaiter().GetResult() && !Game.InProcessList(ping.Id));
+            Check(Game.WaitGone(ping.Id, TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult());
+        }
+
         static void BigButton() {
             (string, MainAction) In(double seconds, string busy = "", bool restart = false) => MainButton.State(busy, restart, true, TimeSpan.FromSeconds(seconds), !restart && busy == "", true);
             Check(MainButton.State("", false, false, null, true, true) == ("Launch", MainAction.Launch));
@@ -815,6 +859,7 @@ namespace HaloCEVR {
                 Lists();
                 ReleaseLists();
                 StoreStarts();
+                Closes();
                 BigButton();
                 ReportCleanUp();
 

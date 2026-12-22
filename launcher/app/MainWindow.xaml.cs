@@ -193,6 +193,14 @@ namespace HaloCEVR {
             m_status.ClearValue(System.Windows.Controls.TextBlock.ForegroundProperty);
         }
 
+        // A line the player must act on: the launcher's warning colour, its first sentence in bold.
+        void SayStressed(string act, string why) {
+            m_status.Inlines.Clear();
+            m_status.Inlines.Add(new System.Windows.Documents.Run(act) { FontWeight = FontWeights.Bold });
+            m_status.Inlines.Add(new System.Windows.Documents.Run(" " + why));
+            m_status.Foreground = (System.Windows.Media.Brush)FindResource("BrandGoldBrush");
+        }
+
         void SayReady() {
             if (m_blocked.Length > 0) {
                 Say(m_blocked);
@@ -442,7 +450,7 @@ namespace HaloCEVR {
             "The launcher starts the game once, closes it, then starts it again:\n" +
             "\u2022  The first start picks up the game's licence from Windows.\n" +
             "\u2022  The second start runs the game without its anti-cheat, so VR can attach to it.\n\n" +
-            "If the first start shows an anti-cheat error, or closes by itself, that is expected.\n\n" +
+            "If the first start shows an anti-cheat error, or closes by itself, that is expected. If it stays open, the launcher may ask you to close it.\n\n" +
             "It can take a few minutes. The launcher shows each step here as it goes. VR comes on about 40 seconds after the second start is up: stay at the title screen or main menu until then.";
 
         // Its packaged start always runs the anti-cheat, which keeps VR out, and its exe started with -noeac inside its
@@ -531,10 +539,16 @@ namespace HaloCEVR {
                 }
 
                 foreach (var other in Game.RunningPids()) {
-                    if (Game.StartTime(other) is { } began && began >= since) {
+                    // A game the anti-cheat accepted may not tell its start time; Launch only runs with no game up, so it is ours.
+                    if (Game.StartTime(other) is not { } began || began >= since) {
                         m_log.Write("closing the game that came up after Cancel: " + other);
-                        bool closed = await Game.Close(other, TimeSpan.FromSeconds(10));
-                        Say(closed ? "Stopped. The game that was already starting has been closed." : "Stopped, but the game that was already starting did not close. End HaloCampaignEvolved.exe in Task Manager.");
+                        if (await Game.Close(other, TimeSpan.FromSeconds(10), m_log.Write)) {
+                            Say("Stopped. The game that was already starting has been closed.");
+                        } else {
+                            m_log.Write("it did not close: " + other);
+                            SayStressed("Close the game window that just opened.", "Launch was stopped, and that game did not close by itself.");
+                        }
+
                         return;
                     }
                 }
@@ -560,7 +574,7 @@ namespace HaloCEVR {
                 await Task.Delay(1000, cancel);
 
                 foreach (var other in Game.RunningPids().Where(other => other != pid)) {
-                    await CloseExtraGame(other);
+                    await CloseExtraGame(other, cancel);
                 }
 
                 if (firstStart is { } began) {
@@ -598,7 +612,7 @@ namespace HaloCEVR {
             // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it.
             while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
                 if (Game.FindRunning() is { } first) {
-                    await CloseExtraGame(first.Pid);
+                    await CloseExtraGame(first.Pid, cancel);
                     break;
                 }
 
@@ -608,12 +622,26 @@ namespace HaloCEVR {
             return startedLocal;
         }
 
-        async Task CloseExtraGame(int pid) {
+        // Closes a game the anti-cheat started (step 1's). If the launcher cannot close it (a game the anti-cheat accepted
+        // may refuse it), the player is asked to, and the launcher carries on as soon as it is gone. Cancel works throughout.
+        async Task CloseExtraGame(int pid, CancellationToken cancel) {
             m_log.Write("closing the game the anti-cheat started: " + pid);
 
-            if (!await Game.Close(pid, TimeSpan.FromSeconds(10))) {
-                throw new LauncherException("The game from the first start did not close. End HaloCampaignEvolved.exe in Task Manager, then press Launch again.");
+            if (await Game.Close(pid, TimeSpan.FromSeconds(10), m_log.Write, cancel)) {
+                return;
             }
+
+            m_log.Write("it did not close; asking the player to close it: " + pid);
+            var before = m_status.Text;
+            SayStressed("Close the game window that just opened (the first start).", "It did not close by itself. The launcher carries on as soon as it is gone.");
+            Game.BringToFront(pid);
+
+            if (!await Game.WaitGone(pid, TimeSpan.FromMinutes(5), cancel)) {
+                throw new LauncherException("The game from the first start is still open. Close it, or end HaloCampaignEvolved.exe in Task Manager, then press Launch again.");
+            }
+
+            m_log.Write("the player closed it: " + pid);
+            Say(before);
         }
 
         // Step 2's game: started after `startedAt` and open to UEVR. A game with the anti-cheat that turns up late from
@@ -635,7 +663,7 @@ namespace HaloCEVR {
                         return running.Pid;
                     }
 
-                    await CloseExtraGame(running.Pid);
+                    await CloseExtraGame(running.Pid, cancel);
                 }
 
                 await Task.Delay(500, cancel);
