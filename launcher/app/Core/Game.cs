@@ -404,35 +404,46 @@ namespace HaloCEVR {
         // ("Unrecognized game client") for the whole session. This asks that window to close, exactly as its Exit button
         // does, and nothing more: no process is ended, and only a starter from this game's package that was started at
         // or after `since` is asked. The package is matched by its folder name, because Windows shows the same package
-        // under more than one path (C:\Program Files\WindowsApps and a drive's own WindowsApps folder). Returns how many
-        // windows were asked to close.
-        public static int CloseStarterWindows(GameInstall game, DateTime since) {
-            int asked = 0;
+        // under more than one path (C:\Program Files\WindowsApps and a drive's own WindowsApps folder).
+        // Returns a log line for each starter it finds, once per starter, so a run that leaves the window open says why.
+        public static List<string> CloseStarterWindows(GameInstall game, DateTime since) {
+            var said = new List<string>();
 
             foreach (var process in Process.GetProcessesByName("start_protected_game")) {
                 using (process) {
+                    if (s_starterSeen.Contains(process.Id)) {
+                        continue;
+                    }
+
+                    string? outcome;
+
                     try {
                         var image = ImagePath(process.Id);
-
-                        if (image == null || !IsStarterOf(image, game.Folder)) {
-                            continue;
-                        }
-
-                        if (process.StartTime < since || process.MainWindowHandle == IntPtr.Zero) {
-                            continue;
-                        }
-
-                        if (process.CloseMainWindow()) {
-                            asked++;
-                        }
+                        outcome = image == null ? "its path could not be read"
+                            : !IsStarterOf(image, game.Folder) ? null // another game's: not ours to mention
+                            : process.StartTime < since ? "it started before the first start"
+                            : process.MainWindowHandle == IntPtr.Zero ? "no window yet"
+                            : process.CloseMainWindow() ? "asked its window to close"
+                            : "its window did not take the close request";
                     } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) {
-                        // gone, or not ours to ask: leave it
+                        outcome = "gone, or not ours to ask (" + ex.Message + ")";
+                    }
+
+                    // "No window yet" is asked again next time; anything else is settled for this starter.
+                    if (outcome != "no window yet") {
+                        s_starterSeen.Add(process.Id);
+                    }
+
+                    if (outcome != null && outcome != "no window yet") {
+                        said.Add("anti-cheat starter " + process.Id + ": " + outcome);
                     }
                 }
             }
 
-            return asked;
+            return said;
         }
+
+        static readonly HashSet<int> s_starterSeen = new();
 
         public static bool IsStarterOf(string image, string folder) =>
             string.Equals(Path.GetFileName(image), "start_protected_game.exe", StringComparison.OrdinalIgnoreCase) &&

@@ -37,6 +37,7 @@ namespace HaloCEVR {
         (int Pid, string Image)? m_running;
         int m_vrPid;                      // the game this launcher put into VR
         DateTime m_vrSince;
+        StoreWatch? m_storeWatch;         // the Xbox app copy's game, for its first 40 seconds
         (int Pid, VrLog Log)? m_vrLog;    // whether VR really started in the game UEVR is in
         VrState m_vrState;
         MainAction m_action;              // what the big button does now
@@ -250,7 +251,9 @@ namespace HaloCEVR {
                 bool early = !flat && before.Value.Pid == m_vrPid && DateTime.Now - m_vrSince < TimeSpan.FromMinutes(1) && m_waitForMenu.IsChecked != true;
                 m_vrPid = 0;
 
-                if (m_busy.Length == 0) {
+                if (m_storeWatch?.Pid == before.Value.Pid) {
+                    // WatchStoreGame says why: a licence that ran out, not VR starting too early.
+                } else if (m_busy.Length == 0) {
                     Say(m_vrState == VrState.NoHeadset ? ConnectFirst :
                         early ? "The game closed while it was starting. If it happens again, tick \"Wait for the main menu before entering VR\" and launch once more."
                               : "The game is closed. Press Launch to play again.");
@@ -389,6 +392,7 @@ namespace HaloCEVR {
 
             m_cancel = new CancellationTokenSource();
             m_cancelLaunch.Visibility = Visibility.Visible;
+            m_storeWatch = null;
             m_log.Write("starting the game: " + game);
             int pid;
 
@@ -411,7 +415,18 @@ namespace HaloCEVR {
             if (m_waitForMenu.IsChecked == true) {
                 Say("The game is starting. When it reaches the main menu, press Enter VR or Ctrl+Shift+F9.");
             } else {
-                await EnterVr(pid);
+                try {
+                    await EnterVr(pid);
+                } catch (LauncherException) when (m_storeWatch is { } watch && watch.Pid == pid && !Game.IsRunning(pid)) {
+                    // The game quit while VR was going in: the licence, not VR, is why.
+                    m_storeWatch = null;
+                    m_log.Write("the game quit while entering VR, " + (int)(DateTime.Now - watch.Appeared).TotalSeconds + " s after it appeared");
+                    throw new LauncherException(StoreQuitAdvice(watch.Fresh));
+                }
+            }
+
+            if (m_storeWatch is { } watched && watched.Pid == pid) {
+                _ = WatchStoreGame(watched);
             }
         }
 
@@ -443,12 +458,13 @@ namespace HaloCEVR {
             "\u2022  The first start picks up the game's licence from Windows.\n" +
             "\u2022  The second start runs the game without its anti-cheat, so VR can attach to it.\n\n" +
             "If the first start shows an anti-cheat error, or closes by itself, that is expected.\n\n" +
-            "It takes a few minutes. The launcher shows each step here as it goes.";
+            "It can take a few minutes. The launcher shows each step here as it goes, and VR comes on as soon as the second start is up.";
 
         // Its packaged start always runs the anti-cheat, which keeps VR out, and its exe started with -noeac inside its
         // package finds a licence only for a few minutes after a packaged start. So: a packaged start first unless Windows
         // put a licence on the PC in the last 45 seconds, then the exe with -noeac. One attempt; a failure stops with a message.
-        // Null when the player declined the two starts.
+        // Returns as soon as that game is up, so VR goes in as early as it does for Steam; WatchStoreGame then watches its
+        // first 40 seconds. Null when the player declined the two starts.
         async Task<int?> LaunchStore(GameInstall game, CancellationToken cancel) {
             var licensed = await Task.Run(StoreStart.LastLicenceUtc, cancel);
             bool fresh = StoreStart.LicenceFresh(licensed, DateTime.UtcNow);
@@ -481,40 +497,68 @@ namespace HaloCEVR {
                 step = "Step 2 of 2: ";
             }
 
-            Say(step + "starting the game without its anti-cheat. Windows takes about 2 minutes to bring it up...");
+            Say(step + "starting the game without its anti-cheat. Windows can take up to 2 minutes to bring it up...");
             var startedAt = DateTime.Now;
             using var shell = await Task.Run(() => StoreStart.StartInPackage(game), cancel);
             var said = shell.StandardError.ReadToEndAsync();
             _ = shell.StandardOutput.ReadToEndAsync();
             int pid = await WaitForStoreGame(shell, said, startedAt, cancel);
-
-            // Without a licence the game quits about 20 seconds in. Injecting into it before then would only hide why.
-            Say(step + "the game is up. Checking that it keeps running...");
-            var alive = Stopwatch.StartNew();
-
-            while (alive.Elapsed < TimeSpan.FromSeconds(40)) {
-                await Task.Delay(1000, cancel);
-
-                // Step 1's game, started with the anti-cheat, can still turn up late; it is closed, never taken for this one.
-                foreach (var other in Game.RunningPids().Where(other => other != pid)) {
-                    await CloseExtraGame(other);
-                }
-
-                if (!Game.IsRunning(pid)) {
-                    m_log.Write("the game quit " + (int)alive.Elapsed.TotalSeconds + " s after it appeared");
-                    throw new LauncherException(fresh
-                        ? "The game closed by itself right after it started: the licence from the last start had already run out. Press Launch again; the launcher will start the game twice this time."
-                        : "The game closed by itself right after it started, so the licence from the first start was not enough. Press Launch to try once more. If it keeps happening, start the game from the Xbox app once to check that it runs.");
-                }
-            }
-
-            // Step 1's anti-cheat starter can leave its error window open behind VR; close it as its Exit button would.
-            if (firstStart is { } began) {
-                int closed = await Task.Run(() => Game.CloseStarterWindows(game, began), cancel);
-                m_log.Write("anti-cheat starter windows asked to close: " + closed);
-            }
-
+            Say(step + "the game is up.");
+            m_storeWatch = new StoreWatch(pid, DateTime.Now, fresh, game, firstStart);
             return pid;
+        }
+
+        record StoreWatch(int Pid, DateTime Appeared, bool Fresh, GameInstall Game, DateTime? FirstStart);
+
+        static string StoreQuitAdvice(bool fresh) => fresh
+            ? "The game closed by itself right after it started: the licence from the last start had already run out. Press Launch again; the launcher will start the game twice this time."
+            : "The game closed by itself right after it started, so the licence from the first start was not enough. Press Launch to try once more. If it keeps happening, start the game from the Xbox app once to check that it runs.";
+
+        // The Xbox app copy's game, for its first 40 seconds, alongside VR going in. Without a licence the game quits about
+        // 20 seconds in; this is what tells the player that the licence, and not VR, is why. It does not hold VR back: VR
+        // can go in during this time just as it does for Steam. Also closes step 1's game if it turns up late (never the
+        // one VR is in), and asks step 1's anti-cheat starter to close its leftover error window, as its Exit button would.
+        async Task WatchStoreGame(StoreWatch watch) {
+            while (ReferenceEquals(m_storeWatch, watch) && DateTime.Now - watch.Appeared < TimeSpan.FromSeconds(40)) {
+                await Task.Delay(1000);
+
+                if (!ReferenceEquals(m_storeWatch, watch)) {
+                    return; // quit on purpose, or a new launch
+                }
+
+                foreach (var other in Game.RunningPids().Where(other => other != watch.Pid)) {
+                    m_log.Write("closing the game the anti-cheat started: " + other);
+
+                    if (!await Game.Close(other, TimeSpan.FromSeconds(10))) {
+                        m_log.Write("it did not close: " + other);
+                    }
+                }
+
+                CloseStarterWindows(watch);
+
+                if (!Game.IsRunning(watch.Pid)) {
+                    m_storeWatch = null;
+                    m_vrPid = 0;
+                    m_log.Write("the game quit " + (int)(DateTime.Now - watch.Appeared).TotalSeconds + " s after it appeared");
+                    var advice = StoreQuitAdvice(watch.Fresh);
+                    Say(advice);
+                    PromptDialog.Show(this, "The game closed by itself", advice);
+                    return;
+                }
+            }
+
+            if (ReferenceEquals(m_storeWatch, watch)) {
+                m_storeWatch = null;
+                m_log.Write("the game kept running for 40 seconds");
+            }
+        }
+
+        void CloseStarterWindows(StoreWatch watch) {
+            if (watch.FirstStart is { } began) {
+                foreach (var line in Game.CloseStarterWindows(watch.Game, began)) {
+                    m_log.Write(line);
+                }
+            }
         }
 
         // Step 1: the packaged start, until Windows reports the licence; then whatever game it brought up is closed.
@@ -668,6 +712,7 @@ namespace HaloCEVR {
                 }
 
                 m_vrPid = 0; // closed on purpose, so not "it closed while it was starting"
+                m_storeWatch = null;
                 Say(closed);
             });
         }
