@@ -30,7 +30,9 @@ namespace HaloCEVR {
         // package in the last hour, from Windows' licensing log. Null when there is none or the log cannot be read.
         public static DateTime? LastLicenceUtc() {
             var query = "*[System[(EventID=116 or EventID=117) and TimeCreated[timediff(@SystemTime) <= 3600000]]]";
-            var text = RunWevtutil("qe", LicensingLog, "/q:" + query, "/c:20", "/rd:true", "/f:xml");
+            // The query covers every package, and a licence sync can write events for many apps at once, so it reads far
+            // more than the handful this game writes.
+            var text = RunWevtutil("qe", LicensingLog, "/q:" + query, "/c:500", "/rd:true", "/f:xml");
             return text == null ? null : LicenceTimes(text, Game.StoreFamily).Cast<DateTime?>().Max();
         }
 
