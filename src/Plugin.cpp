@@ -4958,8 +4958,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // NumBits == num then num is the SLOT COUNT, the popcount is the live count, and the gap
         // between them is exactly the phantom population.
         struct FBitArrayRaw {
-            uint32_t  inline_bits[4];   // TInlineAllocator<4>: bits 0..127 live here
-            uint32_t* secondary;        // only used above 128 bits
+            uint32_t  inline_bits[4];   // TInlineAllocator<4>: the bits while there are <= 128 of them
+            uint32_t* secondary;        // non-null: ALL the bits live here (the inline words are stale)
             int32_t   num_bits;
             int32_t   max_bits;
         };
@@ -4967,30 +4967,42 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                                 reinterpret_cast<const uint8_t*>(map) + sizeof(FMapRaw));
         bool    alloc_ok   = false;
         int32_t alloc_live = 0;
+        // ONE STORAGE AT A TIME. TInlineAllocator keeps every element inline OR every element in the
+        // secondary block, never a split: once the array has outgrown 128 bits the secondary block holds
+        // bits 0..127 too, and stays in use if the array later shrinks back under 128 with its slack kept.
+        const uint32_t* alloc_words = nullptr;
         if (!IsBadReadPtr(alloc, sizeof(FBitArrayRaw))) {
             // NumBits tracks Data.Num() one-for-one in TSparseArray::Add, so this is a tight
             // structural check: a wrong offset almost never lands on a value that equals num.
             alloc_ok = (alloc->num_bits == map->num)
                     && (alloc->max_bits >= alloc->num_bits)
-                    && (alloc->num_bits > 0) && (alloc->num_bits <= 4096)
-                    && (alloc->num_bits <= 128 ? alloc->secondary == nullptr
-                                               : !IsBadReadPtr(alloc->secondary, 8));
+                    && (alloc->num_bits > 0) && (alloc->num_bits <= 4096);
             if (alloc_ok) {
-                for (int32_t i2 = 0; i2 < alloc->num_bits; ++i2) {
-                    const uint32_t w = (i2 < 128) ? alloc->inline_bits[i2 >> 5]
-                                                  : alloc->secondary[i2 >> 5];
-                    if ((w >> (i2 & 31)) & 1u) ++alloc_live;
-                }
+                const size_t word_bytes = (size_t)((alloc->num_bits + 31) >> 5) * sizeof(uint32_t);
+                if (alloc->secondary != nullptr)  alloc_words = IsBadReadPtr(alloc->secondary, word_bytes) ? nullptr : alloc->secondary;
+                else if (alloc->num_bits <= 128)  alloc_words = alloc->inline_bits;
+                alloc_ok = alloc_words != nullptr;   // > 128 bits with no secondary block is not this layout
+            }
+            if (alloc_ok) {
+                for (int32_t i2 = 0; i2 < alloc->num_bits; ++i2)
+                    if ((alloc_words[i2 >> 5] >> (i2 & 31)) & 1u) ++alloc_live;
                 // At least one live entry, never more than there are slots. All-zeros or all-ones
-                // is what an unrelated field looks like.
-                alloc_ok = (alloc_live > 0) && (alloc_live <= alloc->num_bits);
+                // is what an unrelated field looks like -- UNTIL the layout has proven itself once.
+                // AN EMPTY MAP IS ALL ZEROS TOO. When every navpoint is freed (between waves, after a
+                // checkpoint reload) num stays at the slot count and every bit is clear. Refusing that
+                // fell open and drew every freed slot's stale position: in a co-op Firefight session
+                // one ally marker stayed frozen in place for ~56 minutes. The structural checks above
+                // still have to pass every tick; only the "at least one live" half is waived, and only
+                // after a validation with live entries, since the layout is the engine's and does not
+                // change between maps.
+                static bool s_layout_proven = false;
+                if (alloc_live > 0 && alloc_live <= alloc->num_bits) s_layout_proven = true;
+                alloc_ok = (alloc_live > 0 || s_layout_proven) && (alloc_live <= alloc->num_bits);
             }
         }
         auto entry_live = [&](int32_t idx) -> bool {
             if (!alloc_ok || idx < 0 || idx >= alloc->num_bits) return true;   // fail OPEN
-            const uint32_t w = (idx < 128) ? alloc->inline_bits[idx >> 5]
-                                           : alloc->secondary[idx >> 5];
-            return ((w >> (idx & 31)) & 1u) != 0;
+            return ((alloc_words[idx >> 5] >> (idx & 31)) & 1u) != 0;
         };
         {
             // Say it once, and again whenever the answer changes. "Resolved" here is a claim about
@@ -5078,8 +5090,13 @@ void nav_world_tick(bool engaged, uint32_t tick) {
 
         // ---- PASS A: RESOLVE. Collect entries that read like a live navpoint the game is showing.
         struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; float rank; };
+        // NAVW_SCAN_MAX bounds the index scan when the allocation bitmap did NOT validate.
+        // NAVW_CAND_MAX bounds how many live entries one sweep collects (Firefight has had 27 live
+        // at once). NAVW_LIVE_SCAN_MAX bounds the index scan when the bitmap DID validate.
         constexpr int NAVW_SCAN_MAX = 32;
-        NavwCand cand[NAVW_SCAN_MAX];
+        constexpr int NAVW_CAND_MAX = 64;
+        constexpr int32_t NAVW_LIVE_SCAN_MAX = 256;
+        NavwCand cand[NAVW_CAND_MAX];
         int n_cand = 0, seen_entries = 0;
 
         // POPULATION CAP: `max` IS CAPACITY, NOT POPULATION. FScriptArray's ArrayMax is the
@@ -5101,9 +5118,19 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // in excess of what the map says exists, i.e. a direct measurement of how much garbage the
         // old unbounded scan was feeding in. Zero means the bound never mattered.
         // The space mission has had 17 navpoints live at once, so there the scan goes past 16.
-        const int32_t scan_cap = high_level ? NAVW_SCAN_MAX : 16;
-        const int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
-        const int32_t pop_cap = (map->num > 0 && map->num < scan_hi) ? map->num : scan_hi;
+        //
+        // WITH A VALIDATED ALLOCATION BITMAP THE INDEX CAP IS NOT NEEDED, AND IT WAS HIDING MARKERS.
+        // The bitmap names every live slot, so free slots are skipped before they cost anything and
+        // garbage cannot get in; the scan covers every slot the bitmap covers. Without this, a busy
+        // map (Firefight: num=27, measured 2026-12-17) left its live entries above index 16 while
+        // the 16 below were all free: the sweep found nothing, the flat navpoint layer came back,
+        // and ordnance and last-enemy markers showed in screen space.
+        // Without a validated bitmap, the old index cap stands.
+        const int32_t scan_cap = alloc_ok ? NAVW_LIVE_SCAN_MAX : (high_level ? NAVW_SCAN_MAX : 16);
+        int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
+        if (alloc_ok && alloc->num_bits < scan_hi) scan_hi = alloc->num_bits;
+        const int32_t pop_cap = alloc_ok ? alloc_live
+                              : ((map->num > 0 && map->num < scan_hi) ? map->num : scan_hi);
 
 #if HALO_VR_DEV
         // Per-entry census cadence, decided ONCE for the whole sweep and armed here rather than
@@ -5117,7 +5144,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         const bool census_fast = (g_cfg.nav_world_log != 0) && ((tick % 64) == 0);
 #endif
 
-        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_SCAN_MAX; ++s) {
+        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_CAND_MAX; ++s) {
             const uint8_t* elem = reinterpret_cast<const uint8_t*>(map->data) + (size_t)s * stride;
             if (IsBadReadPtr(elem, (size_t)stride)) continue;
             // A FREED SLOT IS SKIPPED BEFORE IT COSTS ANYTHING -- deliberately above the pop_cap
@@ -5401,8 +5428,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // entries accepted last tick are re-checked here: freed by the game, live with no
         // position, or live with a position and dropped by a filter (the census deltas name it).
         {
-            static int32_t    s_prev_s[NAVW_SCAN_MAX] = {};
-            static char       s_prev_cls[NAVW_SCAN_MAX][48] = {};
+            static int32_t    s_prev_s[NAVW_CAND_MAX] = {};
+            static char       s_prev_cls[NAVW_CAND_MAX][48] = {};
             static int        s_prev_n = 0;
             static NavwCensus s_prev_census = {};
             if (n_cand == 0 && s_prev_n > 0) {
@@ -5448,7 +5475,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // one, giving free slots to the rest, retiring slots whose identity is not among the
         // chosen. A given navpoint keeps its slot for its lifetime; a short slot budget (>8 live
         // navpoints) sheds the lowest-priority ones, never an objective.
-        int order[NAVW_SCAN_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
+        int order[NAVW_CAND_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
         for (int i = 1; i < n_cand; ++i) {          // insertion sort by (prio, rank, ident), all asc
             const int key = order[i]; int j = i - 1;
             auto worse = [&](int a, int b) {
