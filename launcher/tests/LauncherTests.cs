@@ -602,6 +602,21 @@ namespace HaloCEVR {
             Check(!LauncherSettings.Load(root).HideStoreTwoStarts);
         }
 
+        static (int Code, string Error) PowerShellRun(string script) {
+            var info = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = new UTF8Encoding(false),
+            };
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            info.ArgumentList.Add("-EncodedCommand");
+            info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+            using var process = System.Diagnostics.Process.Start(info)!;
+            _ = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            return (process.ExitCode, error);
+        }
+
         static string PowerShellEcho(string literal) {
             var script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n[Console]::Out.Write(" + literal + ")\n";
             var info = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
@@ -646,6 +661,13 @@ namespace HaloCEVR {
             var quotes = "Bob's \u2018Halo\u2019 \u201Ax\u201B";
             Check(StoreStart.Literal(quotes) == "'Bob''s \u2018\u2018Halo\u2019\u2019 \u201A\u201Ax\u201B\u201B'");
             Check(PowerShellEcho(StoreStart.Literal(quotes)) == quotes, "PowerShell read back: " + PowerShellEcho(StoreStart.Literal(quotes)));
+
+            // The real script, for a package that does not exist: it fails, and says so as an id line, then the message.
+            var (code, error) = PowerShellRun(StoreStart.PackageScript("NoSuch.Package_0000000000000", "App", @"C:\no-such-folder\x.exe"));
+            var errorLines = error.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Check(code == 1 && errorLines.Length >= 2 && errorLines[0].Length > 0 && !errorLines[0].Contains(' '), "exit " + code + ", said: " + error);
+            Check(!StoreStart.PackageFailure(error).Contains("<Objs") && !StoreStart.PackageFailure(error).Contains("CLIXML") && StoreStart.PackageFailure(error).Contains("NoSuch.Package"), StoreStart.PackageFailure(error));
+            Check(StoreStart.PackageFailure("#< CLIXML\r\nCommandNotFoundException\r\nnot found\r\n<Objs Version=\"1\"></Objs>").Contains("1809"));
 
             Check(Game.CanLoadInto(Environment.ProcessId) == Game.Access.Open && Game.CanLoadInto(int.MaxValue - 1) == Game.Access.Unknown);
             Check(Game.IsRunning(Environment.ProcessId) && !Game.IsRunning(int.MaxValue - 1));

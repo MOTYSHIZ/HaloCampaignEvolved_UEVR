@@ -309,6 +309,8 @@ namespace HaloCEVR {
             HotKey(running && !vr && idle);
         }
 
+        int m_busyRuns; // how many times Busy has started work: tells one launch from the next, even while its failure is shown
+
         // Runs one thing at a time, with its failures shown rather than lost.
         async Task Busy(string label, string failure, Func<Task> work) {
             if (m_busy.Length > 0) {
@@ -316,6 +318,7 @@ namespace HaloCEVR {
             }
 
             m_busy = label;
+            ++m_busyRuns;
             Refresh();
 
             try {
@@ -512,7 +515,7 @@ namespace HaloCEVR {
                 var said = shell.StandardError.ReadToEndAsync();
                 _ = shell.StandardOutput.ReadToEndAsync();
                 int pid = await WaitForStoreGame(game, run, shell, said, startedAt, cancel);
-                run.SecondPending = false;
+                run.FirstPending = run.SecondPending = false; // a late step-1 game is closed by WatchStoreGame from here
                 Say(step + (m_waitForMenu.IsChecked == true
                     ? "the game is up. Checking that it keeps running..."
                     : "the game is up. VR comes on in about 40 seconds, once the launcher has checked that it keeps running. Stay at the title screen or main menu until then."));
@@ -528,8 +531,11 @@ namespace HaloCEVR {
                 }
 
                 // Whatever stopped the launch, a start Windows is still working on would bring the game up later without VR.
-                if (run.FirstPending || run.SecondPending) {
-                    _ = CloseAfterStop(game, asked, ex is OperationCanceledException);
+                // After Cancel, either start may; after a failure only step 2's, whose game is the one left flat.
+                bool cancelled = ex is OperationCanceledException;
+
+                if (cancelled ? run.FirstPending || run.SecondPending : run.SecondPending) {
+                    _ = CloseAfterStop(game, asked, cancelled);
                 }
 
                 throw;
@@ -546,9 +552,12 @@ namespace HaloCEVR {
         // A stopped launch (Cancel, or a failure) cannot stop a start Windows is already working on: the game would still
         // come up a minute or two later, without VR. So the first copy of the Xbox app's game that starts after Launch was
         // pressed, within 4 minutes, is closed; after Cancel the status line says so first. Only that copy's own exe is
-        // closed, never Steam's. Pressing anything that starts work in the launcher ends this, and so does closing the
-        // launcher (accepted: the player then sees the game come up and can close it).
+        // closed, never Steam's, and after a failure only one started with -noeac (step 2's), so a game the player starts
+        // from the Xbox app, as some failure messages advise, is left alone. Anything the launcher starts after this
+        // launch (counted by Busy, so a failure dialog still up does not count) ends it, and so does closing the launcher
+        // (accepted: the player then sees the game come up and can close it).
         async Task CloseAfterStop(GameInstall game, DateTime since, bool cancelled) {
+            int launch = m_busyRuns;
             m_log.Write("launch stopped: a game Windows was already starting is closed if it turns up");
             await Task.Delay(500);
 
@@ -561,11 +570,12 @@ namespace HaloCEVR {
             while (waited.Elapsed < TimeSpan.FromMinutes(4)) {
                 await Task.Delay(1000);
 
-                if (m_busy.Length > 0) {
+                if (m_busyRuns != launch) {
                     return; // a new launch, or anything else, takes over from here
                 }
 
-                foreach (var other in Game.RunningPids().Where(other => Game.IsStoreGame(other, game))) {
+                foreach (var other in Game.RunningPids().Where(other => Game.IsStoreGame(other, game) &&
+                                                                   (cancelled || Game.CommandLine(other) is { } line && Game.AsksNoAntiCheat(line)))) {
                     // A game the anti-cheat accepted may not tell its start time; Launch only runs with no game up, so it is ours.
                     if (Game.StartTime(other) is not { } began || began >= since) {
                         m_log.Write("closing the game that came up after the launch stopped: " + other);
@@ -662,7 +672,9 @@ namespace HaloCEVR {
         async Task CloseExtraGame(int pid, CancellationToken cancel) {
             m_log.Write("closing the game the anti-cheat started: " + pid);
 
-            if (await Game.Close(pid, TimeSpan.FromSeconds(10), m_log.Write, cancel)) {
+            // Short automatic tries (step 1's game took about 6 s to close here), so a player who has to close it keeps most
+            // of the minute the licence allows before step 2.
+            if (await Game.Close(pid, TimeSpan.FromSeconds(8), m_log.Write, cancel, afterEnd: TimeSpan.FromSeconds(5))) {
                 return;
             }
 
