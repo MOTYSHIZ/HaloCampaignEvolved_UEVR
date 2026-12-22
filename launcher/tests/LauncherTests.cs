@@ -753,6 +753,14 @@ namespace HaloCEVR {
             Check(Game.WaitGone(ping.Id, TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult());
         }
 
+        static void Clocks() {
+            Check(Clock.Show(TimeSpan.Zero) == "0:00" && Clock.Show(TimeSpan.FromSeconds(83.9)) == "1:23" && Clock.Show(TimeSpan.FromSeconds(-3)) == "0:00");
+            Check(Clock.Elapsed(TimeSpan.FromSeconds(83)) == " (1:23)" && Clock.Elapsed(TimeSpan.FromSeconds(83), TimeSpan.FromMinutes(4)) == " (1:23 of 4:00)");
+            var forty = TimeSpan.FromSeconds(40);
+            Check(Clock.SecondsLeft(forty, TimeSpan.Zero) == 40 && Clock.SecondsLeft(forty, TimeSpan.FromSeconds(0.4)) == 40 &&
+                  Clock.SecondsLeft(forty, TimeSpan.FromSeconds(39.5)) == 1 && Clock.SecondsLeft(forty, forty) == 0 && Clock.SecondsLeft(forty, TimeSpan.FromSeconds(55)) == 0);
+        }
+
         static void BigButton() {
             (string, MainAction) In(double seconds, string busy = "", bool restart = false) => MainButton.State(busy, restart, true, TimeSpan.FromSeconds(seconds), !restart && busy == "", true);
             Check(MainButton.State("", false, false, null, true, true) == ("Launch", MainAction.Launch));
@@ -938,6 +946,7 @@ namespace HaloCEVR {
                 ReleaseLists();
                 StoreStarts();
                 Closes();
+                Clocks();
                 BigButton();
                 ReportCleanUp();
 
