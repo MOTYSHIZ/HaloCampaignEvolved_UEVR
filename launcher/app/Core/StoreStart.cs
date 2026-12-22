@@ -97,13 +97,22 @@ namespace HaloCEVR {
         // A failure writes two lines to standard error, in UTF-8: the error's id (the same in every Windows language),
         // then its message.
         public static string PackageScript(string family, string appId, string exe) {
+            // UTF-8 through a writer of its own: setting [Console]::OutputEncoding does not change a redirected standard
+            // error in Windows PowerShell. Made inside the try, so a failure there is reported like any other. Progress is
+            // off: with standard error redirected, PowerShell writes progress records there as CLIXML ("Preparing modules
+            // for first use"), ahead of anything the script says.
             return "$ErrorActionPreference = 'Stop'\n" +
-                   "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
+                   "$ProgressPreference = 'SilentlyContinue'\n" +
+                   "$said = $null\n" +
                    "try {\n" +
+                   "    $said = New-Object System.IO.StreamWriter([Console]::OpenStandardError(), (New-Object System.Text.UTF8Encoding $false))\n" +
+                   "    $said.AutoFlush = $true\n" +
                    $"    Invoke-CommandInDesktopPackage -PackageFamilyName {Literal(family)} -AppId {Literal(appId)} -Command {Literal(exe)} -Args {Literal(Game.NoAntiCheat)}\n" +
                    "} catch {\n" +
-                   "    [Console]::Error.WriteLine($_.FullyQualifiedErrorId)\n" +
-                   "    [Console]::Error.WriteLine($_.Exception.Message)\n" +
+                   "    if ($said -eq $null) { $said = [Console]::Error }\n" +
+                   "    $said.WriteLine($_.FullyQualifiedErrorId)\n" +
+                   "    $said.WriteLine($_.Exception.Message)\n" +
+                   "    $said.Flush()\n" +
                    "    exit 1\n" +
                    "}\n";
         }
@@ -155,7 +164,9 @@ namespace HaloCEVR {
         // the error id on its first line (CommandNotFoundException when the cmdlet is missing, in any Windows language),
         // then the message. A missing cmdlet in English text is still recognised, for output without the id line.
         public static string PackageFailure(string said) {
-            var lines = said.Replace("\r", "").Split('\n', 2);
+            // PowerShell's own CLIXML (a "#< CLIXML" line, then <Objs ...>) is not for the player.
+            said = string.Join("\n", said.Replace("\r", "").Split('\n').Where(line => !line.StartsWith("#< CLIXML") && !line.StartsWith("<Objs"))).Trim();
+            var lines = said.Split('\n', 2);
             var id = lines[0].Trim();
             bool hasId = lines.Length == 2 && id.Length > 0 && !id.Contains(' ');
             var message = (hasId ? lines[1] : said).Trim();
