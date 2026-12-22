@@ -49,10 +49,10 @@ shipped defaults.
 
 **I have the Game Pass / Microsoft Store version.**
 
-It is supported, but starting it without anti-cheat (`-noeac`, needed since the December 15 game
-update) has not been tested yet. The launcher finds the Xbox app's copy and starts it through Windows
-as the Start menu does, adding `-noeac`; please tell us whether it works for you. Installing by hand, no
-renaming is needed. UEVR names the profile
+It is supported. Since the December 15 game update the launcher starts the Xbox app's copy twice:
+once the usual way, so Windows gives the game its licence, then again without its anti-cheat
+(`-noeac`), which is the start VR goes into. See the next entry for what you will see. Installing by
+hand, no renaming is needed. UEVR names the profile
 folder after the executable with its extension stripped, and this game's executable is
 `HaloCampaignEvolved.exe` in both the `Win64` (Steam) and `WinGDK` (Game Pass) builds — so the
 profile is `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` either way and the release zip imports to the
@@ -132,12 +132,20 @@ The profile folder holds another release, or files you changed. **Install** rena
 **Keep what I have** launches with the folder as it is, and the launcher stops asking until it
 carries a different release.
 
+**The Xbox app's copy starts twice, or shows an anti-cheat error first.**
+Expected. The Xbox app's copy runs only while Windows holds a fresh licence for it, and only a normal
+start gets one. So the launcher starts the game the usual way first, waits for the licence (up to a
+few minutes), closes that game, then starts it again without its anti-cheat. An anti-cheat error, or
+the first game closing by itself, is part of the first start. VR comes on about 40 seconds after the
+second start is up: stay at the title screen or main menu until then. Offline play does not need to
+be switched on. If the first game does not close by itself, the launcher asks you to close its window.
+
 **The Xbox app's copy does not start from the launcher.**
-Starting the Xbox app's copy without anti-cheat has not been tested since the December 15 game update.
 Don't start it from the Xbox app or the Start menu and then press **Enter VR**: started that way it
-runs Easy Anti-Cheat, and the mod must never be put into it. Tell us what the launcher said in the
-Discord thread. The Xbox app's copy needs the Xbox app signed in, and on its first start it can ask
-you to sign in, in the game's window.
+runs Easy Anti-Cheat, and the mod must never be put into it. The Xbox app's copy needs the Xbox app
+signed in, and on its first start it can ask you to sign in, in the game's window. If the second start
+closes by itself about 20 seconds in, its licence had already run out: press **Launch** again. Otherwise
+tell us what the launcher said in the Discord thread.
 
 **Matchmaking (Firefight Quick Play) says protected multiplayer is unavailable.**
 Expected: the launcher starts the game without its anti-cheat (`-noeac`), and the game refuses its

@@ -237,7 +237,8 @@ Settings**).
   for why that is a convenience and not a guarantee.
 - **It writes nothing into the game's folder.** It starts the game without the game's anti-cheat,
   with the game's own `-noeac` option: the Steam copy by starting the game's own program (Steam must
-  be running and signed in), the Xbox app's copy through Windows as the Start menu does. Then it puts
+  be running and signed in), the Xbox app's copy through Windows, in two starts (see
+  [Known issues](#known-issues)). Then it puts
   UEVR into it with `HaloCEVRInject.exe`, a small helper beside UEVR's files that
   loads only UEVR's own files from its own folder, and only into Halo: Campaign Evolved.
 - **It needs no administrator rights, no installer and no registry changes.** Its own log and
@@ -742,9 +743,15 @@ on Steam or the Microsoft Store / Game Pass.
 
 ## Known issues
 
-- **Game Pass / Microsoft Store: starting without anti-cheat has not been tested yet.** Since the
-  December 15 game update the mod needs the game started with `-noeac`; the launcher does this for the
-  Xbox app's copy too, but nobody has confirmed it works there.
+- **Game Pass / Microsoft Store: the game starts twice, and VR comes on a few minutes after Launch.**
+  The Xbox app's copy only runs while Windows holds a fresh licence for it, and a licence comes only
+  from a normal start, which runs the anti-cheat. So the launcher starts the game the usual way, waits
+  for the licence, closes that game, then starts it again without its anti-cheat and puts VR into it
+  about 40 seconds later. It explains each step as it goes. An anti-cheat error on the first start,
+  or that game closing by itself, is expected. Offline play does not need to be switched on. This has
+  been tested on a PC where the anti-cheat refuses the first start; where the first start plays
+  normally, it has not been tried yet. If the first start does not close by itself, the launcher asks
+  you to close it.
 - **Sudden 3DoF (frozen hands) that recovers when you press something.** Three separate causes, all
   with the same symptom:
   1. **Motion controllers going to sleep.** If you set the controllers down or hold still long
