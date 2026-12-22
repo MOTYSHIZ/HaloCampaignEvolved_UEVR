@@ -88,15 +88,34 @@ namespace HaloCEVR {
 
         // The PowerShell that starts the game's exe with -noeac inside its package. Invoke-CommandInDesktopPackage is
         // Windows' own cmdlet (Appx module, Windows 10 1809 and later). Every value goes in as a single-quoted literal.
+        // A failure writes two lines to standard error, in UTF-8: the error's id (the same in every Windows language),
+        // then its message.
         public static string PackageScript(string family, string appId, string exe) {
-            static string Literal(string value) => "'" + value.Replace("'", "''") + "'";
             return "$ErrorActionPreference = 'Stop'\n" +
+                   "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" +
                    "try {\n" +
                    $"    Invoke-CommandInDesktopPackage -PackageFamilyName {Literal(family)} -AppId {Literal(appId)} -Command {Literal(exe)} -Args {Literal(Game.NoAntiCheat)}\n" +
                    "} catch {\n" +
+                   "    [Console]::Error.WriteLine($_.FullyQualifiedErrorId)\n" +
                    "    [Console]::Error.WriteLine($_.Exception.Message)\n" +
                    "    exit 1\n" +
                    "}\n";
+        }
+
+        // A PowerShell single-quoted string. It ends at ' and also at the typographic single quotes U+2018, U+2019,
+        // U+201A and U+201B, so each of them is doubled, which is how PowerShell writes one inside such a string.
+        public static string Literal(string value) {
+            var text = new StringBuilder("'");
+
+            foreach (var c in value) {
+                text.Append(c);
+
+                if (c is '\'' or '\u2018' or '\u2019' or '\u201A' or '\u201B') {
+                    text.Append(c);
+                }
+            }
+
+            return text.Append('\'').ToString();
         }
 
         // Starts it, and returns the PowerShell process, whose exit code says whether Windows took the command. The game
@@ -126,14 +145,21 @@ namespace HaloCEVR {
             }
         }
 
-        // What a failed Invoke-CommandInDesktopPackage said, in the player's words.
+        // What a failed Invoke-CommandInDesktopPackage said, in the player's words. `said` is the script's standard error:
+        // the error id on its first line (CommandNotFoundException when the cmdlet is missing, in any Windows language),
+        // then the message. A missing cmdlet in English text is still recognised, for output without the id line.
         public static string PackageFailure(string said) {
-            if (said.Contains("Invoke-CommandInDesktopPackage", StringComparison.OrdinalIgnoreCase) &&
-                (said.Contains("not recognized", StringComparison.OrdinalIgnoreCase) || said.Contains("CommandNotFound", StringComparison.OrdinalIgnoreCase))) {
+            var lines = said.Replace("\r", "").Split('\n', 2);
+            var id = lines[0].Trim();
+            bool hasId = lines.Length == 2 && id.Length > 0 && !id.Contains(' ');
+            var message = (hasId ? lines[1] : said).Trim();
+
+            if ((hasId && id.StartsWith("CommandNotFoundException", StringComparison.OrdinalIgnoreCase)) ||
+                (said.Contains("Invoke-CommandInDesktopPackage", StringComparison.OrdinalIgnoreCase) && said.Contains("not recognized", StringComparison.OrdinalIgnoreCase))) {
                 return "This version of Windows does not have the command the launcher uses to start the Xbox app's copy without its anti-cheat (Invoke-CommandInDesktopPackage, Windows 10 version 1809 or later).";
             }
 
-            return "Windows could not start the Xbox app's copy without its anti-cheat" + (said.Length > 0 ? ": " + said : ".");
+            return "Windows could not start the Xbox app's copy without its anti-cheat" + (message.Length > 0 ? ": " + message : ".");
         }
 
         // Waits for a licence event newer than `since`. True when one came.

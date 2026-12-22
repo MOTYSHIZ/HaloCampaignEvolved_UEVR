@@ -602,6 +602,21 @@ namespace HaloCEVR {
             Check(!LauncherSettings.Load(root).HideStoreTwoStarts);
         }
 
+        static string PowerShellEcho(string literal) {
+            var script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n[Console]::Out.Write(" + literal + ")\n";
+            var info = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = new UTF8Encoding(false),
+            };
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            info.ArgumentList.Add("-EncodedCommand");
+            info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+            using var process = System.Diagnostics.Process.Start(info)!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            return output;
+        }
+
         static void StoreStarts() {
             static string Event(int id, string time, string name, string package) =>
                 $"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>{id}</EventID><TimeCreated SystemTime='{time}'/></System>" +
@@ -622,6 +637,14 @@ namespace HaloCEVR {
                   script.Contains("-PackageFamilyName 'Microsoft.198377053870B_8wekyb3d8bbwe'") && script.Contains("exit 1"));
             Check(StoreStart.PackageFailure("The term 'Invoke-CommandInDesktopPackage' is not recognized as the name of a cmdlet").Contains("1809") &&
                   StoreStart.PackageFailure("Access is denied.").EndsWith("Access is denied."));
+            // The error id line decides, in any Windows language; the message is what the player is shown.
+            Check(StoreStart.PackageFailure("CommandNotFoundException\r\nLe terme n'est pas reconnu").Contains("1809") &&
+                  StoreStart.PackageFailure("UnauthorizedAccess,Microsoft.Windows.Appx\r\nZugriff verweigert").EndsWith(": Zugriff verweigert"));
+
+            // Every kind of single quote PowerShell ends a literal at comes back unchanged through real PowerShell.
+            var quotes = "Bob's \u2018Halo\u2019 \u201Ax\u201B";
+            Check(StoreStart.Literal(quotes) == "'Bob''s \u2018\u2018Halo\u2019\u2019 \u201A\u201Ax\u201B\u201B'");
+            Check(PowerShellEcho(StoreStart.Literal(quotes)) == quotes, "PowerShell read back: " + PowerShellEcho(StoreStart.Literal(quotes)));
 
             Check(Game.CanLoadInto(Environment.ProcessId) == Game.Access.Open && Game.CanLoadInto(int.MaxValue - 1) == Game.Access.Unknown);
             Check(Game.IsRunning(Environment.ProcessId) && !Game.IsRunning(int.MaxValue - 1));
