@@ -204,7 +204,7 @@ already in your `log.txt` — but please do not assume it is the cause and reins
 
 ## Install
 
-1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.95.1.zip`.
+1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.95.2.zip`.
 2. Unzip **all** of it into a folder of its own, for example `C:\Games\HaloCEVR`, and keep that
    folder: the launcher runs from it every time. Not inside the game's folder or inside
    `%APPDATA%\UnrealVRMod\` (the launcher refuses to run from either).
