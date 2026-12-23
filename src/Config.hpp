@@ -3911,7 +3911,7 @@ struct Config {
     int   view_fade       = 1;
     // (dev) viewfadegate: 0 = always on, so that whatever the picture's edge shows is spread; for tests.
     bool  view_fade_gate  = true;
-    float view_fade_after = 10.0f;    // (dev) viewfadeafter: seconds it stays on after a long load, 0..60
+    float view_fade_after = 10.0f;    // (dev) viewfadeafter: seconds it stays on after a load at most, 0..60
     float view_fade_lap   = 0.005f;   // (dev) viewfadelap: how far the surround reaches under the picture's rim, metres
     int   view_fade_sample = 0;       // (dev) viewfadesample: the edge it is taken from: 0 left, 1 right, 2 top, 3 bottom
     // PLACEMENT of the head-locked movie panel (mode 6 = the shipped cutscenemono). Both are

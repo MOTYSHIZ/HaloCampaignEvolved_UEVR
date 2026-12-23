@@ -39,6 +39,7 @@ constexpr const char* kTag = "[Halo-CampE-UEVR] VIEWFADE:";
 // ---- game thread -> submit thread
 std::atomic<bool>      s_on{false};         // the feature runs
 std::atomic<long long> s_beat_ms{0};
+std::atomic<long long> s_load_ms{0};        // ViewFadeLoad::ended()
 std::atomic<bool>      s_ready{false};
 std::atomic<bool>      s_fade{false};
 std::atomic<bool>      s_forced{false};
@@ -103,14 +104,11 @@ void note_transitions(ViewFadeCause cause, long long now) {
 } // namespace
 
 ViewFadeFrame viewfade_submit(bool flat_mode) {
-    static ViewFadeGate s_gate;
-    static bool         s_running = false, s_armed = false;
+    static bool s_running = false, s_armed = false;
     ViewFadeFrame frame;
     if (!s_on.load(std::memory_order_acquire)) {
         if (s_running) {
-            // Switched off: start over next time, so the gap in the heartbeat is not taken for a load.
             s_running = false;
-            s_gate = ViewFadeGate{};
             if (s_armed) xrbridge_set_view_fade(0, 0, 0.0f);
             s_armed = false;
             note_transitions(ViewFadeCause::None, clock::now_ms());
@@ -128,8 +126,9 @@ ViewFadeFrame viewfade_submit(bool flat_mode) {
     in.cutscene = flat_mode || host::g_plugin_state.cut2d_engaged->load(std::memory_order_relaxed);
     in.fade     = s_fade.load(std::memory_order_relaxed);
     in.forced   = s_forced.load(std::memory_order_relaxed);
+    in.load_ms  = s_load_ms.load(std::memory_order_relaxed);
     in.after_ms = s_after_ms.load(std::memory_order_relaxed);
-    const ViewFadeAnswer a = s_gate.step(in);
+    const ViewFadeAnswer a = ViewFadeGate::step(in);
 
     // The layer leaves a flat mode's frames alone whatever is asked, so there is nothing to ask for then.
     const bool want = a.cause != ViewFadeCause::None && !flat_mode;
@@ -153,8 +152,7 @@ namespace {
 
 // ---- THE GAME'S OWN FADE VALUES. Two objects carry a FadeOpacity (0 = clear, 1 = covered): the HUD actor and
 // the HUD data subsystem. After a death they ramp down separately, so either one above zero counts. Both offsets
-// come from reflection, by name; a build without them loses this cause and keeps the others.
-constexpr float kFadeLive = 0.001f;
+// come from reflection, by name; a build without them loses this cause and keeps the others. At rest both are 0.
 
 // ADDR-HYGIENE: resolved -- the byte offset of a named property, from the class's own reflection. -1 = the
 // class has no such property, or it is of neither kind.
@@ -183,13 +181,14 @@ FadeSource    s_hud, s_sub;
 TrackedObject s_sub_obj;
 API::UClass*  s_pc_cls = nullptr;
 int32_t       s_pc_hud_off = -1;      // PlayerController.MyHUD
-int           s_sub_tries = 0;
+int           s_sub_misses = 0;        // passes over the object array that did not find s_sub_obj
 constexpr int kSubTries = 4;
 bool          s_told_hud = false, s_told_sub = false;
 
-bool source_live(FadeSource& s, API::UObject* o, const char* what, bool* told) {
+// The value on `o`, 0 when it cannot be read.
+float source_value(FadeSource& s, API::UObject* o, const char* what, bool* told) {
     auto* cls = o->get_class();
-    if (cls == nullptr) return false;
+    if (cls == nullptr) return 0.0f;
     if (cls != s.cls) {
         s.cls = cls;
         s.off = property_offset(cls, L"FadeOpacity", L"FloatProperty", L"FloatProperty");
@@ -199,13 +198,15 @@ bool source_live(FadeSource& s, API::UObject* o, const char* what, bool* told) {
                                  s.off >= 0 ? "found" : "NOT found -- fades there are covered only around a load");
         }
     }
-    if (s.off < 0) return false;
+    if (s.off < 0) return 0.0f;
     const float f = read_at<float>(o, s.off);
-    return std::isfinite(f) && f > kFadeLive;
+    return std::isfinite(f) ? f : 0.0f;
 }
 
+ViewFadeLoad  s_load;
+
 void read_fades() {
-    bool live = false;
+    float v = 0.0f;   // the higher of the two
     auto* pc = reinterpret_cast<API::UObject*>(API::get()->get_player_controller(0));
     if (pc != nullptr && uobject_slot_valid(pc)) {
         auto* cls = pc->get_class();
@@ -216,34 +217,16 @@ void read_fades() {
         }
         auto* hud = s_pc_hud_off >= 0 ? read_at<API::UObject*>(pc, s_pc_hud_off) : nullptr;
         if (hud != nullptr && uobject_slot_valid(hud) && !g_frontend_active.load(std::memory_order_relaxed)) {
-            live = source_live(s_hud, hud, "the HUD", &s_told_hud);
+            v = source_value(s_hud, hud, "the HUD", &s_told_hud);
         }
     }
-    if (auto* sub = s_sub_obj.get()) live = source_live(s_sub, sub, "the HUD data", &s_told_sub) || live;
-    s_fade.store(live, std::memory_order_relaxed);
-}
-
-// The subsystem is not reachable from the player controller, so it takes one pass over the object array. Only on
-// the first tick after a load, when the screen is black and the few milliseconds are not seen. It belongs to the
-// local player and lives as long as the session.
-void find_subsystem() {
-    if (s_sub_tries >= kSubTries || s_sub_obj.get() != nullptr) return;
-    ++s_sub_tries;
-    auto* arr = API::get()->get_uobject_array();
-    const auto want = make_fname(L"HudDataSubsystem");
-    if (arr == nullptr || want.comparison_index == 0) return;
-    const int32_t n = arr->get_object_count();
-    for (int32_t i = 0; i < n; ++i) {
-        auto* o = arr->get_object(i);
-        auto* cls = o != nullptr ? o->get_class() : nullptr;
-        auto* fn = cls != nullptr ? cls->get_fname() : nullptr;
-        if (fn == nullptr || fn->comparison_index != want.comparison_index) continue;
-        if (o == cls->get_class_default_object()) continue;
-        s_sub_obj.set_at(o, i);
-        return;
+    if (auto* sub = s_sub_obj.get()) {
+        const float w = source_value(s_sub, sub, "the HUD data", &s_told_sub);
+        if (w > v) v = w;
     }
-    if (s_sub_tries == kSubTries)
-        API::get()->log_info("%s the HUD data subsystem was not found; the HUD's own fade value is used alone", kTag);
+    s_fade.store(v > ViewFadeLoad::kFadeLive, std::memory_order_relaxed);
+    s_load.fade(v);
+    s_load_ms.store(s_load.ended(), std::memory_order_relaxed);
 }
 
 // ---- THE LOG: one line per change, a hitch's worth left out, and never more than a page a minute.
@@ -253,8 +236,8 @@ void log_events() {
     if (answer != s_answer_said) {
         s_answer_said = answer;
         if (answer == (int)XrViewFadeAnswer::Absent)
-            API::get()->log_info("%s not available: the OpenXR layer beside the plugin is missing or older than the plugin. "
-                                 "Black screens stay on the game's own picture.", kTag);
+            API::get()->log_info("%s not available: the OpenXR layer beside the plugin is missing, switched off or older than "
+                                 "the plugin. Black screens stay on the game's own picture.", kTag);
         else if (answer == (int)XrViewFadeAnswer::Refused)
             API::get()->log_info("%s off for this session: the headset's runtime refused it. Black screens stay on the "
                                  "game's own picture.", kTag);
@@ -285,15 +268,19 @@ void log_events() {
 
 long long s_last_mark = 0;       // the last time any of the three slots below ran
 long long s_stalled_at = 0;      // a stall has ended at this time and no tick has finished since; 0 = none
-bool      s_was_frontend = true;
 
 // A sign of life, unless a stall has just ended: the menu state is then still that of before the stall, so the
 // heartbeat waits for the end of a tick, which has brought it up to date. Not for ever: a tick that keeps
 // failing half way never gets there, and the game is running all the same.
 constexpr long long kWaitTickEndMs = 500;
-void mark(long long now) {
-    if (now - s_last_mark > ViewFadeGate::kStallMs) s_stalled_at = now;
+void ran(long long now) {
+    const long long gap = s_last_mark != 0 ? now - s_last_mark : 0;   // 0 = just switched on
     s_last_mark = now;
+    if (gap > ViewFadeGate::kStallMs) s_stalled_at = now;
+    s_load.ran(now, gap);
+}
+void mark(long long now) {
+    ran(now);
     if (s_stalled_at != 0 && now - s_stalled_at < kWaitTickEndMs) return;
     s_beat_ms.store(now, std::memory_order_release);
 }
@@ -309,14 +296,10 @@ void viewfade_tick_end() {
     s_lap.store(g_cfg.view_fade_lap, std::memory_order_relaxed);
 
     const bool have_pc = API::get()->get_player_controller(0) != nullptr;
-    const bool frontend = g_frontend_active.load(std::memory_order_relaxed);
     if (have_pc) s_ready.store(true, std::memory_order_relaxed);
-    if (have_pc && !frontend && s_was_frontend) find_subsystem();   // gameplay has just begun
-    if (have_pc) s_was_frontend = frontend;
-    read_fades();
-
     const long long now = clock::now_ms();
-    s_last_mark = now;
+    ran(now);
+    read_fades();
     s_stalled_at = 0;
     s_beat_ms.store(now, std::memory_order_release);
     s_on.store(true, std::memory_order_release);
@@ -325,18 +308,36 @@ void viewfade_tick_end() {
 
 // The frame's world tick has run by now, so a fade it started is seen one frame earlier than at the next tick.
 void viewfade_post_tick() {
+    const long long now = clock::now_ms();
+    ran(now);
     read_fades();
-    mark(clock::now_ms());
+    mark(now);
 }
 
 void viewfade_released() {
     s_on.store(false, std::memory_order_release);
     s_fade.store(false, std::memory_order_relaxed);
+    // Start over next time: the time spent switched off is not a load.
+    s_last_mark = s_stalled_at = 0;
+    s_load = ViewFadeLoad{};
+    s_load_ms.store(0, std::memory_order_relaxed);
+    s_sub_misses = 0;
 }
 
 bool viewfade_enabled() { CFG_HOOK_READ; return g_cfg.view_fade != 0; }
 
 } // namespace
+
+bool viewfade_wants_subsystem() {
+    return g_cfg.view_fade != 0 && s_sub_misses < kSubTries && s_sub_obj.get() == nullptr;
+}
+
+void viewfade_subsystem_pass(const TrackedObject& found) {
+    TrackedObject t = found;
+    if (t.get_checked(L"HudDataSubsystem") != nullptr) { s_sub_obj = t; s_sub_misses = 0; return; }
+    if (++s_sub_misses == kSubTries)
+        API::get()->log_info("%s the HUD data subsystem was not found; the HUD's own fade value is used alone", kTag);
+}
 
 constinit const FeatureHooks kViewFadeHooks{
     .key               = "viewfade",

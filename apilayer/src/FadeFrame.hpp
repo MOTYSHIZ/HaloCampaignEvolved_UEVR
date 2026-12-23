@@ -48,7 +48,8 @@ inline bool sample_rect(const XrRect2Di& r, int sample, XrRect2Di* out) {
     return true;
 }
 
-// The four quads: left, right, above, below. Clones of `ui` (space, orientation, blending, swapchain) that
+// The four quads: left, right, above, below, which meet without overlapping (an overlap would darken twice in a
+// half fade). Clones of `ui` (space, orientation, blending, swapchain) that
 // leave a hole of ui.size less `lap` metres on every side, so a seam can only be a slightly darker line under
 // the picture's rim and never a bright line of scene. Shown to both eyes even when `ui` is one eye's: UEVR then
 // submits a second quad with the same pose for the other. `ui.next` is not carried over. false = nothing to
@@ -68,7 +69,7 @@ inline bool build_frame(const XrCompositionLayerQuad& ui, int sample, float lap,
 
     const float dx = 0.5f * (w + kFar) - lap, dy = 0.5f * (h + kFar) - lap;
     const XrVector3f   at[kQuads]   = { {-dx, 0.f, 0.f}, {dx, 0.f, 0.f}, {0.f, dy, 0.f}, {0.f, -dy, 0.f} };
-    const XrExtent2Df  size[kQuads] = { {kFar, 2.f * kFar + h}, {kFar, 2.f * kFar + h}, {w, kFar}, {w, kFar} };
+    const XrExtent2Df  size[kQuads] = { {kFar, 2.f * kFar + h}, {kFar, 2.f * kFar + h}, {w - 2.f * lap, kFar}, {w - 2.f * lap, kFar} };
     for (uint32_t i = 0; i < kQuads; ++i) {
         const XrVector3f o = rotate(q, at[i]);
         out[i]                    = ui;

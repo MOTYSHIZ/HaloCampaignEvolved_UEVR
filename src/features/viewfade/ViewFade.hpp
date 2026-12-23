@@ -12,8 +12,12 @@
 // ViewFadeGate decides from those for the very frame being submitted, so it goes on working while the game
 // thread is inside a load. Needs the XR layer (xrlayer=1), whose callback asks it.
 //
+// Of the two objects with a fade value, the HUD actor hangs off the player controller. The HUD data subsystem
+// does not, so Plugin.cpp's sliced pass over the object array looks for it along with what it is there for.
+//
 // FEATURE viewfade. Hook slots: parse_key, engine_tick_start, engine_tick_end, post_engine_tick, released.
 
+#include "UeObject.hpp"                 // TrackedObject
 #include "features/FeatureHooks.hpp"
 
 namespace halo {
@@ -21,6 +25,11 @@ namespace halo {
 extern const FeatureHooks kViewFadeHooks;
 
 bool viewfade_parse_key(const char* key, const char* val, double v);
+
+// GAME THREAD, for that pass: is the subsystem still to be found (it gives up after a few passes), and what a
+// finished pass that looked for it came back with (empty = not there).
+bool viewfade_wants_subsystem();
+void viewfade_subsystem_pass(const TrackedObject& found);
 
 struct ViewFadeFrame {
     bool armed = false;              // four more layers go into this frame

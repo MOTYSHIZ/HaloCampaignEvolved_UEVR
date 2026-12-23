@@ -1142,7 +1142,10 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     }
                 } else if (result == XR_ERROR_LAYER_INVALID
                         || result == XR_ERROR_LAYER_LIMIT_EXCEEDED
-                        || result == XR_ERROR_SWAPCHAIN_RECT_INVALID) {
+                        || result == XR_ERROR_SWAPCHAIN_RECT_INVALID
+                        // The other answers a runtime may give to the fade's four quads themselves.
+                        || (fade_idx >= 0 && (result == XR_ERROR_VALIDATION_FAILURE
+                                           || result == XR_ERROR_POSE_INVALID))) {
                     // FAIL OPEN, BUT ONLY FOR FAILURES THAT ARE OURS. Retry with the application's
                     // original list rather than dropping the player's frame: a missing overlay is
                     // cosmetic, a dropped frame in VR is nausea.
@@ -1157,10 +1160,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     // next one. Resubmitting cannot fix a time, a call order, or a lost session.
                     g_passthrough_rejects.fetch_add(1, std::memory_order_relaxed);
                     handled = true;
-                    // Not retried, but a runtime that answers the four quads with one of these would do so
-                    // on every frame they are in. (A stale time or a lost session says nothing about them.)
-                    if (fade_idx >= 0 && (result == XR_ERROR_VALIDATION_FAILURE || result == XR_ERROR_RUNTIME_FAILURE ||
-                                          result == XR_ERROR_POSE_INVALID)) fade_strike(result);
+                    // Not retried, but a runtime that fails on the four quads this way would do so on every frame
+                    // they are in. (A stale time or a lost session says nothing about them.)
+                    if (fade_idx >= 0 && result == XR_ERROR_RUNTIME_FAILURE) fade_strike(result);
                 }
             }
         }

@@ -6,7 +6,7 @@
 // art or a coloured screen effect, which must not be spread around the room.
 //
 // Plain arithmetic on what the caller hands in: no engine, no game, no project includes, so
-// apilayer/test/LayerSelfTest.cpp checks it without a game. One caller, one thread (the XR submit thread).
+// apilayer/test/LayerSelfTest.cpp checks it without a game.
 
 namespace halo {
 
@@ -21,12 +21,43 @@ struct ViewFadeInputs {
     bool      cutscene = false;   // a flat cutscene mode is on
     bool      fade     = false;   // a fade value of the game's is above zero
     bool      forced   = false;   // viewfadegate=0
-    long long after_ms = 0;       // how long to stay on after a long stall
+    long long load_ms  = 0;       // when the last load ended (ViewFadeLoad); 0 = none, or nothing is left of it
+    long long after_ms = 0;       // how long to stay on after that at most
 };
 
 struct ViewFadeAnswer {
     ViewFadeCause cause = ViewFadeCause::None;   // None = off
     bool          hide_world_quads = false;      // the game has stopped long enough that our quads hang in the air
+};
+
+// THE TIME AFTER A LOAD. The game can go on showing its loading screen, or hold black, for seconds after it runs
+// again, and neither has a value to read. Damage flashes reach the picture's edge too, so this time must not run
+// on into play: only a stall of a load's length starts it, and a fade of the game's that has run out ends it.
+//
+// Fed by the thread whose stalls they are, the game's: frames that stop reaching the headset are not a load.
+class ViewFadeLoad {
+public:
+    static constexpr long long kLoadMs   = 1000;
+    static constexpr float     kFadeLive = 0.001f;
+
+    // The game ran again after `gap` ms.
+    void ran(long long now, long long gap) {
+        if (gap < kLoadMs) return;
+        m_ended = now;
+        m_part  = false;
+    }
+    // The game's fade value now, 0..1. Only one seen part way is a fade that ran: a value held at 1 through a load
+    // and then set to 0 is a new level starting over, perhaps with the loading screen still up.
+    void fade(float v) {
+        if (m_ended == 0) return;
+        if (v > 0.05f && v < 0.95f) m_part = true;
+        else if (m_part && !(v > kFadeLive)) m_ended = 0;
+    }
+    long long ended() const { return m_ended; }   // 0 = no load, or its time is over
+
+private:
+    long long m_ended = 0;
+    bool      m_part  = false;
 };
 
 class ViewFadeGate {
@@ -39,18 +70,9 @@ public:
     static constexpr long long kStallFrontendMs = 500;
     // Our own quads go only when the game has really stopped: a reticule that blinks on a hitch is worse.
     static constexpr long long kHideMs          = 250;
-    // A stall this long was a load. What follows it (a held black, then a fade in) has no value of its own.
-    static constexpr long long kLoadMs          = 1000;
 
-    ViewFadeAnswer step(const ViewFadeInputs& in) {
+    static ViewFadeAnswer step(const ViewFadeInputs& in) {
         ViewFadeAnswer out;
-        if (in.beat_ms != 0 && in.beat_ms != m_beat) {
-            // The game thread ran again. A load can come in several stalls, so a further one inside the time
-            // after the first keeps it going.
-            const long long gap = m_beat != 0 ? in.beat_ms - m_beat : 0;
-            if (gap >= kLoadMs || (gap >= kStallMs && in.beat_ms < m_after_until)) m_after_until = in.beat_ms + in.after_ms;
-            m_beat = in.beat_ms;
-        }
         const long long age   = in.beat_ms != 0 ? in.now_ms - in.beat_ms : 0;
         const long long limit = in.frontend ? kStallFrontendMs : (in.menu ? kStallMenuMs : kStallMs);
         const bool      stall = age > limit;
@@ -61,13 +83,9 @@ public:
         else if (stall)                           out.cause = ViewFadeCause::Stall;
         else if (in.frontend || in.menu)          out.cause = ViewFadeCause::None;
         else if (in.fade)                         out.cause = ViewFadeCause::Fade;
-        else if (in.now_ms < m_after_until)       out.cause = ViewFadeCause::AfterStall;
+        else if (in.load_ms != 0 && in.now_ms - in.load_ms < in.after_ms) out.cause = ViewFadeCause::AfterStall;
         return out;
     }
-
-private:
-    long long m_beat = 0;
-    long long m_after_until = 0;
 };
 
 } // namespace halo
