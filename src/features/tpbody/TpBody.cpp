@@ -350,9 +350,9 @@ struct Shown {           // a third-person part made visible
 // tpbodyshadow: whose shadow you see. The game's own shadow body (BPC_FP_ShadowSkeletalMesh_C) follows the biped Body,
 // so bones hidden on the Body (neck, shoulders) take its head and arms with them. With 0 (the default) it is the
 // shadow: the Body keeps those bones, and only our posed copy hides them (body_bones_sync). It is posed by the game's
-// animation and turns with the aim, not with you. It has no gun: the game's gun stand-in (SP_GAMEGUN) is that, posed in
-// its hands, but on some missions (Silent Cartographer, Assault on the Control Room) there is no gun shadow from it. With
-// 0 and 1 the gun in your hand (SP_GUN) casts only while the gun has no stand-in that is visible and casts (shadows_keep). 2 makes the whole shadow from what you see instead:
+// animation and turns with the aim, not with you. Its gun is the first-person gun's own shadow stand-in (SP_GAMEGUN),
+// carried onto the shadow body's hand (THE GUN IN THE SHADOW'S HANDS, below); the gun in your hand never casts with 0 and 1.
+// 2 makes the whole shadow from what you see instead:
 //   - SP_GAME: that shadow body is made invisible. It is a "world space representation" part, which the engine draws
 //     into shadows by a path of its own: clearing CastShadow on it does not stop its shadow, hiding it does.
 //   - SP_ARM / SP_GUN: the first-person arms, their armour and the gun in them cast. The engine switches dynamic shadows
@@ -375,6 +375,11 @@ struct ShadowPart {
     double mid[3] = {}; bool have_mid = false;        // SP_HEAD: the middle of the helmet mesh, its own axes
     TrackedObject head[2]; tpbody::D3 head_at[2]{};   // SP_HEAD: our casters (helmet, neck), and where each was last put
     int  head_beats = 0;                              // SP_HEAD: looks since they were made (shadows_keep hides them at kHeadDrawnBeats)
+    // SP_GAMEGUN: its place in a hand (standin_grip), and what we hung it on (THE GUN IN THE SHADOW'S HANDS).
+    TrackedObject home, on;                           // the first-person legs mesh the game hung it on; our parent for it
+    std::wstring socket; double grip[9] = {};         // the socket, and its location, rotation and scale there
+    bool have_grip = false, carried = false, refused = false, seen = false;   // refused: placed wrong once; seen: was visible
+    int  carry_beats = 0;                             // looks since it was hung on ours
 };
 struct Hidden {          // a first-person legs-layer part, scaled away
     TrackedObject o;
@@ -395,8 +400,9 @@ struct State {
     ShadowPart sp[kMaxShadowParts]; int nsp = 0;    // tpbodyshadow=2's other casters
     int  sp_mode = -1;
     API::UObject* sp_gun = nullptr;           // the gun whose parts are in sp (compared, never read through)
-    int  sp_hand_gun = -1;                    // tpbodyshadow 0 and 1: the gun in your hand casts (1), the game's stand-in does (0)
+    std::wstring sp_gun_class;                // ...and its class, for the log
     int  sp_gun_beats = 0;                    // looks since it came into the arms
+    int  sp_no_arms = 0;                      // looks in a row the game's shadow body had no arms
     int  shell_applied = -1;                  // tpbodyshell when applied (a change re-applies)
     int  st_relead = 0;                       // parts led by our pose again since the last summary look
     TrackedObject legs;                       // the pawn's first-person legs: they follow whichever Body is the player's now
@@ -2227,9 +2233,11 @@ void shadow_part_set(ShadowPart& p, bool want) {
     p.ours = want;
 }
 
+void gun_standins_home(const char* why);
 // mode: tpbodyshadow, or -1 to put every part back as it was (the stand-down).
 void shadows_apply(int mode) {
     if (mode == s.sp_mode) return;
+    if (mode < 0 || mode >= 2) gun_standins_home(mode < 0 ? "the body stands down" : "tpbodyshadow=2 hides it");
     int n = 0;
     for (int i = 0; i < s.nsp; ++i) {
         shadow_part_set(s.sp[i], mode >= 2);
@@ -2237,23 +2245,35 @@ void shadows_apply(int mode) {
     }
     API::get()->log_info("%s shadows: mode %d -- %d of %d part(s) changed (arms, gun, helmet, the game's shadow body)",
                          kTag, mode, n, s.nsp);
+    // Out of 2 the gun is looked at as if just taken out: a stand-in still on it gets the game's setup run again.
+    if (s.sp_mode >= 2 && mode >= 0) s.sp_gun_beats = 0;
     s.sp_mode = mode;
 }
 
 void gun_shadows_find(API::UObject* gun);
+void standin_home(ShadowPart& p);
+void gun_standins_keep(API::UObject* gun);
 // The gun in the arms changes: the old one's parts go back as they were, the new one's are taken. Compared twice a
 // second. The game may also set a part back (an equip): looked at on the same beat, written on a difference only.
 void shadows_keep() {
     if (s.sp_mode < 0) return;
     auto* gun = fp_weapon_actor();
-    if (gun != s.sp_gun) {
+    const bool swapped = gun != s.sp_gun;
+    if (swapped) {
         int n = 0;
         for (int i = 0; i < s.nsp; ++i) {
-            if (s.sp[i].kind == SP_GUN || s.sp[i].kind == SP_GAMEGUN) { shadow_part_set(s.sp[i], false); continue; }
+            if (s.sp[i].kind == SP_GUN || s.sp[i].kind == SP_GAMEGUN) { standin_home(s.sp[i]); shadow_part_set(s.sp[i], false); continue; }
             if (n != i) s.sp[n] = s.sp[i];
             ++n;
         }
         s.nsp = n; s.sp_gun = gun; s.sp_gun_beats = 0;
+        s.sp_gun_class = gun != nullptr ? class_name_of(gun) : std::wstring{};
+    }
+    // The game moves the gun's shadow stand-in a moment after the equip: looked for until it has settled. Before the gun's
+    // own parts, so a gun with many of them cannot fill the list first.
+    if (gun != nullptr && (s.sp_gun_beats < 10 || s.sp_gun_beats % 10 == 0)) gun_shadows_find(gun);
+    ++s.sp_gun_beats;
+    if (swapped) {
         auto* pr = gun != nullptr ? gun->get_property_data<API::UObject*>(L"RootComponent") : nullptr;
         if (pr != nullptr && !IsBadReadPtr(pr, sizeof(void*)) && *pr != nullptr) {
             API::UObject* gt[64]; const int ng = tree(*pr, gt, 64);
@@ -2265,9 +2285,6 @@ void shadows_keep() {
                 }
         }
     }
-    // The gun's shadow stand-in is made by the game at the equip, not with the gun: looked for until it has settled.
-    if (gun != nullptr && (s.sp_gun_beats < 10 || s.sp_gun_beats % 10 == 0)) gun_shadows_find(gun);
-    ++s.sp_gun_beats;
     for (int i = 0; i < s.nsp; ++i) {
         auto& p = s.sp[i];
         auto* c = p.o.get(); if (c == nullptr) continue;
@@ -2293,20 +2310,230 @@ void shadows_keep() {
             set_fp_type(c, 0);
         }
     }
-    // 0 and 1: the game's body shadow, and the game's stand-in for the gun while there is one to see. It comes a moment
-    // after the equip, so the gun in your hand waits a second for it before casting.
-    if (s.sp_mode < 2 && gun != nullptr) {
-        bool standin = false;
-        for (int i = 0; i < s.nsp; ++i)
-            if (auto* c = s.sp[i].kind == SP_GAMEGUN ? s.sp[i].o.get() : nullptr) standin = standin || (obj_bool(c, L"bVisible") == 1 && obj_bool(c, L"CastShadow") == 1);
-        if (!standin && s.sp_gun_beats < 3) return;
-        for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind == SP_GUN) shadow_part_set(s.sp[i], !standin);
-        if ((standin ? 0 : 1) != s.sp_hand_gun) {
-            s.sp_hand_gun = standin ? 0 : 1;
-            API::get()->log_info("%s gun shadow: %s", kTag, standin ? "the game's stand-in for the gun casts it"
-                                                                   : "no stand-in from the game that casts, so the gun in your hand casts");
-        }
+    if (s.sp_mode < 2 && gun != nullptr) gun_standins_keep(gun);
+}
+
+// THE GUN IN THE SHADOW'S HANDS (tpbodyshadow 0 and 1). Each first-person gun brings its shadow stand-ins with it
+// (BPC_FP_Shadow*Mesh_C). When the gun's meshes are in, the game's SetUpFirstPersonShadowMeshes takes them off the gun and
+// hangs them on the pawn's first-person legs mesh, at the hand socket primary_weapon, with a grip offset worked out from
+// where they sat on the gun. That mesh is posed as the shadow body is, so the gun sits in the shadow's hands. The body
+// feature scales it to 0.001 (Hidden), and a child takes its parent's scale and its socket's place: no gun in the shadow.
+// So a stand-in is carried: hung on the game's shadow body instead, same socket, same grip. It goes home to the legs mesh
+// before its gun or the body goes away, and for tpbodyshadow=2, which hides it.
+//   - THE GRIP is the first one the game wrote, kept per stand-in. When the game sets one up again while it is carried, it
+//     works the offset out from where the stand-in is by then (in the shadow's hands, not on the gun): wrong, never used.
+//   - A stand-in still on the gun: the game's setup runs once, and does nothing when the legs mesh is not there yet. It is
+//     asked to run again.
+//   - A gun with a main stand-in and children on it (the energy sword's blade): only the main one is carried.
+// By object, and by gun and mesh for a recycled slot. seen: it was visible once, so a hidden one was hidden by a zoom.
+struct StandinGrip { TrackedObject o, home; std::wstring gun, mesh, socket; double rel[9] = {}; bool seen = false; };
+StandinGrip g_grips[32]; int g_grips_next = 0;
+constexpr double kGripReach = 80.0;      // UE cm: further than this from the hand's socket, it is not in the hand
+constexpr int kCarryLooks[] = {1, 20};   // the looks it is checked at (2 a second), never the tick it was hung
+
+// Every part of an actor in its two reflected component lists: its blueprint's, and those the game added at runtime.
+template <typename F> int each_part(API::UObject* actor, F&& fn) {
+    int n = 0;
+    for (const wchar_t* prop : {L"InstanceComponents", L"BlueprintCreatedComponents"}) {
+        auto* list = actor->get_property_data<RawObjArray>(prop);
+        if (list == nullptr || IsBadReadPtr(list, sizeof(RawObjArray)) || list->num <= 0 || list->num > 512 || list->data == nullptr
+            || IsBadReadPtr(list->data, sizeof(void*) * (size_t)list->num)) continue;
+        for (int i = 0; i < list->num; ++i) if (auto* c = list->data[i]; c != nullptr && uobject_slot_valid(c)) { fn(c); ++n; }
     }
+    return n;
+}
+bool is_standin(API::UObject* c) { return class_name_of(c).find(L"_FP_Shadow") != std::wstring::npos; }
+bool has_socket(API::UObject* c, const std::wstring& name) {
+    Call k(c, L"DoesSocketExist"); k.set_name(L"InSocketName", name.c_str());
+    return k.run(c) && k.get_bool(L"ReturnValue");
+}
+// Still hung somewhere. The engine takes a part that is destroyed alone off its parent; one that goes with its whole actor
+// can keep it until it is collected.
+bool live_part(API::UObject* c) { return c != nullptr && attach_parent(c) != nullptr; }
+std::wstring standin_mesh(API::UObject* c) {
+    auto* pm = c->get_property_data<API::UObject*>(L"SkinnedAsset");
+    return pm != nullptr && !IsBadReadPtr(pm, sizeof(void*)) && *pm != nullptr ? fname_of(*pm) : static_mesh_name(c);
+}
+StandinGrip* grip_of(API::UObject* c) {
+    const std::wstring mesh = standin_mesh(c);
+    for (auto& g : g_grips) if (g.o.get() == c && g.gun == s.sp_gun_class && g.mesh == mesh) return &g;
+    return nullptr;
+}
+
+// The mesh the game hangs the stand-ins on, asked the way its own setup asks.
+API::UObject* game_legs(API::UObject* pawn) {
+    auto* ps = pawn != nullptr ? pawn->get_property_data<API::UObject*>(L"LegsMeshSynchronizationComponent") : nullptr;
+    if (ps == nullptr || IsBadReadPtr(ps, sizeof(void*)) || *ps == nullptr || !uobject_slot_valid(*ps)) return nullptr;
+    Call k(*ps, L"GetSkeletalMeshComponent");
+    auto* legs = k.run(*ps) ? k.get_obj(L"ReturnValue") : nullptr;
+    return legs != nullptr && uobject_slot_valid(legs) && live_part(legs) ? legs : nullptr;
+}
+
+// The stand-in's grip: as kept, else as the game has it now, on the legs mesh. False = not known (yet).
+bool standin_grip(ShadowPart& p, API::UObject* c, API::UObject* par) {
+    if (p.have_grip) return true;
+    StandinGrip* g = grip_of(c);
+    if (g == nullptr) {
+        bool on_legs = par == game_legs(s.pawn.get());
+        for (int i = 0; i < s.nh && !on_legs; ++i) on_legs = s.hidden[i].o.get() == par;
+        const std::wstring socket = socket_name(c);
+        double r[9]; bool ok = on_legs && !no_socket(socket);
+        for (int k = 0; k < 3; ++k) ok = ok && read_vec(c, kRelProps[k], r + 3 * k);
+        if (!ok) return false;
+        g = &g_grips[g_grips_next]; g_grips_next = (g_grips_next + 1) % 32;
+        *g = StandinGrip{}; g->o.set(c); g->home.set(par); g->gun = s.sp_gun_class; g->mesh = standin_mesh(c); g->socket = socket;
+        for (int k = 0; k < 9; ++k) g->rel[k] = r[k];
+    }
+    p.home = g->home; p.socket = g->socket; p.have_grip = true;
+    g->seen = p.seen = p.seen || g->seen;
+    for (int k = 0; k < 9; ++k) p.grip[k] = g->rel[k];
+    return true;
+}
+
+bool standin_hang(API::UObject* c, API::UObject* parent, const ShadowPart& p) {
+    if (leader_index(c) >= 0) no_bone_physics(c);   // a skeletal one that follows another's pose, about to be moved
+    if (attach_parent(c) != parent && !attach_to(c, parent, p.socket, kKeepRelative)) return false;
+    set_rel_loc_rot(c, p.grip, p.grip + 3);
+    set_scale(c, p.grip + 6);
+    return true;
+}
+
+// Back on the legs mesh, as the game had it: written only when it is not. Left alone when it went with its gun, or is back
+// on it.
+void standin_home(ShadowPart& p) {
+    if (!p.carried) return;
+    p.carried = false; p.carry_beats = 0;
+    auto* c = p.o.get();
+    auto* par = c != nullptr ? attach_parent(c) : nullptr;
+    if (par == nullptr || owned_by(par, s.sp_gun)) return;
+    auto* legs = p.home.get();
+    if (!live_part(legs)) legs = game_legs(s.pawn.get());   // rebuilt since
+    if (legs == nullptr) return;                            // none to go to: it stays on the shadow body
+    double r[9]; bool same = par == legs;
+    for (int k = 0; k < 3; ++k) same = same && read_vec(c, kRelProps[k], r + 3 * k) && near3(r + 3 * k, p.grip + 3 * k, 0.01);
+    if (!same) standin_hang(c, legs, p);
+}
+
+// Which state the gun's shadow is in: carried, home or none. One line, on a change.
+void gun_shadow_say(const char* state, const char* why, const char* detail = "") {
+    static std::string told;
+    const std::string now = std::string(state) + narrow(s.sp_gun_class) + why;
+    if (now == told) return;
+    told = now;
+    API::get()->log_info("%s gun shadow: %s -- %ls: %s%s", kTag, state, s.sp_gun_class.c_str(), why, detail);
+}
+
+void gun_standins_home(const char* why) {
+    bool any = false;
+    for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind == SP_GAMEGUN) { standin_home(s.sp[i]); any = true; }
+    if (any) gun_shadow_say("home", why);
+}
+
+// The game's shadow body, or the biped's Body that poses it when the shadow body lacks the socket.
+API::UObject* standin_parent(const std::wstring& socket) {
+    for (int i = 0; i < s.nsp; ++i)
+        if (auto* b = s.sp[i].kind == SP_GAME ? s.sp[i].o.get() : nullptr; live_part(b) && has_socket(b, socket)) return b;
+    auto* body = s.body.get();
+    return live_part(body) && has_socket(body, socket) ? body : nullptr;
+}
+
+// The game's own setup, run again for a gun whose stand-ins it left on the gun. It changes nothing without a legs mesh.
+bool game_setup_again(API::UObject* gun) {
+    auto* pawn = s.pawn.get();
+    auto* own = gun->get_property_data<API::UObject*>(L"Owner");
+    if (pawn == nullptr || own == nullptr || IsBadReadPtr(own, sizeof(void*)) || *own != pawn || game_legs(pawn) == nullptr) return false;
+    auto* cls = gun->get_class();
+    auto* fn = cls != nullptr ? cls->find_function(L"SetUpFirstPersonShadowMeshes") : nullptr;
+    auto* target = fn != nullptr ? fn->find_property(L"Target") : nullptr;
+    // Its size counts its many locals too, past Call's buffer. The engine reads only the one argument from ours.
+    alignas(16) static uint8_t params[16384];
+    std::memset(params, 0, sizeof(params));
+    if (target == nullptr || fn->get_properties_size() > (int32_t)sizeof(params) || target->get_offset() != 0) return false;
+    std::memcpy(params, &pawn, sizeof(void*));
+    gun->process_event(fn, params);
+    return true;
+}
+
+// Twice a second with 0 and 1: every stand-in of the gun in the arms, on the shadow body. Written on a difference only.
+void gun_standins_keep(API::UObject* gun) {
+    // Without our posed copy the Body's arms stay hidden, the shadow's with them: no hands to put it in. A checkpoint takes
+    // the copy for a moment, so that is waited out.
+    const bool arms = s.bones_shown || s.crouch_swapped;
+    s.sp_no_arms = arms ? 0 : s.sp_no_arms + 1;
+    bool body_seen = false, any_carried = false, on_gun = false;
+    for (int i = 0; i < s.nsp; ++i) {
+        auto& p = s.sp[i];
+        auto* c = p.o.get(); if (c == nullptr) continue;
+        if (p.kind == SP_GAME) body_seen = body_seen || obj_bool(c, L"bVisible") == 1;
+        if (p.kind != SP_GAMEGUN) continue;
+        any_carried = any_carried || p.carried;
+        auto* par = attach_parent(c);
+        on_gun = on_gun || (par != nullptr && owned_by(par, gun) && !is_standin(par));
+    }
+    // The game's own setup comes first: asked only after a second, and never while one is carried (its grip would be wrong).
+    static int asked = 0;
+    if (s.sp_gun_beats <= 1) asked = 0;
+    if (on_gun && !any_carried && s.sp_gun_beats >= 3 && s.sp_gun_beats <= 9 && s.sp_gun_beats % 3 == 0 && game_setup_again(gun)) ++asked;
+
+    int found = 0, checked = 0;   // checked: in the shadow's hands, seen there on a later tick
+    const char* why = nullptr;
+    char detail[256] = "";
+    for (int i = 0; i < s.nsp; ++i) {
+        auto& p = s.sp[i];
+        auto* c = p.kind == SP_GAMEGUN ? p.o.get() : nullptr; if (c == nullptr) continue;
+        auto* par = attach_parent(c); if (par == nullptr) continue;
+        ++found;
+        // A zoom hides the gun with everything under it. The shadow keeps its gun for as long as it shows itself.
+        const int vis = obj_bool(c, L"bVisible");
+        if (vis == 1) {
+            if (!p.seen && p.have_grip) if (auto* g = grip_of(c)) g->seen = true;
+            p.seen = true;
+        } else if (vis == 0 && p.seen && body_seen) set_visible(c, true);
+
+        if (owned_by(par, gun)) {
+            p.carried = false; p.carry_beats = 0;
+            if (is_standin(par)) ++checked;   // it rides on the gun's main stand-in
+            else why = "still on the gun, so it follows the gun in your hand: the game has not hung it on the body";
+            continue;
+        }
+        if (p.refused) { why = "it was not in the shadow's hand when hung there (logged above)"; continue; }
+        if (!arms && s.sp_no_arms < 3) continue;
+        if (!arms) { standin_home(p); why = "the shadow has no arms to hold it (no chest pose)"; continue; }
+        if (!standin_grip(p, c, par)) { why = "it is not on the legs mesh, and its grip is not known"; continue; }
+        if (auto* on = p.on.get(); p.carried && par == on && live_part(on)) {
+            ++p.carry_beats;
+            bool look = false;
+            for (const int b : kCarryLooks) look = look || p.carry_beats == b;
+            if (look) {
+                // A part re-hung at runtime can end at the map's origin, and a hidden or scaled parent shrinks it.
+                D3 at{}, hand{}, sc{};
+                Call k(c, L"K2_GetComponentScale");
+                const bool read = comp_loc(c, &at) && socket_loc(on, p.socket.c_str(), &hand) && vec_ret(c, k, &sc);
+                const double off = read ? tpbody::len3(at - hand) : -1.0;
+                if (!read || off > kGripReach || sc.x < 0.8 || sc.x > 1.25) {
+                    API::get()->log_info("%s gun shadow: %ls on %ls is wrong: world scale %.4f, %.0f cm from socket %ls, at (%.0f %.0f %.0f)%s "
+                                         "-- put home, left there until the gun is taken out again", kTag, class_name_of(c).c_str(),
+                                         fname_of(on).c_str(), sc.x, off, p.socket.c_str(), at.x, at.y, at.z, read ? "" : " (not read)");
+                    standin_home(p); p.refused = true;
+                    why = "it was not in the shadow's hand when hung there (logged above)";
+                    continue;
+                }
+                std::snprintf(detail, sizeof(detail), " (%s, socket %s, world scale %.3f, %.0f cm from it, visible %d, casts %d)", narrow(fname_of(on)).c_str(),
+                              narrow(p.socket).c_str(), sc.x, off, obj_bool(c, L"bVisible"), obj_bool(c, L"CastShadow"));
+            }
+            ++checked;
+            continue;
+        }
+        // Not on ours: just found, set up again by the game, or its parent was rebuilt.
+        auto* to = standin_parent(p.socket);
+        if (to == nullptr) { standin_home(p); why = "neither the shadow body nor the Body has its socket"; continue; }
+        p.carried = true; p.carry_beats = 0;   // before the attach: standin_home undoes a half-made one
+        p.on.set(to);
+        if (!standin_hang(c, to, p)) { standin_home(p); p.refused = true; why = "the engine refused to hang it on the shadow body"; continue; }
+    }
+    if (found == 0) { if (s.sp_gun_beats >= 3) gun_shadow_say("none", "the game made no stand-in for this gun, so the shadow holds none"); return; }
+    if (why != nullptr) { if (s.sp_gun_beats >= 10 || !on_gun) gun_shadow_say("home", why, !on_gun ? "" : asked > 0 ? " (its setup was run again)" : " (its setup could not be run again)"); return; }
+    if (checked == found) gun_shadow_say("carried", "in the shadow's hands", detail);
 }
 
 // The head's casters on the rendered head: the helmet standing as it is worn (that mesh stands with X to the head's
@@ -2454,28 +2681,26 @@ void shadow_part_add(State& n, API::UObject* c, ShadowKind kind) {
     ++n.nsp;
 }
 
-// The stand-ins the game made for this gun's shadow: under the gun, under the game's shadow body, or only in the gun's
-// own list of them.
+// The gun's shadow stand-ins, wherever the game or we hung them: from the gun's own component lists. Only if those have
+// none, by place: under the gun, under the first-person legs layer, under the game's shadow body.
 void gun_shadows_find(API::UObject* gun) {
+    int found = 0;
     auto take = [&](API::UObject* c) {
-        if (c == nullptr || !uobject_slot_valid(c) || class_name_of(c).find(L"_FP_Shadow") == std::wstring::npos) return;
+        if (c == nullptr || !uobject_slot_valid(c) || !is_standin(c) || !owned_by(c, gun)) return;
+        ++found;
         for (int i = 0; i < s.nsp; ++i) if (s.sp[i].o.get() == c) return;
         const int at = s.nsp;
         shadow_part_add(s, c, SP_GAMEGUN);
         if (s.nsp > at) shadow_part_set(s.sp[at], s.sp_mode >= 2);
     };
-    API::UObject* t[64];
+    each_part(gun, take);
+    if (found > 0) return;
+    API::UObject* t[128];
+    auto under = [&](API::UObject* root) { for (int i = 0, n = tree(root, t, 128); i < n; ++i) take(t[i]); };
     auto* pr = gun->get_property_data<API::UObject*>(L"RootComponent");
-    if (pr != nullptr && !IsBadReadPtr(pr, sizeof(void*)) && *pr != nullptr)
-        for (int i = 0, n = tree(*pr, t, 64); i < n; ++i) if (owned_by(t[i], gun)) take(t[i]);
-    const int had = s.nsp;
-    for (int k = 0; k < had; ++k)
-        if (auto* b = s.sp[k].kind == SP_GAME ? s.sp[k].o.get() : nullptr)
-            for (int i = 1, n = tree(b, t, 64); i < n; ++i) take(t[i]);
-    auto* list = gun->get_property_data<RawObjArray>(L"_ShadowMeshes");
-    if (list != nullptr && !IsBadReadPtr(list, sizeof(RawObjArray)) && list->num > 0 && list->num <= 64 && list->data != nullptr
-        && !IsBadReadPtr(list->data, sizeof(void*) * (size_t)list->num))
-        for (int i = 0; i < list->num; ++i) take(list->data[i]);
+    if (pr != nullptr && !IsBadReadPtr(pr, sizeof(void*)) && *pr != nullptr) under(*pr);
+    for (int i = 0; i < s.nh; ++i) if (auto* l = s.hidden[i].o.get()) under(l);
+    for (int k = 0, had = s.nsp; k < had; ++k) if (auto* b = s.sp[k].kind == SP_GAME ? s.sp[k].o.get() : nullptr) under(b);
 }
 
 // The scale a first-person part goes back to. One still scaled away by us (a stand-down that missed it) is full size.
@@ -2802,6 +3027,7 @@ void keep() {
 // THE PART PROBE (tpbodyprobe=<commands>, run once each time the text changes). It answers which parts cast which
 // shadow: list them, then change one while looking.
 //   dump                     every mesh part of Chief's bodies and arms, with its flags, numbered
+//   gunshadow                the gun's shadow stand-ins and where they hang: no array walk (with tpbody=0 too)
 //   cast:<n>:<0|1>  hcast:<n>:<0|1>  dyn:<n>:<0|1>  vis:<n>:<0|1>  hid:<n>:<0|1>     set one part's flag by number
 // Commands are separated by ';'. The dump walks the whole object array once: a hitch, by request only.
 std::string g_probe_ran;
@@ -2868,6 +3094,49 @@ void probe_dump() {
                          g_head.pitch, g_head.yaw, g_head.roll, eye_ok != 0.0 ? "" : "(no view yet)");
 }
 
+void probe_gunshadow() {
+    auto* gun = fp_weapon_actor();
+    if (gun == nullptr) { API::get()->log_info("%s probe gunshadow: no first-person gun", kTag); return; }
+    auto* pawn = reinterpret_cast<API::UObject*>(API::get()->get_local_pawn(0));
+    auto* legs = game_legs(pawn);
+    int nstand = 0;
+    const int nparts = each_part(gun, [&](API::UObject* c) { nstand += is_standin(c) ? 1 : 0; });
+    API::get()->log_info("%s probe gunshadow: gun %ls, %d part(s) in its lists, %d of them stand-ins, advanced setup %d, the game's legs mesh %ls, mode %d, applied %d, "
+                         "arms on the Body %d, crouch swap %d", kTag, class_name_of(gun).c_str(), nparts, nstand,
+                         obj_bool(gun, L"bUseAdvanceShadowSetup"), legs != nullptr ? fname_of(legs).c_str() : L"none", s.sp_mode, s.applied ? 1 : 0,
+                         s.bones_shown ? 1 : 0, s.crouch_swapped ? 1 : 0);
+    auto say = [&](API::UObject* c, const char* what) {
+        D3 at{}, sc{}, hand{}; comp_loc(c, &at);
+        Call k(c, L"K2_GetComponentScale"); vec_ret(c, k, &sc);
+        auto* par = attach_parent(c);
+        const std::wstring sock = socket_name(c);
+        const bool h = par != nullptr && !no_socket(sock) && socket_loc(par, sock.c_str(), &hand);
+        double rel[3] = {}; read_vec(c, L"RelativeLocation", rel);
+        API::get()->log_info("%s probe gunshadow: %s %ls on %ls (%ls) socket %ls, world scale %.4f at (%.0f %.0f %.0f), %.1f cm from the socket, "
+                             "relative (%.3f %.3f %.3f), vis%d hid%d cast%d fp%d", kTag, what, class_name_of(c).c_str(),
+                             par != nullptr ? fname_of(par).c_str() : L"-", par != nullptr ? class_name_of(par).c_str() : L"-", sock.c_str(),
+                             sc.x, at.x, at.y, at.z, h ? tpbody::len3(at - hand) : -1.0, rel[0], rel[1], rel[2], obj_bool(c, L"bVisible"),
+                             obj_bool(c, L"bHiddenInGame"), obj_bool(c, L"CastShadow"), fp_type(c));
+    };
+    each_part(gun, [&](API::UObject* c) { if (is_standin(c)) say(c, "stand-in"); });
+    for (int i = 0; i < s.nsp; ++i) {
+        auto& p = s.sp[i];
+        auto* c = p.o.get(); if (c == nullptr) continue;
+        if (p.kind == SP_GAME) {
+            say(c, "shadow body");
+            API::get()->log_info("%s probe gunshadow: the shadow body has socket primary_weapon: %d", kTag, has_socket(c, L"primary_weapon") ? 1 : 0);
+        } else if (p.kind == SP_GAMEGUN) {
+            if (nstand == 0) say(c, "stand-in (found by place)");
+            API::get()->log_info("%s probe gunshadow: listed %ls: carried %d (%d look(s)), refused %d, grip %d (%.3f %.3f %.3f), hidden by us %d", kTag,
+                                 class_name_of(c).c_str(), p.carried ? 1 : 0, p.carry_beats, p.refused ? 1 : 0, p.have_grip ? 1 : 0,
+                                 p.grip[0], p.grip[1], p.grip[2], p.ours ? 1 : 0);
+        }
+    }
+    int casting = 0, guns = 0;
+    for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind == SP_GUN) if (auto* c = s.sp[i].o.get()) { ++guns; casting += fp_type(c) == 1 ? 0 : 1; }
+    API::get()->log_info("%s probe gunshadow: the gun in your hand: %d of %d part(s) made to cast", kTag, casting, guns);
+}
+
 void probe_run() {
     if (g_probe_want == g_probe_ran) return;
     g_probe_ran = g_probe_want;
@@ -2876,6 +3145,7 @@ void probe_run() {
         size_t end = g_probe_ran.find(';', at); if (end == std::string::npos) end = g_probe_ran.size();
         const std::string c = g_probe_ran.substr(at, end - at); at = end + 1;
         if (c.rfind("dump", 0) == 0) { probe_dump(); continue; }
+        if (c.rfind("gunshadow", 0) == 0) { probe_gunshadow(); continue; }
         char op[16] = {}; int n = -1, v = 0;
         if (sscanf_s(c.c_str(), "helm:%d:%d", &g_helm_fwd, &g_helm_up) == 2) {
             for (int i = 0; i < s.nsp; ++i) if (s.sp[i].kind == SP_HEAD) for (auto& t : s.sp[i].head) if (auto* h = t.get()) {
