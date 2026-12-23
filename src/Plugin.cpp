@@ -174,6 +174,7 @@
 #include "features/palettewpn/BlamPalette.hpp"
 #include "features/forcetube/ForceTube.hpp"
 #include "core/WeaponObject.hpp"
+#include "core/fixes/PadRoute.hpp"
 #include "BlamAim.hpp"
 #include "BlamDrive.hpp"
 #include "HitTrace.hpp"
@@ -13638,6 +13639,8 @@ public:
             if (delta > g_dt_worst.load()) g_dt_worst = delta;
         }
         features_tick_stage("start");
+        halo::pad_route_tick(g_xhits.load(std::memory_order_relaxed),
+                             !halo::g_frontend_active.load(std::memory_order_relaxed));
         origin_carry_tick_start();
         features_engine_tick_start();
         // The braces are load-bearing: PERF_TICK must CLOSE before perf_hitch_report() reads the

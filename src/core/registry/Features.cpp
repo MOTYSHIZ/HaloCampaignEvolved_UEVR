@@ -357,11 +357,12 @@ const FeatureRow kFeatures[] = {
 //                                    the placement's grab dot. FOUR features, so it is not any one
 //                                    feature's sub-setting.
 //   moveprobe / stealextra           core/fixes/HostFixes, two gates on the author's own code
+//   padroute                         core/fixes/PadRoute, the game's gamepad reads kept on UEVR's hook
 //   palettewpnlog                    read by palettewpn AND by the wrist HUD's one-shot widget log
 //   slidehook / slidenode            core/WeaponObject, the node the rack drives
 //   wpnnode*                         core/WeaponObject node probes, also read by the reload engine
 const char* const kCoreKeys =
-    "bobcancel,boblog,bobtau,cutscenegrab,driverprobe,magrender,markertint,moveprobe,palettewpnlog,slidehook,"
+    "bobcancel,boblog,bobtau,cutscenegrab,driverprobe,magrender,markertint,moveprobe,padroute,palettewpnlog,slidehook,"
     "slidenode,stealextra,wpnnodecopyscan,wpnnodedump,wpnnodepoke,wpnnodepokeamt";
 
 constexpr int kCount = (int)(sizeof(kFeatures) / sizeof(kFeatures[0]));

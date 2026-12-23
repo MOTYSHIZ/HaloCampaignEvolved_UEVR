@@ -15,6 +15,8 @@ bool core_parse_key(const char* key, const char* val, double v) {
     // core/ControlsLayout: VR controls independent of the game's controller layout.
     if (_stricmp(key, "vrmapping") == 0) { g_cfg.vr_mapping = (v != 0.0); return true; }
     if (_stricmp(key, "layoutlog") == 0) { g_cfg.layout_log = (v != 0.0); return true; }
+    // core/fixes/PadRoute: the game's gamepad reads go through UEVR.
+    if (_stricmp(key, "padroute")  == 0) { g_cfg.pad_route  = (v != 0.0) ? 1 : 0; return true; }
     // SVC_CAMERA_BOB (core/CameraBob).
     if (_stricmp(key, "bobcancel") == 0) { g_cfg.bob_cancel = (v != 0.0); return true; }
     if (_stricmp(key, "bobtau")    == 0) { g_cfg.bob_tau    = clampf((float)v, 0.02f, 5.0f); return true; }

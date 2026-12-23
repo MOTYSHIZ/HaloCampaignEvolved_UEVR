@@ -1297,6 +1297,10 @@
     // One RELOADHOLD line per reload: when the hold engaged and released, which mechanism, and how
     // far the base mod's weapon target drifted while it was held. 0 = silent.
     int   reload_hold_log = 0;
+    // padroute: when the game reads the gamepad past UEVR's hook, point its reads back through it
+    // (core/fixes/PadRoute.hpp). 0 = leave them, and undo a repair already made this session.
+    int   pad_route = 1;
+
     // reloadhaptic: a pulse on the controllers for the reload's steps (from the headset, 2026-09-24:
     // "could we get vibration feedback for mag drop/in, slide racked"). The drop pulses the gun hand,
     // the seat both hands. The rack already pulses the rack hand (slidevr's own). 0 = none.
