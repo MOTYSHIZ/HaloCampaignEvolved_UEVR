@@ -310,6 +310,9 @@ struct Config {
     float aim_move_lead_ms = -1.0f;
     // One sim step in ms, added to the measured render lag: the shot leaves after the next tick moves.
     float aim_move_lead_step_ms = 33.3f;
+    // Where the target's distance comes from (core/SimTrace.hpp). 0 = Unreal's ray only; 1 = the Halo
+    // simulation's own ray test while MJOLNIR is loaded, whose maps have no Unreal collision; 2 = always.
+    int   aim_sim_trace = 1;
     // AIMCONV diagnostic: log the offset, the range and the resulting bend every N ticks. 0 = off.
     // Dev builds only.
     int   aim_conv_log = 0;

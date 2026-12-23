@@ -43,6 +43,9 @@ extern std::atomic<float> g_vehpx, g_vehpy, g_vehpz;
 
 // Resolve ANY object datum through the sim's object table. SIM THREAD ONLY (walks gs:[0x58]).
 uintptr_t resolve_object_by_datum(uint32_t datum);
+// The outermost object `datum` rides on: itself on foot, the vehicle in a seat or on its turret. 0 = the
+// chain could not be read to its end. SIM THREAD ONLY.
+uint32_t unit_root_datum(uint32_t datum);
 
 // SEAT PUBLISH EVIDENCE (vehlog). seq advances on every successful rider read from any path (sim
 // publish or direct read), so the camera can tell a live rider from a frozen one. calls = sim

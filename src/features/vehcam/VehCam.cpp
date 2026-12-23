@@ -21,6 +21,7 @@
 #include "Rig.hpp"
 #include "UeObject.hpp"
 #include "core/MarkerFaces.hpp"
+#include "core/SimTrace.hpp"
 #include "core/UnitState.hpp"
 #include "core/WorldScale.hpp"         // UE cm per real metre at the player's scale, any thread
 #include "core/fixes/TickStage.hpp"
@@ -3348,7 +3349,18 @@ void vehcam_game_tick_vehicle() {
                     const Vec3 e{o.x + d.x * far_cm, o.y + d.y * far_cm, o.z + d.z * far_cm};
                     Vec3 hit{};
                     float range = veh_aim_range_eff();   // held, or the far end before any hit this ride
-                    const bool hitok = far_cm > 1.0f && hit_trace(o, e, ignore, ni, &hit);
+                    bool  hitok = far_cm > 1.0f && hit_trace(o, e, ignore, ni, &hit);
+                    float hit_r = 0.0f;
+                    if (hitok) {
+                        const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
+                        hit_r = std::sqrt(hx * hx + hy * hy + hz * hz);
+                    }
+                    // On a MJOLNIR map the walls exist only in the Halo simulation, so its answer replaces
+                    // Unreal's, hit or miss (core/SimTrace.hpp). No answer = no change.
+                    halo::sim_trace_publish_ray(halo::SimRay::VehicleAim, o, d, far_cm);
+                    float sim_r = 0.0f;
+                    bool  sim_hit = false;
+                    if (halo::sim_trace_latest(halo::SimRay::VehicleAim, &sim_r, &sim_hit)) { hitok = sim_hit; hit_r = sim_r; }
                     // THE SERAPH'S GUNS ALWAYS CROSS THE HAND'S LINE AT A REAL DISTANCE. Its game camera sits 33 m back and
                     // 11 m up, so an aim that merely runs parallel passes 11 m from where you point. The distance is the
                     // ship's or turret's you point at (the trace sees neither), else the surface's the trace hit, else
@@ -3361,10 +3373,7 @@ void vehcam_game_tick_vehicle() {
                         // 14 m at 100 m, and a passing fighter would pull the shots off the hull you point at.
                         ship_r = g_cfg.veh_aim_ships ? veh_target_range(o, d, ch != nullptr ? ch->get_outer() : nullptr, hitok ? 4.0f : 8.0f) : 0.0f;
                         float want_r = vehcammath::kOpenCrossCm;
-                        if (hitok) {
-                            const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
-                            want_r = std::sqrt(hx * hx + hy * hy + hz * hz);
-                        }
+                        if (hitok) want_r = hit_r;
                         if (ship_r > 0.0f && (!hitok || ship_r < want_r)) want_r = ship_r;
                         else ship_r = 0.0f;
                         static ULONGLONG s_eased = 0;
@@ -3374,8 +3383,7 @@ void vehcam_game_tick_vehicle() {
                         s_eased = now_ms;
                         g_veh_aim_range.store(range, std::memory_order_relaxed);
                     } else if (hitok) {
-                        const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
-                        range = std::sqrt(hx * hx + hy * hy + hz * hz);
+                        range = hit_r;
                         g_veh_aim_range.store(range, std::memory_order_relaxed);
                     }
                     const Vec3 t{o.x + d.x * range, o.y + d.y * range, o.z + d.z * range};
@@ -3472,12 +3480,20 @@ void vehcam_game_tick_vehicle() {
                 API::UObject* ignore[2] = {}; int ni = 0;
                 if (auto* pawn = API::get()->get_local_pawn(0)) ignore[ni++] = pawn;
                 if (auto* owner = ch->get_outer()) ignore[ni++] = owner;
-                Vec3 hit{};
-                if (far_cm > 1.0f && hit_trace(o, Vec3{o.x + d.x * far_cm, o.y + d.y * far_cm, o.z + d.z * far_cm},
-                                               ignore, ni, &hit)) {
+                Vec3  hit{};
+                bool  hitok = far_cm > 1.0f && hit_trace(o, Vec3{o.x + d.x * far_cm, o.y + d.y * far_cm, o.z + d.z * far_cm},
+                                                         ignore, ni, &hit);
+                float hit_r = 0.0f;
+                if (hitok) {
                     const float hx = hit.x - o.x, hy = hit.y - o.y, hz = hit.z - o.z;
-                    g_vmk_range.store(std::sqrt(hx * hx + hy * hy + hz * hz), std::memory_order_relaxed);
+                    hit_r = std::sqrt(hx * hx + hy * hy + hz * hz);
                 }
+                // As for the aim above: a MJOLNIR map's walls are only in the simulation.
+                halo::sim_trace_publish_ray(halo::SimRay::VehicleMarker, o, d, far_cm);
+                float sim_r = 0.0f;
+                bool  sim_hit = false;
+                if (halo::sim_trace_latest(halo::SimRay::VehicleMarker, &sim_r, &sim_hit)) { hitok = sim_hit; hit_r = sim_r; }
+                if (hitok) g_vmk_range.store(hit_r, std::memory_order_relaxed);
             }
         } else if (!g_veh_tp_active.load(std::memory_order_relaxed)) {
             g_vmk_range.store(0.0f, std::memory_order_relaxed);   // the next ride measures afresh

@@ -99,6 +99,7 @@
 #include "core/PalettePose.hpp"     // the on-foot reticule's STOMPLOG marks
 #include "core/ReticuleDepth.hpp"   // the on-foot reticule's trace depth publish
 #include "core/RoomTurn.hpp"       // room_turned: UEVR's recenter turn
+#include "core/SimTrace.hpp"
 #include "core/UnitState.hpp"
 #include "core/ControlsLayout.hpp"   // VR controls independent of the game's controller layout
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hook: startup resolved-state log
@@ -7036,6 +7037,14 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                         const float hy = hit.y - origin.y;
                         const float hz = hit.z - origin.z;
                         h = std::sqrt(hx * hx + hy * hy + hz * hz);
+                    }
+                    // On a MJOLNIR map the walls exist only in the Halo simulation, so its answer
+                    // replaces Unreal's, hit or miss (core/SimTrace.hpp). No answer = no change.
+                    halo::sim_trace_publish_ray(halo::SimRay::Foot, origin, fwd, tmax);
+                    float sim_h = 0.0f;
+                    bool  sim_hit = false;
+                    if (halo::sim_trace_latest(halo::SimRay::Foot, &sim_h, &sim_hit)) { got = sim_hit; h = sim_hit ? sim_h : 0.0f; }
+                    if (got) {
                         if (h > cap) {
                             // Beyond the cap: park at the cap EXACTLY. No
                             // surface offset -- there is no surface here to

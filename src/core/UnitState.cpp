@@ -5,6 +5,7 @@
 #include "Config.hpp"
 #include "MotionAimControl.hpp"   // g_stick_mode_active
 #include "core/Services.hpp"
+#include "core/SimTrace.hpp"
 #include "core/host/BlamDriveState.hpp"
 #include "features/hooks/UnitStateHooks.hpp"
 #include "uevr/API.hpp"
@@ -89,6 +90,21 @@ uintptr_t resolve_object_by_datum(uint32_t datum) {
     return obj;
 }
 
+// THE PARENT IS AT +0x14, not the +0x0C read elsewhere in this file: +0x10 is the first child and +0x0C the
+// next sibling, which a seated biped usually has and one on foot does not.
+//   object +0x14, the parent datum
+//       ADDR-HYGIENE: guarded -- read from the simulation's own ray-test filter and outermost-parent walk; a
+//       wrong read ends the chain unresolved, and a seat whose chain ends at the player is not asked about.
+uint32_t unit_root_datum(uint32_t datum) {
+    for (int hops = 0; hops < 8; ++hops) {
+        const uintptr_t obj = resolve_object_by_datum(datum);
+        if (obj == 0 || IsBadReadPtr((const void*)(obj + 0x14), 4)) return 0;
+        const uint32_t parent = *(const uint32_t*)(obj + 0x14);
+        if (parent == 0xFFFFFFFFu) return datum;
+        datum = parent;
+    }
+    return 0;
+}
 
 // ---- UNIT STATE FOR THE HOLSTERS, published per sim call. SIM THREAD ONLY (the resolve walks
 // gs:[0x58]). Mounted: the biped's +0x0C parent datum != 0xFFFFFFFF (a vehicle seat or turret) --
@@ -335,7 +351,10 @@ void unit_state_record_ready(uintptr_t rec, bool off_thread) {
     // Passing rec unrebased shifted every read by 0x94 -- the datum slot read from the middle of
     // the record and came back zero for a whole session, which is what stranded the grenade
     // pouches on the belief fallback and let the type belief invert against the game.
-    if (!off_thread) publish_unit_state(rec - OFF_CTL_YAW);
+    if (!off_thread) {
+        publish_unit_state(rec - OFF_CTL_YAW);
+        sim_trace_run();   // the aim's range, where the Unreal ray cannot give it
+    }
 }
 
 } // namespace halo
