@@ -2245,6 +2245,8 @@ void shadows_apply(int mode) {
     }
     API::get()->log_info("%s shadows: mode %d -- %d of %d part(s) changed (arms, gun, helmet, the game's shadow body)",
                          kTag, mode, n, s.nsp);
+    // Out of 2 the gun is looked at as if just taken out: a stand-in still on it gets the game's setup run again.
+    if (s.sp_mode >= 2 && mode >= 0) s.sp_gun_beats = 0;
     s.sp_mode = mode;
 }
 
@@ -2323,7 +2325,8 @@ void shadows_keep() {
 //   - A stand-in still on the gun: the game's setup runs once, and does nothing when the legs mesh is not there yet. It is
 //     asked to run again.
 //   - A gun with a main stand-in and children on it (the energy sword's blade): only the main one is carried.
-struct StandinGrip { TrackedObject o, home; std::wstring gun, socket; double rel[9] = {}; };
+// By object, and by gun and mesh for a recycled slot. seen: it was visible once, so a hidden one was hidden by a zoom.
+struct StandinGrip { TrackedObject o, home; std::wstring gun, mesh, socket; double rel[9] = {}; bool seen = false; };
 StandinGrip g_grips[32]; int g_grips_next = 0;
 constexpr double kGripReach = 80.0;      // UE cm: further than this from the hand's socket, it is not in the hand
 constexpr int kCarryLooks[] = {1, 20};   // the looks it is checked at (2 a second), never the tick it was hung
@@ -2344,7 +2347,18 @@ bool has_socket(API::UObject* c, const std::wstring& name) {
     Call k(c, L"DoesSocketExist"); k.set_name(L"InSocketName", name.c_str());
     return k.run(c) && k.get_bool(L"ReturnValue");
 }
-bool live_part(API::UObject* c) { return c != nullptr && attach_parent(c) != nullptr; }   // a destroyed one is off its parent
+// Still hung somewhere. The engine takes a part that is destroyed alone off its parent; one that goes with its whole actor
+// can keep it until it is collected.
+bool live_part(API::UObject* c) { return c != nullptr && attach_parent(c) != nullptr; }
+std::wstring standin_mesh(API::UObject* c) {
+    auto* pm = c->get_property_data<API::UObject*>(L"SkinnedAsset");
+    return pm != nullptr && !IsBadReadPtr(pm, sizeof(void*)) && *pm != nullptr ? fname_of(*pm) : static_mesh_name(c);
+}
+StandinGrip* grip_of(API::UObject* c) {
+    const std::wstring mesh = standin_mesh(c);
+    for (auto& g : g_grips) if (g.o.get() == c && g.gun == s.sp_gun_class && g.mesh == mesh) return &g;
+    return nullptr;
+}
 
 // The mesh the game hangs the stand-ins on, asked the way its own setup asks.
 API::UObject* game_legs(API::UObject* pawn) {
@@ -2358,8 +2372,7 @@ API::UObject* game_legs(API::UObject* pawn) {
 // The stand-in's grip: as kept, else as the game has it now, on the legs mesh. False = not known (yet).
 bool standin_grip(ShadowPart& p, API::UObject* c, API::UObject* par) {
     if (p.have_grip) return true;
-    StandinGrip* g = nullptr;
-    for (auto& e : g_grips) if (e.o.get() == c && e.gun == s.sp_gun_class) { g = &e; break; }
+    StandinGrip* g = grip_of(c);
     if (g == nullptr) {
         bool on_legs = par == game_legs(s.pawn.get());
         for (int i = 0; i < s.nh && !on_legs; ++i) on_legs = s.hidden[i].o.get() == par;
@@ -2368,15 +2381,17 @@ bool standin_grip(ShadowPart& p, API::UObject* c, API::UObject* par) {
         for (int k = 0; k < 3; ++k) ok = ok && read_vec(c, kRelProps[k], r + 3 * k);
         if (!ok) return false;
         g = &g_grips[g_grips_next]; g_grips_next = (g_grips_next + 1) % 32;
-        *g = StandinGrip{}; g->o.set(c); g->home.set(par); g->gun = s.sp_gun_class; g->socket = socket;
+        *g = StandinGrip{}; g->o.set(c); g->home.set(par); g->gun = s.sp_gun_class; g->mesh = standin_mesh(c); g->socket = socket;
         for (int k = 0; k < 9; ++k) g->rel[k] = r[k];
     }
     p.home = g->home; p.socket = g->socket; p.have_grip = true;
+    g->seen = p.seen = p.seen || g->seen;
     for (int k = 0; k < 9; ++k) p.grip[k] = g->rel[k];
     return true;
 }
 
 bool standin_hang(API::UObject* c, API::UObject* parent, const ShadowPart& p) {
+    if (leader_index(c) >= 0) no_bone_physics(c);   // a skeletal one that follows another's pose, about to be moved
     if (attach_parent(c) != parent && !attach_to(c, parent, p.socket, kKeepRelative)) return false;
     set_rel_loc_rot(c, p.grip, p.grip + 3);
     set_scale(c, p.grip + 6);
@@ -2470,8 +2485,10 @@ void gun_standins_keep(API::UObject* gun) {
         ++found;
         // A zoom hides the gun with everything under it. The shadow keeps its gun for as long as it shows itself.
         const int vis = obj_bool(c, L"bVisible");
-        if (vis == 1) p.seen = true;
-        else if (vis == 0 && p.seen && body_seen) set_visible(c, true);
+        if (vis == 1) {
+            if (!p.seen && p.have_grip) if (auto* g = grip_of(c)) g->seen = true;
+            p.seen = true;
+        } else if (vis == 0 && p.seen && body_seen) set_visible(c, true);
 
         if (owned_by(par, gun)) {
             p.carried = false; p.carry_beats = 0;
@@ -2501,8 +2518,8 @@ void gun_standins_keep(API::UObject* gun) {
                     why = "it was not in the shadow's hand when hung there (logged above)";
                     continue;
                 }
-                std::snprintf(detail, sizeof(detail), " (%s, socket %s, world scale %.3f, %.0f cm from it)", narrow(fname_of(on)).c_str(),
-                              narrow(p.socket).c_str(), sc.x, off);
+                std::snprintf(detail, sizeof(detail), " (%s, socket %s, world scale %.3f, %.0f cm from it, visible %d, casts %d)", narrow(fname_of(on)).c_str(),
+                              narrow(p.socket).c_str(), sc.x, off, obj_bool(c, L"bVisible"), obj_bool(c, L"CastShadow"));
             }
             ++checked;
             continue;
