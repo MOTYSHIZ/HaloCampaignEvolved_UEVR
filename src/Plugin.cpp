@@ -174,6 +174,7 @@
 #include "features/palettewpn/BlamPalette.hpp"
 #include "features/forcetube/ForceTube.hpp"
 #include "core/WeaponObject.hpp"
+#include "core/Clock.hpp"
 #include "core/fixes/PadRoute.hpp"
 #include "BlamAim.hpp"
 #include "BlamDrive.hpp"
@@ -9855,6 +9856,25 @@ void update() {
         float rx = 0.0f, ry = 0.0f;
         aim_control_law(tick_law, ctrl_yaw, ctrl_pitch, aim_yaw, aim_pitch, g_last_dt.load(), &rx, &ry);
         g_out_rx = rx; g_out_ry = ry;
+    }
+    // THE RETICLE'S AIM WITHOUT A GAMEPAD READ. With aimrate=1 the law runs inside the gamepad callback and is the
+    // only writer of g_desired_*, which the reticle is drawn along. When no read has arrived for a second and a half
+    // that value would stay wherever it was while the shots, sampled live, go on following the hand. Publish the same
+    // live sample here until reads come back. An aim calibration or an empty pose still holds the value.
+    {
+        static uint32_t  s_pad_last = 0;
+        static long long s_pad_at = 0;   // when the last read was seen
+        const uint32_t  pad_now = g_xhits.load(std::memory_order_relaxed);
+        const long long now_ms = halo::clock::now_ms();
+        if (pad_now != s_pad_last || s_pad_at == 0) { s_pad_last = pad_now; s_pad_at = now_ms; }
+        if (g_cfg.aim_rate_render && now_ms - s_pad_at > 1500 && !g_stick_mode.load() && !g_aimcal_held.load() &&
+            !(g_cfg.aim_freeze_lost && halo::g_ctrl_pose_empty.load(std::memory_order_relaxed))) {
+            float live_yaw = 0.0f, live_pitch = 0.0f;
+            if (desired_aim_now(&live_yaw, &live_pitch)) {
+                halo::g_desired_yaw = live_yaw;
+                halo::g_desired_pitch = live_pitch;
+            }
+        }
     }
     // STICK MODE: the law stays disarmed (cleared at entry), so both hook paths pass the player's
     // right stick straight through -- the whole point of the mode.
