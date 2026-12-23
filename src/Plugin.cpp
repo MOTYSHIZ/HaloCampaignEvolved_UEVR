@@ -144,6 +144,7 @@
 #include "features/vehcam/VehCamSelect.hpp"   // vehcam_presets_init/poll: halo_vr_vehcams.json
 #include "features/menuscreen/MenuScreen.hpp"   // menuscreen_init, menuscreen_holding
 #include "features/menupointer/MenuPointer.hpp"   // menupointer_on_message
+#include "features/viewfade/ViewFade.hpp"   // viewfade_wants_subsystem, viewfade_subsystem_pass
 #include "core/reload/ReloadEngine.hpp"         // reload_weapons_init/poll: halo_vr_reloads.json
 #include "core/reload/ReloadPrompt.hpp"         // reload_prompt_frame: a hint riding the drawn gun, re-placed per frame
 #include "AimTrace.hpp"
@@ -2338,6 +2339,7 @@ constexpr uint8_t VERDICT_NAV      = 0x04;
 constexpr uint8_t VERDICT_WIDGETISH= 0x08;   // menudump discovery only
 constexpr uint8_t VERDICT_TRACKER  = 0x10;   // HaloUIMotionTrackerImage (trackerhead)
 constexpr uint8_t VERDICT_TRKSUB   = 0x20;   // the tracker's player data subsystem (trackercompass)
+constexpr uint8_t VERDICT_HUDDATA  = 0x40;   // the HUD data subsystem (viewfade)
 
 // A sweep in progress. Everything the loop needs is captured HERE at pass start rather than read
 // from g_cfg inside the loop: a pass now spans several ticks and the config is live-reloaded, so
@@ -2365,6 +2367,8 @@ struct RescanPass {
     TrackedObject trk[8];   int trk_n  = 0;
     bool          trk_want = false;
     TrackedObject trk_sub;
+    bool          hud_data_want = false;
+    TrackedObject hud_data;
 
     std::wstring wanted;
     wchar_t      nav_w[64] = {0};
@@ -2393,6 +2397,7 @@ uint8_t class_verdict(const void* cls, API::UObject* o) {
     if (g_pass.nav_w[0] != 0 && cn.find(g_pass.nav_w) != std::wstring::npos) f |= VERDICT_NAV;
     if (g_pass.trk_want && cn.find(L"MotionTrackerImage") != std::wstring::npos) f |= VERDICT_TRACKER;
     if (g_pass.trk_want && cn.find(L"MotionTrackerPlayerDataSubsystem") != std::wstring::npos) f |= VERDICT_TRKSUB;
+    if (g_pass.hud_data_want && cn == L"HudDataSubsystem") f |= VERDICT_HUDDATA;
     if (g_pass.menu_dump && (cn.find(L"WBP_") != std::wstring::npos ||
                              cn.find(L"UserWidget") != std::wstring::npos)) f |= VERDICT_WIDGETISH;
 
@@ -2563,6 +2568,8 @@ void rescan_publish(uint32_t tick) {
         }
     }
 
+    if (g_pass.hud_data_want) halo::viewfade_subsystem_pass(g_pass.hud_data);
+
     // ---- PROOF THAT THE SLICED PATH ACTUALLY RAN, and the evidence for the growth story above.
     //
     // Not "the symbol is in the binary" and not "it compiled": this line only appears if a pass
@@ -2685,7 +2692,7 @@ void rescan_slice(uint32_t tick) {
         if (ocls == nullptr) continue;
 
         const uint8_t f = class_verdict(ocls, o);
-        if ((f & (VERDICT_RETICLE | VERDICT_MENU | VERDICT_NAV | VERDICT_TRACKER | VERDICT_TRKSUB)) == 0
+        if ((f & (VERDICT_RETICLE | VERDICT_MENU | VERDICT_NAV | VERDICT_TRACKER | VERDICT_TRKSUB | VERDICT_HUDDATA)) == 0
             && !g_pass.menu_dump) continue;
 
         if (o == ocls->get_class_default_object()) continue;   // never the CDO
@@ -2695,6 +2702,7 @@ void rescan_slice(uint32_t tick) {
         if ((f & VERDICT_MENU)    && g_pass.menu_n < 8) g_pass.menu[g_pass.menu_n++].set_at(o, i);
         if ((f & VERDICT_TRACKER) && g_pass.trk_n  < 8) g_pass.trk [g_pass.trk_n++ ].set_at(o, i);
         if ((f & VERDICT_TRKSUB)  && g_pass.trk_sub.empty()) g_pass.trk_sub.set_at(o, i);
+        if ((f & VERDICT_HUDDATA) && g_pass.hud_data.empty()) g_pass.hud_data.set_at(o, i);
 
         // Discovery. The match list above is a guess at this game's naming, and a guess that fails
         // silently would leave menu detection permanently off with no clue why. With menudump=1,
@@ -2774,6 +2782,7 @@ void reticle_rescan(uint32_t tick) {
                          && (g_trk_count == 0
                              || (g_cfg.tracker_compass && !g_trk_compass_down && g_trk_sub.empty()))
                          && (int32_t)(tick - g_trk_next_scan) >= 0)  // tracker widget or its compass not yet resolved (backs off)
+                     || halo::viewfade_wants_subsystem()             // a few passes at most, then it does without
                      || (g_cfg.menu_detect && !g_ui_manager_ok.load());   // candidates are the fallback
     if (!needed) return;
 
@@ -2794,6 +2803,7 @@ void reticle_rescan(uint32_t tick) {
     g_pass.menu_detect = g_cfg.menu_detect;
     g_pass.menu_dump   = g_cfg.menu_dump;
     g_pass.trk_want    = g_cfg.tracker_head && !g_trk_fn_missing;
+    g_pass.hud_data_want = halo::viewfade_wants_subsystem();
     g_pass.wanted      = wanted_widget_class();
 
     // The navpoint class comes from config (navclass -- a pak-inventory guess until confirmed

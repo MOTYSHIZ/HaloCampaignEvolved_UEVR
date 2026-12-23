@@ -1060,6 +1060,7 @@ std::atomic<uint32_t> g_layers_submitted{0};
 // read by the game thread's state line.
 //   0 not dropped   1 !valid (compute_pose)   2 pose stale (>8 ticks)   3 no atlas cell
 //   4 capture stale (freshness)   5 art incoherent after re-host   6 shed by the layer budget
+//   7 hidden while the game has stopped (viewfade)
 std::atomic<uint8_t>  g_slot_drop[XRLAYER_SLOTS]{};
 // LAST VALUE IS NOT ENOUGH, and the grab-guide hunt is why.
 //
@@ -1082,12 +1083,12 @@ std::atomic<uint32_t> g_slot_dropn[XRLAYER_SLOTS]{};
 // line. That is the same sample-an-event-instead-of-counting-it flaw already fixed once in
 // this file: slot 9 showed cand=5960 drop=949 last=nopose, and `nopose` was simply whatever
 // the last tick happened to be -- it said nothing about the 949. Index = the drop code.
-std::atomic<uint32_t> g_slot_gate[XRLAYER_SLOTS][7]{};
+std::atomic<uint32_t> g_slot_gate[XRLAYER_SLOTS][8]{};
 const char* drop_name(uint8_t d) {
     switch (d) {
         case 0: return "ok";     case 1: return "nopose";  case 2: return "posestale";
         case 3: return "nocell"; case 4: return "capstale"; case 5: return "incoherent";
-        case 6: return "budget"; default: return "?";
+        case 6: return "budget"; case 7: return "hidden"; default: return "?";
     }
 }
 
@@ -4337,7 +4338,12 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         }
         // The game has stopped (a load): its black may be over the view, and what we place in the world would
         // hang in it. Only notices stay.
-        if (fade.hide_world_quads && !eye_frame && s != XRLAYER_SLOT_TEXT && s != XRLAYER_SLOT_PROMPT) continue;
+        if (fade.hide_world_quads && !eye_frame && s != XRLAYER_SLOT_TEXT && s != XRLAYER_SLOT_PROMPT) {
+            g_slot_drop[s].store(7, std::memory_order_relaxed);
+            g_slot_gate[s][7].fetch_add(1, std::memory_order_relaxed);
+            g_slot_dropn[s].fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
         // ABOUT TO APPEND. If this slot was re-hosted within the last couple of ticks the cell may
         // still hold the outgoing navpoint's pixels while coherence has just said otherwise.
         // Counting it turns "I sometimes see a wrong marker" into a number.
@@ -4768,8 +4774,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         // and the pane not being drawn has its own four possible causes one layer down. Absence of
         // a complaint was being read as "this part is fine".
         {
-            enum : int { R_OK = 0, R_NO_PANE = 1, R_NO_RET_CELL = 2 };
-            const int why = !pane_drawn ? R_NO_PANE : (rc.dim <= 0 ? R_NO_RET_CELL : R_OK);
+            enum : int { R_OK = 0, R_NO_PANE = 1, R_NO_RET_CELL = 2, R_HIDDEN = 3 };
+            const bool hidden = fade.hide_world_quads && g_slot_drop[XRLAYER_SLOT_PANE].load(std::memory_order_relaxed) == 7;
+            const int why = !pane_drawn ? (hidden ? R_HIDDEN : R_NO_PANE) : (rc.dim <= 0 ? R_NO_RET_CELL : R_OK);
             static int s_why_prev = -1;
             if (why != s_why_prev) {
                 s_why_prev = why;
@@ -4778,6 +4785,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                     "NOT drawing: the pane quad was not submitted this frame (slot 9 lost its "
                     "admission -- read the slot 9 gate breakdown in the state line)",
                     "NOT drawing: the reticule has no atlas cell",
+                    "NOT drawing: the pane is hidden while the game has stopped (a load)",
                 };
                 logf("scope reticule: %s", kWhy[why]);
             }
@@ -6752,15 +6760,16 @@ void xrlayer_tick() {
                      if (cn == 0 && s2 != XRLAYER_SLOT_GUIDE) continue;
                      const uint32_t dn = g_slot_dropn[s2].load(std::memory_order_relaxed);
                      const uint8_t  d  = g_slot_drop[s2].load(std::memory_order_relaxed);
-                     char one[128];
+                     char one[160];
                      _snprintf_s(one, sizeof(one), _TRUNCATE,
-                                 "%s%d:cand=%u drop=%u(stale=%u nocell=%u notfresh=%u incoh=%u budget=%u) last=%s",
+                                 "%s%d:cand=%u drop=%u(stale=%u nocell=%u notfresh=%u incoh=%u budget=%u hidden=%u) last=%s",
                                  buf[0] ? " " : "", s2, cn, dn,
                                  g_slot_gate[s2][2].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][3].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][4].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][5].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][6].load(std::memory_order_relaxed),
+                                 g_slot_gate[s2][7].load(std::memory_order_relaxed),
                                  drop_name(d));
                      strncat_s(buf, sizeof(buf), one, _TRUNCATE);
                  }

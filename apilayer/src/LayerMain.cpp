@@ -197,7 +197,7 @@ std::atomic<uint64_t> g_frame_mode_flips{0};   // the Aim Frame's switches to an
 // once per xrEndFrame, so a caller that stops asking is disarmed on its own.
 std::atomic<int>      g_fade_arm{0};           // frames left
 std::atomic<int>      g_fade_sample{0};
-std::atomic<float>    g_fade_lap{0.005f};
+std::atomic<float>    g_fade_lap{0.f};
 std::atomic<int>      g_fade_off{0};           // 1 = the runtime refused kFadeStrikes frames in a row; off for the session
 std::atomic<uint64_t> g_fade_frames{0};        // frames submitted with the four quads in them
 std::atomic<uint64_t> g_fade_skipped{0};       // armed frames left as they were (fade_target says why, once each)
@@ -1328,7 +1328,10 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     }
                 } else if (result == XR_ERROR_LAYER_INVALID
                         || result == XR_ERROR_LAYER_LIMIT_EXCEEDED
-                        || result == XR_ERROR_SWAPCHAIN_RECT_INVALID) {
+                        || result == XR_ERROR_SWAPCHAIN_RECT_INVALID
+                        // The other answers a runtime may give to the fade's or the HUD's quads themselves.
+                        || ((fade_idx >= 0 || hud.idx >= 0) &&
+                            (result == XR_ERROR_VALIDATION_FAILURE || result == XR_ERROR_POSE_INVALID))) {
                     // FAIL OPEN, BUT ONLY FOR FAILURES THAT ARE OURS. Retry with the application's
                     // original list rather than dropping the player's frame: a missing overlay is
                     // cosmetic, a dropped frame in VR is nausea.
@@ -1344,10 +1347,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     // next one. Resubmitting cannot fix a time, a call order, or a lost session.
                     g_passthrough_rejects.fetch_add(1, std::memory_order_relaxed);
                     handled = true;
-                    // Not retried, but a runtime that answers the four quads with one of these would do so
-                    // on every frame they are in. (A stale time or a lost session says nothing about them.)
-                    if (result == XR_ERROR_VALIDATION_FAILURE || result == XR_ERROR_RUNTIME_FAILURE ||
-                        result == XR_ERROR_POSE_INVALID) {
+                    // Not retried, but a runtime that fails on the fade's or the HUD's quads this way would do so on
+                    // every frame they are in. (A stale time or a lost session says nothing about them.)
+                    if (result == XR_ERROR_RUNTIME_FAILURE) {
                         if (fade_idx >= 0) fade_strike(result);
                         if (hud.idx >= 0) hud_strike(result);
                     }

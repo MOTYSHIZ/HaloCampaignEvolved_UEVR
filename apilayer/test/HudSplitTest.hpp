@@ -150,6 +150,18 @@ template <typename Check> void hud_split_arithmetic(Check check) {
             "hud gate: the view fade of a hitch, and its time after one, leave the HUD alone");
       check(ViewFadeAnswer{ViewFadeCause::Stall, true}.covers() && ViewFadeAnswer{ViewFadeCause::Fade, false}.covers() &&
             ViewFadeAnswer{ViewFadeCause::AfterStall, false}.covers(), "hud gate: ...a real stop, a fade and a load do not"); }
+    // Through the view fade's gate, 20 ms apart: how long after its cause has ended the picture is still covered.
+    { using halo::ViewFadeAnswer;
+      halo::ViewFadeInputs v; v.ready = true; v.now_ms = 10000; v.beat_ms = 9700;
+      halo::ViewFadeGate stop;
+      const bool during = stop.step(v).covers();
+      v.now_ms = v.beat_ms = 10020;
+      const ViewFadeAnswer after = stop.step(v);
+      check(during && after.cause != halo::ViewFadeCause::None && !after.covers(),
+            "hud gate: the view fade stays on a while after a stop, and the HUD does not wait for it");
+      halo::ViewFadeGate fade; v.fade = true; fade.step(v);
+      v.fade = false; v.now_ms = v.beat_ms = 10040;
+      check(fade.step(v).covers(), "hud gate: ...after a fade it does: the black is still on the picture"); }
     { HudSplitInputs c = in; c.wanted = false; c.menu = true; c.forced = true;
       check(hudsplit_state(c) == HudSplitState::Forced && halo::hudsplit_shows(HudSplitState::Forced) &&
             !halo::hudsplit_shows(HudSplitState::Menu), "hud gate: forced = in parts, whatever else"); }

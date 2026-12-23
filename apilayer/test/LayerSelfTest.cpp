@@ -847,59 +847,86 @@ int main(int argc, char** argv) {
         using halo::ViewFadeCause;
         using halo::ViewFadeGate;
         using halo::ViewFadeInputs;
-        // Steps a gate every 10 ms with the heartbeat going from `from` up to `to`.
-        auto run = [](ViewFadeGate& g, ViewFadeInputs& in, long long from, long long to) {
-            for (long long t = from; t <= to; t += 10) { in.now_ms = in.beat_ms = t; g.step(in); }
-        };
-        auto at = [](ViewFadeGate& g, ViewFadeInputs in, long long now) { in.now_ms = now; return g.step(in); };
+        using halo::ViewFadeLoad;
+        auto at = [](ViewFadeInputs in, long long now) { in.now_ms = now; return ViewFadeGate{}.step(in); };
         ViewFadeInputs play;
-        play.ready = true; play.after_ms = 10000;
+        play.ready = true; play.after_ms = 10000; play.beat_ms = 5000;
 
-        { ViewFadeGate g; ViewFadeInputs in; in.after_ms = 10000;
-          check(at(g, in, 50000).cause == ViewFadeCause::None, "gate: no heartbeat yet = off");
+        { ViewFadeInputs in;
+          check(at(in, 50000).cause == ViewFadeCause::None, "gate: no heartbeat yet = off");
           in.beat_ms = 1000;
-          check(at(g, in, 50000).cause == ViewFadeCause::None, "gate: a stall before the game has a player = off"); }
-        { ViewFadeGate g; ViewFadeInputs in = play;
-          run(g, in, 1000, 5000);
-          check(at(g, in, 5000).cause == ViewFadeCause::None, "gate: running = off");
-          check(at(g, in, 5100).cause == ViewFadeCause::None, "gate: 100 ms without a tick in play = still off");
-          const auto a = at(g, in, 5101);
+          check(at(in, 50000).cause == ViewFadeCause::None, "gate: a stall before the game has a player = off"); }
+        { ViewFadeInputs in = play;
+          check(at(in, 5000).cause == ViewFadeCause::None && at(in, 5100).cause == ViewFadeCause::None,
+                "gate: up to 100 ms without a tick in play = off");
+          const auto a = at(in, 5101);
           check(a.cause == ViewFadeCause::Stall && !a.hide_world_quads, "gate: past 100 ms = on, our own quads stay");
-          check(at(g, in, 5251).hide_world_quads, "gate: past 250 ms our world quads go");
-          in.beat_ms = 5600;
-          const auto b = at(g, in, 5600);
-          check(b.cause == ViewFadeCause::None && !b.hide_world_quads, "gate: a 0.6 s hitch leaves nothing behind"); }
-        { ViewFadeGate g; ViewFadeInputs in = play;
-          run(g, in, 1000, 2000);
-          in.beat_ms = 5000;   // a 3 s load
-          check(at(g, in, 5000).cause == ViewFadeCause::AfterStall, "gate: after a load = on");
-          run(g, in, 5010, 14990);
-          check(at(g, in, 14990).cause == ViewFadeCause::AfterStall, "gate: ...for the time set");
-          run(g, in, 15000, 15000);
-          check(at(g, in, 15000).cause == ViewFadeCause::None, "gate: ...and not longer");
-          ViewFadeGate h; in = play;
-          run(h, in, 1000, 2000);
-          run(h, in, 5000, 10000);
-          run(h, in, 10400, 15600);   // a second, short stall within that time
-          check(at(h, in, 15600).cause == ViewFadeCause::AfterStall, "gate: a further stall soon after a load extends it");
-          in.menu = true;
-          check(at(h, in, 15600).cause == ViewFadeCause::None, "gate: a menu opened after a load = off"); }
-        { ViewFadeGate g; ViewFadeInputs in = play;
-          run(g, in, 1000, 2000);
+          check(at(in, 5251).hide_world_quads, "gate: past 250 ms our world quads go");
           in.fade = true;
-          check(at(g, in, 2000).cause == ViewFadeCause::Fade, "gate: the game's fade value = on");
+          check(at(in, 5000).cause == ViewFadeCause::Fade, "gate: the game's fade value = on");
           in.menu = true;
-          check(at(g, in, 2000).cause == ViewFadeCause::None, "gate: ...not with a menu open");
-          check(at(g, in, 2250).cause == ViewFadeCause::None && at(g, in, 2251).cause == ViewFadeCause::Stall,
-                "gate: with a menu open a stall counts from 250 ms");
+          check(at(in, 5250).cause == ViewFadeCause::None, "gate: ...not with a menu open");
+          check(at(in, 5251).cause == ViewFadeCause::Stall, "gate: with a menu open a stall counts from 250 ms");
           in.menu = false; in.frontend = true;
-          check(at(g, in, 2500).cause == ViewFadeCause::None && at(g, in, 2501).cause == ViewFadeCause::Stall,
+          check(at(in, 5500).cause == ViewFadeCause::None && at(in, 5501).cause == ViewFadeCause::Stall,
                 "gate: at the main menu from 500 ms");
           in.cutscene = true;
-          const auto a = at(g, in, 9000);
-          check(a.cause == ViewFadeCause::None && !a.hide_world_quads, "gate: a flat cutscene = off, whatever else");
+          const auto b = at(in, 9000);
+          check(b.cause == ViewFadeCause::None && !b.hide_world_quads, "gate: a flat cutscene = off, whatever else");
           in.forced = true;
-          check(at(g, in, 9000).cause == ViewFadeCause::Forced, "gate: forced = on"); }
+          check(at(in, 9000).cause == ViewFadeCause::Forced, "gate: forced = on"); }
+        { ViewFadeInputs in = play;
+          in.load_ms = 5000;
+          check(at(in, 5000).cause == ViewFadeCause::AfterStall, "gate: after a load = on");
+          in.beat_ms = 14999;
+          check(at(in, 14999).cause == ViewFadeCause::AfterStall, "gate: ...for the time set");
+          in.beat_ms = 15000;
+          check(at(in, 15000).cause == ViewFadeCause::None, "gate: ...and not longer");
+          in.beat_ms = 6000; in.menu = true;
+          check(at(in, 6000).cause == ViewFadeCause::None, "gate: a menu opened after a load = off"); }
+        { ViewFadeInputs in = play;   // the tail: here with a tick on every frame
+          auto run = [&in](ViewFadeGate& g, long long now) { in.now_ms = in.beat_ms = now; return g.step(in).cause; };
+          ViewFadeGate g;
+          in.fade = true;  run(g, 6000);
+          in.fade = false;
+          check(run(g, 6010) == ViewFadeCause::Fade && run(g, 6499) == ViewFadeCause::Fade, "tail: stays on when the fade ends");
+          check(run(g, 6500) == ViewFadeCause::None && run(g, 6510) == ViewFadeCause::None,
+                "tail: for half a second, however many frames it was on in");
+          in.fade = true;  run(g, 7000);
+          in.fade = false; in.menu = true;
+          check(run(g, 7010) == ViewFadeCause::None, "tail: a menu opened ends it");
+          in.menu = false;
+          check(run(g, 7020) == ViewFadeCause::None, "tail: ...for good");
+          in.load_ms = 8000; in.after_ms = 1000; run(g, 8990);
+          in.load_ms = 0;
+          check(run(g, 9000) == ViewFadeCause::AfterStall && run(g, 9490) == ViewFadeCause::None, "tail: after a load's time too");
+          in.now_ms = 9690; in.beat_ms = 9490;
+          check(g.step(in).cause == ViewFadeCause::Stall && run(g, 9700) == ViewFadeCause::None, "tail: none after a hitch");
+          in.now_ms = 9960; in.beat_ms = 9700;
+          check(g.step(in).cause == ViewFadeCause::Stall && run(g, 9970) == ViewFadeCause::Stall, "tail: after a real stop, on");
+          in.forced = true;  run(g, 11000);
+          in.forced = false;
+          check(run(g, 11010) == ViewFadeCause::None, "tail: none after viewfadegate=0"); }
+        { ViewFadeLoad l;
+          l.ran(2000, 999);
+          check(l.ended() == 0, "load: a stall under a second is not one");
+          l.ran(5000, 3000);
+          check(l.ended() == 5000, "load: a longer one is");
+          for (long long t = 5200; t < 15000; t += 200) l.ran(t, 200);
+          check(l.ended() == 5000, "load: hitches after it do not extend its time");
+          l.ran(9000, 1000);
+          check(l.ended() == 9000, "load: a second load does");
+          l.fade(0.f);
+          check(l.ended() == 9000, "load: no fade seen = its time stands");
+          l.fade(1.f); l.fade(0.f);
+          check(l.ended() == 9000, "load: a value held at 1 and then dropped is not a fade that ran");
+          l.fade(1.f); l.fade(0.6f); l.fade(0.01f);
+          check(l.ended() == 9000, "load: a fade still running keeps it");
+          l.fade(0.f);
+          check(l.ended() == 0, "load: a fade that has run out ends it");
+          l.ran(30000, 2000);
+          l.fade(0.f);
+          check(l.ended() == 30000, "load: the next load starts over"); }
 
         auto near_f = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
         XrCompositionLayerProjectionView scene_views[2];
@@ -921,15 +948,20 @@ int main(int argc, char** argv) {
         ui.size             = {3.2f, 1.8f};
 
         XrCompositionLayerQuad q[4];
-        check(halovr_fade::build_frame(ui, 0, 0.005f, q), "fade frame: built from a UI quad");
-        check(near_f(q[0].pose.position.x + q[0].size.width / 2, -1.6f + 0.005f) &&
-              near_f(q[1].pose.position.x - q[1].size.width / 2,  1.6f - 0.005f) &&
-              near_f(q[2].pose.position.y - q[2].size.height / 2, 1.5f + 0.9f - 0.005f) &&
-              near_f(q[3].pose.position.y + q[3].size.height / 2, 1.5f - 0.9f + 0.005f),
-              "fade frame: every side reaches the lap under the picture's rim, no further");
-        check(q[0].size.height > 2.f * halovr_fade::kFar && near_f(q[2].size.width, 3.2f) &&
-              near_f(q[0].pose.position.z, -2.f) && near_f(q[2].pose.position.z, -2.f),
-              "fade frame: the sides cover the corners, all in the picture's plane");
+        const float laps[] = { 0.005f, 0.f };
+        for (const float lap : laps) {
+            check(halovr_fade::build_frame(ui, 0, lap, q), "fade frame: built from a UI quad");
+            check(near_f(q[0].pose.position.x + q[0].size.width / 2, -1.6f + lap) &&
+                  near_f(q[1].pose.position.x - q[1].size.width / 2,  1.6f - lap) &&
+                  near_f(q[2].pose.position.y - q[2].size.height / 2, 1.5f + 0.9f - lap) &&
+                  near_f(q[3].pose.position.y + q[3].size.height / 2, 1.5f - 0.9f + lap),
+                  "fade frame: every side reaches the lap under the picture's rim (0 = its edge), no further");
+            check(q[0].size.height > 2.f * halovr_fade::kFar && near_f(q[2].size.width, 3.2f - 2.f * lap) &&
+                  near_f(q[0].pose.position.x + q[0].size.width / 2, q[2].pose.position.x - q[2].size.width / 2) &&
+                  near_f(q[1].pose.position.x - q[1].size.width / 2, q[3].pose.position.x + q[3].size.width / 2) &&
+                  near_f(q[0].pose.position.z, -2.f) && near_f(q[2].pose.position.z, -2.f),
+                  "fade frame: the sides cover the corners, the top and bottom meet them without overlapping, all in one plane");
+        }
         bool cloned = true;
         for (const XrCompositionLayerQuad& e : q) {
             cloned = cloned && e.next == nullptr && e.space == ui.space && e.layerFlags == ui.layerFlags &&
@@ -986,7 +1018,7 @@ int main(int argc, char** argv) {
         stub::reset();
         submit(usual, 3);
         check(untouched(usual, 3), "fade: never armed = the frame arrives unchanged");
-        check(api->set_view_fade(99, 0, 0.005f) == 1, "set_view_fade is accepted");
+        check(api->set_view_fade(99, 0, 0.f) == 1, "set_view_fade is accepted");
         submit(usual, 3);
         check(stub::last_layer_count == 7 && stub::last_layers[0] == sc && stub::last_layers[5] == ub &&
               stub::last_layers[6] == mb, "fade: four quads between the scene and the 2D layer, the rest in order");
@@ -998,12 +1030,12 @@ int main(int argc, char** argv) {
         check(stub::last_layer_count == 7, "fade: armed for three frames at most: the third has it");
         submit(usual, 3);
         check(untouched(usual, 3), "fade: ...and the fourth does not, with nobody disarming it");
-        api->set_view_fade(3, 0, 0.005f);
-        api->set_view_fade(0, 0, 0.005f);
+        api->set_view_fade(3, 0, 0.f);
+        api->set_view_fade(0, 0, 0.f);
         submit(usual, 3);
         check(untouched(usual, 3), "fade: 0 disarms at once");
 
-        api->set_view_fade(3, 0, 0.005f);
+        api->set_view_fade(3, 0, 0.f);
         submit(curved, 3);
         check(untouched(curved, 3), "fade: a 2D layer on a cylinder is left alone, and the menu's quad is not mistaken for it");
         submit(no_scene, 1);
@@ -1011,7 +1043,7 @@ int main(int argc, char** argv) {
         submit(no_ui, 1);
         check(untouched(no_ui, 1), "fade: a frame without a 2D layer is left alone");
         api->set_projection_mono(4);
-        api->set_view_fade(3, 0, 0.005f);
+        api->set_view_fade(3, 0, 0.f);
         submit(usual, 3);
         bool far_quad = false;
         for (uint32_t i = 0; i < stub::last_quad_count; ++i) far_quad = far_quad || stub::last_quads[i].size.width == halovr_fade::kFar;
@@ -1021,26 +1053,28 @@ int main(int argc, char** argv) {
         const XrCompositionLayerBaseHeader* full[62];
         for (const XrCompositionLayerBaseHeader*& p : full) p = ub;
         full[0] = sc;
-        api->set_view_fade(3, 0, 0.005f);
+        api->set_view_fade(3, 0, 0.f);
         submit(full, 62);
         check(untouched(full, 62), "fade: a frame without room for four more is left alone");
 
         // Refused by the runtime: the frame goes out as the application's own, and three in a row end it.
-        for (int i = 0; i < 2; ++i) {
-            api->set_view_fade(3, 0, 0.005f);
-            stub::next_end_frame_result = XR_ERROR_LAYER_INVALID;
+        const XrResult refusals[] = { XR_ERROR_VALIDATION_FAILURE, XR_ERROR_POSE_INVALID };
+        for (const XrResult refusal : refusals) {
+            api->set_view_fade(3, 0, 0.f);
+            stub::next_end_frame_result = refusal;
             check(submit(usual, 3) == XR_SUCCESS && stub::end_frame_calls == 2 && untouched(usual, 3),
                   "fade: a refused frame is sent again as the application's own");
         }
-        api->set_view_fade(3, 0, 0.005f);
+        api->set_view_fade(3, 0, 0.f);
         submit(usual, 3);
         check(stub::last_layer_count == 7, "fade: two refusals do not end it, and a good frame clears them");
         for (int i = 0; i < 3; ++i) {
-            check(api->set_view_fade(3, 0, 0.005f) == 1, "fade: still accepted");
+            check(api->set_view_fade(3, 0, 0.f) == 1, "fade: still accepted");
             stub::next_end_frame_result = XR_ERROR_LAYER_INVALID;
             submit(usual, 3);
         }
-        check(api->set_view_fade(3, 0, 0.005f) == -1, "fade: three refusals in a row switch it off for the session");
+        check(submit(usual, 3) == XR_SUCCESS && stub::end_frame_calls == 1, "fade: (a frame without it is sent once)");
+        check(api->set_view_fade(3, 0, 0.f) == -1, "fade: three refusals in a row switch it off for the session");
         submit(usual, 3);
         check(untouched(usual, 3) && stub::end_frame_calls == 1, "fade: ...and frames go out unchanged, once");
         stub::reset();
