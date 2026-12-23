@@ -68,6 +68,7 @@
 
 #include "../../src/XrLayerAbi.h"
 #include "FadeFrame.hpp"
+#include "HudSplit.h"
 #include "thirdparty/openxr/loader_interfaces.h"
 
 #include <atomic>
@@ -203,12 +204,28 @@ std::atomic<uint64_t> g_fade_skipped{0};       // armed frames left as they were
 constexpr int         kFadeStrikes = 3;
 int                   g_fade_strikes = 0;      // submit thread only
 uint32_t              g_fade_said = 0;         // submit thread only: one bit per skip reason already logged
+// THE HUD'S TOP AND BOTTOM PARTS (see set_hud_split in XrLayerAbi.h). Counted down like the view fade.
+std::atomic<int>      g_hud_arm{0};            // frames left
+std::atomic<int>      g_hud_flags{0};
+std::atomic<float>    g_hud_top{0.f};
+std::atomic<float>    g_hud_bottom{0.f};
+std::atomic<float>    g_hud_top_border{0.f};
+std::atomic<float>    g_hud_bottom_border{0.f};
+std::atomic<int>      g_hud_off{0};            // 1 = the runtime refused kHudStrikes frames in a row; off for the session
+std::atomic<uint64_t> g_hud_frames{0};         // frames submitted with the picture in parts
+std::atomic<uint64_t> g_hud_skipped{0};        // armed frames left as they were (hud_leave says why, once each)
+constexpr int         kHudStrikes = 3;
+int                   g_hud_strikes = 0;       // submit thread only, like the rest here
+uint32_t              g_hud_said = 0;          // one bit per skip reason already logged
+bool                  g_hud_said_first = false;
+halovr_hud::HudRamp   g_hud_ramp;
+int64_t               g_hud_ramp_qpc = 0;
 std::atomic<uint64_t> g_batch_refused{0};   // callback returned more than it was offered
 std::atomic<uint64_t> g_runtime_rejects{0}; // runtime refused the frame WITH our layers in it
 std::atomic<uint64_t> g_passthrough_rejects{0}; // refused for a reason that is NOT ours; returned as-is
 
 char g_build_stamp[160] = HALOVR_LAYER_NAME " (unstamped)";
-char g_status_line[640] = HALOVR_LAYER_NAME ": not initialised";
+char g_status_line[768] = HALOVR_LAYER_NAME ": not initialised";
 
 // ============================================================================================
 // Logging
@@ -614,6 +631,134 @@ void fade_strike(XrResult r) {
          "Fades stay on the game's own picture.", kFadeStrikes, (int)r);
 }
 
+// ---- the HUD's top and bottom parts -----------------------------------------------------------------
+
+// One frame's worth. The quads live here, on xrEndFrame's stack, until next() returns.
+struct HudFrame {
+    XrCompositionLayerQuad quad[halovr_hud::kQuads];
+    XrCompositionLayerQuad whole;       // the application's own quad, parked: it keeps its place while the parts show
+    int      idx   = -1;                // the application layer this replaces or stands beside; -1 = nothing to do
+    uint32_t shown = 0;                 // one bit per quad that shows something; 0 = the picture is in one piece
+    bool     keep  = false;             // HALOVR_HUD_SPLIT_KEEP_PLACES
+
+    static const XrCompositionLayerBaseHeader* ref(const XrCompositionLayerQuad& q) {
+        return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+    }
+    // The parts, in drawing order. With places kept, all five whether they show anything or not.
+    uint32_t emit(const XrCompositionLayerBaseHeader** out) const {
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < halovr_hud::kQuads; ++i) {
+            if (keep || (shown & (1u << i)) != 0) out[n++] = ref(quad[i]);
+        }
+        return n;
+    }
+};
+
+// Leave this frame alone, and say why the first time.
+void hud_leave(uint32_t why, const char* text) {
+    g_hud_skipped.fetch_add(1, std::memory_order_relaxed);
+    if ((g_hud_said & why) != 0) return;
+    g_hud_said |= why;
+    logf("hud split: leaving the HUD in one piece: %s (said once)", text);
+}
+
+// UEVR's quad of the game's 2D layer: the first quad after the scene projection, as for the fade. -1 = none to cut.
+int hud_target(const XrFrameEndInfo* info) {
+    enum : uint32_t { kNoScene = 1u, kCylinder = 2u, kNoQuad = 4u, kPerEye = 8u };
+    bool scene = false;
+    for (uint32_t i = 0; info->layers != nullptr && i < info->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr) continue;
+        if (base->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+            // Not UEVR's dummy projection, which is a few pixels across and shows nothing.
+            const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+            scene = scene || (p->views != nullptr && p->viewCount > 0 && p->views[0].subImage.imageRect.extent.width > 8);
+        } else if (scene && base->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            // One quad per eye is UEVR's 2D screen, with the whole game on it.
+            if (reinterpret_cast<const XrCompositionLayerQuad*>(base)->eyeVisibility == XR_EYE_VISIBILITY_BOTH) return (int)i;
+            hud_leave(kPerEye, "each eye has its own 2D layer");
+            return -1;
+        } else if (scene && base->type == XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {
+            hud_leave(kCylinder, "UEVR's UI is set to a cylinder; only the flat one can be cut");
+            return -1;
+        }
+    }
+    if (scene) hud_leave(kNoQuad, "the application submitted no 2D layer");
+    else       hud_leave(kNoScene, "the frame has no scene picture");
+    return -1;
+}
+
+// Works out this frame. `fade`: the four quads of the view fade are in it. `others`: the layers it holds without
+// ours here, `max_total` what the list has room for.
+void hud_plan(const XrFrameEndInfo* info, int mono, bool fade, uint32_t others, uint32_t max_total, HudFrame* f) {
+    enum : uint32_t { kMode = 16u, kNoRoom = 32u, kShape = 64u };
+    int left = g_hud_arm.load(std::memory_order_acquire);
+    if (left <= 0 || g_hud_off.load(std::memory_order_relaxed) != 0) { g_hud_ramp = {}; return; }
+    // Fails only when the plugin set a new value meanwhile, and that one stands.
+    g_hud_arm.compare_exchange_strong(left, left - 1, std::memory_order_relaxed);
+
+    if (mono == 3 || mono == 4 || mono == 6) {
+        g_hud_ramp = {};
+        hud_leave(kMode, "a cutscene mode is on");
+        return;
+    }
+    const int  flags     = g_hud_flags.load(std::memory_order_relaxed);
+    const bool aim_frame = mono == 7;   // the application's layers are dropped and the HUD is on the frame, whole
+    f->keep = (flags & HALOVR_HUD_SPLIT_KEEP_PLACES) != 0;
+
+    LARGE_INTEGER now{}, freq{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    const float dt = g_hud_ramp_qpc != 0 ? (float)((double)(now.QuadPart - g_hud_ramp_qpc) / (double)freq.QuadPart) : 0.f;
+    g_hud_ramp_qpc = now.QuadPart;
+    const bool show = (flags & HALOVR_HUD_SPLIT_SHOW) != 0;
+    // The heights wait while the Aim Frame is up, so the HUD is back where it was when the zoom ends.
+    if (fade) g_hud_ramp = {};
+    else if (!aim_frame) g_hud_ramp.step(show ? g_hud_top.load(std::memory_order_relaxed) : 0.f,
+                                         show ? g_hud_bottom.load(std::memory_order_relaxed) : 0.f, dt);
+    const bool parts = !fade && !aim_frame && (show || !g_hud_ramp.flat());
+    if (!parts && !f->keep) return;
+
+    const int idx = hud_target(info);
+    if (idx < 0) return;
+    // Subtraction, like the check on the whole list: the counts are the application's.
+    if (others > max_total - halovr_hud::kQuads) { hud_leave(kNoRoom, "the frame has no room for five more layers"); return; }
+    const auto& ui = *reinterpret_cast<const XrCompositionLayerQuad*>(info->layers[idx]);
+    halovr_hud::HudSplit s;
+    s.top           = g_hud_ramp.top;
+    s.bottom        = g_hud_ramp.bottom;
+    s.top_border    = g_hud_top_border.load(std::memory_order_relaxed);
+    s.bottom_border = g_hud_bottom_border.load(std::memory_order_relaxed);
+    s.fill          = (flags & HALOVR_HUD_SPLIT_NO_FILL) == 0;
+    const uint32_t shown = halovr_hud::build_hud_bands(ui, s, f->quad);
+    if (shown == 0) { hud_leave(kShape, "its picture, its place or the cuts cannot be used"); return; }
+    f->idx = idx;
+    if (!parts) {
+        for (XrCompositionLayerQuad& q : f->quad) halovr_hud::park(&q);
+        return;
+    }
+    f->shown = shown;
+    f->whole = ui;
+    halovr_hud::park(&f->whole);
+    if (!g_hud_said_first) {
+        g_hud_said_first = true;
+        const XrRect2Di& t = f->quad[halovr_hud::kTop].subImage.imageRect;
+        const XrRect2Di& b = f->quad[halovr_hud::kBottom].subImage.imageRect;
+        logf("hud split: the HUD is in parts: a %dx%d picture on a %.2f x %.2f m quad, cut after row %d and before row %d, %s",
+             ui.subImage.imageRect.extent.width, ui.subImage.imageRect.extent.height, ui.size.width, ui.size.height,
+             t.extent.height, b.offset.y - ui.subImage.imageRect.offset.y,
+             f->keep ? "places in the list kept" : "places in the list not kept");
+    }
+}
+
+// A frame that carried them did not go through, and without them it did or would have.
+void hud_strike(XrResult r) {
+    if (++g_hud_strikes < kHudStrikes || g_hud_off.load(std::memory_order_relaxed) != 0) return;
+    g_hud_off.store(1, std::memory_order_relaxed);
+    logf("hud split: OFF for this session: the runtime refused %d frames in a row that carried it (result %d). "
+         "The HUD stays in one piece.", kHudStrikes, (int)r);
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrameEndInfo* info) {
     PFN_xrEndFrame next = g_next_end_frame.load(std::memory_order_acquire);
     if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;   // cannot happen; not a crash if it does
@@ -701,10 +846,12 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
 
     // The view fade, read after the callback too: the plugin arms it from there for this very frame.
     bool fade_refused = false;   // the list with the four quads was refused; judged by how the retry goes
+    bool hud_refused  = false;   // the same for the HUD's parts
 
     // A dropped Virtual Desktop Fix layer is a reason to rebuild the list too, like mono.
     if (info != nullptr && (cb != nullptr || mono != 0 || vd_drop_idx >= 0 ||
-                            g_fade_arm.load(std::memory_order_relaxed) > 0)) {
+                            g_fade_arm.load(std::memory_order_relaxed) > 0 ||
+                            g_hud_arm.load(std::memory_order_relaxed) > 0)) {
         const XrCompositionLayerBaseHeader* extra[HALOVR_LAYER_MAX_EXTRA_LAYERS];
         const uint32_t n = (cb != nullptr) ? cb(session, info, extra, HALOVR_LAYER_MAX_EXTRA_LAYERS, user) : 0u;
         mono = g_projection_mono.load(std::memory_order_relaxed);
@@ -730,12 +877,20 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
             }
         }
 
+        // THE HUD'S PARTS. TWO-CLOCKS: the application's own 2D quad, from this same submitted frame -- space, pose and
+        // size are copied from it here at xrEndFrame. The game tick supplies two heights and nothing else.
+        HudFrame hud;
+        if (n <= HALOVR_LAYER_MAX_EXTRA_LAYERS && info->layerCount <= kMaxTotal) {
+            hud_plan(info, mono, fade_idx >= 0, info->layerCount + n + (fade_idx >= 0 ? halovr_fade::kQuads : 0u),
+                     kMaxTotal, &hud);
+        }
+
         if (n > HALOVR_LAYER_MAX_EXTRA_LAYERS) {
             // A caller that returned more than it was offered has miscounted, and the array it wrote
             // into is ours. Discard the whole batch rather than trusting any of it: presenting the
             // application's own frame is always a safe answer, and clamping would hide the bug.
             g_batch_refused.fetch_add(1, std::memory_order_relaxed);
-        } else if (n > 0 || mono != 0 || vd_drop_idx >= 0 || fade_idx >= 0) {
+        } else if (n > 0 || mono != 0 || vd_drop_idx >= 0 || fade_idx >= 0 || hud.idx >= 0) {
             // Subtraction, not addition: `layerCount + n` is unsigned and would WRAP on a bogus
             // count, turning an overflow check into a green light for a buffer overrun.
             if (n <= kMaxTotal && info->layerCount <= kMaxTotal - n && info->layers != nullptr) {
@@ -791,6 +946,16 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     if ((int)i == fade_idx) {
                         for (const XrCompositionLayerQuad& q : fade_quad) {
                             combined[w++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+                        }
+                    }
+
+                    // The HUD's parts, in the 2D layer's own place in the drawing order: under UEVR's menu and
+                    // our quads. Shown, they replace it; parked, they only hold their places before it.
+                    if ((int)i == hud.idx && mono != 7) {
+                        w += hud.emit(combined + w);
+                        if (hud.shown != 0) {
+                            if (hud.keep) combined[w++] = HudFrame::ref(hud.whole);
+                            continue;
                         }
                     }
 
@@ -1121,6 +1286,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     }
                     combined[w++] = base;
                 }
+                // On an Aim Frame frame the application's quads are gone and the plugin parks its own copy of
+                // them first; the parts keep the places before it.
+                if (hud.idx >= 0 && mono == 7) w += hud.emit(combined + w);
                 // OURS LAST, therefore topmost. The reticule must draw over the scene projection,
                 // never under it.
                 for (uint32_t i = 0; i < n; ++i) combined[w++] = extra[i];
@@ -1140,6 +1308,10 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                         g_fade_strikes = 0;
                         g_fade_frames.fetch_add(1, std::memory_order_relaxed);
                     }
+                    if (hud.idx >= 0) {
+                        g_hud_strikes = 0;
+                        if (hud.shown != 0) g_hud_frames.fetch_add(1, std::memory_order_relaxed);
+                    }
                 } else if (result == XR_ERROR_LAYER_INVALID
                         || result == XR_ERROR_LAYER_LIMIT_EXCEEDED
                         || result == XR_ERROR_SWAPCHAIN_RECT_INVALID) {
@@ -1148,6 +1320,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     // cosmetic, a dropped frame in VR is nausea.
                     g_runtime_rejects.fetch_add(1, std::memory_order_relaxed);
                     fade_refused = fade_idx >= 0;
+                    hud_refused  = hud.idx >= 0;
                     handled = false;
                 } else {
                     // NOT OURS -- return it to the application untouched. The plugin-side hook had
@@ -1159,8 +1332,11 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     handled = true;
                     // Not retried, but a runtime that answers the four quads with one of these would do so
                     // on every frame they are in. (A stale time or a lost session says nothing about them.)
-                    if (fade_idx >= 0 && (result == XR_ERROR_VALIDATION_FAILURE || result == XR_ERROR_RUNTIME_FAILURE ||
-                                          result == XR_ERROR_POSE_INVALID)) fade_strike(result);
+                    if (result == XR_ERROR_VALIDATION_FAILURE || result == XR_ERROR_RUNTIME_FAILURE ||
+                        result == XR_ERROR_POSE_INVALID) {
+                        if (fade_idx >= 0) fade_strike(result);
+                        if (hud.idx >= 0) hud_strike(result);
+                    }
                 }
             }
         }
@@ -1172,6 +1348,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
         const XrResult refused = result;
         result = next(session, info);
         if (fade_refused && XR_SUCCEEDED(result)) fade_strike(refused);
+        if (hud_refused && XR_SUCCEEDED(result)) hud_strike(refused);
     }
     // Every release counted from here on belongs to the NEXT submit (swapchain_info). Same thread as the
     // application's copies, which come after this returns.
@@ -1441,6 +1618,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroyInstance(XrInstance instance) {
         for (std::atomic<uint64_t>& s : g_view_spaces) s.store(0, std::memory_order_release);
         g_fade_arm.store(0, std::memory_order_relaxed);
         g_fade_off.store(0, std::memory_order_relaxed);   // the next instance may be on another runtime
+        g_hud_arm.store(0, std::memory_order_relaxed);
+        g_hud_off.store(0, std::memory_order_relaxed);
+        g_hud_strikes = 0;
         g_fade_strikes = 0;
     }
     logf("instance destroyed (%p) -- frames_seen=%llu layers_appended=%llu mono_patched=%llu",
@@ -1709,7 +1889,8 @@ XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
     _snprintf_s(g_status_line, sizeof(g_status_line), _TRUNCATE,
                 "%s | gate=%s | instance=%p session=%p next_end_frame=%p | frames=%llu "
                 "appended=%llu refused=%llu rejects=%llu passthrough=%llu | cb=%s | mono=%d patched=%llu "
-                "frameflips=%llu | fade=%s frames=%llu skipped=%llu | swapchains=%u untracked=%llu releases=%llu",
+                "frameflips=%llu | fade=%s frames=%llu skipped=%llu | hud_split=%s frames=%llu skipped=%llu | "
+                "swapchains=%u untracked=%llu releases=%llu",
                 g_build_stamp, g_gate_reason,
                 (void*)g_instance.load(), (void*)g_session.load(),
                 (void*)g_next_end_frame.load(),
@@ -1725,6 +1906,9 @@ XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
                 g_fade_off.load(std::memory_order_relaxed) != 0 ? "refused" : (g_fade_arm.load(std::memory_order_relaxed) > 0 ? "armed" : "idle"),
                 (unsigned long long)g_fade_frames.load(std::memory_order_relaxed),
                 (unsigned long long)g_fade_skipped.load(std::memory_order_relaxed),
+                g_hud_off.load(std::memory_order_relaxed) != 0 ? "refused" : (g_hud_arm.load(std::memory_order_relaxed) > 0 ? "armed" : "idle"),
+                (unsigned long long)g_hud_frames.load(std::memory_order_relaxed),
+                (unsigned long long)g_hud_skipped.load(std::memory_order_relaxed),
                 tracked, (unsigned long long)g_swapchains_untracked.load(std::memory_order_relaxed),
                 (unsigned long long)g_release_count.load(std::memory_order_relaxed));
     return g_status_line;
@@ -1813,6 +1997,21 @@ XRAPI_ATTR int XRAPI_CALL api_set_view_fade(int arm_frames, int sample, float la
     return 1;
 }
 
+XRAPI_ATTR int XRAPI_CALL api_set_hud_split(int arm_frames, float top, float bottom, float top_border,
+                                            float bottom_border, int flags) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    if (g_hud_off.load(std::memory_order_relaxed) != 0) return -1;
+    // Numbers out of range, or that are none, are the geometry's to settle (build_hud_bands).
+    g_hud_top.store(top, std::memory_order_relaxed);
+    g_hud_bottom.store(bottom, std::memory_order_relaxed);
+    g_hud_top_border.store(top_border, std::memory_order_relaxed);
+    g_hud_bottom_border.store(bottom_border, std::memory_order_relaxed);
+    g_hud_flags.store(flags, std::memory_order_relaxed);
+    g_hud_arm.store(arm_frames < 0 ? 0 : (arm_frames > HALOVR_HUD_SPLIT_FRAMES ? HALOVR_HUD_SPLIT_FRAMES : arm_frames),
+                    std::memory_order_release);
+    return 1;
+}
+
 XRAPI_ATTR int XRAPI_CALL api_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height,
                                              uint64_t* seq, uint64_t* mark) {
     if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
@@ -1858,6 +2057,7 @@ const HaloVrLayerApi g_api = {
     api_set_vd_fix_drop,       // seventh append; same discipline
     api_set_mono_stay,         // eighth append; same discipline
     api_set_view_fade,         // ninth append; same discipline
+    api_set_hud_split,         // tenth append; same discipline
 };
 
 }   // namespace

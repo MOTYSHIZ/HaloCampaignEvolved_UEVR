@@ -548,6 +548,8 @@ local MORE_HINTS = {
     scopefpdepth   = { t = "bool" },
     rigfast        = { t = "bool" },
     hudreservescale = { t = "slider", min = 0, max = 3 },
+    hudtopheight    = { t = "slider", min = -20, max = 20, needs = { "xrlayer" } },   -- percent of the HUD's height
+    hudbottomheight = { t = "slider", min = -20, max = 20, needs = { "xrlayer" } },
 }
 for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 
@@ -570,6 +572,7 @@ local MORE_LABELS = {
     handsmoothline = "Steady two-handed aim (per zoom level)",
     handsmoothlinestrength = "Steadiness, not zoomed", handsmoothlinezoom1strength = "Steadiness, zoomed once",
     handsmoothlinezoom2strength = "Steadiness, zoomed twice (sniper, beam rifle)",
+    hudtopheight = "Top part height (% of the HUD)", hudbottomheight = "Bottom part height (% of the HUD)",
     hudreservescale = "Reserve ammo number size (0 = the game's own)", vrmapping = "Follow the game's controller layout",
     roomscalerecenterjump = "After a jump, bring your view back over Chief",
     roomscalerecenterjumptime = "Jump slide time (seconds)",
@@ -744,6 +747,8 @@ end
 -- The catalog's full text stays in the tooltip. Search reads these too.
 local HELP = {
     movedir = "Which way pushing the left stick forward walks you: where your head faces, or where one of your hands points. A hand pointing almost straight up or down keeps its last direction.",
+    hudtopheight = "Spreads the HUD out like a helmet's visor: raise the top part (positive) and lower the bottom part (negative). The crosshair and anything in the middle of the screen stay where they are. 0 and 0 = one piece.",
+    hudbottomheight = "The grenades, weapon, ammo and lower visor lines. Negative = lower. Menus, cutscenes and the Aim Frame show the HUD in one piece.",
     hudreservescale = "The small spare-ammo number beside your rounds: brightened to match them, and this many times its own size.",
     vrmapping = "The VR controls keep doing the same thing whatever button layout the game is set to (Bumper Jumper, Recon...).",
     roomscalerecenterjump = "Walking in your room can leave your view beside Chief instead of over him. This slides it back while you jump, when it is hard to notice. Turn it off if the slide feels strange.",
@@ -4289,6 +4294,14 @@ ACT.uevr_hud_size = { id = "uevr:UI_Size", label = "HUD and menu size",
                                            where = "on its Runtime page, under Overlay Options",
                                            help = "How big the game's HUD and its menus are drawn." })
                       end }
+ACT.hud_together = { id = "act:hudtogether", label = "Put the parts back together",
+                     notes = "The HUD in one piece again: both heights back to 0.",
+                     draw = function()
+                         if imgui.button("Put the parts back together##hudtogether") then
+                             pending_user.hudtopheight, pending_user.hudbottomheight = false, false
+                             write_commands()
+                         end
+                     end }
 ACT.uevr_win_dist = { id = "uevr:UI_Framework_Distance", label = "This window: distance",
                       notes = "How far away this settings window sits.",
                       draw = function()
@@ -4617,6 +4630,7 @@ local PAGES = {
       sections = {
           { name = "Crosshair", items = { "aimreticule", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
           { name = "The game's HUD and menus", items = { ACT.uevr_hud_dist, ACT.uevr_hud_size } },
+          { name = "HUD top and bottom apart", items = { "hudtopheight", "hudbottomheight", ACT.hud_together } },
           { name = "Notes in front of you", items = { { key = "xrtextscale", show = when_on("xrtext") } } },
           { name = "This settings window", items = { ACT.uevr_win_dist, ACT.uevr_win_size, ACT.uevr_win_screen } } },
       advanced = {
@@ -5044,6 +5058,9 @@ local KEYWORDS = {
     cutscenesize = "movie video cinema far away distance close big huge", cutsceneup = "movie video",
     menupointer = "point click laser pointer mouse cursor main menu pause menu select trigger hand",
     viewfade = "black screen fade to black loading screen death respawn rectangle dark whole view surround",
+    hudtopheight = "visor helmet hud height top bottom apart split spread grenades ammo shield tracker radar objective raise higher",
+    hudbottomheight = "visor helmet hud height top bottom apart split spread grenades ammo shield tracker radar weapon lower",
+    ["act:hudtogether"] = "visor helmet hud height top bottom apart split spread grenades ammo shield tracker radar reset join",
     menuscreen = "main menu title screen follow head locked fixed still virtual screen",
     tpbody = "torso chest legs feet full body third person avatar look down see myself",
     tpbodybehindhead = "torso body legs position offset forward back",

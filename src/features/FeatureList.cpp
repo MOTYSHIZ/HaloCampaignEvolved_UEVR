@@ -28,6 +28,7 @@
 #include "core/FireInput.hpp"
 #include "core/MarkerFaces.hpp"
 #include "core/dev/CutsceneDump.hpp"
+#include "core/dev/HudRowProbe.hpp"
 #include "core/dev/SwitchTiming.hpp"
 #include "core/dev/AmmoProbe.hpp"
 #include "core/dev/DriverProbe.hpp"
@@ -72,6 +73,7 @@ extern const FeatureHooks kTpBodyHooks;
 extern const FeatureHooks kMenuScreenHooks;
 extern const FeatureHooks kMenuPointerHooks;
 extern const FeatureHooks kViewFadeHooks;
+extern const FeatureHooks kHudSplitHooks;
 void tpbody_post_view(int index, UEVR_Vector3f* position, UEVR_Rotatorf* rotation, bool is_double);   // TpBody.cpp
 
 namespace {
@@ -105,6 +107,7 @@ const FeatureHooks* const kFeatureListStorage[] = {
     &kMenuScreenHooks,
     &kMenuPointerHooks,
     &kViewFadeHooks,
+    &kHudSplitHooks,
     nullptr,   // end marker: keeps the array non-empty in a build with every feature folder removed
 };
 // The tables, without the end marker. A span, so a build with no feature at all still compiles and every
@@ -879,6 +882,7 @@ void features_render_callbacks_register() {
     // Dev-only eye dump (a no-op stub in player builds): a render callback, so registered here.
     cutscene_dump_register();
     switch_timing_register();   // dev-only, a stub in player builds
+    hud_row_probe_register();   // dev-only, a stub in player builds
 }
 
 bool features_menu_command_file_absent(const char* path) {

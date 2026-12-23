@@ -59,6 +59,7 @@
 // same vendored copy, and both sides of the ABI must see one set of struct layouts.
 #include "XrLayerBridge.hpp"
 #include "features/viewfade/ViewFade.hpp"   // black screens and fades over the whole view
+#include "features/hudsplit/HudSplit.hpp"   // the HUD's top and bottom parts at their own heights
 #include "FrameView.hpp"         // which frame is being presented, on our UEVR build
 #include "core/dev/SwitchTiming.hpp"
 #include "core/config/CfgRead.hpp"
@@ -4013,7 +4014,7 @@ bool menu_point_step(const XrFrameEndInfo* info) {
 
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity,
-                        const halo::ViewFadeFrame& fade) {
+                        const halo::ViewFadeFrame& fade, uint32_t hud_layers) {
     if (info == nullptr || out == nullptr) return 0;
 
     // WHICH FRAME THIS IS, FIRST. Read once: the mode sent on return and the list built below must agree on
@@ -4395,8 +4396,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // up adding nothing to, or ringfalls and g_showing_ring stop tracking reality.
     if (out_capacity == 0) return 0;
 
-    // The layer's own four around the game's 2D picture count against the runtime's limit too.
-    uint32_t budget = our_layer_budget(info->layerCount + (fade.armed ? 4u : 0u), m.budget);
+    // The layer's own four around the game's 2D picture and the HUD's parts count against the runtime's limit too.
+    uint32_t budget = our_layer_budget(info->layerCount + (fade.armed ? 4u : 0u) + hud_layers, m.budget);
     if (budget > out_capacity) budget = out_capacity;
     if (budget == 0) return 0;   // nothing acquired, so nothing to release
     if (point_ring) --budget;    // its place is taken first: it is what the player is steering by
@@ -4981,7 +4982,10 @@ XRAPI_ATTR uint32_t XRAPI_CALL bridge_end_frame(XrSession session, const XrFrame
     // on return too, so the layer checks the mode again itself.
     const int mode = g_layer_mode_game.load(std::memory_order_relaxed);
     const halo::ViewFadeFrame fade = halo::viewfade_submit(mode == 3 || mode == 4 || mode == 6 || mode == 7);
-    return produce_layers(session, info, out, cap, fade);
+    // TWO-CLOCKS: the app's own HUD quad in this submitted frame -- the API layer cuts and moves that quad here, so the
+    // parts share its space and pose. The tick supplies two heights.
+    const uint32_t hud_layers = halo::hudsplit_submit(fade.armed, g_frame_keep_places.load(std::memory_order_relaxed));
+    return produce_layers(session, info, out, cap, fade, hud_layers);
 }
 
 // ---- RUNG 2: our own inline hook on xrEndFrame. DEV ONLY, needs UEVRBackend.pdb ---------------
@@ -4996,7 +5000,7 @@ XRAPI_ATTR XrResult XRAPI_CALL hooked_end_frame(XrSession session, const XrFrame
     const uint32_t room = (info->layerCount >= MAX_LAYERS) ? 0u : (MAX_LAYERS - info->layerCount);
 
     const XrCompositionLayerBaseHeader* ours[MAX_LAYERS];
-    const uint32_t n = produce_layers(session, info, ours, room, halo::ViewFadeFrame{});
+    const uint32_t n = produce_layers(session, info, ours, room, halo::ViewFadeFrame{}, 0);
     if (n == 0) return g_end_frame_orig(session, info);
 
     const XrCompositionLayerBaseHeader* layers[MAX_LAYERS];

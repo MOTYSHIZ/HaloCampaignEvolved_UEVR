@@ -300,6 +300,12 @@
 # same colour and brightness as the rounds, at this many times its own size. 0 = as the game
 # draws it (small and dim).
 #hudreservescale=1.3
+# The HUD's top and bottom parts apart: each part's own height, in percent of the HUD's height.
+# Positive = higher, negative = lower. Raise the top and lower the bottom to spread the HUD like a
+# helmet's visor; the crosshair and the middle stay put. 0 and 0 = one piece. Off in menus,
+# cutscenes and while zoomed in the Aim Frame. Needs xrlayer=1 (the default). -20 to 20.
+#hudtopheight=0
+#hudbottomheight=0
 
 # ==================================== OPTIONAL RING RETICULE ====================================
 # An extra ring marker at the aim point. Off by default -- the crosshair above does the job --
