@@ -1,6 +1,7 @@
 #include "core/SimTrace.hpp"
 
 #include "Config.hpp"
+#include "DevTools.hpp"
 #include "addrcascade/AddressCascade.hpp"
 #include "core/UnitState.hpp"
 #include "core/host/BlamDriveState.hpp"
@@ -38,25 +39,50 @@ using TestVectorFn = uint8_t(__fastcall*)(uint64_t flags, int32_t mode, const fl
 // The flags the simulation's own aim checks pass: structure, objects and media as a round meets them.
 constexpr uint64_t kAimFlags = 0x0000000100024809ull;
 
+// The same test, for walls. The high half selects objects: bit 0 "objects", bit (type + 1) one type, and no
+// type bit means every type. Scenery (6), machines (7) and crates (10) stop a head or a camera; characters,
+// vehicles, weapons and projectiles do not, unless attached to one of those (attached objects are not sorted by type).
+constexpr uint64_t kWallFlags = kAimFlags | ((1ull << 7) | (1ull << 8) | (1ull << 11)) << 32;
+
+struct Asker {
+    uint64_t    flags;
+    bool        seated;      // answered only in a vehicle seat, or only on foot
+    float       min_cm;      // a shorter ray is not asked
+    float       skip_cm;     // clears what the ray starts in
+    const char* name;
+};
+constexpr int kChannels = 5;               // one per SimRay, in its order
+constexpr Asker kAskers[kChannels] = {
+    {kAimFlags,  false, 100.0f, kStartSkipCm, "on foot"},
+    {kAimFlags,  true,  100.0f, kStartSkipCm, "vehicle aim"},
+    {kAimFlags,  true,  100.0f, kStartSkipCm, "vehicle marker"},
+    {kWallFlags, false, 10.0f,  0.0f,         "head"},
+    {kWallFlags, true,  10.0f,  0.0f,         "vehicle camera"},
+};
+constexpr float kWallAheadCm = 40.0f;      // asked past the length needed, for what the ray grows in a tick
+
 std::atomic<TestVectorFn> g_fn{nullptr};   // null = off
 std::atomic<bool>         g_latched_off{false};
+std::atomic<bool>         g_walls_ok{false};    // the object types are numbered as kWallFlags expects
 
 // ---- the ray: game thread -> sim thread (sequence lock, one writer) ----
 constexpr uint32_t kRays = 32;
-struct SentRay { Vec3 o, d; };
+struct SentRay { Vec3 o, d; float len; };
 struct Channel {
     std::atomic<uint32_t> seq{0};
     std::atomic<float>    ray[7]{};        // origin xyz, dir xyz, length
     std::atomic<uint64_t> at{0};           // when it was asked, 0 = nothing asked
-    std::atomic<uint64_t> answer{0};       // sim thread -> game thread, see below
+    std::atomic<uint64_t> normal{0};       // sim thread -> game thread, see below; stored before the answer
+    std::atomic<uint64_t> answer{0};
     // GAME THREAD ONLY: the last rays by number, so an answer can be held against the ray it belongs to.
     SentRay  sent[kRays]{};
     uint32_t sent_newest = 0;
+    Vec3     start{};                      // sim_wall_range's last start point, and when
+    uint64_t start_at = 0;
     // SIM THREAD, under s_busy.
     uint64_t last = 0;
     uint32_t answered = 0;
 };
-constexpr int kChannels = 3;               // one per SimRay
 Channel g_ch[kChannels];
 
 // ---- the answer: sim thread -> game thread ----
@@ -64,6 +90,19 @@ Channel g_ch[kChannels];
 // bits 33..37 the ray's number, bits 38..63 the low 26 bits of GetTickCount64.
 constexpr int      kTimeShift = 38;
 constexpr uint64_t kTickMask  = 0x3FFFFFFull;
+
+// The surface's normal in UE axes, in a second word: three signed 16-bit parts, bit 48 set when it is known,
+// bits 49..53 the ray's number, which has to match the answer's.
+uint64_t pack_normal(const float n[3], uint32_t ray) {
+    uint64_t w = (1ull << 48) | ((uint64_t)(ray % kRays) << 49);
+    for (int i = 0; i < 3; ++i) w |= (uint64_t)(uint16_t)(int16_t)std::lround(n[i] * 32000.0f) << (16 * i);
+    return w;
+}
+bool unpack_normal(uint64_t w, uint32_t ray, Vec3* n) {
+    if (((w >> 48) & 1u) == 0 || ((w >> 49) % kRays) != ray) return false;
+    *n = Vec3{(float)(int16_t)w / 32000.0f, (float)(int16_t)(w >> 16) / 32000.0f, (float)(int16_t)(w >> 32) / 32000.0f};
+    return true;
+}
 
 // MJOLNIR's own libraries, any of them. A normal launch never loads one.
 bool mjolnir_loaded() {
@@ -117,6 +156,17 @@ TestVectorFn resolve(uintptr_t base, int* out_sites) {
     return *out_sites >= 2 ? (TestVectorFn)hit.address : nullptr;
 }
 
+// The function widens "no object type named" to every type with `test eax, 0x7FFE`: 14 types. Without that
+// instruction the types may be numbered differently, and kWallFlags could name the wrong ones.
+bool object_types_as_expected(uintptr_t fn) {
+    static constexpr unsigned char kTest[] = {0xA9, 0xFE, 0x7F, 0x00, 0x00};
+    constexpr size_t kBody = 0x1060;
+    if (IsBadReadPtr((const void*)fn, kBody)) return false;
+    const auto* p = (const unsigned char*)fn;
+    for (size_t i = 0; i + sizeof(kTest) <= kBody; ++i) if (std::memcmp(p + i, kTest, sizeof(kTest)) == 0) return true;
+    return false;
+}
+
 // GAME THREAD. Decides whether the query may run; the scan happens once, at the first yes.
 bool wanted() {
     if (g_latched_off.load(std::memory_order_relaxed)) return false;
@@ -141,6 +191,10 @@ bool wanted() {
                                  "(dll+0x%llX, named by %d of its own aim checks%s)",
                                  (unsigned long long)((uintptr_t)fn - (uintptr_t)sim), sites,
                                  s_mjolnir ? ", MJOLNIR is loaded" : "");
+            const bool known = object_types_as_expected((uintptr_t)fn);
+            g_walls_ok.store(known, std::memory_order_relaxed);
+            if (!known) API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: its object types are not the known ones -- the head "
+                                             "block and the vehicle camera keep using Unreal's walls alone");
         } else {
             API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: the simulation's ray test was not found on this build "
                                  "(%d call sites agree) -- the aim keeps using Unreal's", sites);
@@ -148,6 +202,33 @@ bool wanted() {
         g_fn.store(fn, std::memory_order_release);
     }
     return g_fn.load(std::memory_order_acquire) != nullptr;
+}
+
+// GAME THREAD. Do walls come from the simulation in the world the player is in? Judged once per world, by the
+// package the pawn belongs to.
+bool walls_wanted_here() {
+    API::UObject* top = reinterpret_cast<API::UObject*>(API::get()->get_local_pawn(0));
+    if (top == nullptr) return false;
+    for (int depth = 0; depth < 8 && top->get_outer() != nullptr; ++depth) top = top->get_outer();
+    const API::FName* name = top->get_fname();
+    if (name == nullptr) return false;
+    static int32_t s_idx = -1, s_num = 0;
+    static bool    s_theirs = false;
+    static int     s_said = -1;
+    if ((int32_t)name->comparison_index != s_idx || (int32_t)name->number != s_num) {
+        s_idx = (int32_t)name->comparison_index;
+        s_num = (int32_t)name->number;
+        s_theirs = is_mjolnir_world(name->to_string().c_str());
+        s_said = -1;
+    }
+    const bool on = s_theirs || g_cfg.aim_sim_trace >= 2;
+    if ((int)on != s_said) {
+        s_said = (int)on;
+        API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: walls for the head block and the vehicle camera come from %s in %ls%s",
+                             on ? "Unreal and the simulation" : "Unreal alone", name->to_string().c_str(),
+                             s_theirs ? " (a MJOLNIR map)" : on ? " (aimsimtrace=2)" : "");
+    }
+    return on;
 }
 
 void latch_off(const char* why) {
@@ -197,9 +278,35 @@ bool safe_to_call(uintptr_t fn) {
     return true;
 }
 
-bool guarded_call(TestVectorFn fn, const float* start, const float* vector, int32_t ignore, void* result, bool* hit) {
+#if HALO_VR_DEV
+// What the queries cost the simulation thread, per kind, twice a minute. SIM THREAD, under s_busy.
+void note_cost(int who, int64_t ticks) {
+    static int64_t  s_freq = 0;
+    static int64_t  s_sum[kChannels]{}, s_max[kChannels]{};
+    static uint32_t s_n[kChannels]{};
+    static uint64_t s_at = 0;
+    if (s_freq == 0) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); s_freq = f.QuadPart; s_at = GetTickCount64(); }
+    s_sum[who] += ticks;
+    if (ticks > s_max[who]) s_max[who] = ticks;
+    ++s_n[who];
+    const uint64_t now = GetTickCount64();
+    if (now - s_at < 30000) return;
+    const double secs = (double)(now - s_at) / 1000.0, us = 1e6 / (double)s_freq;
+    s_at = now;
+    for (int i = 0; i < kChannels; ++i) {
+        if (s_n[i] == 0) continue;
+        API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE cost: %s %.0f a second, mean %.1f us, worst %.1f us", kAskers[i].name,
+                             s_n[i] / secs, (double)s_sum[i] / s_n[i] * us, (double)s_max[i] * us);
+        s_sum[i] = s_max[i] = 0;
+        s_n[i] = 0;
+    }
+}
+#endif
+
+bool guarded_call(TestVectorFn fn, uint64_t flags, const float* start, const float* vector, int32_t ignore,
+                  void* result, bool* hit) {
     __try {
-        *hit = fn(kAimFlags, 0, start, vector, ignore, -1, -1, result) != 0;
+        *hit = fn(flags, 0, start, vector, ignore, -1, -1, result) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -218,17 +325,72 @@ void sim_trace_publish_ray(SimRay who, const Vec3& o, const Vec3& d, float lengt
     std::atomic_thread_fence(std::memory_order_release);
     for (int i = 0; i < 7; ++i) c.ray[i].store(v[i], std::memory_order_relaxed);
     c.sent_newest = ((s + 2) >> 1) % kRays;
-    c.sent[c.sent_newest] = SentRay{o, d};
+    c.sent[c.sent_newest] = SentRay{o, d, length_cm};
     c.seq.store(s + 2, std::memory_order_release);
     c.at.store(GetTickCount64(), std::memory_order_release);
 }
 
+namespace {
+
+// GAME THREAD. The newest answer word, or 0 when there is none to trust.
+uint64_t fresh_answer(const Channel& c) {
+    if (c.at.load(std::memory_order_acquire) == 0 || g_latched_off.load(std::memory_order_relaxed)) return 0;
+    const uint64_t a = c.answer.load(std::memory_order_acquire);
+    if (a == 0 || (((GetTickCount64() & kTickMask) - (a >> kTimeShift)) & kTickMask) > kAnswerFreshMs) return 0;
+    return a;
+}
+
+void say_answering(SimRay who, float range_cm, const char* how) {
+    static bool s_said[kChannels] = {};
+    if (s_said[(int)who]) return;
+    s_said[(int)who] = true;
+    API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: ANSWERING (%s) -- first surface at %.0f cm%s", kAskers[(int)who].name,
+                         range_cm, how);
+}
+
+} // namespace
+
+bool sim_walls_only() {
+#if HALO_VR_DEV
+    return g_cfg.aim_sim_walls == 2;
+#else
+    return false;
+#endif
+}
+
+WallAnswer sim_wall_range(SimRay who, const Vec3& o, const Vec3& dir, float len, const WallTolerance& tol,
+                          float* range_cm) {
+    Channel& c = g_ch[(int)who];
+    if (g_cfg.aim_sim_walls == 0 || !wanted() || !g_walls_ok.load(std::memory_order_relaxed) || !walls_wanted_here()) {
+        c.at.store(0, std::memory_order_release);
+        return WallAnswer::Unknown;
+    }
+    WallAnswer ans = WallAnswer::Unknown;
+    if (const uint64_t a = fresh_answer(c)) {
+        const uint32_t ray = (uint32_t)(a >> 33) % kRays;
+        const SentRay& was = c.sent[ray];
+        WallRay w{was.o, was.d, was.len, ((a >> 32) & 1u) != 0};
+        const uint32_t bits = (uint32_t)a;
+        std::memcpy(&w.range, &bits, sizeof(bits));
+        w.has_normal = unpack_normal(c.normal.load(std::memory_order_relaxed), ray, &w.n);
+        ans = wall_answer(w, o, dir, len, tol, range_cm);
+        if (ans == WallAnswer::Hit) say_answering(who, *range_cm, w.has_normal ? "" : " (its plane did not check out)");
+    }
+    // Ask about where the ray will start when the answer is read: one more tick of the movement so far.
+    const uint64_t now = GetTickCount64();
+    Vec3 next = o;
+    const Vec3 step{o.x - c.start.x, o.y - c.start.y, o.z - c.start.z};
+    if (now - c.start_at <= kRayFreshMs && wall_dot(step, step) <= tol.lead_cm * tol.lead_cm) next = wall_at(o, step, 1.0f);
+    c.start = o;
+    c.start_at = now;
+    sim_trace_publish_ray(who, next, dir, len + kWallAheadCm);
+    return ans;
+}
+
 bool sim_trace_latest(SimRay who, float* range_cm, bool* hit) {
     Channel& c = g_ch[(int)who];
-    if (c.at.load(std::memory_order_acquire) == 0 || g_latched_off.load(std::memory_order_relaxed)) return false;
-    const uint64_t a = c.answer.load(std::memory_order_acquire);
+    const uint64_t a = fresh_answer(c);
     if (a == 0) return false;
-    if ((((GetTickCount64() & kTickMask) - (a >> kTimeShift)) & kTickMask) > kAnswerFreshMs) return false;
     const SentRay& was = c.sent[(a >> 33) % kRays];
     const SentRay& is = c.sent[c.sent_newest];
     const Vec3 m{is.o.x - was.o.x, is.o.y - was.o.y, is.o.z - was.o.z};
@@ -238,28 +400,25 @@ bool sim_trace_latest(SimRay who, float* range_cm, bool* hit) {
     const uint32_t bits = (uint32_t)a;
     std::memcpy(range_cm, &bits, sizeof(bits));
     *hit = ((a >> 32) & 1u) != 0;
-    static bool s_said[kChannels] = {};
-    if (!s_said[(int)who] && *hit) {
-        s_said[(int)who] = true;
-        static const char* const kNames[kChannels] = {"on foot", "vehicle aim", "vehicle marker"};
-        API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: ANSWERING (%s) -- first surface at %.0f cm",
-                             kNames[(int)who], *range_cm);
-    }
+    if (*hit) say_answering(who, *range_cm, "");
     return true;
 }
 
 namespace {
 
-// One channel's question, put to the simulation. SIM THREAD, under s_busy. False = stop asking (faulted).
-bool answer_channel(TestVectorFn fn, Channel& c, bool seated, uint32_t unit, uint64_t now) {
+// One channel's question, put to the simulation. SIM THREAD, under s_busy. True = the query ran.
+bool answer_channel(TestVectorFn fn, int who, uint32_t unit, uint64_t now) {
+    Channel& c = g_ch[who];
+    const Asker& k = kAskers[who];
+    const bool seated = k.seated;
     const uint64_t asked = c.at.load(std::memory_order_acquire);
-    if (asked == 0 || (now > asked && now - asked > kRayFreshMs) || now - c.last < kPeriodMs) return true;
+    if (asked == 0 || (now > asked && now - asked > kRayFreshMs) || now - c.last < kPeriodMs) return false;
     float r[7];
     const uint32_t s0 = c.seq.load(std::memory_order_acquire);
-    if ((s0 & 1u) || s0 == c.answered) return true;
+    if ((s0 & 1u) || s0 == c.answered) return false;
     for (int i = 0; i < 7; ++i) r[i] = c.ray[i].load(std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_acquire);
-    if (c.seq.load(std::memory_order_relaxed) != s0) return true;
+    if (c.seq.load(std::memory_order_relaxed) != s0) return false;
     c.last = now;
     c.answered = s0;
 
@@ -268,27 +427,38 @@ bool answer_channel(TestVectorFn fn, Channel& c, bool seated, uint32_t unit, uin
     const float ey = r[1] + g_unit_py.load(std::memory_order_relaxed) * kCmPerWu;
     const float ez = r[2] - g_unit_pz.load(std::memory_order_relaxed) * kCmPerWu;
     const float near_cm = seated ? kMaxSeatRayCm : kMaxEyeToUnitCm;
-    if (!(ex * ex + ey * ey + ez * ez < near_cm * near_cm) || !(r[6] > 100.0f)) return true;
+    if (!(ex * ex + ey * ey + ez * ez < near_cm * near_cm) || !(r[6] > k.min_cm)) return false;
 
     // What the ray starts inside: the player on foot, the whole vehicle in a seat. The test looks past
     // everything attached to an ignored object, so the outermost one covers turrets, riders and held guns.
     // Riding something and being seated have to agree, or the wrong thing would be looked past: don't ask.
     const uint32_t ignore = unit_root_datum(unit);
-    if (ignore == 0 || seated == (ignore == unit)) return true;
+    if (ignore == 0 || seated == (ignore == unit)) return false;
 
-    if (!safe_to_call((uintptr_t)fn)) return true;
+    if (!safe_to_call((uintptr_t)fn)) return false;
 
     const bool  cut = r[6] > kMaxLengthCm;
-    const float len = (cut ? kMaxLengthCm : r[6]) - kStartSkipCm;
-    const float start[3] = {(r[0] + r[3] * kStartSkipCm) / kCmPerWu, -(r[1] + r[4] * kStartSkipCm) / kCmPerWu,
-                            (r[2] + r[5] * kStartSkipCm) / kCmPerWu};
+    const float len = (cut ? kMaxLengthCm : r[6]) - k.skip_cm;
+    const float start[3] = {(r[0] + r[3] * k.skip_cm) / kCmPerWu, -(r[1] + r[4] * k.skip_cm) / kCmPerWu,
+                            (r[2] + r[5] * k.skip_cm) / kCmPerWu};
     const float vec[3] = {r[3] * len / kCmPerWu, -r[4] * len / kCmPerWu, r[5] * len / kCmPerWu};
 
-    // RESULT: type (int32 +0), fraction (float +4), hit point (3 floats +8). It writes 0x74 bytes.
+    // RESULT: type (int32 +0), fraction (float +4), hit point (3 floats +8), the surface's plane (normal and
+    // distance, 4 floats +0x2C). It writes 0x74 bytes.
     alignas(16) unsigned char res[0x400]{};
     bool hit = false;
-    if (!guarded_call(fn, start, vec, (int32_t)ignore, res, &hit)) { latch_off("the ray test faulted"); return false; }
+#if HALO_VR_DEV
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+#endif
+    if (!guarded_call(fn, k.flags, start, vec, (int32_t)ignore, res, &hit)) { latch_off("the ray test faulted"); return true; }
+#if HALO_VR_DEV
+    QueryPerformanceCounter(&t1);
+    note_cost(who, t1.QuadPart - t0.QuadPart);
+#endif
+    const uint32_t ray = (s0 >> 1) % kRays;
     float range = 0.0f;
+    uint64_t normal = 0;
     if (hit) {
         // The fraction and the point say the same thing twice. When they disagree the layout is not the
         // one measured, and neither may steer the aim.
@@ -300,21 +470,36 @@ bool answer_channel(TestVectorFn fn, Channel& c, bool seated, uint32_t unit, uin
             const float want = start[i] + vec[i] * f;
             ok = std::isfinite(pt[i]) && std::fabs(pt[i] - want) < 0.1f;   // ~30 cm
         }
-        static int s_bad = 0;
+        static int s_bad[kChannels]{};
         if (!ok) {
-            if (++s_bad >= kMaxBadAnswers) { latch_off("its answers do not add up"); return false; }
+            if (++s_bad[who] < kMaxBadAnswers) return true;
+            if (k.flags != kWallFlags) { latch_off("its answers do not add up"); return true; }
+            if (g_walls_ok.exchange(false))   // the aim's answers are judged on their own
+                API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: its walls do not add up -- the head block and the vehicle "
+                                     "camera use Unreal's alone for this session");
             return true;
         }
-        s_bad = 0;
-        range = kStartSkipCm + f * len;
+        s_bad[who] = 0;
+        range = k.skip_cm + f * len;
+        // The plane counts only if the point that was hit lies on it: that proves both its place in the
+        // result and that it is in world space, for a wall and for an object alike.
+        float pl[4] = {};
+        std::memcpy(pl, res + 0x2C, sizeof(pl));
+        const float n2 = pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2];
+        const float off = pl[0] * pt[0] + pl[1] * pt[1] + pl[2] * pt[2] - pl[3];
+        if (n2 > 0.96f && n2 < 1.04f && std::fabs(off) < 0.02f) {   // ~6 cm
+            const float n[3] = {pl[0], -pl[1], pl[2]};
+            normal = pack_normal(n, ray);
+        }
     } else if (cut) {
         c.answer.store(0, std::memory_order_release);   // nothing within 1 km says nothing about the rest: Unreal's ray stands
         return true;
     }
     uint32_t bits = 0;
     std::memcpy(&bits, &range, sizeof(bits));
+    c.normal.store(normal, std::memory_order_relaxed);
     c.answer.store((uint64_t)bits | ((uint64_t)(hit ? 1u : 0u) << 32)
-                   | ((uint64_t)((s0 >> 1) % kRays) << 33) | ((now & kTickMask) << kTimeShift), std::memory_order_release);
+                   | ((uint64_t)ray << 33) | ((now & kTickMask) << kTimeShift), std::memory_order_release);
     return true;
 }
 
@@ -338,11 +523,10 @@ void sim_trace_run() {
     if (!on_sim_thread()) return;
     static std::atomic<bool> s_busy{false};
     if (s_busy.exchange(true, std::memory_order_acquire)) return;
-    if (!unit_seated()) {
-        answer_channel(fn, g_ch[(int)SimRay::Foot], false, unit, now);
-    } else if (answer_channel(fn, g_ch[(int)SimRay::VehicleAim], true, unit, now)) {
-        answer_channel(fn, g_ch[(int)SimRay::VehicleMarker], true, unit, now);
-    }
+    // One query per call: this runs many times per simulation tick, so the next one waits well under a
+    // millisecond instead of adding to this one.
+    const bool seated = unit_seated();
+    for (int i = 0; i < kChannels; ++i) if (kAskers[i].seated == seated && answer_channel(fn, i, unit, now)) break;
     s_busy.store(false, std::memory_order_release);
 }
 

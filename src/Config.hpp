@@ -313,6 +313,10 @@ struct Config {
     // Where the target's distance comes from (core/SimTrace.hpp). 0 = Unreal's ray only; 1 = the Halo
     // simulation's own ray test while MJOLNIR is loaded, whose maps have no Unreal collision; 2 = always.
     int   aim_sim_trace = 1;
+    // Whether the head block and the vehicle camera ask it for walls as well, on MJOLNIR's maps (with
+    // aimsimtrace=2, on any). 0 = Unreal's walls only; 1 = the nearer of the two; 2 = the simulation's alone
+    // (dev builds, a test).
+    int   aim_sim_walls = 1;
     // AIMCONV diagnostic: log the offset, the range and the resulting bend every N ticks. 0 = off.
     // Dev builds only.
     int   aim_conv_log = 0;

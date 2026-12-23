@@ -335,7 +335,10 @@ void unit_state_stick_mode_publish(bool off_thread) {
                     --s_fail_wait;
                 }
             }
-            if (have) publish_seated_unit_state(srec - OFF_CTL_YAW);
+            if (have) {
+                publish_seated_unit_state(srec - OFF_CTL_YAW);
+                sim_trace_run();   // the vehicle camera's walls, with hand aim off too
+            }
             else g_seat_norec.fetch_add(1, std::memory_order_relaxed);
         }
 }

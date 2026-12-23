@@ -13,6 +13,7 @@
 // any fault or implausible answer. Off means the Unreal ray's result is used, as before.
 
 #include "../Math.hpp"
+#include "WallAnswer.hpp"
 
 #include <cstdint>
 
@@ -20,7 +21,8 @@ namespace halo {
 
 // Who is asking. Each has its own ray and answer. Foot is answered only on foot, the others only in a
 // vehicle seat, where the player's own vehicle and everything attached to it is looked past.
-enum class SimRay { Foot, VehicleAim, VehicleMarker };
+// Head and VehicleCam ask for WALLS, not targets, through sim_wall_range below; Head is on foot.
+enum class SimRay { Foot, VehicleAim, VehicleMarker, Head, VehicleCam };
 
 // GAME THREAD. The ray to ask about: UE world cm, unit direction, length in cm.
 void sim_trace_publish_ray(SimRay who, const Vec3& origin, const Vec3& dir, float length_cm);
@@ -29,7 +31,20 @@ void sim_trace_publish_ray(SimRay who, const Vec3& origin, const Vec3& dir, floa
 // Unreal ray. True with *hit false means the ray meets nothing.
 bool sim_trace_latest(SimRay who, float* range_cm, bool* hit);
 
-// SIM THREAD ONLY, after the unit publish. Answers each published ray once.
+// GAME THREAD, every tick while a wall matters. How far from o along dir (a unit vector) the first wall
+// is, at most len, and asks again for the next tick. Walls are the level, its scenery, machines and
+// crates, with what is attached to those: not a character, a vehicle or a weapon. Unknown = nothing to
+// trust (off, no answer yet, or the ray moved too far since): do without.
+// ONLY ON A MJOLNIR MAP, by the name of its Unreal world: the game's own levels have Unreal's walls and
+// keep to them, whether MJOLNIR is loaded or not. aimsimtrace=2 lifts that for a test. aimsimwalls=0
+// turns this off and leaves the aim's range alone.
+WallAnswer sim_wall_range(SimRay who, const Vec3& o, const Vec3& dir, float len, const WallTolerance& tol,
+                          float* range_cm);
+
+// Dev builds, aimsimwalls=2: leave Unreal's answer out, to see what the simulation's does alone.
+bool sim_walls_only();
+
+// SIM THREAD ONLY, after the unit publish. Answers each published ray once, one per call.
 void sim_trace_run();
 
 } // namespace halo

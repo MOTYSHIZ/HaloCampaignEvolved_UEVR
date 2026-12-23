@@ -3549,6 +3549,40 @@ void vehcam_game_tick_vehicle() {
                 if (f > 1.00) f = 1.00;
                 frac = (float)f;
             }
+            // THE SIMULATION'S WALLS, where Unreal has none (core/SimTrace.hpp): the nearer of the two
+            // wins. When it stops knowing, its last pull stays a moment for the next answer.
+            if (boom_len > 1.0) {
+                constexpr halo::WallTolerance kTol{150.0f, 60.0f, 200.0f};
+                constexpr ULONGLONG kHoldMs = 150;
+                static float s_sim_frac = 1.0f;
+                static ULONGLONG s_sim_until = 0;
+                const float unreal_frac = frac;
+                if (halo::sim_walls_only()) frac = 1.0f;
+                const float inv = (float)(1.0 / boom_len);
+                float at = 0.0f;
+                const ULONGLONG now_ms = GetTickCount64();
+                const halo::WallAnswer ans = halo::sim_wall_range(halo::SimRay::VehicleCam, start,
+                    Vec3{(float)ox * inv, (float)oy * inv, (float)oz * inv}, (float)boom_len, kTol, &at);
+                if (ans == halo::WallAnswer::Hit) {
+                    s_sim_frac = clampf((at - col_cam.collide_margin) * inv, 0.10f, 1.0f);
+                    s_sim_until = now_ms + kHoldMs;
+                } else if (ans == halo::WallAnswer::Clear || now_ms >= s_sim_until) {
+                    s_sim_frac = 1.0f;
+                }
+                if (s_sim_frac < frac) frac = s_sim_frac;
+                if (g_cfg.veh_log) {   // who pulls the camera in, when that changes
+                    static int s_by = 0;
+                    static ULONGLONG s_said_at = 0;
+                    const int by = (frac >= 1.0f) ? 0 : (frac < unreal_frac || halo::sim_walls_only()) ? 2 : 1;
+                    if (by != s_by && now_ms - s_said_at >= 500) {
+                        s_by = by;
+                        s_said_at = now_ms;
+                        API::get()->log_info("[Halo-CampE-UEVR] VEHCAM WALL: %s -- camera at %.2f of its distance (Unreal says %.2f, "
+                                             "the simulation %.2f)", by == 0 ? "clear" : by == 2 ? "held by the simulation" : "held by Unreal",
+                                             frac, unreal_frac, s_sim_frac);
+                    }
+                }
+            }
         }
         g_tp_collision_frac.store(frac, std::memory_order_relaxed);
     } else {
