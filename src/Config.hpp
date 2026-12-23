@@ -3906,6 +3906,14 @@ struct Config {
     // menupointerbehind (dev): 1 = it also works while another window is in front of the game. 0 = only with the
     // game in front.
     bool  menu_pointer_behind = true;
+    // viewfade: 1 = the game's black screens and fades cover the whole view. 0 = they stay on its 2D picture.
+    // See features/viewfade/ViewFade.hpp.
+    int   view_fade       = 1;
+    // (dev) viewfadegate: 0 = always on, so that whatever the picture's edge shows is spread; for tests.
+    bool  view_fade_gate  = true;
+    float view_fade_after = 10.0f;    // (dev) viewfadeafter: seconds it stays on after a long load, 0..60
+    float view_fade_lap   = 0.005f;   // (dev) viewfadelap: how far the surround reaches under the picture's rim, metres
+    int   view_fade_sample = 0;       // (dev) viewfadesample: the edge it is taken from: 0 left, 1 right, 2 top, 3 bottom
     // PLACEMENT of the head-locked movie panel (mode 6 = the shipped cutscenemono). Both are
     // comfort tuning like cutscenesize, live (~2 s).
     //   cutsceneup    -- vertical shift in CENTIMETRES (every distance key here is cm, per Unreal).

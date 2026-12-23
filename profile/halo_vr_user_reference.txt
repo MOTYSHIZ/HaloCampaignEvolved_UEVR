@@ -216,6 +216,12 @@
 # 0 = the menus use the stick and buttons only (as in 0.9).
 #menupointer=1
 
+# ---- Black screens and fades.
+# 1 = when the game goes black (a level loading or ending, after you die), the black covers your whole view and
+# fades with it. 1 is the default. Needs the crisp overlay layer (xrlayer=1) and UEVR's flat UI, not the cylinder.
+# 0 = the black stays on the rectangle the game's 2D picture is shown on (as in 0.9).
+#viewfade=1
+
 
 # ==================================== RETICULE (world-space) ====================================
 # The mod draws the game's own crosshair out in the world, exactly where your shots will land

@@ -58,6 +58,7 @@
 // The SHIPPING attachment. Included after the OpenXR headers on purpose: XrLayerAbi.h pulls in the
 // same vendored copy, and both sides of the ABI must see one set of struct layouts.
 #include "XrLayerBridge.hpp"
+#include "features/viewfade/ViewFade.hpp"   // black screens and fades over the whole view
 #include "FrameView.hpp"         // which frame is being presented, on our UEVR build
 #include "core/dev/SwitchTiming.hpp"
 #include "core/config/CfgRead.hpp"
@@ -4011,7 +4012,8 @@ bool menu_point_step(const XrFrameEndInfo* info) {
 }
 
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
-                        const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
+                        const XrCompositionLayerBaseHeader** out, uint32_t out_capacity,
+                        const halo::ViewFadeFrame& fade) {
     if (info == nullptr || out == nullptr) return 0;
 
     // WHICH FRAME THIS IS, FIRST. Read once: the mode sent on return and the list built below must agree on
@@ -4241,7 +4243,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
 #endif
 
     // The menu pointer is worked out here, with nothing of ours needing to be up: at the main menu it is alone.
-    const bool point_ring = !eye_frame && menu_point_step(info);
+    const bool point_ring = !eye_frame && menu_point_step(info) && !fade.hide_world_quads;
 
     struct Draw { int slot; float ang; int prio; };
     Draw draw[XRLAYER_SLOTS];
@@ -4318,6 +4320,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
             // costs a marker at most one or two frames on the layer when its kind changes.
             continue;
         }
+        // The game has stopped (a load): its black may be over the view, and what we place in the world would
+        // hang in it. Only notices stay.
+        if (fade.hide_world_quads && !eye_frame && s != XRLAYER_SLOT_TEXT && s != XRLAYER_SLOT_PROMPT) continue;
         // ABOUT TO APPEND. If this slot was re-hosted within the last couple of ticks the cell may
         // still hold the outgoing navpoint's pixels while coherence has just said otherwise.
         // Counting it turns "I sometimes see a wrong marker" into a number.
@@ -4390,7 +4395,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // up adding nothing to, or ringfalls and g_showing_ring stop tracking reality.
     if (out_capacity == 0) return 0;
 
-    uint32_t budget = our_layer_budget(info->layerCount, m.budget);
+    // The layer's own four around the game's 2D picture count against the runtime's limit too.
+    uint32_t budget = our_layer_budget(info->layerCount + (fade.armed ? 4u : 0u), m.budget);
     if (budget > out_capacity) budget = out_capacity;
     if (budget == 0) return 0;   // nothing acquired, so nothing to release
     if (point_ring) --budget;    // its place is taken first: it is what the player is steering by
@@ -4970,7 +4976,12 @@ XRAPI_ATTR uint32_t XRAPI_CALL bridge_end_frame(XrSession session, const XrFrame
                                                 const XrCompositionLayerBaseHeader** out,
                                                 uint32_t cap, void* /*user*/) {
     if (info != nullptr) halo::xr_display_time_note((int64_t)info->displayTime);
-    return produce_layers(session, info, out, cap);
+    // FIRST, and whatever comes of our own layers: a load is exactly when those have nothing to draw. The API
+    // layer reads the answer when this returns, so it holds for this very frame. The Aim Frame's mode is sent
+    // on return too, so the layer checks the mode again itself.
+    const int mode = g_layer_mode_game.load(std::memory_order_relaxed);
+    const halo::ViewFadeFrame fade = halo::viewfade_submit(mode == 3 || mode == 4 || mode == 6 || mode == 7);
+    return produce_layers(session, info, out, cap, fade);
 }
 
 // ---- RUNG 2: our own inline hook on xrEndFrame. DEV ONLY, needs UEVRBackend.pdb ---------------
@@ -4985,7 +4996,7 @@ XRAPI_ATTR XrResult XRAPI_CALL hooked_end_frame(XrSession session, const XrFrame
     const uint32_t room = (info->layerCount >= MAX_LAYERS) ? 0u : (MAX_LAYERS - info->layerCount);
 
     const XrCompositionLayerBaseHeader* ours[MAX_LAYERS];
-    const uint32_t n = produce_layers(session, info, ours, room);
+    const uint32_t n = produce_layers(session, info, ours, room, halo::ViewFadeFrame{});
     if (n == 0) return g_end_frame_orig(session, info);
 
     const XrCompositionLayerBaseHeader* layers[MAX_LAYERS];
