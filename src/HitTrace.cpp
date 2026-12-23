@@ -479,6 +479,53 @@ bool hit_trace_undrawn(API::UObject* comp, API::UObject** out_owner) {
     return true;
 }
 
+// ---- LOOKING PAST A CONVERTED MAP'S MESHES (tracepassthrough) -------------------------------------
+//
+// MJOLNIR's maps keep all their collision in the Halo simulation, which is what players and rounds meet. Their Unreal
+// meshes are written into a copy of the engine's 1 m cube and keep that cube's collision box, scaled with the mesh.
+// Its map loader switches the box off on the pieces it spawns, but not on parts the game spawns itself: Ascension's
+// turning antennas (BP_ASC_Gear0..2_C) each carry a solid 15 m block over the middle of the map. The aim ray, the head
+// block and the vehicle cameras stopped on it while rounds and players went through.
+// What a round meets is never in these meshes, so one from that content folder is looked past on any map.
+// A biped's or vehicle's own is kept: the ignore list takes whole actors, and ignoring this one would ignore its body
+// too. The game's own meshes never match.
+//
+// The verdict is cached per component, keyed with its owner's name so a reused address is judged afresh.
+bool is_converted_map_mesh(API::UObject* comp, API::UObject* owner) {
+    const API::FName* on = owner->get_fname();
+    if (on == nullptr) return false;
+    struct Known { const void* comp = nullptr; int32_t name_idx = -1, name_num = 0; bool converted = false; };
+    static Known known[16];
+    static int   next = 0;
+    for (const Known& k : known)
+        if (k.comp == comp && k.name_idx == (int32_t)on->comparison_index && k.name_num == (int32_t)on->number) return k.converted;
+    bool converted = false;
+    API::UObject* const* mesh = comp->get_property_data<API::UObject*>(L"StaticMesh");
+    if (mesh != nullptr && *mesh != nullptr) {
+        API::UObject* top = *mesh;   // the outermost object is the package, and its name is the content path
+        for (int depth = 0; depth < 8 && top->get_outer() != nullptr; ++depth) top = top->get_outer();
+        static constexpr wchar_t kFolder[] = L"/Game/MJOLNIR/";
+        const API::FName* pn = top->get_fname();
+        converted = pn != nullptr && _wcsnicmp(pn->to_string().c_str(), kFolder, wcslen(kFolder)) == 0;
+    }
+    known[next] = Known{comp, (int32_t)on->comparison_index, (int32_t)on->number, converted};
+    next = (next + 1) % 16;
+    return converted;
+}
+
+bool hit_trace_converted_map(API::UObject* comp, API::UObject* owner, API::UObject** out_owner) {
+    if (!is_converted_map_mesh(comp, owner)) return false;
+    const ClassVerdict ov = class_verdict(owner);
+    if (!ov.actor) return false;   // the ignore list takes actors only
+    if (ov.unit) {
+        note_undrawn(comp, owner, "keeping (a biped's or vehicle's own mesh)");
+        return false;
+    }
+    note_undrawn(comp, owner, "looking past converted map mesh");
+    if (out_owner != nullptr) *out_owner = owner;
+    return true;
+}
+
 bool hit_trace_soft_ceiling(API::UObject* comp, API::UObject** out_owner) {
     if (comp == nullptr || !g_cfg.trace_pass_through) return false;
     API::UObject* owner = comp->get_outer();
@@ -490,7 +537,8 @@ bool hit_trace_soft_ceiling(API::UObject* comp, API::UObject** out_owner) {
 
 } // namespace
 
-bool hit_trace_passable(API::UObject* comp, API::UObject** out_owner) {
+bool hit_trace_passable(API::UObject* comp, API::UObject** out_owner, bool* out_converted) {
+    if (out_converted != nullptr) *out_converted = false;
     if (comp == nullptr || !g_cfg.trace_pass_through) return false;
     API::UObject* owner = comp->get_outer();
     if (owner == nullptr) return false;
@@ -512,7 +560,9 @@ bool hit_trace_passable(API::UObject* comp, API::UObject** out_owner) {
         if (out_owner != nullptr) *out_owner = owner;
         return true;
     }
-    return false;
+    if (!hit_trace_converted_map(comp, owner, out_owner)) return false;
+    if (out_converted != nullptr) *out_converted = true;
+    return true;
 }
 
 static bool hit_trace_impl(const Vec3& start, const Vec3& end,
