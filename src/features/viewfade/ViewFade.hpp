@@ -33,6 +33,7 @@ void viewfade_subsystem_pass(const TrackedObject& found);
 
 struct ViewFadeFrame {
     bool armed = false;              // four more layers go into this frame
+    bool covers = false;             // ...and not just for a hitch: black or a fade may be on the 2D picture
     bool hide_world_quads = false;   // draw only notices: the game has stopped
 };
 

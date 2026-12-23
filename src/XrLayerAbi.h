@@ -283,12 +283,44 @@ typedef struct HaloVrLayerApi {
     // layer switched this off for the rest of the session.
     // Ninth append after ABI 1, same discipline -- xrbridge_set_view_fade. Any thread.
     int (XRAPI_PTR *set_view_fade)(int arm_frames, int sample, float lap_m);
+    // THE HUD'S TOP AND BOTTOM PARTS AT THEIR OWN HEIGHTS. The application submits the game's 2D layer as one
+    // quad. While armed and asked to show it, the layer submits the top, the middle and the bottom rows of that
+    // picture as quads of their own instead, the outer two moved along the picture's up axis, and fills the gap a
+    // part leaves when it moves outwards with the rows beside it. Space, pose, size and picture are the
+    // application's own of the same frame. A height of 20% is reached in about 150 ms, in steps of at most 14%
+    // (frames 100 ms apart or more); the first frame after a pause in the asking moves nothing.
+    //   arm_frames: how many xrEndFrame calls this lasts, at most HALOVR_HUD_SPLIT_FRAMES; 0 = off now. Asked
+    //   again from every end-frame callback, so a caller that stops running is disarmed within that many frames.
+    //   top, bottom: the heights, as fractions of the picture's height, + = higher. top_border, bottom_border:
+    //   where the picture is cut, as fractions of its height from the top. flags: HALOVR_HUD_SPLIT_*.
+    // The application's quad is passed on as it is in a frame without a scene projection, with the 2D layer on a
+    // cylinder or one per eye, in the modes of set_projection_mono that drop or replace layers (3, 4, 6, 7), or
+    // without room for the added layers. A black screen or a fade is the caller's to know: HALOVR_HUD_SPLIT_WHOLE.
+    // Returns 1 when accepted, 0 when gated off, -1 when the runtime refused three such frames in a row and the
+    // layer switched this off for the rest of the session.
+    // Tenth append after ABI 1, same discipline -- xrbridge_set_hud_split. Any thread.
+    int (XRAPI_PTR *set_hud_split)(int arm_frames, float top, float bottom, float top_border, float bottom_border,
+                                   int flags);
 } HaloVrLayerApi;
 
 #define HALOVR_ISSUE_VD_FIX 0x1u
 
 // The longest set_view_fade lasts without being asked again, in xrEndFrame calls.
 #define HALOVR_VIEW_FADE_FRAMES 3
+
+// The longest set_hud_split lasts without being asked again, in xrEndFrame calls.
+#define HALOVR_HUD_SPLIT_FRAMES 3
+// Show the picture in parts. Without it the parts slide home and the application's quad comes back.
+#define HALOVR_HUD_SPLIT_SHOW 0x1
+// Every quad keeps its place in the list and its picture, shown or not: the five parts and the whole picture are
+// always submitted, and those not wanted are a millimetre across, far below. For SteamVR, which shows a place's
+// previous picture for one frame when the picture there changes.
+#define HALOVR_HUD_SPLIT_KEEP_PLACES 0x2
+// Leave the gaps open (tests).
+#define HALOVR_HUD_SPLIT_NO_FILL 0x4
+// The picture whole for now, at once, whatever SHOW says: a black screen or a fade is on it. The heights wait, and
+// are back in one step on the first frame with SHOW and without this.
+#define HALOVR_HUD_SPLIT_WHOLE 0x8
 
 // THE SIZE ABI 1 SHIPPED WITH -- every field above the append line. A layer reporting at least
 // this much carries every v1 field; each APPENDED field is size-checked at its own call site

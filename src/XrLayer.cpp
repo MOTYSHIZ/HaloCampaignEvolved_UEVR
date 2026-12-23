@@ -59,6 +59,7 @@
 // same vendored copy, and both sides of the ABI must see one set of struct layouts.
 #include "XrLayerBridge.hpp"
 #include "features/viewfade/ViewFade.hpp"   // black screens and fades over the whole view
+#include "features/hudsplit/HudSplit.hpp"   // the HUD's top and bottom parts at their own heights
 #include "FrameView.hpp"         // which frame is being presented, on our UEVR build
 #include "core/dev/SwitchTiming.hpp"
 #include "core/config/CfgRead.hpp"
@@ -3823,6 +3824,20 @@ uint32_t app_quad_count(const XrFrameEndInfo* info) {
     return n;
 }
 
+// What mode 7 leaves of the app's layers: UEVR's dummy projections, a few pixels across (the API layer's own test).
+uint32_t app_layers_kept_by_mode7(const XrFrameEndInfo* info) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < info->layerCount; ++i) {
+        const XrCompositionLayerBaseHeader* base = info->layers[i];
+        if (base == nullptr || base->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
+        const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+        if (p->views == nullptr || p->viewCount < 1) continue;
+        const XrExtent2Di e = p->views[0].subImage.imageRect.extent;
+        if ((int64_t)e.width * e.height <= 64) ++n;
+    }
+    return n;
+}
+
 // The same quads frame_emit_hud copies, in the same order, parked.
 uint32_t keep_emit_app(const XrFrameEndInfo* info, XrSpace space, const XrCompositionLayerBaseHeader** out,
                        uint32_t room) {
@@ -4014,7 +4029,7 @@ bool menu_point_step(const XrFrameEndInfo* info) {
 
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                         const XrCompositionLayerBaseHeader** out, uint32_t out_capacity,
-                        const halo::ViewFadeFrame& fade) {
+                        const halo::ViewFadeFrame& fade, uint32_t hud_layers) {
     if (info == nullptr || out == nullptr) return 0;
 
     // WHICH FRAME THIS IS, FIRST. Read once: the mode sent on return and the list built below must agree on
@@ -4401,8 +4416,13 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // up adding nothing to, or ringfalls and g_showing_ring stop tracking reality.
     if (out_capacity == 0) return 0;
 
-    // The layer's own four around the game's 2D picture count against the runtime's limit too.
-    uint32_t budget = our_layer_budget(info->layerCount + (fade.armed ? 4u : 0u), m.budget);
+    // The layer's own four around the game's 2D picture and the HUD's parts count against the runtime's limit too.
+    // WHAT IS LEFT ON A RUNTIME WITH 16 LAYERS (SteamVR) WITH THE HUD IN PARTS: 9 on a plain frame (16, less
+    // UEVR's scene and HUD, less the parts' 5). The reticule and the two places held for the Aim Frame take 3, so
+    // up to 6 markers keep every place through a zoom (5 are padded for, so a 6th coming or going moves the
+    // reticule one place). With 7 or 8 the places are not kept and a zoom can show an old picture for one frame;
+    // from the 9th on the smallest are dropped. UEVR's menu open costs 2 of the 6. With the HUD in one piece: 11.
+    uint32_t budget = our_layer_budget(info->layerCount + (fade.armed ? 4u : 0u) + hud_layers, m.budget);
     if (budget > out_capacity) budget = out_capacity;
     if (budget == 0) return 0;   // nothing acquired, so nothing to release
     if (point_ring) --budget;    // its place is taken first: it is what the player is steering by
@@ -4421,17 +4441,33 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         }
         draw[j + 1] = key;
     }
+    uint32_t most = budget;   // of the quads in draw[]
+    // An Aim Frame frame that carries its frame quad goes out without the app's layers and the view fade's four
+    // (mode 7, sent on return), so they take no room there. The copies of the app's quads on the frame do. A frame
+    // whose quad has nothing to show, or would itself be shed, keeps the app's layers and the count above.
+    if (eye_frame && owns_mode && eye_projection(info) != nullptr) {
+        uint32_t alone = our_layer_budget(app_layers_kept_by_mode7(info) + hud_layers, m.budget);
+        if (alone > out_capacity) alone = out_capacity;
+        const uint32_t taken = app_quad_count(info) + (point_ring ? 1u : 0u);
+        const uint32_t quads = alone > taken ? alone - taken : 0u;
+        for (uint32_t i = 0; quads > most && i < quads && i < (uint32_t)n_draw; ++i) {
+            if (draw[i].slot != XRLAYER_SLOT_PANE) continue;
+            most   = quads;
+            budget = alone - (point_ring ? 1u : 0u);
+            break;
+        }
+    }
     uint32_t n_use = (uint32_t)n_draw;
-    if (n_use > budget) {
-        g_layer_drops.fetch_add((uint32_t)n_draw - budget, std::memory_order_relaxed);
+    if (n_use > most) {
+        g_layer_drops.fetch_add((uint32_t)n_draw - most, std::memory_order_relaxed);
         // Mark the ones the sort is about to shed, so "my quad vanished" names the budget rather
         // than looking identical to never having been a candidate.
-        for (uint32_t di = budget; di < (uint32_t)n_draw; ++di) {
+        for (uint32_t di = most; di < (uint32_t)n_draw; ++di) {
             g_slot_drop[draw[di].slot].store(6, std::memory_order_relaxed);
             g_slot_gate[draw[di].slot][6].fetch_add(1, std::memory_order_relaxed);
             g_slot_dropn[draw[di].slot].fetch_add(1, std::memory_order_relaxed);
         }
-        n_use = budget;
+        n_use = most;
     }
 
     // PLACES IN THE LAYER LIST (above produce_layers). Decided here, before the swapchain is touched, like the
@@ -4989,7 +5025,10 @@ XRAPI_ATTR uint32_t XRAPI_CALL bridge_end_frame(XrSession session, const XrFrame
     // on return too, so the layer checks the mode again itself.
     const int mode = g_layer_mode_game.load(std::memory_order_relaxed);
     const halo::ViewFadeFrame fade = halo::viewfade_submit(mode == 3 || mode == 4 || mode == 6 || mode == 7);
-    return produce_layers(session, info, out, cap, fade);
+    // TWO-CLOCKS: the app's own HUD quad in this submitted frame -- the API layer cuts and moves that quad here, so the
+    // parts share its space and pose. The tick supplies two heights.
+    const uint32_t hud_layers = halo::hudsplit_submit(fade.covers, g_frame_keep_places.load(std::memory_order_relaxed));
+    return produce_layers(session, info, out, cap, fade, hud_layers);
 }
 
 // ---- RUNG 2: our own inline hook on xrEndFrame. DEV ONLY, needs UEVRBackend.pdb ---------------
@@ -5004,7 +5043,7 @@ XRAPI_ATTR XrResult XRAPI_CALL hooked_end_frame(XrSession session, const XrFrame
     const uint32_t room = (info->layerCount >= MAX_LAYERS) ? 0u : (MAX_LAYERS - info->layerCount);
 
     const XrCompositionLayerBaseHeader* ours[MAX_LAYERS];
-    const uint32_t n = produce_layers(session, info, ours, room, halo::ViewFadeFrame{});
+    const uint32_t n = produce_layers(session, info, ours, room, halo::ViewFadeFrame{}, 0);
     if (n == 0) return g_end_frame_orig(session, info);
 
     const XrCompositionLayerBaseHeader* layers[MAX_LAYERS];

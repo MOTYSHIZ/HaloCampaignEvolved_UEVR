@@ -144,6 +144,7 @@ ViewFadeFrame viewfade_submit(bool flat_mode) {
         xrbridge_set_view_fade(0, 0, 0.0f);
     }
     s_armed = frame.armed;
+    frame.covers = frame.armed && a.covers();
     note_transitions(frame.armed ? a.cause : ViewFadeCause::None, in.now_ms);
     return frame;
 }

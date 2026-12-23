@@ -5539,6 +5539,15 @@ struct Config {
     // hudreservescale: the weapon display's reserve number drawn in the rounds' colour and brightness, at this many
     // times its own size (it grows away from the rounds). 0 = as the game draws it (small and dim).
     float hud_reserve_scale = 1.3f;
+    // hudtopheight / hudbottomheight: the height of the HUD's top and bottom parts, in percent of the HUD's height,
+    // positive = higher. 0 and 0 = the HUD in one piece. See features/hudsplit/HudSplit.hpp.
+    float hud_top_height    = 0.0f;
+    float hud_bottom_height = 0.0f;
+    float hud_split_top     = 0.31f;    // (dev) hudsplittop: where the top part ends, as a fraction of the HUD's height
+    float hud_split_bottom  = 0.725f;   // (dev) hudsplitbottom: where the bottom part begins
+    bool  hud_split_gate    = true;     // (dev) hudsplitgate: 0 = always in parts, menus and heights of 0 included; for tests
+    bool  hud_split_fill    = true;     // (dev) hudsplitfill: 0 = leave the gaps beside the parts open
+    bool  hud_split_log     = false;    // (dev builds) hudsplitlog: 1 = the API layer's status line every 5 s
     #include "core/config/ConfigFields.inl"   // the fork's cfg fields (core, read by features and core)
 };
 
