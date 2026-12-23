@@ -91,10 +91,11 @@ void check_route() {
     char from[64], to[64];
     module_name(now_at, from, sizeof(from));
     module_name(lookup, to, sizeof(to));
-    // The game will call into that module from now on: it must not unload before the game does.
+    // The game will call into that module from now on: it must not unload before the game does. An address in no module
+    // has nothing to unload, so a failure here does not stop the repair.
     HMODULE pinned = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(lookup), &pinned) ||
-        !write_import_slot(s_slot, reinterpret_cast<void*>(lookup))) {
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(lookup), &pinned);
+    if (!write_import_slot(s_slot, reinterpret_cast<void*>(lookup))) {
         s_write_failed = true;
         API::get()->log_info("[Halo-CampE-UEVR] PAD: the game reads the gamepad from %s, but UEVR's hook is in %s, and the "
                              "game's pointer could not be changed (error %lu). VR controller input will not work.",
