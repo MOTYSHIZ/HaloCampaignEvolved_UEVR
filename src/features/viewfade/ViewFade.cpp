@@ -104,11 +104,13 @@ void note_transitions(ViewFadeCause cause, long long now) {
 } // namespace
 
 ViewFadeFrame viewfade_submit(bool flat_mode) {
-    static bool s_running = false, s_armed = false;
+    static ViewFadeGate s_gate;
+    static bool         s_running = false, s_armed = false;
     ViewFadeFrame frame;
     if (!s_on.load(std::memory_order_acquire)) {
         if (s_running) {
             s_running = false;
+            s_gate = ViewFadeGate{};
             if (s_armed) xrbridge_set_view_fade(0, 0, 0.0f);
             s_armed = false;
             note_transitions(ViewFadeCause::None, clock::now_ms());
@@ -128,7 +130,7 @@ ViewFadeFrame viewfade_submit(bool flat_mode) {
     in.forced   = s_forced.load(std::memory_order_relaxed);
     in.load_ms  = s_load_ms.load(std::memory_order_relaxed);
     in.after_ms = s_after_ms.load(std::memory_order_relaxed);
-    const ViewFadeAnswer a = ViewFadeGate::step(in);
+    const ViewFadeAnswer a = s_gate.step(in);
 
     // The layer leaves a flat mode's frames alone whatever is asked, so there is nothing to ask for then.
     const bool want = a.cause != ViewFadeCause::None && !flat_mode;

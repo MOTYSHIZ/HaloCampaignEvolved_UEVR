@@ -6,7 +6,7 @@
 // art or a coloured screen effect, which must not be spread around the room.
 //
 // Plain arithmetic on what the caller hands in: no engine, no game, no project includes, so
-// apilayer/test/LayerSelfTest.cpp checks it without a game.
+// apilayer/test/LayerSelfTest.cpp checks it without a game. One caller, one thread (the XR submit thread).
 
 namespace halo {
 
@@ -70,8 +70,30 @@ public:
     static constexpr long long kStallFrontendMs = 500;
     // Our own quads go only when the game has really stopped: a reticule that blinks on a hitch is worse.
     static constexpr long long kHideMs          = 250;
+    // How long it stays on once the last cause has ended. The game's 2D picture is behind the values read here: at
+    // the end of a load its black was still up when the fade value reached zero, and gone within a quarter second.
+    // This is twice that, and still short, since a damage flash in it is spread over the view.
+    static constexpr long long kTailMs          = 500;
 
-    static ViewFadeAnswer step(const ViewFadeInputs& in) {
+    ViewFadeAnswer step(const ViewFadeInputs& in) {
+        ViewFadeAnswer out = now(in);
+        if (out.cause != ViewFadeCause::None) {
+            // A hitch too short for a black screen gets no tail, and does not cut short one that is running.
+            const bool hitch = out.cause == ViewFadeCause::Stall && in.now_ms - in.beat_ms <= kHideMs;
+            if (!hitch) {
+                m_last       = out.cause;
+                m_tail_until = out.cause == ViewFadeCause::Forced ? 0 : in.now_ms + kTailMs;
+            }
+        } else if (!in.ready || in.cutscene || in.frontend || in.menu) {
+            m_tail_until = 0;            // the picture's edge can hold menu art there
+        } else if (in.now_ms < m_tail_until) {
+            out.cause = m_last;          // only a cause itself sets m_tail_until, so the tail cannot renew itself
+        }
+        return out;
+    }
+
+private:
+    static ViewFadeAnswer now(const ViewFadeInputs& in) {
         ViewFadeAnswer out;
         const long long age   = in.beat_ms != 0 ? in.now_ms - in.beat_ms : 0;
         const long long limit = in.frontend ? kStallFrontendMs : (in.menu ? kStallMenuMs : kStallMs);
@@ -86,6 +108,9 @@ public:
         else if (in.load_ms != 0 && in.now_ms - in.load_ms < in.after_ms) out.cause = ViewFadeCause::AfterStall;
         return out;
     }
+
+    ViewFadeCause m_last       = ViewFadeCause::None;
+    long long     m_tail_until = 0;
 };
 
 } // namespace halo

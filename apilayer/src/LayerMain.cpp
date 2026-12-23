@@ -196,7 +196,7 @@ std::atomic<uint64_t> g_frame_mode_flips{0};   // the Aim Frame's switches to an
 // once per xrEndFrame, so a caller that stops asking is disarmed on its own.
 std::atomic<int>      g_fade_arm{0};           // frames left
 std::atomic<int>      g_fade_sample{0};
-std::atomic<float>    g_fade_lap{0.005f};
+std::atomic<float>    g_fade_lap{0.f};
 std::atomic<int>      g_fade_off{0};           // 1 = the runtime refused kFadeStrikes frames in a row; off for the session
 std::atomic<uint64_t> g_fade_frames{0};        // frames submitted with the four quads in them
 std::atomic<uint64_t> g_fade_skipped{0};       // armed frames left as they were (fade_target says why, once each)
