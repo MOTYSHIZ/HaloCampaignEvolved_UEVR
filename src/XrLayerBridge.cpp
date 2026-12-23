@@ -234,6 +234,17 @@ bool xrbridge_set_mono_stay(bool on) {
     return api->set_mono_stay(on ? 1 : 0) == 1;
 }
 
+XrViewFadeAnswer xrbridge_set_view_fade(int arm_frames, int sample, float lap_m) {
+    const HaloVrLayerApi* api = xrbridge_api();
+    if (api == nullptr) return XrViewFadeAnswer::Absent;
+    // Ninth append. A layer built before it ends at set_mono_stay: fades stay on the game's own picture.
+    constexpr size_t kNeed = offsetof(HaloVrLayerApi, set_view_fade)
+                           + sizeof(((HaloVrLayerApi*)nullptr)->set_view_fade);
+    if (api->struct_size < kNeed || api->set_view_fade == nullptr) return XrViewFadeAnswer::Absent;
+    const int r = api->set_view_fade(arm_frames, sample, lap_m);
+    return r == 1 ? XrViewFadeAnswer::Ok : (r < 0 ? XrViewFadeAnswer::Refused : XrViewFadeAnswer::Absent);
+}
+
 const char* xrbridge_status() {
     if (g_state.load(std::memory_order_acquire) < 0) return "not probed";
     if (g_api != nullptr && g_api->status != nullptr) {

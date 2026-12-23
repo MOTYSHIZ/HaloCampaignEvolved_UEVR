@@ -268,9 +268,27 @@ typedef struct HaloVrLayerApi {
     // Returns 1 when accepted, 0 when gated off.
     // Eighth append after ABI 1, same discipline -- xrbridge_set_mono_stay. Any thread.
     int (XRAPI_PTR *set_mono_stay)(int on);
+    // BLACK SCREENS AND FADES OVER THE WHOLE VIEW. The game draws them on its 2D layer, which the
+    // application submits as one quad, so without this they darken a rectangle with the scene around it.
+    // While armed, the layer puts four quads around that quad, in its own plane and directly under it in the
+    // list, showing a few texels from the edge of its picture. The picture is the only source of darkness:
+    // where its edge is transparent the four quads are too.
+    //   arm_frames: how many xrEndFrame calls this lasts, at most HALOVR_VIEW_FADE_FRAMES; 0 = off now. Asked
+    //   again from every end-frame callback, so a caller that stops running is disarmed within that many frames.
+    //   sample: which edge the texels come from: 0 = middle of the left (letterbox bars are at the top and
+    //   bottom), 1 = right, 2 = top, 3 = bottom. lap_m: how far the four reach under the picture's rim, metres.
+    // Left out of a frame without a scene projection, with the 2D layer on a cylinder, in the modes of
+    // set_projection_mono that drop or replace layers (3, 4, 6, 7), or without room for four more layers.
+    // Returns 1 when accepted, 0 when gated off, -1 when the runtime refused three such frames in a row and the
+    // layer switched this off for the rest of the session.
+    // Ninth append after ABI 1, same discipline -- xrbridge_set_view_fade. Any thread.
+    int (XRAPI_PTR *set_view_fade)(int arm_frames, int sample, float lap_m);
 } HaloVrLayerApi;
 
 #define HALOVR_ISSUE_VD_FIX 0x1u
+
+// The longest set_view_fade lasts without being asked again, in xrEndFrame calls.
+#define HALOVR_VIEW_FADE_FRAMES 3
 
 // THE SIZE ABI 1 SHIPPED WITH -- every field above the append line. A layer reporting at least
 // this much carries every v1 field; each APPENDED field is size-checked at its own call site
