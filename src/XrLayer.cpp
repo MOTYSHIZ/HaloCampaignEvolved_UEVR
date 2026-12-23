@@ -58,6 +58,7 @@
 // The SHIPPING attachment. Included after the OpenXR headers on purpose: XrLayerAbi.h pulls in the
 // same vendored copy, and both sides of the ABI must see one set of struct layouts.
 #include "XrLayerBridge.hpp"
+#include "features/viewfade/ViewFade.hpp"   // black screens and fades over the whole view
 #include "FrameView.hpp"         // which frame is being presented, on our UEVR build
 #include "core/dev/SwitchTiming.hpp"
 #include "core/config/CfgRead.hpp"
@@ -1058,6 +1059,7 @@ std::atomic<uint32_t> g_layers_submitted{0};
 // read by the game thread's state line.
 //   0 not dropped   1 !valid (compute_pose)   2 pose stale (>8 ticks)   3 no atlas cell
 //   4 capture stale (freshness)   5 art incoherent after re-host   6 shed by the layer budget
+//   7 hidden while the game has stopped (viewfade)
 std::atomic<uint8_t>  g_slot_drop[XRLAYER_SLOTS]{};
 // LAST VALUE IS NOT ENOUGH, and the grab-guide hunt is why.
 //
@@ -1080,12 +1082,12 @@ std::atomic<uint32_t> g_slot_dropn[XRLAYER_SLOTS]{};
 // line. That is the same sample-an-event-instead-of-counting-it flaw already fixed once in
 // this file: slot 9 showed cand=5960 drop=949 last=nopose, and `nopose` was simply whatever
 // the last tick happened to be -- it said nothing about the 949. Index = the drop code.
-std::atomic<uint32_t> g_slot_gate[XRLAYER_SLOTS][7]{};
+std::atomic<uint32_t> g_slot_gate[XRLAYER_SLOTS][8]{};
 const char* drop_name(uint8_t d) {
     switch (d) {
         case 0: return "ok";     case 1: return "nopose";  case 2: return "posestale";
         case 3: return "nocell"; case 4: return "capstale"; case 5: return "incoherent";
-        case 6: return "budget"; default: return "?";
+        case 6: return "budget"; case 7: return "hidden"; default: return "?";
     }
 }
 
@@ -4011,7 +4013,8 @@ bool menu_point_step(const XrFrameEndInfo* info) {
 }
 
 uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
-                        const XrCompositionLayerBaseHeader** out, uint32_t out_capacity) {
+                        const XrCompositionLayerBaseHeader** out, uint32_t out_capacity,
+                        const halo::ViewFadeFrame& fade) {
     if (info == nullptr || out == nullptr) return 0;
 
     // WHICH FRAME THIS IS, FIRST. Read once: the mode sent on return and the list built below must agree on
@@ -4241,7 +4244,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
 #endif
 
     // The menu pointer is worked out here, with nothing of ours needing to be up: at the main menu it is alone.
-    const bool point_ring = !eye_frame && menu_point_step(info);
+    const bool point_ring = !eye_frame && menu_point_step(info) && !fade.hide_world_quads;
 
     struct Draw { int slot; float ang; int prio; };
     Draw draw[XRLAYER_SLOTS];
@@ -4318,6 +4321,14 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
             // costs a marker at most one or two frames on the layer when its kind changes.
             continue;
         }
+        // The game has stopped (a load): its black may be over the view, and what we place in the world would
+        // hang in it. Only notices stay.
+        if (fade.hide_world_quads && !eye_frame && s != XRLAYER_SLOT_TEXT && s != XRLAYER_SLOT_PROMPT) {
+            g_slot_drop[s].store(7, std::memory_order_relaxed);
+            g_slot_gate[s][7].fetch_add(1, std::memory_order_relaxed);
+            g_slot_dropn[s].fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
         // ABOUT TO APPEND. If this slot was re-hosted within the last couple of ticks the cell may
         // still hold the outgoing navpoint's pixels while coherence has just said otherwise.
         // Counting it turns "I sometimes see a wrong marker" into a number.
@@ -4390,7 +4401,8 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
     // up adding nothing to, or ringfalls and g_showing_ring stop tracking reality.
     if (out_capacity == 0) return 0;
 
-    uint32_t budget = our_layer_budget(info->layerCount, m.budget);
+    // The layer's own four around the game's 2D picture count against the runtime's limit too.
+    uint32_t budget = our_layer_budget(info->layerCount + (fade.armed ? 4u : 0u), m.budget);
     if (budget > out_capacity) budget = out_capacity;
     if (budget == 0) return 0;   // nothing acquired, so nothing to release
     if (point_ring) --budget;    // its place is taken first: it is what the player is steering by
@@ -4726,8 +4738,9 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
         // and the pane not being drawn has its own four possible causes one layer down. Absence of
         // a complaint was being read as "this part is fine".
         {
-            enum : int { R_OK = 0, R_NO_PANE = 1, R_NO_RET_CELL = 2 };
-            const int why = !pane_drawn ? R_NO_PANE : (rc.dim <= 0 ? R_NO_RET_CELL : R_OK);
+            enum : int { R_OK = 0, R_NO_PANE = 1, R_NO_RET_CELL = 2, R_HIDDEN = 3 };
+            const bool hidden = fade.hide_world_quads && g_slot_drop[XRLAYER_SLOT_PANE].load(std::memory_order_relaxed) == 7;
+            const int why = !pane_drawn ? (hidden ? R_HIDDEN : R_NO_PANE) : (rc.dim <= 0 ? R_NO_RET_CELL : R_OK);
             static int s_why_prev = -1;
             if (why != s_why_prev) {
                 s_why_prev = why;
@@ -4736,6 +4749,7 @@ uint32_t produce_layers(XrSession session, const XrFrameEndInfo* info,
                     "NOT drawing: the pane quad was not submitted this frame (slot 9 lost its "
                     "admission -- read the slot 9 gate breakdown in the state line)",
                     "NOT drawing: the reticule has no atlas cell",
+                    "NOT drawing: the pane is hidden while the game has stopped (a load)",
                 };
                 logf("scope reticule: %s", kWhy[why]);
             }
@@ -4970,7 +4984,12 @@ XRAPI_ATTR uint32_t XRAPI_CALL bridge_end_frame(XrSession session, const XrFrame
                                                 const XrCompositionLayerBaseHeader** out,
                                                 uint32_t cap, void* /*user*/) {
     if (info != nullptr) halo::xr_display_time_note((int64_t)info->displayTime);
-    return produce_layers(session, info, out, cap);
+    // FIRST, and whatever comes of our own layers: a load is exactly when those have nothing to draw. The API
+    // layer reads the answer when this returns, so it holds for this very frame. The Aim Frame's mode is sent
+    // on return too, so the layer checks the mode again itself.
+    const int mode = g_layer_mode_game.load(std::memory_order_relaxed);
+    const halo::ViewFadeFrame fade = halo::viewfade_submit(mode == 3 || mode == 4 || mode == 6 || mode == 7);
+    return produce_layers(session, info, out, cap, fade);
 }
 
 // ---- RUNG 2: our own inline hook on xrEndFrame. DEV ONLY, needs UEVRBackend.pdb ---------------
@@ -4985,7 +5004,7 @@ XRAPI_ATTR XrResult XRAPI_CALL hooked_end_frame(XrSession session, const XrFrame
     const uint32_t room = (info->layerCount >= MAX_LAYERS) ? 0u : (MAX_LAYERS - info->layerCount);
 
     const XrCompositionLayerBaseHeader* ours[MAX_LAYERS];
-    const uint32_t n = produce_layers(session, info, ours, room);
+    const uint32_t n = produce_layers(session, info, ours, room, halo::ViewFadeFrame{});
     if (n == 0) return g_end_frame_orig(session, info);
 
     const XrCompositionLayerBaseHeader* layers[MAX_LAYERS];
@@ -6702,15 +6721,16 @@ void xrlayer_tick() {
                      if (cn == 0 && s2 != XRLAYER_SLOT_GUIDE) continue;
                      const uint32_t dn = g_slot_dropn[s2].load(std::memory_order_relaxed);
                      const uint8_t  d  = g_slot_drop[s2].load(std::memory_order_relaxed);
-                     char one[128];
+                     char one[160];
                      _snprintf_s(one, sizeof(one), _TRUNCATE,
-                                 "%s%d:cand=%u drop=%u(stale=%u nocell=%u notfresh=%u incoh=%u budget=%u) last=%s",
+                                 "%s%d:cand=%u drop=%u(stale=%u nocell=%u notfresh=%u incoh=%u budget=%u hidden=%u) last=%s",
                                  buf[0] ? " " : "", s2, cn, dn,
                                  g_slot_gate[s2][2].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][3].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][4].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][5].load(std::memory_order_relaxed),
                                  g_slot_gate[s2][6].load(std::memory_order_relaxed),
+                                 g_slot_gate[s2][7].load(std::memory_order_relaxed),
                                  drop_name(d));
                      strncat_s(buf, sizeof(buf), one, _TRUNCATE);
                  }

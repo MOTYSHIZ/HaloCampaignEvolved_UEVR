@@ -67,6 +67,7 @@
 #include <windows.h>
 
 #include "../../src/XrLayerAbi.h"
+#include "FadeFrame.hpp"
 #include "thirdparty/openxr/loader_interfaces.h"
 
 #include <atomic>
@@ -191,12 +192,23 @@ std::atomic<float>    g_mono_pitch{0.f};       // mode 6: quad tilt about local 
 std::atomic<int>      g_mono_stay{0};          // mode 6: 1 = the screen is placed once and stays in the room
 std::atomic<uint64_t> g_mono_patched{0};
 std::atomic<uint64_t> g_frame_mode_flips{0};   // the Aim Frame's switches to and from mode 7, not logged
+// BLACK SCREENS AND FADES OVER THE WHOLE VIEW (see set_view_fade in XrLayerAbi.h). The frames left count down
+// once per xrEndFrame, so a caller that stops asking is disarmed on its own.
+std::atomic<int>      g_fade_arm{0};           // frames left
+std::atomic<int>      g_fade_sample{0};
+std::atomic<float>    g_fade_lap{0.f};
+std::atomic<int>      g_fade_off{0};           // 1 = the runtime refused kFadeStrikes frames in a row; off for the session
+std::atomic<uint64_t> g_fade_frames{0};        // frames submitted with the four quads in them
+std::atomic<uint64_t> g_fade_skipped{0};       // armed frames left as they were (fade_target says why, once each)
+constexpr int         kFadeStrikes = 3;
+int                   g_fade_strikes = 0;      // submit thread only
+uint32_t              g_fade_said = 0;         // submit thread only: one bit per skip reason already logged
 std::atomic<uint64_t> g_batch_refused{0};   // callback returned more than it was offered
 std::atomic<uint64_t> g_runtime_rejects{0}; // runtime refused the frame WITH our layers in it
 std::atomic<uint64_t> g_passthrough_rejects{0}; // refused for a reason that is NOT ours; returned as-is
 
 char g_build_stamp[160] = HALOVR_LAYER_NAME " (unstamped)";
-char g_status_line[512] = HALOVR_LAYER_NAME ": not initialised";
+char g_status_line[640] = HALOVR_LAYER_NAME ": not initialised";
 
 // ============================================================================================
 // Logging
@@ -544,6 +556,64 @@ bool stay_update(const XrFrameEndInfo* info, int mono, int vd_drop_idx) {
     return true;
 }
 
+// ---- black screens and fades over the whole view ---------------------------------------------------
+
+// One armed frame used up. True when this frame is one.
+bool fade_take() {
+    int left = g_fade_arm.load(std::memory_order_relaxed);
+    if (left <= 0) return false;
+    // Fails only when the plugin set a new value meanwhile, and that one stands.
+    g_fade_arm.compare_exchange_strong(left, left - 1, std::memory_order_relaxed);
+    return g_fade_off.load(std::memory_order_relaxed) == 0;
+}
+
+// The application layer the four quads go under: UEVR's quad of the game's 2D layer, which is the first quad
+// after the scene projection. -1 = leave this frame alone; each reason is logged the first time.
+int fade_target(const XrFrameEndInfo* info, int mono, uint32_t ours, uint32_t max_total) {
+    enum : uint32_t { kMode = 1u, kNoScene = 2u, kCylinder = 4u, kNoQuad = 8u, kNoRoom = 16u };
+    uint32_t    why  = 0;
+    const char* text = "";
+    if (mono == 3 || mono == 4 || mono == 6 || mono == 7) {
+        why = kMode; text = "a cutscene or Aim Frame mode is on";
+    } else if (info->layers != nullptr) {
+        bool scene = false;
+        for (uint32_t i = 0; i < info->layerCount && why == 0; ++i) {
+            const XrCompositionLayerBaseHeader* base = info->layers[i];
+            if (base == nullptr) continue;
+            if (base->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+                // Not UEVR's dummy projection, which is a few pixels across and shows nothing.
+                const auto* p = reinterpret_cast<const XrCompositionLayerProjection*>(base);
+                scene = scene || (p->views != nullptr && p->viewCount > 0 && p->views[0].subImage.imageRect.extent.width > 8);
+            } else if (scene && base->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+                // Subtraction, like the check on the whole list: layerCount is the application's number.
+                if (ours <= max_total - halovr_fade::kQuads &&
+                    info->layerCount <= max_total - halovr_fade::kQuads - ours) return (int)i;
+                why = kNoRoom; text = "the frame has no room for four more layers";
+            } else if (scene && base->type == XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {
+                why = kCylinder; text = "UEVR's UI is set to a cylinder; only the flat one is covered";
+            }
+        }
+        if (why == 0) {
+            why  = scene ? kNoQuad : kNoScene;
+            text = scene ? "the application submitted no 2D layer" : "the frame has no scene picture";
+        }
+    }
+    g_fade_skipped.fetch_add(1, std::memory_order_relaxed);
+    if (why != 0 && (g_fade_said & why) == 0) {
+        g_fade_said |= why;
+        logf("view fade: leaving a frame as it is: %s (said once)", text);
+    }
+    return -1;
+}
+
+// A frame with the four quads in it did not go through, and without them it did or would have.
+void fade_strike(XrResult r) {
+    if (++g_fade_strikes < kFadeStrikes || g_fade_off.load(std::memory_order_relaxed) != 0) return;
+    g_fade_off.store(1, std::memory_order_relaxed);
+    logf("view fade: OFF for this session: the runtime refused %d frames in a row that carried it (result %d). "
+         "Fades stay on the game's own picture.", kFadeStrikes, (int)r);
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrameEndInfo* info) {
     PFN_xrEndFrame next = g_next_end_frame.load(std::memory_order_acquire);
     if (next == nullptr) return XR_ERROR_FUNCTION_UNSUPPORTED;   // cannot happen; not a crash if it does
@@ -629,22 +699,43 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     // is read once, here, as before.
     int mono = g_projection_mono.load(std::memory_order_relaxed);
 
+    // The view fade, read after the callback too: the plugin arms it from there for this very frame.
+    bool fade_refused = false;   // the list with the four quads was refused; judged by how the retry goes
+
     // A dropped Virtual Desktop Fix layer is a reason to rebuild the list too, like mono.
-    if (info != nullptr && (cb != nullptr || mono != 0 || vd_drop_idx >= 0)) {
+    if (info != nullptr && (cb != nullptr || mono != 0 || vd_drop_idx >= 0 ||
+                            g_fade_arm.load(std::memory_order_relaxed) > 0)) {
         const XrCompositionLayerBaseHeader* extra[HALOVR_LAYER_MAX_EXTRA_LAYERS];
         const uint32_t n = (cb != nullptr) ? cb(session, info, extra, HALOVR_LAYER_MAX_EXTRA_LAYERS, user) : 0u;
         mono = g_projection_mono.load(std::memory_order_relaxed);
+
+        // One combined array. Sized for the runtime's realistic ceiling plus our own; anything
+        // beyond it falls through to the untouched frame rather than truncating the
+        // APPLICATION's layers, which would be a visible regression for the player.
+        constexpr uint32_t kMaxTotal = 64;
+
+        // THE VIEW FADE'S FOUR QUADS live on this stack frame, like every clone below: valid until next() returns.
+        // TWO-CLOCKS: the application's own 2D quad, from this same submitted frame -- space and pose are copied from it
+        // here at xrEndFrame, so whatever moves that quad moves these with it. Nothing comes from the game tick.
+        XrCompositionLayerQuad fade_quad[halovr_fade::kQuads];
+        int fade_idx = -1;
+        if (fade_take() && n <= HALOVR_LAYER_MAX_EXTRA_LAYERS) {
+            fade_idx = fade_target(info, mono, n, kMaxTotal);
+            if (fade_idx >= 0 &&
+                !halovr_fade::build_frame(*reinterpret_cast<const XrCompositionLayerQuad*>(info->layers[fade_idx]),
+                                          g_fade_sample.load(std::memory_order_relaxed),
+                                          g_fade_lap.load(std::memory_order_relaxed), fade_quad)) {
+                g_fade_skipped.fetch_add(1, std::memory_order_relaxed);
+                fade_idx = -1;
+            }
+        }
 
         if (n > HALOVR_LAYER_MAX_EXTRA_LAYERS) {
             // A caller that returned more than it was offered has miscounted, and the array it wrote
             // into is ours. Discard the whole batch rather than trusting any of it: presenting the
             // application's own frame is always a safe answer, and clamping would hide the bug.
             g_batch_refused.fetch_add(1, std::memory_order_relaxed);
-        } else if (n > 0 || mono != 0 || vd_drop_idx >= 0) {
-            // One combined array. Sized for the runtime's realistic ceiling plus our own; anything
-            // beyond it falls through to the untouched frame rather than truncating the
-            // APPLICATION's layers, which would be a visible regression for the player.
-            constexpr uint32_t kMaxTotal = 64;
+        } else if (n > 0 || mono != 0 || vd_drop_idx >= 0 || fade_idx >= 0) {
             // Subtraction, not addition: `layerCount + n` is unsigned and would WRAP on a bogus
             // count, turning an overflow check into a green light for a buffer overrun.
             if (n <= kMaxTotal && info->layerCount <= kMaxTotal - n && info->layers != nullptr) {
@@ -696,6 +787,12 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                 for (uint32_t i = 0; i < info->layerCount; ++i) {
                     const XrCompositionLayerBaseHeader* base = info->layers[i];
                     if ((int)i == vd_drop_idx) continue;   // UEVR's Virtual Desktop Fix (see the scan above)
+                    // Under the 2D layer and over the scene.
+                    if ((int)i == fade_idx) {
+                        for (const XrCompositionLayerQuad& q : fade_quad) {
+                            combined[w++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+                        }
+                    }
 
                     // MODES 3 AND 4 REMOVE A CLASS OF APP LAYER instead of rewriting one. They
                     // exist because mode 1 rewrote every projection frame on 2026-09-08 and the
@@ -1039,13 +1136,21 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     // Only a frame that actually carried our quads counts as "appended"; a
                     // mono-only rebuild is tallied by g_mono_patched instead.
                     if (n > 0) g_layers_appended.fetch_add(1, std::memory_order_relaxed);
+                    if (fade_idx >= 0) {
+                        g_fade_strikes = 0;
+                        g_fade_frames.fetch_add(1, std::memory_order_relaxed);
+                    }
                 } else if (result == XR_ERROR_LAYER_INVALID
                         || result == XR_ERROR_LAYER_LIMIT_EXCEEDED
-                        || result == XR_ERROR_SWAPCHAIN_RECT_INVALID) {
+                        || result == XR_ERROR_SWAPCHAIN_RECT_INVALID
+                        // The other answers a runtime may give to the fade's four quads themselves.
+                        || (fade_idx >= 0 && (result == XR_ERROR_VALIDATION_FAILURE
+                                           || result == XR_ERROR_POSE_INVALID))) {
                     // FAIL OPEN, BUT ONLY FOR FAILURES THAT ARE OURS. Retry with the application's
                     // original list rather than dropping the player's frame: a missing overlay is
                     // cosmetic, a dropped frame in VR is nausea.
                     g_runtime_rejects.fetch_add(1, std::memory_order_relaxed);
+                    fade_refused = fade_idx >= 0;
                     handled = false;
                 } else {
                     // NOT OURS -- return it to the application untouched. The plugin-side hook had
@@ -1055,6 +1160,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
                     // next one. Resubmitting cannot fix a time, a call order, or a lost session.
                     g_passthrough_rejects.fetch_add(1, std::memory_order_relaxed);
                     handled = true;
+                    // Not retried, but a runtime that fails on the four quads this way would do so on every frame
+                    // they are in. (A stale time or a lost session says nothing about them.)
+                    if (fade_idx >= 0 && result == XR_ERROR_RUNTIME_FAILURE) fade_strike(result);
                 }
             }
         }
@@ -1062,7 +1170,11 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
 
     g_cb_inflight.fetch_sub(1, std::memory_order_release);
 
-    if (!handled) result = next(session, info);
+    if (!handled) {
+        const XrResult refused = result;
+        result = next(session, info);
+        if (fade_refused && XR_SUCCEEDED(result)) fade_strike(refused);
+    }
     // Every release counted from here on belongs to the NEXT submit (swapchain_info). Same thread as the
     // application's copies, which come after this returns.
     g_release_mark.store(g_release_count.load(std::memory_order_relaxed), std::memory_order_relaxed);
@@ -1329,6 +1441,9 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrDestroyInstance(XrInstance instance) {
         for (HandSpaceSlot& s : g_hand_spaces) s.handle.store(0, std::memory_order_release);
         for (PoseActionSlot& s : g_pose_actions) s.handle.store(0, std::memory_order_release);
         for (std::atomic<uint64_t>& s : g_view_spaces) s.store(0, std::memory_order_release);
+        g_fade_arm.store(0, std::memory_order_relaxed);
+        g_fade_off.store(0, std::memory_order_relaxed);   // the next instance may be on another runtime
+        g_fade_strikes = 0;
     }
     logf("instance destroyed (%p) -- frames_seen=%llu layers_appended=%llu mono_patched=%llu",
          (void*)instance,
@@ -1596,7 +1711,7 @@ XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
     _snprintf_s(g_status_line, sizeof(g_status_line), _TRUNCATE,
                 "%s | gate=%s | instance=%p session=%p next_end_frame=%p | frames=%llu "
                 "appended=%llu refused=%llu rejects=%llu passthrough=%llu | cb=%s | mono=%d patched=%llu "
-                "frameflips=%llu | swapchains=%u untracked=%llu releases=%llu",
+                "frameflips=%llu | fade=%s frames=%llu skipped=%llu | swapchains=%u untracked=%llu releases=%llu",
                 g_build_stamp, g_gate_reason,
                 (void*)g_instance.load(), (void*)g_session.load(),
                 (void*)g_next_end_frame.load(),
@@ -1609,6 +1724,9 @@ XRAPI_ATTR const char* XRAPI_CALL api_status(void) {
                 g_projection_mono.load(std::memory_order_relaxed),
                 (unsigned long long)g_mono_patched.load(std::memory_order_relaxed),
                 (unsigned long long)g_frame_mode_flips.load(std::memory_order_relaxed),
+                g_fade_off.load(std::memory_order_relaxed) != 0 ? "refused" : (g_fade_arm.load(std::memory_order_relaxed) > 0 ? "armed" : "idle"),
+                (unsigned long long)g_fade_frames.load(std::memory_order_relaxed),
+                (unsigned long long)g_fade_skipped.load(std::memory_order_relaxed),
                 tracked, (unsigned long long)g_swapchains_untracked.load(std::memory_order_relaxed),
                 (unsigned long long)g_release_count.load(std::memory_order_relaxed));
     return g_status_line;
@@ -1686,6 +1804,17 @@ XRAPI_ATTR int XRAPI_CALL api_set_mono_stay(int on) {
     return 1;
 }
 
+XRAPI_ATTR int XRAPI_CALL api_set_view_fade(int arm_frames, int sample, float lap_m) {
+    if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
+    if (g_fade_off.load(std::memory_order_relaxed) != 0) return -1;
+    // Bounds and a lap that is not a number are the geometry's to settle (build_frame).
+    g_fade_sample.store((sample < 0 || sample > 3) ? 0 : sample, std::memory_order_relaxed);
+    g_fade_lap.store(lap_m, std::memory_order_relaxed);
+    g_fade_arm.store(arm_frames < 0 ? 0 : (arm_frames > HALOVR_VIEW_FADE_FRAMES ? HALOVR_VIEW_FADE_FRAMES : arm_frames),
+                     std::memory_order_relaxed);
+    return 1;
+}
+
 XRAPI_ATTR int XRAPI_CALL api_swapchain_info(XrSwapchain swapchain, uint32_t* width, uint32_t* height,
                                              uint64_t* seq, uint64_t* mark) {
     if (g_enabled.load(std::memory_order_acquire) != 1) return 0;
@@ -1730,6 +1859,7 @@ const HaloVrLayerApi g_api = {
     api_issue_flags,           // sixth append; same discipline
     api_set_vd_fix_drop,       // seventh append; same discipline
     api_set_mono_stay,         // eighth append; same discipline
+    api_set_view_fade,         // ninth append; same discipline
 };
 
 }   // namespace

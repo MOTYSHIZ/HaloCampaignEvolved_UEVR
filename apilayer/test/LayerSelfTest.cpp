@@ -37,6 +37,8 @@
 #include <windows.h>
 
 #include "../../src/XrLayerAbi.h"
+#include "../src/FadeFrame.hpp"
+#include "../../src/features/viewfade/ViewFadeGate.hpp"
 #include "thirdparty/openxr/loader_interfaces.h"
 
 #include <cmath>
@@ -642,6 +644,245 @@ int main(int argc, char** argv) {
               "stay: with no cutscene mode the frame arrives unchanged");
         api->set_mono_stay(0);
         ((PFN_xrDestroySpace)f_dsp)(stage);
+    }
+
+    // (i) BLACK SCREENS AND FADES OVER THE WHOLE VIEW: when the four quads may be asked for (the gate, plain
+    // arithmetic), where they go (the geometry), and what the layer does with them.
+    {
+        using halo::ViewFadeCause;
+        using halo::ViewFadeGate;
+        using halo::ViewFadeInputs;
+        using halo::ViewFadeLoad;
+        auto at = [](ViewFadeInputs in, long long now) { in.now_ms = now; return ViewFadeGate{}.step(in); };
+        ViewFadeInputs play;
+        play.ready = true; play.after_ms = 10000; play.beat_ms = 5000;
+
+        { ViewFadeInputs in;
+          check(at(in, 50000).cause == ViewFadeCause::None, "gate: no heartbeat yet = off");
+          in.beat_ms = 1000;
+          check(at(in, 50000).cause == ViewFadeCause::None, "gate: a stall before the game has a player = off"); }
+        { ViewFadeInputs in = play;
+          check(at(in, 5000).cause == ViewFadeCause::None && at(in, 5100).cause == ViewFadeCause::None,
+                "gate: up to 100 ms without a tick in play = off");
+          const auto a = at(in, 5101);
+          check(a.cause == ViewFadeCause::Stall && !a.hide_world_quads, "gate: past 100 ms = on, our own quads stay");
+          check(at(in, 5251).hide_world_quads, "gate: past 250 ms our world quads go");
+          in.fade = true;
+          check(at(in, 5000).cause == ViewFadeCause::Fade, "gate: the game's fade value = on");
+          in.menu = true;
+          check(at(in, 5250).cause == ViewFadeCause::None, "gate: ...not with a menu open");
+          check(at(in, 5251).cause == ViewFadeCause::Stall, "gate: with a menu open a stall counts from 250 ms");
+          in.menu = false; in.frontend = true;
+          check(at(in, 5500).cause == ViewFadeCause::None && at(in, 5501).cause == ViewFadeCause::Stall,
+                "gate: at the main menu from 500 ms");
+          in.cutscene = true;
+          const auto b = at(in, 9000);
+          check(b.cause == ViewFadeCause::None && !b.hide_world_quads, "gate: a flat cutscene = off, whatever else");
+          in.forced = true;
+          check(at(in, 9000).cause == ViewFadeCause::Forced, "gate: forced = on"); }
+        { ViewFadeInputs in = play;
+          in.load_ms = 5000;
+          check(at(in, 5000).cause == ViewFadeCause::AfterStall, "gate: after a load = on");
+          in.beat_ms = 14999;
+          check(at(in, 14999).cause == ViewFadeCause::AfterStall, "gate: ...for the time set");
+          in.beat_ms = 15000;
+          check(at(in, 15000).cause == ViewFadeCause::None, "gate: ...and not longer");
+          in.beat_ms = 6000; in.menu = true;
+          check(at(in, 6000).cause == ViewFadeCause::None, "gate: a menu opened after a load = off"); }
+        { ViewFadeInputs in = play;   // the tail: here with a tick on every frame
+          auto run = [&in](ViewFadeGate& g, long long now) { in.now_ms = in.beat_ms = now; return g.step(in).cause; };
+          ViewFadeGate g;
+          in.fade = true;  run(g, 6000);
+          in.fade = false;
+          check(run(g, 6010) == ViewFadeCause::Fade && run(g, 6499) == ViewFadeCause::Fade, "tail: stays on when the fade ends");
+          check(run(g, 6500) == ViewFadeCause::None && run(g, 6510) == ViewFadeCause::None,
+                "tail: for half a second, however many frames it was on in");
+          in.fade = true;  run(g, 7000);
+          in.fade = false; in.menu = true;
+          check(run(g, 7010) == ViewFadeCause::None, "tail: a menu opened ends it");
+          in.menu = false;
+          check(run(g, 7020) == ViewFadeCause::None, "tail: ...for good");
+          in.load_ms = 8000; in.after_ms = 1000; run(g, 8990);
+          in.load_ms = 0;
+          check(run(g, 9000) == ViewFadeCause::AfterStall && run(g, 9490) == ViewFadeCause::None, "tail: after a load's time too");
+          in.now_ms = 9690; in.beat_ms = 9490;
+          check(g.step(in).cause == ViewFadeCause::Stall && run(g, 9700) == ViewFadeCause::None, "tail: none after a hitch");
+          in.now_ms = 9960; in.beat_ms = 9700;
+          check(g.step(in).cause == ViewFadeCause::Stall && run(g, 9970) == ViewFadeCause::Stall, "tail: after a real stop, on");
+          in.forced = true;  run(g, 11000);
+          in.forced = false;
+          check(run(g, 11010) == ViewFadeCause::None, "tail: none after viewfadegate=0"); }
+        { ViewFadeLoad l;
+          l.ran(2000, 999);
+          check(l.ended() == 0, "load: a stall under a second is not one");
+          l.ran(5000, 3000);
+          check(l.ended() == 5000, "load: a longer one is");
+          for (long long t = 5200; t < 15000; t += 200) l.ran(t, 200);
+          check(l.ended() == 5000, "load: hitches after it do not extend its time");
+          l.ran(9000, 1000);
+          check(l.ended() == 9000, "load: a second load does");
+          l.fade(0.f);
+          check(l.ended() == 9000, "load: no fade seen = its time stands");
+          l.fade(1.f); l.fade(0.f);
+          check(l.ended() == 9000, "load: a value held at 1 and then dropped is not a fade that ran");
+          l.fade(1.f); l.fade(0.6f); l.fade(0.01f);
+          check(l.ended() == 9000, "load: a fade still running keeps it");
+          l.fade(0.f);
+          check(l.ended() == 0, "load: a fade that has run out ends it");
+          l.ran(30000, 2000);
+          l.fade(0.f);
+          check(l.ended() == 30000, "load: the next load starts over"); }
+
+        auto near_f = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+        XrCompositionLayerProjectionView scene_views[2];
+        for (XrCompositionLayerProjectionView& v : scene_views) {
+            v = XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+            v.subImage.imageRect.extent = {1800, 1900};
+        }
+        XrCompositionLayerProjection scene{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        scene.viewCount = 2;
+        scene.views     = scene_views;
+        XrCompositionLayerQuad ui{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        ui.layerFlags    = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        ui.space         = (XrSpace)(uintptr_t)0x51;
+        ui.eyeVisibility = XR_EYE_VISIBILITY_LEFT;
+        ui.subImage.swapchain        = (XrSwapchain)(uintptr_t)0x52;
+        ui.subImage.imageRect.extent = {1920, 1080};
+        ui.pose.orientation = {0.f, 0.f, 0.f, 1.f};
+        ui.pose.position    = {0.f, 1.5f, -2.f};
+        ui.size             = {3.2f, 1.8f};
+
+        XrCompositionLayerQuad q[4];
+        const float laps[] = { 0.005f, 0.f };
+        for (const float lap : laps) {
+            check(halovr_fade::build_frame(ui, 0, lap, q), "fade frame: built from a UI quad");
+            check(near_f(q[0].pose.position.x + q[0].size.width / 2, -1.6f + lap) &&
+                  near_f(q[1].pose.position.x - q[1].size.width / 2,  1.6f - lap) &&
+                  near_f(q[2].pose.position.y - q[2].size.height / 2, 1.5f + 0.9f - lap) &&
+                  near_f(q[3].pose.position.y + q[3].size.height / 2, 1.5f - 0.9f + lap),
+                  "fade frame: every side reaches the lap under the picture's rim (0 = its edge), no further");
+            check(q[0].size.height > 2.f * halovr_fade::kFar && near_f(q[2].size.width, 3.2f - 2.f * lap) &&
+                  near_f(q[0].pose.position.x + q[0].size.width / 2, q[2].pose.position.x - q[2].size.width / 2) &&
+                  near_f(q[1].pose.position.x - q[1].size.width / 2, q[3].pose.position.x + q[3].size.width / 2) &&
+                  near_f(q[0].pose.position.z, -2.f) && near_f(q[2].pose.position.z, -2.f),
+                  "fade frame: the sides cover the corners, the top and bottom meet them without overlapping, all in one plane");
+        }
+        bool cloned = true;
+        for (const XrCompositionLayerQuad& e : q) {
+            cloned = cloned && e.next == nullptr && e.space == ui.space && e.layerFlags == ui.layerFlags &&
+                     e.eyeVisibility == XR_EYE_VISIBILITY_BOTH && e.subImage.swapchain == ui.subImage.swapchain &&
+                     e.subImage.imageRect.offset.x == 2 && e.subImage.imageRect.offset.y == 538 &&
+                     e.subImage.imageRect.extent.width == 4 && e.subImage.imageRect.extent.height == 4;
+        }
+        check(cloned, "fade frame: the picture's own space, blending and image, both eyes, the left edge's middle");
+        XrCompositionLayerQuad turned = ui;
+        const float s45 = std::sqrt(0.5f);
+        turned.pose.orientation = {0.f, s45, 0.f, s45};   // 90 degrees left: the picture's right is world -z
+        halovr_fade::build_frame(turned, 0, 0.005f, q);
+        check(near_f(q[1].pose.position.x, 0.f) && near_f(q[1].pose.position.z, -2.f - (1.6f + 30.f - 0.005f)) &&
+              near_f(q[2].pose.position.y, 1.5f + 0.9f + 30.f - 0.005f),
+              "fade frame: turns with the picture");
+        XrRect2Di r{};
+        const XrRect2Di part{{100, 50}, {200, 100}}, tiny{{7, 9}, {3, 2}}, none{{0, 0}, {0, 100}};
+        check(halovr_fade::sample_rect(part, 1, &r) && r.offset.x == 294 && r.offset.y == 98 &&
+              halovr_fade::sample_rect(part, 2, &r) && r.offset.x == 198 && r.offset.y == 52 &&
+              halovr_fade::sample_rect(part, 3, &r) && r.offset.x == 198 && r.offset.y == 144,
+              "fade frame: right, top and bottom samples, inside a picture that is part of its image");
+        check(halovr_fade::sample_rect(tiny, 0, &r) && r.offset.x == 7 && r.offset.y == 9 &&
+              r.extent.width == 3 && r.extent.height == 2 && !halovr_fade::sample_rect(none, 0, &r),
+              "fade frame: a tiny picture is sampled whole, an empty one not at all");
+        XrCompositionLayerQuad bad = ui;
+        bad.size.width = 0.f;
+        check(!halovr_fade::build_frame(bad, 0, 0.005f, q), "fade frame: a picture without a size builds nothing");
+        bad = ui; bad.pose.position.x = NAN;
+        check(!halovr_fade::build_frame(bad, 0, 0.005f, q), "fade frame: a pose that is not a number builds nothing");
+        check(halovr_fade::build_frame(ui, 0, NAN, q) && near_f(q[1].pose.position.x - q[1].size.width / 2, 1.6f),
+              "fade frame: a lap that is not a number is none");
+
+        // THE LAYER.
+        XrCompositionLayerQuad menu_quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        XrCompositionLayerCylinderKHR cyl{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+        const auto* sc = (const XrCompositionLayerBaseHeader*)&scene;
+        const auto* ub = (const XrCompositionLayerBaseHeader*)&ui;
+        const auto* mb = (const XrCompositionLayerBaseHeader*)&menu_quad;
+        const auto* cb = (const XrCompositionLayerBaseHeader*)&cyl;
+        const XrCompositionLayerBaseHeader* usual[3]    = { sc, ub, mb };
+        const XrCompositionLayerBaseHeader* curved[3]   = { sc, cb, mb };
+        const XrCompositionLayerBaseHeader* no_scene[1] = { ub };
+        const XrCompositionLayerBaseHeader* no_ui[1]    = { sc };
+        auto submit = [&](const XrCompositionLayerBaseHeader** list, uint32_t n) {
+            stub::end_frame_calls = 0;
+            XrFrameEndInfo f = make_frame(list, n);
+            return layer_end_frame(session, &f);
+        };
+        auto untouched = [&](const XrCompositionLayerBaseHeader** list, uint32_t n) {
+            if (stub::last_layer_count != n) return false;
+            for (uint32_t i = 0; i < n; ++i) if (stub::last_layers[i] != list[i]) return false;
+            return true;
+        };
+        stub::reset();
+        submit(usual, 3);
+        check(untouched(usual, 3), "fade: never armed = the frame arrives unchanged");
+        check(api->set_view_fade(99, 0, 0.f) == 1, "set_view_fade is accepted");
+        submit(usual, 3);
+        check(stub::last_layer_count == 7 && stub::last_layers[0] == sc && stub::last_layers[5] == ub &&
+              stub::last_layers[6] == mb, "fade: four quads between the scene and the 2D layer, the rest in order");
+        check(stub::last_quads[0].size.width == halovr_fade::kFar && stub::last_quads[3].size.height == halovr_fade::kFar &&
+              stub::last_quads[0].subImage.swapchain == ui.subImage.swapchain,
+              "fade: ...and they are the 2D layer's");
+        submit(usual, 3);
+        submit(usual, 3);
+        check(stub::last_layer_count == 7, "fade: armed for three frames at most: the third has it");
+        submit(usual, 3);
+        check(untouched(usual, 3), "fade: ...and the fourth does not, with nobody disarming it");
+        api->set_view_fade(3, 0, 0.f);
+        api->set_view_fade(0, 0, 0.f);
+        submit(usual, 3);
+        check(untouched(usual, 3), "fade: 0 disarms at once");
+
+        api->set_view_fade(3, 0, 0.f);
+        submit(curved, 3);
+        check(untouched(curved, 3), "fade: a 2D layer on a cylinder is left alone, and the menu's quad is not mistaken for it");
+        submit(no_scene, 1);
+        check(untouched(no_scene, 1), "fade: a frame without a scene is left alone");
+        submit(no_ui, 1);
+        check(untouched(no_ui, 1), "fade: a frame without a 2D layer is left alone");
+        api->set_projection_mono(4);
+        api->set_view_fade(3, 0, 0.f);
+        submit(usual, 3);
+        bool far_quad = false;
+        for (uint32_t i = 0; i < stub::last_quad_count; ++i) far_quad = far_quad || stub::last_quads[i].size.width == halovr_fade::kFar;
+        check(!far_quad, "fade: not in a flat cutscene mode");
+        api->set_projection_mono(0);
+
+        const XrCompositionLayerBaseHeader* full[62];
+        for (const XrCompositionLayerBaseHeader*& p : full) p = ub;
+        full[0] = sc;
+        api->set_view_fade(3, 0, 0.f);
+        submit(full, 62);
+        check(untouched(full, 62), "fade: a frame without room for four more is left alone");
+
+        // Refused by the runtime: the frame goes out as the application's own, and three in a row end it.
+        const XrResult refusals[] = { XR_ERROR_VALIDATION_FAILURE, XR_ERROR_POSE_INVALID };
+        for (const XrResult refusal : refusals) {
+            api->set_view_fade(3, 0, 0.f);
+            stub::next_end_frame_result = refusal;
+            check(submit(usual, 3) == XR_SUCCESS && stub::end_frame_calls == 2 && untouched(usual, 3),
+                  "fade: a refused frame is sent again as the application's own");
+        }
+        api->set_view_fade(3, 0, 0.f);
+        submit(usual, 3);
+        check(stub::last_layer_count == 7, "fade: two refusals do not end it, and a good frame clears them");
+        for (int i = 0; i < 3; ++i) {
+            check(api->set_view_fade(3, 0, 0.f) == 1, "fade: still accepted");
+            stub::next_end_frame_result = XR_ERROR_LAYER_INVALID;
+            submit(usual, 3);
+        }
+        check(submit(usual, 3) == XR_SUCCESS && stub::end_frame_calls == 1, "fade: (a frame without it is sent once)");
+        check(api->set_view_fade(3, 0, 0.f) == -1, "fade: three refusals in a row switch it off for the session");
+        submit(usual, 3);
+        check(untouched(usual, 3) && stub::end_frame_calls == 1, "fade: ...and frames go out unchanged, once");
+        stub::reset();
     }
 
     // (g) UEVR'S VIRTUAL DESKTOP FIX: its dummy projection (2x4 per eye, first in the list) is left out
