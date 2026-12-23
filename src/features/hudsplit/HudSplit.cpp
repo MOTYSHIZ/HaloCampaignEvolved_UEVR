@@ -8,7 +8,6 @@
 #include "XrLayerBridge.hpp"
 #include "core/Clock.hpp"
 #include "core/config/CfgRead.hpp"
-#include "core/dev/HudRowProbe.hpp"
 #include "core/host/PluginState.hpp"           // in_menu, cut2d_engaged
 #include "features/hudsplit/HudSplitGate.hpp"
 #include "features/menuscreen/MenuScreen.hpp"  // menuscreen_holding
@@ -30,7 +29,6 @@ bool hudsplit_parse_key(const char* key, const char* val, double v) {
     if (_stricmp(key, "hudsplitgate") == 0)    { g_cfg.hud_split_gate = v != 0.0; return true; }
     if (_stricmp(key, "hudsplitfill") == 0)    { g_cfg.hud_split_fill = v != 0.0; return true; }
     if (_stricmp(key, "hudsplitlog") == 0)     { g_cfg.hud_split_log = v != 0.0; return true; }
-    if (_stricmp(key, "hudrowprobe") == 0)     { g_cfg.hud_row_probe = v != 0.0; return true; }
     return false;
 }
 
@@ -144,8 +142,6 @@ void log_layer_status(long long now) {
 #endif
 
 void hudsplit_tick() {
-    hud_row_probe_poll();
-
     const bool set = g_cfg.hud_top_height != 0.0f || g_cfg.hud_bottom_height != 0.0f;
     const bool forced = !g_cfg.hud_split_gate;
     if (!set && !forced && s_until == 0) return;

@@ -5544,7 +5544,6 @@ struct Config {
     bool  hud_split_gate    = true;     // (dev) hudsplitgate: 0 = always in parts, menus and heights of 0 included; for tests
     bool  hud_split_fill    = true;     // (dev) hudsplitfill: 0 = leave the gaps beside the parts open
     bool  hud_split_log     = false;    // (dev builds) hudsplitlog: 1 = the API layer's status line every 5 s
-    bool  hud_row_probe     = false;    // (dev builds) hudrowprobe: 1 = log which rows of the 2D picture hold anything
     #include "core/config/ConfigFields.inl"   // the fork's cfg fields (core, read by features and core)
 };
 

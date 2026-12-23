@@ -28,7 +28,6 @@
 #include "core/FireInput.hpp"
 #include "core/MarkerFaces.hpp"
 #include "core/dev/CutsceneDump.hpp"
-#include "core/dev/HudRowProbe.hpp"
 #include "core/dev/SwitchTiming.hpp"
 #include "core/dev/AmmoProbe.hpp"
 #include "core/dev/DriverProbe.hpp"
@@ -882,7 +881,6 @@ void features_render_callbacks_register() {
     // Dev-only eye dump (a no-op stub in player builds): a render callback, so registered here.
     cutscene_dump_register();
     switch_timing_register();   // dev-only, a stub in player builds
-    hud_row_probe_register();   // dev-only, a stub in player builds
 }
 
 bool features_menu_command_file_absent(const char* path) {
