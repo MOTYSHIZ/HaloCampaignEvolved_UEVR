@@ -3550,11 +3550,12 @@ void vehcam_game_tick_vehicle() {
                 frac = (float)f;
             }
             // THE SIMULATION'S WALLS, where Unreal has none (core/SimTrace.hpp): the nearer of the two
-            // wins. When it stops knowing, its last pull stays a moment for the next answer.
+            // wins. When it stops knowing, its last wall stays a moment for the next answer. What stays is
+            // the distance, not a share of the offset, which would throw a longer camera outward.
             if (boom_len > 1.0) {
                 constexpr halo::WallTolerance kTol{150.0f, 60.0f, 200.0f};
                 constexpr ULONGLONG kHoldMs = 150;
-                static float s_sim_frac = 1.0f;
+                static float s_sim_at = -1.0f;   // cm from the start to the wall, < 0 = none
                 static ULONGLONG s_sim_until = 0;
                 const float unreal_frac = frac;
                 if (halo::sim_walls_only()) frac = 1.0f;
@@ -3564,12 +3565,13 @@ void vehcam_game_tick_vehicle() {
                 const halo::WallAnswer ans = halo::sim_wall_range(halo::SimRay::VehicleCam, start,
                     Vec3{(float)ox * inv, (float)oy * inv, (float)oz * inv}, (float)boom_len, kTol, &at);
                 if (ans == halo::WallAnswer::Hit) {
-                    s_sim_frac = clampf((at - col_cam.collide_margin) * inv, 0.10f, 1.0f);
+                    s_sim_at = at;
                     s_sim_until = now_ms + kHoldMs;
                 } else if (ans == halo::WallAnswer::Clear || now_ms >= s_sim_until) {
-                    s_sim_frac = 1.0f;
+                    s_sim_at = -1.0f;
                 }
-                if (s_sim_frac < frac) frac = s_sim_frac;
+                const float sim_frac = (s_sim_at < 0.0f) ? 1.0f : clampf((s_sim_at - col_cam.collide_margin) * inv, 0.10f, 1.0f);
+                if (sim_frac < frac) frac = sim_frac;
                 if (g_cfg.veh_log) {   // who pulls the camera in, when that changes
                     static int s_by = 0;
                     static ULONGLONG s_said_at = 0;
@@ -3579,7 +3581,7 @@ void vehcam_game_tick_vehicle() {
                         s_said_at = now_ms;
                         API::get()->log_info("[Halo-CampE-UEVR] VEHCAM WALL: %s -- camera at %.2f of its distance (Unreal says %.2f, "
                                              "the simulation %.2f)", by == 0 ? "clear" : by == 2 ? "held by the simulation" : "held by Unreal",
-                                             frac, unreal_frac, s_sim_frac);
+                                             frac, unreal_frac, sim_frac);
                     }
                 }
             }
