@@ -689,23 +689,25 @@ int hud_target(const XrFrameEndInfo* info) {
     return -1;
 }
 
+// Nothing to show, and no time runs until the next frame that asks: both parts start from home then.
+void hud_rest() {
+    g_hud_ramp     = {};
+    g_hud_ramp_qpc = 0;
+    g_hud_in_parts = false;
+}
+
 // Works out this frame. `others`: the layers it holds without ours here, `max_total` what the list has room for.
 void hud_plan(const XrFrameEndInfo* info, int mono, uint32_t others, uint32_t max_total, HudFrame* f) {
     enum : uint32_t { kMode = 16u, kNoRoom = 32u, kShape = 64u };
     const bool was_in_parts = g_hud_in_parts;
     g_hud_in_parts = false;
     int left = g_hud_arm.load(std::memory_order_acquire);
-    if (left <= 0 || g_hud_off.load(std::memory_order_relaxed) != 0) {
-        g_hud_ramp = {};
-        g_hud_ramp_qpc = 0;
-        return;
-    }
+    if (left <= 0 || g_hud_off.load(std::memory_order_relaxed) != 0) { hud_rest(); return; }
     // Fails only when the plugin set a new value meanwhile, and that one stands.
     g_hud_arm.compare_exchange_strong(left, left - 1, std::memory_order_relaxed);
 
     if (mono == 3 || mono == 4 || mono == 6) {
-        g_hud_ramp = {};
-        g_hud_ramp_qpc = 0;
+        hud_rest();
         hud_leave(kMode, "a cutscene mode is on");
         return;
     }
@@ -859,9 +861,11 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
     bool hud_refused  = false;   // the same for the HUD's parts
 
     // A dropped Virtual Desktop Fix layer is a reason to rebuild the list too, like mono.
-    if (info != nullptr && (cb != nullptr || mono != 0 || vd_drop_idx >= 0 ||
-                            g_fade_arm.load(std::memory_order_relaxed) > 0 ||
-                            g_hud_arm.load(std::memory_order_relaxed) > 0)) {
+    const bool rebuild = info != nullptr && (cb != nullptr || mono != 0 || vd_drop_idx >= 0 ||
+                                             g_fade_arm.load(std::memory_order_relaxed) > 0 ||
+                                             g_hud_arm.load(std::memory_order_relaxed) > 0);
+    if (!rebuild) hud_rest();
+    if (rebuild) {
         const XrCompositionLayerBaseHeader* extra[HALOVR_LAYER_MAX_EXTRA_LAYERS];
         const uint32_t n = (cb != nullptr) ? cb(session, info, extra, HALOVR_LAYER_MAX_EXTRA_LAYERS, user) : 0u;
         mono = g_projection_mono.load(std::memory_order_relaxed);
