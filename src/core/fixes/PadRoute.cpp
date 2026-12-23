@@ -80,10 +80,10 @@ void check_route() {
     HMODULE dll = GetModuleHandleA(s_dll);
     const auto lookup = dll != nullptr ? reinterpret_cast<uintptr_t>(GetProcAddress(dll, kFunction)) : 0;
     const auto now_at = reinterpret_cast<uintptr_t>(*s_slot);
-    s_route = padroute::classify(now_at, lookup, s_game, s_uevr);
+    s_route = padroute::classify(now_at, lookup, s_game, s_uevr, module_of(dll));
 
     if (s_route == Route::Reaches) {
-        API::get()->log_info("[Halo-CampE-UEVR] PAD: the game's gamepad reads go through UEVR (normal, nothing changed).");
+        API::get()->log_info("[Halo-CampE-UEVR] PAD: the game's gamepad reads go through UEVR.");
         return;
     }
     if (s_route != Route::Bypassed) return;
@@ -91,7 +91,10 @@ void check_route() {
     char from[64], to[64];
     module_name(now_at, from, sizeof(from));
     module_name(lookup, to, sizeof(to));
-    if (!write_import_slot(s_slot, reinterpret_cast<void*>(lookup))) {
+    // The game will call into that module from now on: it must not unload before the game does.
+    HMODULE pinned = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(lookup), &pinned) ||
+        !write_import_slot(s_slot, reinterpret_cast<void*>(lookup))) {
         s_write_failed = true;
         API::get()->log_info("[Halo-CampE-UEVR] PAD: the game reads the gamepad from %s, but UEVR's hook is in %s, and the "
                              "game's pointer could not be changed (error %lu). VR controller input will not work.",
@@ -116,7 +119,7 @@ void watch(uint32_t pad_calls, bool in_play) {
         s_silent = 0;
         if (repaired() && !s_said_working && arrived >= 20) {
             s_said_working = true;
-            API::get()->log_info("[Halo-CampE-UEVR] PAD: confirmed, the game's gamepad reads are arriving (%u in the last second).", arrived);
+            API::get()->log_info("[Halo-CampE-UEVR] PAD: gamepad reads are arriving (%u in the last second).", arrived);
         } else if (s_said_silent) {
             s_said_silent = false;
             API::get()->log_info("[Halo-CampE-UEVR] PAD: gamepad reads are arriving again.");
@@ -130,8 +133,8 @@ void watch(uint32_t pad_calls, bool in_play) {
     if (s_slot != nullptr) module_name(reinterpret_cast<uintptr_t>(*s_slot), at, sizeof(at));
     API::get()->log_info("[Halo-CampE-UEVR] PAD: WARNING, no gamepad read has reached this mod for %d s of play with the "
                          "controllers in use, so sticks, triggers and buttons do nothing. The game reads from %s (route %d, "
-                         "repaired %d). An overlay or another mod is the usual cause.",
-                         kSilentSeconds, at, static_cast<int>(s_route), repaired() ? 1 : 0);
+                         "repaired %d, padroute=%d).",
+                         kSilentSeconds, at, static_cast<int>(s_route), repaired() ? 1 : 0, g_cfg.pad_route);
 }
 }  // namespace
 

@@ -86,15 +86,17 @@ inline bool jumps_into(uintptr_t at, const Range& target) {
 enum class Route {
     Unread,     // the game has not read a gamepad yet: its pointer still leads to its own loader stub
     Reaches,    // the game's pointer leads to UEVR
-    Bypassed,   // the game's pointer does not lead to UEVR; the address Windows hands out does
-    Unknown,    // neither leads to UEVR (its hook is not in yet, or sits behind someone else's)
+    Bypassed,   // the game calls the DLL's own function and UEVR is not on it; the address Windows hands out has UEVR
+    Unknown,    // anything else: UEVR's hook is not in yet, or someone else's code is in the way. Never touched.
 };
 
-// `slot` = where the game's calls go, `lookup` = what GetProcAddress returns for the same function.
-inline Route classify(uintptr_t slot, uintptr_t lookup, const Range& game, const Range& uevr) {
+// `slot` = where the game's calls go, `lookup` = what GetProcAddress returns for the same function, `xinput` = the DLL
+// it was looked up in. A pointer that leads outside that DLL belongs to another program's hook, which may well call on
+// into UEVR, so it is never Bypassed.
+inline Route classify(uintptr_t slot, uintptr_t lookup, const Range& game, const Range& uevr, const Range& xinput) {
     if (slot == 0 || game.has(slot)) return Route::Unread;
     if (jumps_into(slot, uevr)) return Route::Reaches;
-    if (lookup != 0 && lookup != slot && jumps_into(lookup, uevr)) return Route::Bypassed;
+    if (xinput.has(slot) && lookup != 0 && lookup != slot && jumps_into(lookup, uevr)) return Route::Bypassed;
     return Route::Unknown;
 }
 

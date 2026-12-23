@@ -7,7 +7,8 @@
 //
 // The repair is to point the game's own import at the address UEVR hooked, which is what the game would hold had it
 // looked the function up later. No hook of ours is added, so each read still passes through UEVR exactly once, and
-// other programs' reads are untouched. Only the pointer's value changes; it stays valid if this plugin unloads.
+// other programs' reads are untouched. Only the pointer's value changes, and the module it then names is kept loaded, so
+// it stays valid if this plugin unloads. Runs whatever the mod's own switches say: it repairs UEVR's input, not ours.
 
 #include <cstdint>
 
