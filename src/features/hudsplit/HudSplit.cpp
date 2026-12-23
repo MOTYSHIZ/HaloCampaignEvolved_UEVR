@@ -67,12 +67,39 @@ const char* state_text(HudSplitState s) {
     }
 }
 
+// ---- game thread only
+long long s_until = 0;                       // ask until then; 0 = nothing to ask for
+int       s_said = (int)HudSplitState::Off;  // the state last logged, and the one seen since s_seen_at
+int       s_seen = (int)HudSplitState::Off;
+long long s_seen_at = 0, s_wanted_at = 0;
+
+// Nothing more to ask for. The log starts over from one piece, so the next state is said whatever came before.
+void stop() {
+    s_on.store(false, std::memory_order_release);
+    s_until = 0;
+    s_said = s_seen = (int)HudSplitState::Off;
+    s_seen_at = s_wanted_at = 0;
+}
+
+// UEVR's "Enable GUI". Without it UEVR submits no quad for the HUD, and its own menu's would be taken for it. Read
+// every two seconds; a UEVR that does not answer counts as on.
+bool uevr_shows_hud(long long now) {
+    static long long s_next = 0;
+    static bool      s_shows = true;
+    if (now < s_next) return s_shows;
+    s_next = now + 2000;
+    auto* p = API::get()->param();
+    if (p == nullptr || p->vr == nullptr || p->vr->get_mod_value == nullptr) return s_shows;
+    char v[16] = {};
+    p->vr->get_mod_value("VR_EnableGUI", v, sizeof(v));
+    s_shows = _strnicmp(v, "false", 5) != 0;
+    return s_shows;
+}
+
 // One line per state that lasts, so a hitch says nothing.
 void log_changes(long long now) {
-    static int       s_answer_said = -1;
-    static int       s_said = (int)HudSplitState::Off, s_seen = (int)HudSplitState::Off;
-    static long long s_seen_at = 0, s_wanted_at = 0;
-    static bool      s_said_nobody = false;
+    static int  s_answer_said = -1;
+    static bool s_said_nobody = false;
 
     const int answer = s_answer.load(std::memory_order_relaxed);
     if (answer != s_answer_said) {
@@ -119,16 +146,22 @@ void log_layer_status(long long now) {
 void hudsplit_tick() {
     hud_row_probe_poll();
 
-    static long long s_until = 0;            // wanted until then
     const bool set = g_cfg.hud_top_height != 0.0f || g_cfg.hud_bottom_height != 0.0f;
     const bool forced = !g_cfg.hud_split_gate;
     if (!set && !forced && s_until == 0) return;
 
     const long long now = clock::now_ms();
+    static bool s_said_no_gui = false;
+    if (!uevr_shows_hud(now)) {
+        stop();
+        if (!s_said_no_gui) API::get()->log_info("%s in one piece: UEVR's own \"Enable GUI\" is off, so it shows no HUD", kTag);
+        s_said_no_gui = true;
+        return;
+    }
+    s_said_no_gui = false;
     if (set || forced) s_until = now + kSettleMs;
     else if (now >= s_until) {
-        s_until = 0;
-        s_on.store(false, std::memory_order_release);
+        stop();
         API::get()->log_info("%s %s", kTag, state_text(HudSplitState::Off));
         return;
     }
@@ -151,7 +184,7 @@ bool hudsplit_enabled() { CFG_HOOK_READ; return g_cfg.hud_top_height != 0.0f || 
 
 } // namespace
 
-uint32_t hudsplit_submit(bool fade, bool keep_places) {
+uint32_t hudsplit_submit(bool covered, bool keep_places) {
     static bool s_asked = false;
     if (!s_on.load(std::memory_order_acquire)) {
         if (s_asked) {
@@ -170,11 +203,12 @@ uint32_t hudsplit_submit(bool fade, bool keep_places) {
     in.frontend = s_frontend.load(std::memory_order_relaxed);
     in.menu     = host::g_plugin_state.in_menu->load(std::memory_order_relaxed);
     in.cutscene = host::g_plugin_state.cut2d_engaged->load(std::memory_order_relaxed);
-    in.fade     = fade;
+    in.covered  = covered;
     const HudSplitState state = hudsplit_state(in);
 
     int flags = 0;
     if (hudsplit_shows(state)) flags |= HALOVR_HUD_SPLIT_SHOW;
+    if (hudsplit_whole(state)) flags |= HALOVR_HUD_SPLIT_WHOLE;
     if (keep_places) flags |= HALOVR_HUD_SPLIT_KEEP_PLACES;
     if (!s_fill.load(std::memory_order_relaxed)) flags |= HALOVR_HUD_SPLIT_NO_FILL;
     // Asked for in every state, so the layer can slide the parts home and, with keep_places, hold their places.
@@ -185,8 +219,10 @@ uint32_t hudsplit_submit(bool fade, bool keep_places) {
     s_answer.store((int)answer, std::memory_order_relaxed);
     s_state.store((int)state, std::memory_order_relaxed);
     if (!s_asked) return 0;
-    // One quad becomes up to five; with its place kept, the whole one stays in the list beside the five.
-    return keep_places ? 5u : 4u;
+    // One quad becomes up to five; with its place kept, the whole one stays in the list beside the five. Whole and
+    // without places to keep, the layer adds nothing.
+    if (keep_places) return 5u;
+    return hudsplit_whole(state) ? 0u : 4u;
 }
 
 constinit const FeatureHooks kHudSplitHooks{

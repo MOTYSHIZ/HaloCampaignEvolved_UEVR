@@ -27,6 +27,9 @@ struct ViewFadeInputs {
 struct ViewFadeAnswer {
     ViewFadeCause cause = ViewFadeCause::None;   // None = off
     bool          hide_world_quads = false;      // the game has stopped long enough that our quads hang in the air
+    // Black or a fade may be on the picture, which must then stay in one piece (hudsplit). A stall counts only once
+    // it is longer than a hitch: this is on from 100 ms, and the HUD must not blink whenever a frame is late.
+    bool covers() const { return cause != ViewFadeCause::None && (cause != ViewFadeCause::Stall || hide_world_quads); }
 };
 
 class ViewFadeGate {

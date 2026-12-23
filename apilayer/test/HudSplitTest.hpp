@@ -5,6 +5,7 @@
 
 #include "../src/HudSplit.h"
 #include "../../src/features/hudsplit/HudSplitGate.hpp"
+#include "../../src/features/viewfade/ViewFadeGate.hpp"
 
 #include <cmath>
 
@@ -136,10 +137,19 @@ template <typename Check> void hud_split_arithmetic(Check check) {
     { HudSplitInputs c = in; c.menu = true;     check(hudsplit_state(c) == HudSplitState::Menu, "hud gate: a menu = one piece"); }
     { HudSplitInputs c = in; c.frontend = true; check(hudsplit_state(c) == HudSplitState::Frontend, "hud gate: the main menu = one piece"); }
     { HudSplitInputs c = in; c.cutscene = true; check(hudsplit_state(c) == HudSplitState::Cutscene, "hud gate: a cutscene = one piece"); }
-    { HudSplitInputs c = in; c.fade = true;     check(hudsplit_state(c) == HudSplitState::Fade, "hud gate: a black screen = one piece"); }
-    { HudSplitInputs c = in; c.beat_ms = 9850;  check(hudsplit_state(c) == HudSplitState::On, "hud gate: a tick 150 ms ago is still play"); }
-    { HudSplitInputs c = in; c.beat_ms = 9849;  check(hudsplit_state(c) == HudSplitState::Stopped, "hud gate: a longer stop = one piece"); }
+    { HudSplitInputs c = in; c.covered = true;  check(hudsplit_state(c) == HudSplitState::Fade, "hud gate: a black screen = one piece"); }
+    { HudSplitInputs c = in; c.beat_ms = 9750;  check(hudsplit_state(c) == HudSplitState::On, "hud gate: a tick 250 ms ago is a hitch, still play"); }
+    { HudSplitInputs c = in; c.beat_ms = 9749;  check(hudsplit_state(c) == HudSplitState::Stopped, "hud gate: a longer stop = one piece"); }
     { HudSplitInputs c = in; c.beat_ms = 0;     check(hudsplit_state(c) == HudSplitState::Stopped, "hud gate: before the first tick = one piece"); }
+    check(halo::hudsplit_whole(HudSplitState::Fade) && halo::hudsplit_whole(HudSplitState::Stopped) &&
+          !halo::hudsplit_whole(HudSplitState::Menu) && !halo::hudsplit_whole(HudSplitState::On),
+          "hud gate: black screens and loads are whole at once, the rest slides");
+    { using halo::ViewFadeAnswer;
+      using halo::ViewFadeCause;
+      check(!ViewFadeAnswer{}.covers() && !ViewFadeAnswer{ViewFadeCause::Stall, false}.covers(),
+            "hud gate: the view fade of a hitch, and its time after one, leave the HUD alone");
+      check(ViewFadeAnswer{ViewFadeCause::Stall, true}.covers() && ViewFadeAnswer{ViewFadeCause::Fade, false}.covers() &&
+            ViewFadeAnswer{ViewFadeCause::AfterStall, false}.covers(), "hud gate: ...a real stop, a fade and a load do not"); }
     { HudSplitInputs c = in; c.wanted = false; c.menu = true; c.forced = true;
       check(hudsplit_state(c) == HudSplitState::Forced && halo::hudsplit_shows(HudSplitState::Forced) &&
             !halo::hudsplit_shows(HudSplitState::Menu), "hud gate: forced = in parts, whatever else"); }

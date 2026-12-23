@@ -717,10 +717,30 @@ int main(int argc, char** argv) {
         submit(usual, 3);
         check(untouched(usual, 3), "hud split: ...and the fourth does not, with nobody disarming it");
 
+        // The upper edge of the top part, found by its rows: its place depends on the fillers being there.
+        auto top_edge = [] {
+            for (uint32_t i = 0; i < stub::last_quad_count; ++i) {
+                const XrCompositionLayerQuad& q = stub::last_quads[i];
+                if (q.subImage.imageRect.offset.y == 0 && q.subImage.imageRect.extent.height == 670)
+                    return q.pose.position.y + q.size.height / 2;
+            }
+            return -99.f;
+        };
+        Sleep(120);
         ask(3, 0.1f, -0.1f, kShow);
         submit(usual, 3);
-        check(stub::last_quads[1].pose.position.y + stub::last_quads[1].size.height / 2 < 1.15f,
-              "hud split: a height does not jump");
+        check(near_f(top_edge(), 1.0f), "hud split: the first frame after a pause moves nothing, however long it was");
+        api->set_projection_mono(4);
+        submit(usual, 3);
+        Sleep(120);
+        api->set_projection_mono(0);
+        ask(3, 0.1f, -0.1f, kShow);
+        submit(usual, 3);
+        check(near_f(top_edge(), 1.0f), "hud split: ...nor the first after a flat cutscene");
+        Sleep(20);
+        ask(3, 0.1f, -0.1f, kShow);
+        submit(usual, 3);
+        check(top_edge() > 1.01f && top_edge() < 1.15f, "hud split: a height does not jump");
         settle(0.1f, -0.1f, kShow);
         check(stub::last_layer_count == 7 && near_f(stub::last_quads[3].pose.position.y + stub::last_quads[3].size.height / 2, 1.2f) &&
               near_f(stub::last_quads[4].pose.position.y - stub::last_quads[4].size.height / 2, -1.2f),
@@ -760,14 +780,32 @@ int main(int argc, char** argv) {
         check(stub::last_quad_count == 2 && stub::last_layers[0] == ub, "hud split: not in a flat cutscene mode");
         api->set_projection_mono(0);
 
-        // The view fade needs the picture whole.
+        // The view fade comes with every hitch; the caller says when the picture must be whole for it.
+        constexpr int kWhole = HALOVR_HUD_SPLIT_WHOLE;
         settle(0.1f, -0.1f, kShow);
-        api->set_view_fade(3, 0, 0.005f);
+        api->set_view_fade(3, 0, 0.f);
         ask(3, 0.1f, -0.1f, kShow);
         submit(usual, 3);
-        check(stub::last_layer_count == 7 && stub::last_layers[5] == ub && stub::last_quads[0].size.width == halovr_fade::kFar,
-              "hud split: a frame of the view fade shows the picture whole, at once");
+        check(stub::last_layer_count == 11 && stub::last_layers[10] == mb && stub::last_quads[0].size.width == halovr_fade::kFar &&
+              stub::last_quads[4].subImage.imageRect.extent.height == 896,
+              "hud split: the view fade of a hitch goes under the parts, which stay");
+        ask(3, 0.1f, -0.1f, kWhole);
+        submit(usual, 3);
+        check(stub::last_layer_count == 7 && stub::last_layers[5] == ub, "hud split: under a black screen the picture is whole, at once");
         api->set_view_fade(0, 0, 0.f);
+        ask(3, 0.1f, -0.1f, kShow);
+        submit(usual, 3);
+        check(stub::last_layer_count == 7 && near_f(top_edge(), 1.2f), "hud split: ...and afterwards the heights are back at once");
+        ask(3, 0.1f, -0.1f, kWhole);
+        submit(usual, 3);
+        ask(3, 0.1f, -0.1f, 0);
+        submit(usual, 3);
+        check(untouched(usual, 3), "hud split: ...but a menu that follows shows no parts sliding home");
+        settle(0.1f, -0.1f, kShow | kKeep);
+        ask(3, 0.1f, -0.1f, kWhole | kKeep);
+        submit(usual, 3);
+        check(stub::last_layer_count == 8 && stub::last_layers[6] == ub && is_parked(stub::last_quads[0]) && is_parked(stub::last_quads[4]),
+              "hud split, places kept: whole under a black screen, with the parts parked in their places");
 
         ask(3, 0.1f, -0.1f, kShow | kKeep);
         submit(curved, 3);

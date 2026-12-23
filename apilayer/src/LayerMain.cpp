@@ -219,7 +219,8 @@ int                   g_hud_strikes = 0;       // submit thread only, like the r
 uint32_t              g_hud_said = 0;          // one bit per skip reason already logged
 bool                  g_hud_said_first = false;
 halovr_hud::HudRamp   g_hud_ramp;
-int64_t               g_hud_ramp_qpc = 0;
+int64_t               g_hud_ramp_qpc = 0;      // when it was last stepped; 0 = a pause since, so no time has passed
+bool                  g_hud_in_parts = false;  // the last frame showed the parts
 std::atomic<uint64_t> g_batch_refused{0};   // callback returned more than it was offered
 std::atomic<uint64_t> g_runtime_rejects{0}; // runtime refused the frame WITH our layers in it
 std::atomic<uint64_t> g_passthrough_rejects{0}; // refused for a reason that is NOT ours; returned as-is
@@ -688,22 +689,29 @@ int hud_target(const XrFrameEndInfo* info) {
     return -1;
 }
 
-// Works out this frame. `fade`: the four quads of the view fade are in it. `others`: the layers it holds without
-// ours here, `max_total` what the list has room for.
-void hud_plan(const XrFrameEndInfo* info, int mono, bool fade, uint32_t others, uint32_t max_total, HudFrame* f) {
+// Works out this frame. `others`: the layers it holds without ours here, `max_total` what the list has room for.
+void hud_plan(const XrFrameEndInfo* info, int mono, uint32_t others, uint32_t max_total, HudFrame* f) {
     enum : uint32_t { kMode = 16u, kNoRoom = 32u, kShape = 64u };
+    const bool was_in_parts = g_hud_in_parts;
+    g_hud_in_parts = false;
     int left = g_hud_arm.load(std::memory_order_acquire);
-    if (left <= 0 || g_hud_off.load(std::memory_order_relaxed) != 0) { g_hud_ramp = {}; return; }
+    if (left <= 0 || g_hud_off.load(std::memory_order_relaxed) != 0) {
+        g_hud_ramp = {};
+        g_hud_ramp_qpc = 0;
+        return;
+    }
     // Fails only when the plugin set a new value meanwhile, and that one stands.
     g_hud_arm.compare_exchange_strong(left, left - 1, std::memory_order_relaxed);
 
     if (mono == 3 || mono == 4 || mono == 6) {
         g_hud_ramp = {};
+        g_hud_ramp_qpc = 0;
         hud_leave(kMode, "a cutscene mode is on");
         return;
     }
-    const int  flags     = g_hud_flags.load(std::memory_order_relaxed);
-    const bool aim_frame = mono == 7;   // the application's layers are dropped and the HUD is on the frame, whole
+    const int  flags = g_hud_flags.load(std::memory_order_relaxed);
+    // Mode 7, the Aim Frame: the application's layers are dropped and the HUD is on the frame, whole.
+    const bool whole = mono == 7 || (flags & HALOVR_HUD_SPLIT_WHOLE) != 0;
     f->keep = (flags & HALOVR_HUD_SPLIT_KEEP_PLACES) != 0;
 
     LARGE_INTEGER now{}, freq{};
@@ -712,11 +720,12 @@ void hud_plan(const XrFrameEndInfo* info, int mono, bool fade, uint32_t others, 
     const float dt = g_hud_ramp_qpc != 0 ? (float)((double)(now.QuadPart - g_hud_ramp_qpc) / (double)freq.QuadPart) : 0.f;
     g_hud_ramp_qpc = now.QuadPart;
     const bool show = (flags & HALOVR_HUD_SPLIT_SHOW) != 0;
-    // The heights wait while the Aim Frame is up, so the HUD is back where it was when the zoom ends.
-    if (fade) g_hud_ramp = {};
-    else if (!aim_frame) g_hud_ramp.step(show ? g_hud_top.load(std::memory_order_relaxed) : 0.f,
-                                         show ? g_hud_bottom.load(std::memory_order_relaxed) : 0.f, dt);
-    const bool parts = !fade && !aim_frame && (show || !g_hud_ramp.flat());
+    // The heights wait while the picture is whole, so the HUD is back where it was when a zoom or a fade ends. When
+    // a menu follows instead, there are no parts on screen to slide home.
+    if (!whole && !show && !was_in_parts) g_hud_ramp = {};
+    else if (!whole) g_hud_ramp.step(show ? g_hud_top.load(std::memory_order_relaxed) : 0.f,
+                                     show ? g_hud_bottom.load(std::memory_order_relaxed) : 0.f, dt);
+    const bool parts = !whole && (show || !g_hud_ramp.flat());
     if (!parts && !f->keep) return;
 
     const int idx = hud_target(info);
@@ -737,6 +746,7 @@ void hud_plan(const XrFrameEndInfo* info, int mono, bool fade, uint32_t others, 
         for (XrCompositionLayerQuad& q : f->quad) halovr_hud::park(&q);
         return;
     }
+    g_hud_in_parts = true;
     f->shown = shown;
     f->whole = ui;
     halovr_hud::park(&f->whole);
@@ -881,7 +891,7 @@ XRAPI_ATTR XrResult XRAPI_CALL layer_xrEndFrame(XrSession session, const XrFrame
         // size are copied from it here at xrEndFrame. The game tick supplies two heights and nothing else.
         HudFrame hud;
         if (n <= HALOVR_LAYER_MAX_EXTRA_LAYERS && info->layerCount <= kMaxTotal) {
-            hud_plan(info, mono, fade_idx >= 0, info->layerCount + n + (fade_idx >= 0 ? halovr_fade::kQuads : 0u),
+            hud_plan(info, mono, info->layerCount + n + (fade_idx >= 0 ? halovr_fade::kQuads : 0u),
                      kMaxTotal, &hud);
         }
 

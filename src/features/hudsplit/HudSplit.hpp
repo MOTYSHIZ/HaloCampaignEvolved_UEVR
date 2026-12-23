@@ -23,10 +23,10 @@ extern const FeatureHooks kHudSplitHooks;
 
 bool hudsplit_parse_key(const char* key, const char* val, double v);
 
-// XR SUBMIT THREAD, once per submitted frame, before our own layers are built. `fade`: the frame round the
-// game's black screens is in this frame. `keep_places`: every quad keeps its place in the list (SteamVR, see
-// scopeframekeepplaces). Returns how many more layers the API layer may add to this frame, which the budget for
+// XR SUBMIT THREAD, once per submitted frame, before our own layers are built. `covered`: black or a fade of the
+// game's may be on the picture (ViewFadeFrame::covers). `keep_places`: every quad keeps its place in the list
+// (SteamVR, see scopeframekeepplaces). Returns how many more layers the API layer may add to this frame, which the budget for
 // our own must leave free. One atomic load while both heights are 0.
-uint32_t hudsplit_submit(bool fade, bool keep_places);
+uint32_t hudsplit_submit(bool covered, bool keep_places);
 
 } // namespace halo

@@ -20,16 +20,17 @@ struct HudSplitInputs {
     bool      frontend = false;   // the main menu's level, or its screen still held in place
     bool      menu     = false;   // a menu of the game's is open
     bool      cutscene = false;   // a flat cutscene mode is on
-    bool      fade     = false;   // the frame round the black screens is in this frame
+    bool      covered  = false;   // black or a fade of the game's may be on the picture
 };
 
-// A heartbeat older than this is a load, or a hitch in which the HUD does not move anyway.
-constexpr long long kHudSplitStoppedMs = 150;
+// A heartbeat older than this is a load. Shorter is a hitch, and the HUD must not change for one. The same limit as
+// the view fade's (ViewFadeGate::kHideMs).
+constexpr long long kHudSplitStoppedMs = 250;
 
 inline HudSplitState hudsplit_state(const HudSplitInputs& in) {
     if (in.forced)   return HudSplitState::Forced;
     if (!in.wanted)  return HudSplitState::Off;
-    if (in.fade)     return HudSplitState::Fade;
+    if (in.covered)  return HudSplitState::Fade;
     if (in.beat_ms == 0 || in.now_ms - in.beat_ms > kHudSplitStoppedMs) return HudSplitState::Stopped;
     if (in.frontend) return HudSplitState::Frontend;
     if (in.menu)     return HudSplitState::Menu;
@@ -38,5 +39,7 @@ inline HudSplitState hudsplit_state(const HudSplitInputs& in) {
 }
 
 inline bool hudsplit_shows(HudSplitState s) { return s == HudSplitState::On || s == HudSplitState::Forced; }
+// One piece at once, and the heights as they were when it is over. The other states slide the parts home.
+inline bool hudsplit_whole(HudSplitState s) { return s == HudSplitState::Fade || s == HudSplitState::Stopped; }
 
 } // namespace halo
