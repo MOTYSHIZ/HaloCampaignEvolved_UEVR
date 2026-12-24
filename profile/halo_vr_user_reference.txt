@@ -74,13 +74,16 @@
 # How long the hand must STAY there before it counts, milliseconds. This is what stops a melee
 # swing or a magazine grab from triggering it in passing.
 #dpadheaddwell=120
-# PAUSE BY HEAD-TAP. With a controller near your head (the same radius as the d-pad shift above),
-# pressing Y opens the pause menu. It works by sending the gamepad START button, which the game
-# reads even when its window is not focused -- unlike its normal Escape key. It works everywhere but
-# the main menu: on foot, in a vehicle, while dead, during cutscenes -- and in the pause menu, where the
-# same gesture resumes. The Y press that pauses does not also switch your weapon, or your vehicle
-# camera. Set to 0 to turn it off.
-#pausehead=1
+# SCOREBOARD AT YOUR HEAD. Hold left Y with your left hand near your head (the same distance as the
+# d-pad shift above) to see the scoreboard; let go to close it. It sends the gamepad's View button. That
+# press does not also switch your weapon, or your vehicle camera. 0 = off.
+#scorehead=1
+# VOICE CHAT AT YOUR HEAD. Press left X with your left hand near your head to start talking, and again to
+# stop. The game's own voice chat setting must be on (push to talk). 0 = off.
+#voicehead=1
+# PAUSE BY HEAD-TAP. 1 = Y near your head pauses, as it did up to 0.95.2, and the scoreboard above
+# gives way to it. Works everywhere but the main menu, and the same gesture resumes.
+#pausehead=0
 # Pause with Y+B: press left Y and right B together to open the pause menu (and again to resume), as in
 # the MCC VR mod. Neither button does its usual job while the two are held together. 0 = off.
 #pausechord=1
