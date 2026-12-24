@@ -550,8 +550,8 @@ local MORE_HINTS = {
     scopefpdepth   = { t = "bool" },
     rigfast        = { t = "bool" },
     hudreservescale = { t = "slider", min = 0, max = 3 },
-    hudtopheight    = { t = "slider", min = -100, max = 100, needs = { "xrlayer" } },   -- percent of the HUD's height
-    hudbottomheight = { t = "slider", min = -100, max = 100, needs = { "xrlayer" } },
+    hudtopheight    = { t = "slider", min = -100, max = 100, int = true, needs = { "xrlayer" } },   -- percent of the HUD's height
+    hudbottomheight = { t = "slider", min = -100, max = 100, int = true, needs = { "xrlayer" } },
 }
 for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 
