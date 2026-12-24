@@ -303,7 +303,8 @@
 # The HUD's top and bottom parts apart: each part's own height, in percent of the HUD's height.
 # Positive = higher, negative = lower. Raise the top and lower the bottom to spread the HUD like a
 # helmet's visor; the crosshair and the middle stay put. 0 and 0 = one piece. Off in menus,
-# cutscenes and while zoomed in the Aim Frame. Needs xrlayer=1 (the default). -20 to 20.
+# cutscenes and while zoomed in the Aim Frame. Needs xrlayer=1 (the default). -100 to
+# 100; 100 is the whole height of the HUD, far out of sight.
 #hudtopheight=0
 #hudbottomheight=0
 

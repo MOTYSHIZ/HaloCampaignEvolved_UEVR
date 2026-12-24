@@ -287,11 +287,11 @@ typedef struct HaloVrLayerApi {
     // quad. While armed and asked to show it, the layer submits the top, the middle and the bottom rows of that
     // picture as quads of their own instead, the outer two moved along the picture's up axis, and fills the gap a
     // part leaves when it moves outwards with the rows beside it. Space, pose, size and picture are the
-    // application's own of the same frame. A height of 20% is reached in about 150 ms, in steps of at most 14%
-    // (frames 100 ms apart or more); the first frame after a pause in the asking moves nothing.
+    // application's own of the same frame. A new height is reached in about 150 ms; the first frame after a
+    // pause in the asking moves nothing.
     //   arm_frames: how many xrEndFrame calls this lasts, at most HALOVR_HUD_SPLIT_FRAMES; 0 = off now. Asked
     //   again from every end-frame callback, so a caller that stops running is disarmed within that many frames.
-    //   top, bottom: the heights, as fractions of the picture's height, + = higher. top_border, bottom_border:
+    //   top, bottom: the heights, as fractions of the picture's height, + = higher, -1 to 1. top_border, bottom_border:
     //   where the picture is cut, as fractions of its height from the top. flags: HALOVR_HUD_SPLIT_*.
     // The application's quad is passed on as it is in a frame without a scene projection, with the 2D layer on a
     // cylinder or one per eye, in the modes of set_projection_mono that drop or replace layers (3, 4, 6, 7), or
