@@ -1017,7 +1017,9 @@ bool rest_marker_plausible(const pa::Mat3& m) { return m.forward.y < -0.966f; } 
 // pasted in; everything else started each session from nothing, so its first draw (and every
 // pickup of it off the floor) played the equip animation: mode 3 holds the gun to its rest pose and
 // has none to hold to. What a session LEARNS for a weapon class (all three rests) is kept here and
-// adopted ahead of the baked row the next time. User-owned, written by the plugin, never shipped:
+// adopted the next time, for a weapon WITHOUT a baked row only: that row is the weapon's own idle and
+// re-anchors in a third of a second, while a saved mistake comes back every session (a Spike Rifle's
+// had the support hand 42 cm and 100 degrees off). User-owned, written by the plugin, never shipped:
 // deleting it forgets them. The palette offers and adopts (rare: a learn, a weapon change), the
 // config poll writes the file on the game thread, so the lock is only ever held for a copy.
 struct SavedRest {
