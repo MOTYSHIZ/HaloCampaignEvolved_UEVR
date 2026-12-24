@@ -311,11 +311,12 @@ struct Config {
     // One sim step in ms, added to the measured render lag: the shot leaves after the next tick moves.
     float aim_move_lead_step_ms = 33.3f;
     // Where the target's distance comes from (core/SimTrace.hpp). 0 = Unreal's ray only; 1 = the Halo
-    // simulation's own ray test while MJOLNIR is loaded, whose maps have no Unreal collision; 2 = always.
+    // simulation's own ray test while MJOLNIR is loaded or the level is not one of the game's own, whose maps
+    // need not have Unreal collision; 2 = always.
     int   aim_sim_trace = 1;
-    // Whether the head block and the vehicle camera ask it for walls as well, on MJOLNIR's maps (with
-    // aimsimtrace=2, on any). 0 = Unreal's walls only; 1 = the nearer of the two; 2 = the simulation's alone
-    // (dev builds, a test).
+    // Whether the head block and the vehicle camera ask it for walls as well, on levels that are not the game's own
+    // (with aimsimtrace=2, on any). 0 = Unreal's walls only; 1 = the simulation's while it answers, on the game's own
+    // levels the nearer of the two; 2 = the simulation's alone everywhere (dev builds, a test).
     int   aim_sim_walls = 1;
     // AIMCONV diagnostic: log the offset, the range and the resulting bend every N ticks. 0 = off.
     // Dev builds only.

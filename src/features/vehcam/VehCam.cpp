@@ -3549,16 +3549,16 @@ void vehcam_game_tick_vehicle() {
                 if (f > 1.00) f = 1.00;
                 frac = (float)f;
             }
-            // THE SIMULATION'S WALLS, where Unreal has none (core/SimTrace.hpp): the nearer of the two
-            // wins. When it stops knowing, its last wall stays a moment for the next answer. What stays is
-            // the distance, not a share of the offset, which would throw a longer camera outward.
+            // THE SIMULATION'S WALLS, where Unreal's cannot be relied on (core/SimTrace.hpp): alone while it
+            // answers there, otherwise the nearer of the two wins. When it stops knowing, its last wall stays a
+            // moment for the next answer. What stays is the distance, not a share of the offset, which would throw
+            // a longer camera outward.
             if (boom_len > 1.0) {
                 constexpr halo::WallTolerance kTol{150.0f, 60.0f, 200.0f};
                 constexpr ULONGLONG kHoldMs = 150;
                 static float s_sim_at = -1.0f;   // cm from the start to the wall, < 0 = none
                 static ULONGLONG s_sim_until = 0;
                 const float unreal_frac = frac;
-                if (halo::sim_walls_only()) frac = 1.0f;
                 const float inv = (float)(1.0 / boom_len);
                 float at = 0.0f;
                 const ULONGLONG now_ms = GetTickCount64();
@@ -3570,12 +3570,13 @@ void vehcam_game_tick_vehicle() {
                 } else if (ans == halo::WallAnswer::Clear || now_ms >= s_sim_until) {
                     s_sim_at = -1.0f;
                 }
+                if (halo::sim_walls_alone()) frac = 1.0f;
                 const float sim_frac = (s_sim_at < 0.0f) ? 1.0f : clampf((s_sim_at - col_cam.collide_margin) * inv, 0.10f, 1.0f);
                 if (sim_frac < frac) frac = sim_frac;
                 if (g_cfg.veh_log) {   // who pulls the camera in, when that changes
                     static int s_by = 0;
                     static ULONGLONG s_said_at = 0;
-                    const int by = (frac >= 1.0f) ? 0 : (frac < unreal_frac || halo::sim_walls_only()) ? 2 : 1;
+                    const int by = (frac >= 1.0f) ? 0 : (frac < unreal_frac || halo::sim_walls_alone()) ? 2 : 1;
                     if (by != s_by && now_ms - s_said_at >= 500) {
                         s_by = by;
                         s_said_at = now_ms;

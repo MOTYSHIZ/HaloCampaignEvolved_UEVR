@@ -167,7 +167,31 @@ bool object_types_as_expected(uintptr_t fn) {
     return false;
 }
 
-// GAME THREAD. Decides whether the query may run; the scan happens once, at the first yes.
+// GAME THREAD. The world the player is in, by the package the pawn belongs to, judged again only when that changes.
+// Null while there is no pawn, as between a death and the respawn: what is known stays.
+struct World {
+    int32_t    idx = -1, num = 0;             // the package's name
+    WorldOwner owner = WorldOwner::Unknown;
+    int        said = -1;
+    SimTrust   trust;
+};
+World g_world;
+
+const API::FName* look_at_world() {
+    API::UObject* top = reinterpret_cast<API::UObject*>(API::get()->get_local_pawn(0));
+    for (int depth = 0; top != nullptr && depth < 8 && top->get_outer() != nullptr; ++depth) top = top->get_outer();
+    const API::FName* name = top != nullptr ? top->get_fname() : nullptr;
+    if (name != nullptr && ((int32_t)name->comparison_index != g_world.idx || (int32_t)name->number != g_world.num)) {
+        g_world = World{};
+        g_world.idx = (int32_t)name->comparison_index;
+        g_world.num = (int32_t)name->number;
+        g_world.owner = world_owner(name->to_string().c_str());
+    }
+    return name;
+}
+
+// GAME THREAD. Decides whether the query may run; the scan happens once, at the first yes. With MJOLNIR loaded it
+// may anywhere, the game's own levels included; without any library of its known by name, on somebody's map.
 bool wanted() {
     if (g_latched_off.load(std::memory_order_relaxed)) return false;
     static bool s_mjolnir = false;
@@ -177,7 +201,10 @@ bool wanted() {
         s_checked_at = now;
         s_mjolnir = mjolnir_loaded();
     }
-    if (!(g_cfg.aim_sim_trace >= 2 || (g_cfg.aim_sim_trace == 1 && s_mjolnir))) return false;
+    if (g_cfg.aim_sim_trace <= 0) return false;
+    if (g_cfg.aim_sim_trace == 1 && !s_mjolnir) {
+        if (look_at_world() == nullptr || g_world.owner != WorldOwner::Other) return false;
+    }
 
     static bool s_tried = false;
     if (!s_tried) {
@@ -190,7 +217,8 @@ bool wanted() {
             API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: the aim asks the simulation what a shot would hit "
                                  "(dll+0x%llX, named by %d of its own aim checks%s)",
                                  (unsigned long long)((uintptr_t)fn - (uintptr_t)sim), sites,
-                                 s_mjolnir ? ", MJOLNIR is loaded" : "");
+                                 s_mjolnir ? ", MJOLNIR is loaded"
+                                 : g_cfg.aim_sim_trace == 1 ? ", this level is not one of the game's own" : "");
             const bool known = object_types_as_expected((uintptr_t)fn);
             g_walls_ok.store(known, std::memory_order_relaxed);
             if (!known) API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: its object types are not the known ones -- the head "
@@ -204,29 +232,19 @@ bool wanted() {
     return g_fn.load(std::memory_order_acquire) != nullptr;
 }
 
-// GAME THREAD. Do walls come from the simulation in the world the player is in? Judged once per world, by the
-// package the pawn belongs to.
+// GAME THREAD. Do walls come from the simulation in the world the player is in? Judged once per world.
 bool walls_wanted_here() {
-    API::UObject* top = reinterpret_cast<API::UObject*>(API::get()->get_local_pawn(0));
-    if (top == nullptr) return false;
-    for (int depth = 0; depth < 8 && top->get_outer() != nullptr; ++depth) top = top->get_outer();
-    const API::FName* name = top->get_fname();
+    const API::FName* name = look_at_world();
     if (name == nullptr) return false;
-    static int32_t s_idx = -1, s_num = 0;
-    static bool    s_theirs = false;
-    static int     s_said = -1;
-    if ((int32_t)name->comparison_index != s_idx || (int32_t)name->number != s_num) {
-        s_idx = (int32_t)name->comparison_index;
-        s_num = (int32_t)name->number;
-        s_theirs = is_mjolnir_world(name->to_string().c_str());
-        s_said = -1;
-    }
-    const bool on = s_theirs || g_cfg.aim_sim_trace >= 2;
-    if ((int)on != s_said) {
-        s_said = (int)on;
+    const bool theirs = g_world.owner == WorldOwner::Other;
+    const bool on = theirs || g_cfg.aim_sim_trace >= 2;
+    if ((int)on != g_world.said) {
+        g_world.said = (int)on;
         API::get()->log_info("[Halo-CampE-UEVR] SIMTRACE: walls for the head block and the vehicle camera come from %s in %ls%s",
-                             on ? "Unreal and the simulation" : "Unreal alone", name->to_string().c_str(),
-                             s_theirs ? " (a MJOLNIR map)" : on ? " (aimsimtrace=2)" : "");
+                             theirs ? "the simulation, and from Unreal only when it does not answer,"
+                                    : on ? "Unreal and the simulation" : "Unreal alone",
+                             name->to_string().c_str(),
+                             theirs ? " (not one of the game's own levels)" : on ? " (aimsimtrace=2)" : "");
     }
     return on;
 }
@@ -350,12 +368,12 @@ void say_answering(SimRay who, float range_cm, const char* how) {
 
 } // namespace
 
-bool sim_walls_only() {
+bool sim_walls_alone() {
 #if HALO_VR_DEV
-    return g_cfg.aim_sim_walls == 2;
-#else
-    return false;
+    if (g_cfg.aim_sim_walls == 2) return true;
 #endif
+    return g_cfg.aim_sim_walls != 0 && g_world.owner == WorldOwner::Other && g_world.trust.answered
+           && g_walls_ok.load(std::memory_order_relaxed) && !g_latched_off.load(std::memory_order_relaxed);
 }
 
 WallAnswer sim_wall_range(SimRay who, const Vec3& o, const Vec3& dir, float len, const WallTolerance& tol,
@@ -366,7 +384,9 @@ WallAnswer sim_wall_range(SimRay who, const Vec3& o, const Vec3& dir, float len,
         return WallAnswer::Unknown;
     }
     WallAnswer ans = WallAnswer::Unknown;
-    if (const uint64_t a = fresh_answer(c)) {
+    const uint64_t a = fresh_answer(c);
+    g_world.trust.note(a != 0, GetTickCount64());
+    if (a != 0) {
         const uint32_t ray = (uint32_t)(a >> 33) % kRays;
         const SentRay& was = c.sent[ray];
         WallRay w{was.o, was.d, was.len, ((a >> 32) & 1u) != 0};

@@ -72,20 +72,51 @@ inline WallAnswer wall_answer(const WallRay& w, const Vec3& o, const Vec3& dir, 
     return WallAnswer::Hit;
 }
 
-// Is this Unreal world, by its package path, a MJOLNIR map? Each ships as a bare world of its own beside the
-// campaign's, /Game/Levels/Halo1/Solo/<code>/<code>, under a code that is not one of the game's: those are a
-// letter and two digits (A30, B40), or sit deeper (Solo/Extra, Survival). A map this does not recognise keeps
-// Unreal's walls alone.
-inline bool is_mjolnir_world(const wchar_t* path) {
-    constexpr wchar_t kSolo[] = L"/Game/Levels/Halo1/Solo/";
-    constexpr size_t kLen = sizeof(kSolo) / sizeof(kSolo[0]) - 1;
-    if (path == nullptr || _wcsnicmp(path, kSolo, kLen) != 0) return false;
-    const wchar_t* code = path + kLen;
-    const wchar_t* slash = std::wcschr(code, L'/');
-    if (slash == nullptr || slash == code) return false;
-    const size_t n = (size_t)(slash - code);
-    if (_wcsnicmp(slash + 1, code, n) != 0 || slash[1 + n] != L'\0') return false;
-    return !(n == 3 && code[1] >= L'0' && code[1] <= L'9' && code[2] >= L'0' && code[2] <= L'9');
+// WHOSE LEVEL IS THIS, by its Unreal world's package path. The game's own are listed one by one, from its paks;
+// every other level counts as somebody's map, whatever it is called and wherever it sits. A level a game update
+// adds counts as one too until it is listed, which costs nothing: the simulation knows its walls as well.
+// Unknown: no path, or a world that is not a level (Unreal's own transient packages).
+enum class WorldOwner { Unknown, Game, Other };
+
+inline WorldOwner world_owner(const wchar_t* path) {
+    if (path == nullptr || path[0] != L'/' || path[1] == L'\0') return WorldOwner::Unknown;
+    for (const wchar_t* p : {L"/Engine/", L"/Script/", L"/Temp/", L"/Memory/"})
+        if (_wcsnicmp(path, p, std::wcslen(p)) == 0) return WorldOwner::Unknown;
+    static constexpr const wchar_t* kGame[] = {
+        L"Halo1/Solo/A15/A15", L"Halo1/Solo/A30/A30", L"Halo1/Solo/A50/A50", L"Halo1/Solo/B30/B30",
+        L"Halo1/Solo/B40/B40", L"Halo1/Solo/C10/C10", L"Halo1/Solo/C20/C20", L"Halo1/Solo/C45/C45",
+        L"Halo1/Solo/D20/D20", L"Halo1/Solo/D40/D40",
+        L"Halo1/Solo/Extra/E10/E10", L"Halo1/Solo/Extra/E20/E20", L"Halo1/Solo/Extra/E30/E30",
+        L"Halo1/Survival/Sur_A30/Sur_A30", L"Halo1/Survival/Sur_B30/Sur_B30",
+        L"Halo1/Survival/Sur_C10_Night/Sur_C10_Night", L"Halo1/Survival/Sur_C45/Sur_C45",
+        L"Halo1/Survival/Sur_E10/Sur_E10", L"Halo1/Survival/Sur_E20/Sur_E20", L"Halo1/Survival/Sur_E30/Sur_E30",
+        L"Halo1/Survival/Sur_PlagueShip/Sur_PlagueShip",
+        L"UI/Frontend/Frontend", L"Test/SeamlessTravelTEst",
+    };
+    constexpr wchar_t kLevels[] = L"/Game/Levels/";
+    constexpr size_t kLen = sizeof(kLevels) / sizeof(kLevels[0]) - 1;
+    if (_wcsnicmp(path, kLevels, kLen) != 0) return WorldOwner::Other;
+    for (const wchar_t* own : kGame) if (_wcsicmp(path + kLen, own) == 0) return WorldOwner::Game;
+    return WorldOwner::Other;
 }
+
+// MAY UNREAL'S WALLS BE LEFT OUT? On somebody's map they are leftovers at best: blocks nobody sees. So there the
+// simulation is believed alone, from its first answer on, while it keeps answering. Its short gaps, for a ray that
+// swung away, are not filled with Unreal's: asked for this long without any answer, they are.
+constexpr unsigned long long kSimSilentMs = 1000;
+
+struct SimTrust {
+    bool answered = false;                    // since the level began, and not silent since
+    unsigned long long silent_since = 0;      // the first question of a run without an answer, 0 = none
+    unsigned long long asked_at = 0;
+    // Once per question, `fresh`: is there an answer young enough to use.
+    void note(bool fresh, unsigned long long now) {
+        const bool pause = asked_at == 0 || now - asked_at > 250;   // nobody asked for a while: not silence
+        asked_at = now;
+        if (fresh) { answered = true; silent_since = 0; return; }
+        if (silent_since == 0 || pause) silent_since = now;
+        else if (now - silent_since > kSimSilentMs) answered = false;
+    }
+};
 
 } // namespace halo
