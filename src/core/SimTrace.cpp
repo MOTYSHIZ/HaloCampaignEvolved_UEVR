@@ -112,6 +112,10 @@ bool mjolnir_loaded() {
     return false;
 }
 
+// What every map or mod loader for this game runs on, MJOLNIR included. Without it there is nobody's map to be on,
+// so a level the list does not know is one that a game update added, and nothing here may change that game.
+bool mod_loader_present() { return GetModuleHandleW(L"UE4SS.dll") != nullptr; }
+
 // THE FUNCTION, found by what it is and by who calls it. The entry bytes have to match exactly one place,
 // and at least two of the simulation's own aim checks -- the code that loads kAimFlags -- have to call
 // that same place. Either half failing leaves the query off.
@@ -191,19 +195,20 @@ const API::FName* look_at_world() {
 }
 
 // GAME THREAD. Decides whether the query may run; the scan happens once, at the first yes. With MJOLNIR loaded it
-// may anywhere, the game's own levels included; without any library of its known by name, on somebody's map.
+// may anywhere, the game's own levels included; with only a mod loader, on somebody's map; with neither, nowhere.
 bool wanted() {
     if (g_latched_off.load(std::memory_order_relaxed)) return false;
-    static bool s_mjolnir = false;
+    static bool s_mjolnir = false, s_loader = false;
     static uint64_t s_checked_at = 0;
     const uint64_t now = GetTickCount64();
     if (!s_mjolnir && (s_checked_at == 0 || now - s_checked_at > 2000)) {
         s_checked_at = now;
         s_mjolnir = mjolnir_loaded();
+        s_loader = mod_loader_present();
     }
     if (g_cfg.aim_sim_trace <= 0) return false;
     if (g_cfg.aim_sim_trace == 1 && !s_mjolnir) {
-        if (look_at_world() == nullptr || g_world.owner != WorldOwner::Other) return false;
+        if (!s_loader || look_at_world() == nullptr || g_world.owner != WorldOwner::Other) return false;
     }
 
     static bool s_tried = false;
@@ -372,8 +377,9 @@ bool sim_walls_alone() {
 #if HALO_VR_DEV
     if (g_cfg.aim_sim_walls == 2) return true;
 #endif
-    return g_cfg.aim_sim_walls != 0 && g_world.owner == WorldOwner::Other && g_world.trust.answered
-           && g_walls_ok.load(std::memory_order_relaxed) && !g_latched_off.load(std::memory_order_relaxed);
+    // The world is looked at again here: a caller may ask this on a tick that had no ray to ask about.
+    return g_cfg.aim_sim_walls != 0 && wanted() && g_walls_ok.load(std::memory_order_relaxed) && walls_wanted_here()
+           && g_world.owner == WorldOwner::Other && g_world.trust.answered;
 }
 
 WallAnswer sim_wall_range(SimRay who, const Vec3& o, const Vec3& dir, float len, const WallTolerance& tol,

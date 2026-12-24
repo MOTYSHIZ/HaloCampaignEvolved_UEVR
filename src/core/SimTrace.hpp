@@ -36,13 +36,13 @@ bool sim_trace_latest(SimRay who, float* range_cm, bool* hit);
 // is, at most len, and asks again for the next tick. Walls are the level, its scenery, machines and
 // crates, with what is attached to those: not a character, a vehicle or a weapon. Unknown = nothing to
 // trust (off, no answer yet, or the ray moved too far since): do without.
-// ONLY ON A LEVEL THAT IS NOT THE GAME'S OWN, by the name of its Unreal world: the game's own levels have
+// ONLY ON A LEVEL THAT IS NOT THE GAME'S OWN, by the name of its Unreal world, in a game with a mod loader: the game's own levels have
 // Unreal's walls and keep to them, whether MJOLNIR is loaded or not. aimsimtrace=2 lifts that for a test.
 // aimsimwalls=0 turns this off and leaves the aim's range alone.
 WallAnswer sim_wall_range(SimRay who, const Vec3& o, const Vec3& dir, float len, const WallTolerance& tol,
                           float* range_cm);
 
-// GAME THREAD, after sim_wall_range. Leave Unreal's walls out? On a level that is not the game's own, while the
+// GAME THREAD. Leave Unreal's walls out? On a level that is not the game's own, while the
 // simulation answers (SimTrust): what Unreal still has there can be a block nobody sees. Dev builds, aimsimwalls=2:
 // everywhere and always, for a test.
 bool sim_walls_alone();

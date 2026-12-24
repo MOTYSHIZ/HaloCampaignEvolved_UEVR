@@ -73,8 +73,8 @@ inline WallAnswer wall_answer(const WallRay& w, const Vec3& o, const Vec3& dir, 
 }
 
 // WHOSE LEVEL IS THIS, by its Unreal world's package path. The game's own are listed one by one, from its paks;
-// every other level counts as somebody's map, whatever it is called and wherever it sits. A level a game update
-// adds counts as one too until it is listed, which costs nothing: the simulation knows its walls as well.
+// every other level counts as somebody's map, whatever it is called and wherever it sits. SimTrace.cpp acts on that
+// only where a mod loader runs, so a level a game update adds changes nothing for a player without one.
 // Unknown: no path, or a world that is not a level (Unreal's own transient packages).
 enum class WorldOwner { Unknown, Game, Other };
 
