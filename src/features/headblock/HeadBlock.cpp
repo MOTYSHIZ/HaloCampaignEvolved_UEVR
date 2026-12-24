@@ -213,8 +213,9 @@ void headblock_tick(bool active, API::UObject* const* ignore, int n_ignore, floa
         }
     }
 
-    // THE SIMULATION'S WALLS, where Unreal has none (core/SimTrace.hpp). The nearer of the two holds the
-    // head. When it stops knowing right after holding it, the release waits a moment for the next answer.
+    // THE SIMULATION'S WALLS, where Unreal's cannot be relied on (core/SimTrace.hpp). While it answers there they
+    // count alone, otherwise the nearer of the two holds the head. When it stops knowing right after holding it,
+    // the release waits a moment for the next answer.
     constexpr float kSimMinLeanCm = 5.0f;    // below this the offset has no steady direction
     constexpr WallTolerance kSimTol{25.0f, 15.0f, 40.0f};
     constexpr ULONGLONG kSimHoldMs = 150;
@@ -227,7 +228,7 @@ void headblock_tick(bool active, API::UObject* const* ignore, int n_ignore, floa
         sim = sim_wall_range(SimRay::Head, B, Vec3{c.x / len, c.y / len, c.z / len}, len + r, kSimTol, &at);
         if (sim == WallAnswer::Hit) L_sim = (std::max)(0.0f, at - r);
     }
-    if (sim_walls_only()) { L_raw = -1.0f; hit = false; }
+    if (sim_walls_alone()) { L_raw = -1.0f; hit = false; }
     const bool sim_nearer = L_sim >= 0.0f && (L_raw < 0.0f || L_sim < L_raw);
     if (sim_nearer) { L_raw = L_sim; hit = true; }
     const ULONGLONG now_ms = GetTickCount64();
