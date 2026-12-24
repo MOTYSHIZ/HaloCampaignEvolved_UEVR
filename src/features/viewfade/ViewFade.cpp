@@ -42,6 +42,7 @@ std::atomic<long long> s_beat_ms{0};
 std::atomic<long long> s_load_ms{0};        // ViewFadeLoad::ended()
 std::atomic<bool>      s_ready{false};
 std::atomic<bool>      s_fade{false};
+std::atomic<float>     s_level{0.0f};       // the game's fade value
 std::atomic<bool>      s_forced{false};
 std::atomic<int>       s_after_ms{0};
 std::atomic<int>       s_sample{0};
@@ -127,6 +128,7 @@ ViewFadeFrame viewfade_submit(bool flat_mode) {
     in.menu     = host::g_plugin_state.in_menu->load(std::memory_order_relaxed);
     in.cutscene = flat_mode || host::g_plugin_state.cut2d_engaged->load(std::memory_order_relaxed);
     in.fade     = s_fade.load(std::memory_order_relaxed);
+    in.level    = s_level.load(std::memory_order_relaxed);
     in.forced   = s_forced.load(std::memory_order_relaxed);
     in.load_ms  = s_load_ms.load(std::memory_order_relaxed);
     in.after_ms = s_after_ms.load(std::memory_order_relaxed);
@@ -137,7 +139,7 @@ ViewFadeFrame viewfade_submit(bool flat_mode) {
     frame.hide_world_quads = a.hide_world_quads;
     if (want) {
         const XrViewFadeAnswer r = xrbridge_set_view_fade(HALOVR_VIEW_FADE_FRAMES, s_sample.load(std::memory_order_relaxed),
-                                                         s_lap.load(std::memory_order_relaxed));
+                                                         a.black ? s_lap.load(std::memory_order_relaxed) : 0.0f);
         s_layer_answer.store((int)r, std::memory_order_relaxed);
         frame.armed = r == XrViewFadeAnswer::Ok;
     } else if (s_armed) {
@@ -227,6 +229,7 @@ void read_fades() {
         if (w > v) v = w;
     }
     s_fade.store(v > ViewFadeLoad::kFadeLive, std::memory_order_relaxed);
+    s_level.store(v, std::memory_order_relaxed);
     s_load.fade(v);
     s_load_ms.store(s_load.ended(), std::memory_order_relaxed);
 }
@@ -319,6 +322,7 @@ void viewfade_post_tick() {
 void viewfade_released() {
     s_on.store(false, std::memory_order_release);
     s_fade.store(false, std::memory_order_relaxed);
+    s_level.store(0.0f, std::memory_order_relaxed);
     // Start over next time: the time spent switched off is not a load.
     s_last_mark = s_stalled_at = 0;
     s_load = ViewFadeLoad{};

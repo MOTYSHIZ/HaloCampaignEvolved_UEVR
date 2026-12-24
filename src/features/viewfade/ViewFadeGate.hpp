@@ -20,6 +20,7 @@ struct ViewFadeInputs {
     bool      menu     = false;   // a menu of the game's is open
     bool      cutscene = false;   // a flat cutscene mode is on
     bool      fade     = false;   // a fade value of the game's is above zero
+    float     level    = 0.0f;    // that value, 0..1
     bool      forced   = false;   // viewfadegate=0
     long long load_ms  = 0;       // when the last load ended (ViewFadeLoad); 0 = none, or nothing is left of it
     long long after_ms = 0;       // how long to stay on after that at most
@@ -28,6 +29,7 @@ struct ViewFadeInputs {
 struct ViewFadeAnswer {
     ViewFadeCause cause = ViewFadeCause::None;   // None = off
     bool          hide_world_quads = false;      // the game has stopped long enough that our quads hang in the air
+    bool          black = false;                 // the picture is black, not part way through a fade, as far as can be told
 };
 
 // THE TIME AFTER A LOAD. The game can go on showing its loading screen, or hold black, for seconds after it runs
@@ -74,12 +76,16 @@ public:
     // the end of a load its black was still up when the fade value reached zero, and gone within a quarter second.
     // This is twice that, and still short, since a damage flash in it is spread over the view.
     static constexpr long long kTailMs          = 500;
+    static constexpr float     kBlack           = 0.95f;   // of the fade value: an overlap cannot be seen from here on
 
     ViewFadeAnswer step(const ViewFadeInputs& in) {
         ViewFadeAnswer out = now(in);
         if (out.cause != ViewFadeCause::None) {
             // A hitch too short for a black screen gets no tail, and does not cut short one that is running.
             const bool hitch = out.cause == ViewFadeCause::Stall && in.now_ms - in.beat_ms <= kHideMs;
+            // A load and the time after it are black unless a value says otherwise: 0 there means nobody is fading.
+            const bool part = in.level > ViewFadeLoad::kFadeLive && in.level < kBlack;
+            out.black = !hitch && !part && (out.cause != ViewFadeCause::Forced || in.level >= kBlack);
             if (!hitch) {
                 m_last       = out.cause;
                 m_tail_until = out.cause == ViewFadeCause::Forced ? 0 : in.now_ms + kTailMs;
