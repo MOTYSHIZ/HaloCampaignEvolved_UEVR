@@ -173,6 +173,7 @@
 #include "palettearm/PaletteArm.hpp"
 #include "palettearm/PaletteHook.hpp"
 #include "features/palettewpn/BlamPalette.hpp"
+#include "features/headbuttons/HeadButtons.hpp"   // headbuttons_xinput_score, headbuttons_last_press
 #include "features/forcetube/ForceTube.hpp"
 #include "core/WeaponObject.hpp"
 #include "core/Clock.hpp"
@@ -15559,6 +15560,8 @@ public:
                         auto button = [t, hold_ms](bool now, bool was, ULONGLONG& down, bool& held, void (*tap)()) {
                             if (now && !was) { down = t; held = false; }
                             if (down != 0 && !held && g_pause_head_at != 0 && g_pause_head_at + 250 >= down) held = true;
+                            const ULONGLONG at_head = halo::headbuttons_last_press();   // the scoreboard or the voice press
+                            if (down != 0 && !held && at_head != 0 && at_head + 250 >= down) held = true;
                             if (now && down != 0 && !held && hold_ms > 0 && t - down >= (ULONGLONG)hold_ms) {
                                 held = true;
                                 veh_cam_view_reset();
@@ -16242,6 +16245,7 @@ public:
         // until both are released, so the chord neither swaps weapons nor does what B does. The first press
         // has already reached the game by then, as in MCC. Not while the head-tap has just paused on the same
         // Y: one gesture, one START. Placed after the head-tap block for that reason.
+        bool yb_chord = false;
         if (g_cfg.pause_chord) {
             constexpr WORD kChordY = 0x8000, kChordB = 0x4000;
             static ULONGLONG s_chord_first = 0;
@@ -16302,7 +16306,10 @@ public:
                 --s_chord_pulse;
                 state->dwPacketNumber++;
             }
+            yb_chord = s_chord_latched;
         }
+        // Left Y at the head: the scoreboard. After Y+B, which has the first claim on Y.
+        halo::headbuttons_xinput_score(state, raw_btn, yb_chord);
 
         // ---- ...and what the PALETTE ARMS need to know about it: melee, swap and throw as the game
         // is about to see them, gesture-injected or thumbed. The animation preferences key off these

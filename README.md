@@ -388,9 +388,9 @@ first time the layer loads into the game.
 | Right grip | Reach over your right shoulder and squeeze to switch weapons; over your left shoulder or at your right hip to put the weapon away and free your hand (squeeze there again to bring it back) |
 | Left / right grip, **dead in co-op** | Switch which player you watch (the game's d-pad up and down; `deadgripswitch=0` to turn it off) |
 | Right A | Jump |
-| Left Y | Switch weapon — with a controller near your head, **pause** instead |
+| Left Y | Switch weapon — with your left hand near your head, hold it for the **scoreboard** instead (`scorehead=0` to turn it off) |
 | Left Y + right B together | **Pause**, and the same again resumes from the pause menu (`pausechord=0` to turn it off) |
-| Left X | Equipment / overshield |
+| Left X | Equipment / overshield — with your left hand near your head, **voice chat** on, and again for off (`voicehead=0` to turn it off) |
 | Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). On weapons set up for it, a tap with a loaded magazine just seated and the slide locked back releases the slide instead. **Hold:** the game's interact, weapon swap and get-into-vehicle, as quick as in the flat game (a press longer than 250 ms, `reloadhold`, is never a tap). A weapon without a manual reload, or `reloadvr=0`, leaves B entirely to the game. Pressed with left Y: **pause**. In menus: **Back** |
 
 ### How to zoom
@@ -467,7 +467,7 @@ Getting into a vehicle seat or a mounted turret gives you **the mod's own vehicl
 | Left trigger (hold) | Handbrake — the sharp, quick turn. **In passenger seats: switch weapon** |
 | Right trigger | Fire |
 | Right stick click | Banshee: drop the bomb. **Seraph: switch between its cannon and its bombs** (the right trigger fires both) |
-| Head | Free look, as always. Left Y with a controller near your head, or left Y + right B, still pauses |
+| Head | Free look, as always. Left Y + right B still pauses, and left Y or X with your left hand near your head is still the scoreboard and voice chat |
 
 Good to know:
 

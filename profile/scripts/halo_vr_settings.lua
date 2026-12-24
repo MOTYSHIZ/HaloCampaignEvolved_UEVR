@@ -500,6 +500,8 @@ do   -- merged into HINTS and LABELS; a block of its own keeps the chunk under L
 local MORE_HINTS = {
     movedir        = { t = "enum", items = { "Where you look", "Where your other hand points", "Where your aim hand points" }, values = { 0, 1, 2 } },
     dpadhead       = { t = "bool" },
+    scorehead      = { t = "bool" },
+    voicehead      = { t = "bool" },
     pausehead      = { t = "bool" },
     pausechord     = { t = "bool" },
     rgripswallow   = { t = "bool" },
@@ -553,7 +555,8 @@ for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 -- Plain names for rows the table above leaves to the catalog's wording (which reads as documentation, not a label).
 local MORE_LABELS = {
     movedir = "Stick forward walks",
-    dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause", pausechord = "Press Y+B together to pause",
+    dpadhead = "Reach for your head: the right stick is the d-pad", scorehead = "Hold Y at your head for the scoreboard", voicehead = "Press X at your head to talk, again to stop",
+    pausehead = "Y at your head pauses instead", pausechord = "Press Y+B together to pause",
     maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
     bindgswitch = "Switch grenade button", bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
     xrlayernav = "Sharp waypoints (drawn by the headset)", cutsceneup = "Cutscene screen height",
@@ -722,7 +725,9 @@ local TIPS = {
     cullfix = "Off brings back the game's own behaviour after a restart.",
     lumensoftware = "Switching it makes the game pause for a moment.",
     dpadhead = "If it triggers when you did not mean it, raise the distance or the wait under Advanced.",
-    pausehead = "Works everywhere but the main menu, and the same gesture resumes.",
+    scorehead = "Your left hand, near your head. Off while Y at your head pauses instead.",
+    voicehead = "Your left hand, near your head. The game's voice chat must be set to push to talk.",
+    pausehead = "The scoreboard gives way to it. Works everywhere but the main menu, and the same gesture resumes.",
     rgripswallow = "Off hands the right grip back to the game, where it is the equipment button.",
 }
 
@@ -831,6 +836,8 @@ local HELP = {
     maprstickup = "Pushing the right stick up presses this button. L3 (left stick click) is sprint, the default.",
     mapdpadshift = "Hold right stick up to turn the left stick into the d-pad (the old way).",
     dpadhead = "Bring a hand near your head and the right stick becomes the d-pad.",
+    scorehead = "Shows the scoreboard for as long as you hold left Y with that hand near your head.",
+    voicehead = "Left X with that hand near your head opens your microphone; the same press closes it.",
     pausehead = "Opens the pause menu, even when the game window is not focused.",
     pausechord = "Left Y and right B pressed together open the pause menu; the same chord resumes.",
     rgripswallow = "The right grip switches weapons over your shoulder, so the game never sees it.",
@@ -3421,8 +3428,8 @@ local SCHEME = {
     "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "bindgswitch", "binddpadshift",
     "mapmenuback", "grenadefrom", "grenadeaction", "gripexclusive", "meleemask", "holsterswapmask", "holsterthrowmask",
     "holstergswitchmask", "reloadmask", "reloadgrip",
-    -- Reaching for your head: the d-pad and the pause.
-    "dpadhead", "dpadheadcm", "dpadheadhyst", "dpadheaddwell", "pausehead", "pausechord",
+    -- Reaching for your head: the d-pad, the scoreboard, voice chat and the pause.
+    "dpadhead", "dpadheadcm", "dpadheadhyst", "dpadheaddwell", "scorehead", "voicehead", "pausehead", "pausechord",
     -- Zoom.
     "scopehold", "zoomtaphold", "zoomtapms",
     -- Two-handed aiming and its steadiness.
@@ -4530,7 +4537,7 @@ local PAGES = {
                                                     { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
           { name = "Crouching", items = { "heightcrouch" } },
           { name = "Action buttons", items = { ACT.binds } },
-          { name = "Buttons and gestures", items = { "maprstickup", "dpadhead", "pausehead", "pausechord" } },
+          { name = "Buttons and gestures", items = { "maprstickup", "dpadhead", "scorehead", "voicehead", "pausechord", "pausehead" } },
           { name = "The game's menus", items = { "menupointer" } },
           { name = "This menu", items = { ACT.uevr_hold, ACT.uevr_l3r3_recenter } } },
       advanced = {
@@ -5062,7 +5069,7 @@ local KEYWORDS = {
     lumensoftware = "lumen ray tracing raytracing rtx lighting light gi global illumination fps performance frame rate faster",
     culldist = "view distance fps performance lod", perflog = "stutter lag fps choppy slow framerate frame rate performance hitch logs log file where",
     mapbtnlog = "controller buttons report logs log file where",
-    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run sprint invert inverted pitch look up down aim up",
+    dpadhead = "dpad d-pad grenade switch", scorehead = "score board tab view back", voicehead = "mic microphone push to talk chat", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run sprint invert inverted pitch look up down aim up",
     maprstickdown = "crouch invert inverted pitch look up down aim down",
     gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
     ["act:equipanim"] = "equip draw ready take out pull out put away switch weapon animation",

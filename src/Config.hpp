@@ -2415,11 +2415,16 @@ struct Config {
     // live EVERYWHERE BUT THE FRONTEND (2026-09-27): on foot, in a vehicle seat (where the pausing Y
     // also steps no vehicle camera), dead, in a cutscene, loading -- and in the pause menu, where the
     // same START resumes, so one gesture pauses and unpauses.
-    bool  pause_head      = true;
+    // Off by default: the press is the scoreboard's now (score_head), and Y+B below pauses. On, it keeps the press.
+    bool  pause_head      = false;
     // PAUSE BY Y+B, as in the MCC VR mod: left Y and right B pressed together (the second within 250 ms of
     // the first) send START once, and neither reaches the game until both are let go. Everywhere but the
     // frontend, like the head-tap, so the same chord resumes from the pause menu.
     bool  pause_chord     = true;
+    // LEFT Y AT THE HEAD = the scoreboard while held; LEFT X AT THE HEAD = voice chat on, and off again.
+    // See features/headbuttons/HeadButtons.hpp.
+    bool  score_head      = true;    // scorehead
+    bool  voice_head      = true;    // voicehead
     int   map_rstick_down = 0x2000;   // right stick DOWN -> B, crouch on this game's pad map
     // right stick UP -> LTHUMB (left-stick click), SPRINT on this game's pad map. Held for as long
     // as the stick is, so it works whether the game treats sprint as a press or a hold. Stands down
