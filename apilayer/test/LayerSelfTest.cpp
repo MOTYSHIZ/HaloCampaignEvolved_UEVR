@@ -907,6 +907,21 @@ int main(int argc, char** argv) {
           in.forced = true;  run(g, 11000);
           in.forced = false;
           check(run(g, 11010) == ViewFadeCause::None, "tail: none after viewfadegate=0"); }
+        { ViewFadeInputs in = play;   // black, when the four quads may overlap without a line showing
+          check(!at(in, 5200).black, "black: not in a hitch");
+          check(at(in, 5300).black, "black: a load");
+          in.level = 0.5f;
+          check(!at(in, 5300).black, "black: not when it stopped the game half way through a fade");
+          in.fade = true;
+          check(!at(in, 5000).black, "black: not half way through a fade");
+          in.level = 0.96f;
+          check(at(in, 5000).black, "black: a fade that has nearly closed");
+          in.level = 1.f; in.menu = true;
+          check(!at(in, 5000).black, "black: not when nothing is spread at all");
+          in = play; in.load_ms = 5000;
+          check(at(in, 5000).black, "black: after a load, while no fade has begun");
+          in.level = 0.3f; in.fade = true;
+          check(!at(in, 5000).black, "black: ...and not once one has"); }
         { ViewFadeLoad l;
           l.ran(2000, 999);
           check(l.ended() == 0, "load: a stall under a second is not one");
@@ -956,11 +971,11 @@ int main(int argc, char** argv) {
                   near_f(q[2].pose.position.y - q[2].size.height / 2, 1.5f + 0.9f - lap) &&
                   near_f(q[3].pose.position.y + q[3].size.height / 2, 1.5f - 0.9f + lap),
                   "fade frame: every side reaches the lap under the picture's rim (0 = its edge), no further");
-            check(q[0].size.height > 2.f * halovr_fade::kFar && near_f(q[2].size.width, 3.2f - 2.f * lap) &&
-                  near_f(q[0].pose.position.x + q[0].size.width / 2, q[2].pose.position.x - q[2].size.width / 2) &&
-                  near_f(q[1].pose.position.x - q[1].size.width / 2, q[3].pose.position.x + q[3].size.width / 2) &&
+            check(q[0].size.height > 2.f * halovr_fade::kFar && near_f(q[2].size.width, 3.2f) &&
+                  near_f(q[0].pose.position.x + q[0].size.width / 2, q[2].pose.position.x - q[2].size.width / 2 + lap) &&
+                  near_f(q[1].pose.position.x - q[1].size.width / 2, q[3].pose.position.x + q[3].size.width / 2 - lap) &&
                   near_f(q[0].pose.position.z, -2.f) && near_f(q[2].pose.position.z, -2.f),
-                  "fade frame: the sides cover the corners, the top and bottom meet them without overlapping, all in one plane");
+                  "fade frame: the sides cover the corners, the top and bottom overlap them by the lap (0 = they meet), all in one plane");
         }
         bool cloned = true;
         for (const XrCompositionLayerQuad& e : q) {
