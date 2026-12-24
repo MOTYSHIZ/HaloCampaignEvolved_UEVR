@@ -1034,20 +1034,6 @@ bool distribute_forearm_twist(BlamMatrix4x3* palette, const ArmNodes& arm, const
 
 // ---- RECOIL PASS-THROUGH ------------------------------------------------------------------------
 
-// HOLDING STILL, PER SECOND. The limits are 3 mm and 1 degree in a 1/60 s frame, scaled to the time that
-// really passed: counted per frame, a fast frame rate took a slow stretch of a draw for a pause.
-namespace {
-struct StillStep { float frames; float max_m; float min_align; };
-StillStep still_step(float dt) {
-    if (!std::isfinite(dt)) dt = 1.0f / 60.0f;
-    const float frames = std::clamp(dt, 1.0f / 240.0f, 0.1f) * 60.0f;
-    return { frames, 0.003f * frames, std::cos(0.0173205f * frames) };     // cos 0.9924 deg = 0.99985
-}
-float least_align(const Mat3& a, const Mat3& b) {
-    return std::min(std::min(dot(a.forward, b.forward), dot(a.left, b.left)), dot(a.up, b.up));
-}
-}
-
 void RecoilPass::reset() { *this = RecoilPass{}; }
 
 void RecoilPass::set_home(const Mat3& basis) {
@@ -1055,45 +1041,49 @@ void RecoilPass::set_home(const Mat3& basis) {
     if (have_home) home_basis = basis;
 }
 bool RecoilPass::near_home(const Mat3& basis) const {
-    return !have_home || least_align(home_basis, basis) > std::cos(kHomeDeg * 0.01745329252f);
+    if (!have_home) return true;
+    const float align = std::min(std::min(dot(home_basis.forward, basis.forward), dot(home_basis.left, basis.left)),
+                                 dot(home_basis.up, basis.up));
+    return align > std::cos(kHomeDeg * 0.01745329252f);
 }
 
 Vec3 RecoilPass::update(const Vec3& marker_pos, const Mat3& marker_basis, float gain, float max_m,
-                        bool learn, float dt) {
+                        bool learn) {
     last_back_m = 0.0f;
-    if (!finite(marker_pos) || !valid_basis(marker_basis)) { if (learn) stable = 0.0f; return {}; }
+    if (!finite(marker_pos) || !valid_basis(marker_basis)) { if (learn) stable = 0; return {}; }
 
     if (learn) {
-        // "Holding still" is judged step to step, so a slow idle sway still counts as rest and the
+        // "Holding still" is judged frame to frame, so a slow idle sway still counts as rest and the
         // reference follows it; a burst never does -- the Assault Rifle's kick cycle moves the
         // marker 0.6-2 cm on four frames of every six.
         bool still = false;
-        const StillStep lim = still_step(dt);
         if (have_prev) {
             const float step_m = length(marker_pos - prev_pos) * kMetresPerBlamUnit;
-            const float align  = least_align(prev_basis, marker_basis);
-            // 3 mm and 1 degree a 1/60 s frame: an idle SWAY (a slow figure-of-eight of a centimetre or
+            float align = dot(prev_basis.forward, marker_basis.forward);
+            align = std::min(align, dot(prev_basis.left, marker_basis.left));
+            align = std::min(align, dot(prev_basis.up, marker_basis.up));
+            // 3 mm and 1 degree a frame: an idle SWAY (a slow figure-of-eight of a centimetre or
             // two) moves the marker up to ~2 mm a frame and is rest; a kick or a draw moves it
             // 6-20 mm a frame and is not. At the old 0.6 mm / 0.3 deg a swaying weapon never rested
             // and its first reload after pickup had nothing to measure from (4-7 s in the log).
-            still = step_m < lim.max_m && align > lim.min_align;
+            still = step_m < 0.003f && align > 0.99985f;
         }
         prev_pos = marker_pos; prev_basis = marker_basis; have_prev = true;
-        stable = still ? std::min(stable + lim.frames, 1.0e6f) : 0.0f;
+        stable = still ? std::min(stable + 1, 1000000) : 0;
         // A pose FAR from the known rest has to hold for a second and a half before it is believed,
         // not a third of one: an animation that pauses (a shell-by-shell reload holds the gun tilted
         // between shells) must not teach its pause as the rest pose, or everything measured from
         // rest -- the kick below, and the action watch -- would read zero in the middle of it.
         // A REMEMBERED rest pose (adopt) is held loosely: the first learn takes it wherever the
         // gun now rests, in the short time, so a memory a sway's width off does not cost 1.5 s.
-        float need = 20.0f;
+        int need = 20;
         if (have_ref && !remembered) {
             float near_align = dot(ref_basis.forward, marker_basis.forward);
             near_align = std::min(near_align, dot(ref_basis.left, marker_basis.left));
             near_align = std::min(near_align, dot(ref_basis.up, marker_basis.up));
             const bool near_rest = length(marker_pos - ref_pos) * kMetresPerBlamUnit < 0.015f &&
                                    near_align > 0.99619f;                      // 1.5 cm, 5 degrees
-            if (!near_rest) need = 90.0f;
+            if (!near_rest) need = 90;
         }
         if (!near_home(marker_basis)) need = kFarStable;
         if (stable >= need) {
@@ -1147,7 +1137,7 @@ Vec3 RecoilPass::update(const Vec3& marker_pos, const Mat3& marker_basis, float 
 // ---- REST RELATIONS, THE ACTION WATCH, THE MELEE GATE ------------------------------------------
 
 bool RecoilPass::at_rest() const {
-    return have_ref && stable >= 20.0f && last_moved_m < 0.005f && last_turned_deg < 2.0f;
+    return have_ref && stable >= 20 && last_moved_m < 0.005f && last_turned_deg < 2.0f;
 }
 
 void RecoilPass::adopt(const Vec3& pos, const Mat3& basis) {
@@ -1167,16 +1157,19 @@ void RestRelation::adopt(const Vec3& p, const Mat3& b) {
     pos = p; basis = b; have = true; remembered = true;
 }
 
-void RestRelation::learn(bool gun_at_rest, const Vec3& p, const Mat3& b, float dt) {
+void RestRelation::learn(bool gun_at_rest, const Vec3& p, const Mat3& b) {
     dev_m = 0.0f; dev_deg = 0.0f;
-    if (!finite(p) || !valid_basis(b)) { stable = 0.0f; have_prev = false; return; }
+    if (!finite(p) || !valid_basis(b)) { stable = 0; have_prev = false; return; }
 
     bool still = false;
-    const StillStep lim = still_step(dt);                                          // as RecoilPass
-    if (have_prev)
-        still = length(p - prev_pos) * kMetresPerBlamUnit < lim.max_m && least_align(prev_basis, b) > lim.min_align;
+    if (have_prev) {
+        float a = dot(prev_basis.forward, b.forward);
+        a = std::min(a, dot(prev_basis.left, b.left));
+        a = std::min(a, dot(prev_basis.up, b.up));
+        still = length(p - prev_pos) * kMetresPerBlamUnit < 0.003f && a > 0.99985f;   // 3 mm, 1 degree (as RecoilPass)
+    }
     prev_pos = p; prev_basis = b; have_prev = true;
-    stable = still ? std::min(stable + lim.frames, 1.0e6f) : 0.0f;
+    stable = still ? std::min(stable + 1, 1000000) : 0;
 
     if (have) {
         float a = dot(basis.forward, b.forward);
@@ -1190,7 +1183,7 @@ void RestRelation::learn(bool gun_at_rest, const Vec3& p, const Mat3& b, float d
     // is re-anchored by the first learn in the short time, whatever the distance.
     if (!gun_at_rest) return;
     const bool near_rest = !have || remembered || (dev_m < 0.015f && dev_deg < 5.0f);
-    if (stable < (near_rest ? 20.0f : 90.0f)) return;
+    if (stable < (near_rest ? 20 : 90)) return;
     if (!have || remembered) { pos = p; basis = b; have = true; }
     else {
         pos   = pos + (p - pos) * 0.2f;
@@ -1212,7 +1205,7 @@ float ActionWatch::update(const RecoilPass& gun, const Vec3& hand_pos, const Mat
     if (!(dt > 0.0f) || dt > 0.1f) dt = 0.1f;
     gate = std::isfinite(gate) ? std::clamp(gate, 0.25f, 4.0f) : 1.0f;
     const float prev_dev = hand.have ? hand.dev_m : 0.0f;
-    hand.learn(gun.at_rest(), hand_pos, hand_basis, dt);
+    hand.learn(gun.at_rest(), hand_pos, hand_basis);
 
     // WHAT COUNTS AS AN ACTION. Two bodies of evidence: the recording (Magnum + Assault Rifle, 5149
     // frames) and a headset session's PALETTE ANIM lines (54 hand-overs across the whole arsenal).

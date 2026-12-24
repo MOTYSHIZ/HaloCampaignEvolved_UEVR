@@ -415,7 +415,7 @@ struct RecoilPass {
     bool  have_prev{false};
     Vec3  prev_pos{};
     Mat3  prev_basis{};
-    float stable{0.0f};          // how long it has held still, in 1/60 s
+    int   stable{0};
     int   latches{0};            // times a rest pose was first learned (diagnostics)
     bool  remembered{false};     // the rest pose was adopted, not learned: see adopt()
     bool  have_home{false};      // the weapon's authored rest is known: see set_home()
@@ -433,16 +433,13 @@ struct RecoilPass {
     // How the weapon's own idle holds it. A first draw pauses with the gun turned well away (the Spike
     // Rifle 70 degrees off for longer than a third of a second), and taking that pause for rest ends the
     // hold in the middle of the draw. A pose turned more than kHomeDeg from home has to last kFarStable
-    // before it is believed: longer than any draw, and still finite, so a game update that changes a
-    // weapon's idle is learned rather than refused. Kept by adopt(), cleared by reset().
+    // updates before it is believed: longer than any draw, and still finite, so a game update that
+    // changes a weapon's idle is learned rather than refused. Kept by adopt(), cleared by reset().
     static constexpr float kHomeDeg   = 8.0f;
-    static constexpr float kFarStable = 360.0f;      // 6 s
+    static constexpr int   kFarStable = 360;         // 6 s: the palette builder runs at a fixed 60 Hz
     void set_home(const Mat3& basis);
     bool near_home(const Mat3& basis) const;         // true when no home is known
-    // `dt` = seconds since the last update: how still, and for how long, is judged in time, so a draw is
-    // read the same way at every frame rate.
-    Vec3 update(const Vec3& marker_pos, const Mat3& marker_basis, float gain, float max_m, bool learn,
-                float dt = 1.0f / 60.0f);
+    Vec3 update(const Vec3& marker_pos, const Mat3& marker_basis, float gain, float max_m, bool learn);
     // Known, holding still, and where it was learned: the only state rest RELATIONS are learned in.
     bool at_rest() const;
 };
@@ -460,7 +457,7 @@ struct RestRelation {
     bool  have_prev{false};
     Vec3  prev_pos{};
     Mat3  prev_basis{};
-    float stable{0.0f};          // how long it has held still, in 1/60 s
+    int   stable{0};
     bool  remembered{false};     // adopted from an earlier session with this model: see adopt()
     float dev_m{0.0f};
     float dev_deg{0.0f};
@@ -469,7 +466,7 @@ struct RestRelation {
     // Start from a relation learned earlier for this model (as RecoilPass::adopt): known at once,
     // re-anchored by the first learn in a third of a second whatever the distance.
     void adopt(const Vec3& p, const Mat3& b);
-    void learn(bool gun_at_rest, const Vec3& p, const Mat3& b, float dt = 1.0f / 60.0f);
+    void learn(bool gun_at_rest, const Vec3& p, const Mat3& b);
 };
 
 // While the support hand grips the gun it rides the rigid transform that carries the gun, so it
