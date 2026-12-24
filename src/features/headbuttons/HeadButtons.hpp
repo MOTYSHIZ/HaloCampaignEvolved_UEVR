@@ -23,7 +23,9 @@ extern const FeatureHooks kHeadButtonsHooks;
 // XINPUT HOOK, after the pause blocks. `raw_buttons`: the physical pad. `chord`: Y+B has taken this Y.
 void headbuttons_xinput_score(_XINPUT_STATE* state, unsigned short raw_buttons, bool chord);
 
-// XINPUT HOOK. When a press at the head last began (GetTickCount64, 0 = never): the seated X and Y stand down for it.
-unsigned long long headbuttons_last_press();
+// XINPUT HOOK. When that button's press at the head last began (GetTickCount64, 0 = never): what left X or left Y does
+// in a vehicle seat stands down for it.
+unsigned long long headbuttons_last_x();
+unsigned long long headbuttons_last_y();
 
 } // namespace halo

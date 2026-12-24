@@ -33,7 +33,7 @@ constexpr const char* kTag = "[Halo-CampE-UEVR] HEADBTN:";
 constexpr WORD kLeftX = 0x2000, kLeftY = 0x8000;   // the physical buttons, as this profile's pad map reports them
 
 // ---- XInput hook thread
-unsigned long long s_last_press = 0;
+unsigned long long s_last_x = 0, s_last_y = 0;
 
 // ---- XInput hook thread -> game thread
 std::atomic<uint32_t> s_voice_presses{0};
@@ -59,7 +59,7 @@ void headbuttons_xinput_raw_pad(_XINPUT_STATE* state) {
     static HeadPress s_x;
     WORD& buttons = state->Gamepad.wButtons;
     if (s_x.begins((buttons & kLeftX) != 0, g_cfg.voice_head && in_play(), left_hand_at_head)) {
-        s_last_press = GetTickCount64();
+        s_last_x = GetTickCount64();
         s_voice_presses.fetch_add(1, std::memory_order_relaxed);
     }
     if (s_x.own) buttons &= (WORD)~kLeftX;
@@ -70,6 +70,8 @@ void headbuttons_xinput_raw_pad(_XINPUT_STATE* state) {
 struct Voice {
     API::UObject*   getter_on = nullptr;       // the class's default object, which its static getter is called on
     API::UFunction* getter = nullptr;
+    API::UFunction* pressed = nullptr;
+    API::UFunction* released = nullptr;
     int32_t         params = 0, context_at = -1, result_at = -1;
     bool            looked = false;
 };
@@ -81,8 +83,11 @@ const Voice& voice() {
     v.looked = true;
     auto* cls = API::get()->find_uobject<API::UClass>(L"Class /Script/MeteoriteOnlineServices.MeteoriteVoiceSubsystem");
     auto* fn = cls != nullptr ? cls->find_function(L"GetMeteoriteVoiceSubsystem") : nullptr;
-    if (fn != nullptr && cls->find_function(L"BP_PushToTalkPressed") != nullptr
-        && cls->find_function(L"BP_PushToTalkReleased") != nullptr) {
+    if (cls != nullptr) {
+        v.pressed = cls->find_function(L"BP_PushToTalkPressed");
+        v.released = cls->find_function(L"BP_PushToTalkReleased");
+    }
+    if (fn != nullptr && v.pressed != nullptr && v.released != nullptr) {
         v.params = fn->get_properties_size();
         for (auto* f = fn->get_child_properties(); f != nullptr; f = f->get_next()) {
             const auto* name = f->get_fname();
@@ -117,8 +122,9 @@ API::UObject* voice_subsystem() {
 bool talk(bool on) {
     auto* sub = voice_subsystem();
     if (sub == nullptr) return false;
-    uint8_t none[16]{};
-    sub->call_function(on ? L"BP_PushToTalkPressed" : L"BP_PushToTalkReleased", none);
+    auto* fn = on ? voice().pressed : voice().released;
+    std::vector<uint8_t> none((size_t)fn->get_properties_size() + 16, 0);   // they take nothing; sized all the same
+    sub->process_event(fn, none.data());
     return true;
 }
 
@@ -130,8 +136,9 @@ void headbuttons_tick() {
 
     // The main menu, or the feature switched off: let go without a word.
     if (s_talking && (!g_cfg.voice_head || g_frontend_active.load(std::memory_order_relaxed))) {
-        s_talking = !talk(false);
-        if (!s_talking) API::get()->log_info("%s voice off (%s)", kTag, g_cfg.voice_head ? "the main menu" : "voicehead=0");
+        s_talking = false;   // tried once: with no voice chat left there is nothing open either
+        API::get()->log_info("%s voice off (%s)%s", kTag, g_cfg.voice_head ? "the main menu" : "voicehead=0",
+                             talk(false) ? "" : ", though it no longer answered");
         s_seen = presses;
         return;
     }
@@ -156,7 +163,7 @@ void headbuttons_xinput_score(_XINPUT_STATE* state, unsigned short raw_buttons, 
     const ScoreButton::Out o = s_y.step(now, (raw_buttons & kLeftY) != 0,
                                         g_cfg.score_head && !g_cfg.pause_head && in_play(), chord, left_hand_at_head);
     if (o.began) {
-        s_last_press = now;
+        s_last_y = now;
         static bool s_said = false;
         if (!s_said) API::get()->log_info("%s Y at the head: View (Back) is held for the scoreboard (said once)", kTag);
         s_said = true;
@@ -166,7 +173,8 @@ void headbuttons_xinput_score(_XINPUT_STATE* state, unsigned short raw_buttons, 
     if (o.eat || o.down) state->dwPacketNumber++;
 }
 
-unsigned long long headbuttons_last_press() { return s_last_press; }
+unsigned long long headbuttons_last_x() { return s_last_x; }
+unsigned long long headbuttons_last_y() { return s_last_y; }
 
 constinit const FeatureHooks kHeadButtonsHooks{
     .key            = "headbuttons",
