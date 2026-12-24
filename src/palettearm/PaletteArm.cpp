@@ -884,6 +884,7 @@ struct Taught {
     bool         have_sup{false}; pa::Vec3 sup_pos{}; pa::Mat3 sup_basis{};
     bool         have_aim{false}; pa::Vec3 aim_pos{}; pa::Mat3 aim_basis{};
     bool         have_aim_fingers{false}, have_sup_fingers{false};
+    char         adopt_cls[128]{};                  // s_adopt_cls while its rests are still unproven, else empty
     pa::RestNode aim_fingers[pa::kMaxPaletteNodes];
     pa::RestNode sup_fingers[pa::kMaxPaletteNodes];
 };
@@ -906,6 +907,11 @@ Taught* taught_find(std::int32_t tag) {
     for (std::size_t i = 0; i < kTaughtSlots; ++i) if (slots[i].used && slots[i].tag == tag) return &slots[i];
     return nullptr;
 }
+char s_adopt_cls[128]      = {0};     // the class whose rest was adopted for this model, empty = none
+// An adopted rest nothing has confirmed yet: some part of it is still as adopted, not learned.
+bool adopted_unproven() {
+    return s_adopt_cls[0] != 0 && (s_recoil.remembered || s_action.hand.remembered || s_aim_rest.remembered);
+}
 // Bank what the model in hand has taught. Called as the tag changes, BEFORE the state is reset,
 // so what is banked is the old model's.
 void taught_bank(std::int32_t tag) {
@@ -923,6 +929,7 @@ void taught_bank(std::int32_t tag) {
         *t = Taught{}; t->tag = tag; t->used = true;
     }
     t->stamp = ++s_taught_stamp;
+    strcpy_s(t->adopt_cls, sizeof(t->adopt_cls), adopted_unproven() ? s_adopt_cls : "");
     if (s_recoil.have_ref)  { t->have_gun = true; t->gun_pos = s_recoil.ref_pos;   t->gun_basis = s_recoil.ref_basis; }
     if (s_action.hand.have) { t->have_sup = true; t->sup_pos = s_action.hand.pos;  t->sup_basis = s_action.hand.basis; }
     if (s_aim_rest.have)    { t->have_aim = true; t->aim_pos = s_aim_rest.pos;     t->aim_basis = s_aim_rest.basis; }
@@ -933,8 +940,10 @@ void taught_bank(std::int32_t tag) {
 bool taught_adopt(std::int32_t tag) {
     s_recoil.reset(); s_action.reset(); s_aim_rest.reset();
     s_aim_fingers_have = s_sup_fingers_have = false;
+    s_adopt_cls[0] = 0;
     const Taught* t = taught_find(tag);
     if (t == nullptr) return false;
+    strcpy_s(s_adopt_cls, sizeof(s_adopt_cls), t->adopt_cls);
     if (t->have_gun) s_recoil.adopt(t->gun_pos, t->gun_basis);
     if (t->have_sup) s_action.hand.adopt(t->sup_pos, t->sup_basis);
     if (t->have_aim) s_aim_rest.adopt(t->aim_pos, t->aim_basis);
@@ -1109,11 +1118,6 @@ int  s_bake_stable         = 0;
 char s_cls_settled[128]    = {0};
 char s_prev_model_cls[128] = {0};
 bool s_rest_tried          = false;   // this model's adoption ran for the class now read (found a row or not)
-char s_adopt_cls[128]      = {0};     // the class whose rest was adopted for this model, empty = none
-// An adopted rest nothing has confirmed yet: some part of it is still as adopted, not learned.
-bool adopted_unproven() {
-    return s_adopt_cls[0] != 0 && (s_recoil.remembered || s_action.hand.remembered || s_aim_rest.remembered);
-}
 // The preferences in force for the weapon in hand -- the globals, with whatever a wpnanim line for
 // its class sets (halo_vr_weapons.cfg; substring of the class name, case-insensitive, FIRST match,
 // the way wpnoff is matched). A few strstr calls a frame.
@@ -2216,10 +2220,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                 if (live && (!s_recoil_have_tag || s_recoil_tag != access.model_tag)) {
                     // The model changed: bank what the old one taught, start the new one from
                     // what it taught before (see Taught), or from nothing if it never has.
-                    // ...but not a rest adopted for its class and never confirmed: the class may have been
-                    // stale, and a right one is adopted again anyway.
-                    if (s_recoil_have_tag && !adopted_unproven()) taught_bank(s_recoil_tag);
-                    s_adopt_cls[0] = 0;
+                    if (s_recoil_have_tag) taught_bank(s_recoil_tag);
                     const bool known = taught_adopt(access.model_tag);
                     s_sprint.reset();
                     s_recoil_tag = access.model_tag; s_recoil_have_tag = true;
