@@ -98,6 +98,14 @@ template <typename Check> void hud_split_arithmetic(Check check) {
     check(build_hud_bands(bad, s, q) == 0, "hud bands: a pose that is not a number is left alone");
     bad = ui; bad.size.height = 0.f;
     check(build_hud_bands(bad, s, q) == 0, "hud bands: a picture without a size is left alone");
+    HudSplit wide = s;
+    wide.top = 1.0f; wide.bottom = -1.0f;
+    check(build_hud_bands(ui, wide, q) == ((1u << kQuads) - 1u) && near_f(high(q[kTop]), 4.0f) &&
+          near_f(low(q[kBottom]), -2.0f) && near_f(high(q[kFillTop]), low(q[kTop])) &&
+          near_f(low(q[kFillBottom]), high(q[kBottom])), "hud bands: 100% apart = a whole height each, gaps filled");
+    wide.top = -1.0f; wide.bottom = 1.0f;
+    check(build_hud_bands(ui, wide, q) == kThree && near_f(high(q[kTop]), 0.0f) && near_f(low(q[kBottom]), 2.0f),
+          "hud bands: ...and 100% inwards, past each other");
     HudSplit wrong = s;
     wrong.top = NAN;
     check(build_hud_bands(ui, wrong, q) == 0, "hud bands: a height that is not a number is left alone");
@@ -122,6 +130,12 @@ template <typename Check> void hud_split_arithmetic(Check check) {
     }
     check(frames >= 10 && frames <= 16 && most < 0.02f && ramp.bottom == -0.2f,
           "hud ramp: 20% takes about 150 ms at 90 frames a second, in small steps, and arrives exactly");
+    { HudRamp whole;
+      int out = 0, home = 0;
+      while (whole.top != 1.0f && out < 100) { whole.step(1.0f, -0.1f, 1.f / 90.f); ++out; }
+      const bool both = whole.bottom == -0.1f;
+      while (!whole.flat() && home < 100) { whole.step(0.f, 0.f, 1.f / 90.f); ++home; }
+      check(both && out >= 10 && out <= 16 && home >= 10 && home <= 16, "hud ramp: 100% takes no longer, out or home"); }
     ramp.step(0.f, 0.f, 5.f);
     check(!ramp.flat() && ramp.top > 0.05f, "hud ramp: a long gap between frames counts as a short one");
     for (int i = 0; i < 20; ++i) ramp.step(NAN, 0.f, 1.f / 90.f);

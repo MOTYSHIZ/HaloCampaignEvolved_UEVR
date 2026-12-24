@@ -23,9 +23,10 @@ enum : uint32_t { kMiddle, kFillTop, kFillBottom, kTop, kBottom, kQuads };
 
 constexpr int32_t kFillRows   = 2;       // what a filler stretches
 constexpr int32_t kMinRows    = 8;       // the thinnest band worth cutting
-constexpr float   kMaxHeight  = 0.5f;    // of the picture's height, either way
+constexpr float   kMaxHeight  = 1.0f;    // of the picture's height, either way
 constexpr float   kMinFill    = 0.0002f; // metres: a thinner gap needs no filler
-constexpr float   kRampPerSec = 1.4f;    // heights change at most this fast: 20% of the HUD in about 150 ms
+constexpr float   kRampPerSec = 1.4f;    // how fast a height changes, for a move of up to kRampSpan: about 150 ms
+constexpr float   kRampSpan   = 0.2f;    // a longer move goes faster by its length, so it takes no longer
 
 struct HudSplit {
     float top    = 0.f;                  // height of each part, as a fraction of the picture's height; + = higher
@@ -35,21 +36,26 @@ struct HudSplit {
     bool  fill = true;
 };
 
-// The heights in use, moved towards the ones asked for a little every frame so that nothing snaps.
+// The heights in use, moved towards the ones asked for a little every frame so that nothing snaps. A menu waits for
+// the parts to come home, so that takes the same short time from any height.
 struct HudRamp {
     float top = 0.f, bottom = 0.f;
     bool  flat() const { return top == 0.f && bottom == 0.f; }
     void  step(float to_top, float to_bottom, float dt_s) {
         if (!(dt_s > 0.f)) return;
         const float most = kRampPerSec * (dt_s < 0.1f ? dt_s : 0.1f);
-        top    = towards(top, to_top, most);
-        bottom = towards(bottom, to_bottom, most);
+        top    = towards(top, to_top, most, &span_top);
+        bottom = towards(bottom, to_bottom, most, &span_bottom);
     }
 private:
-    static float towards(float from, float to, float most) {
+    float span_top = 0.f, span_bottom = 0.f;   // the longest way to go since each last arrived
+    static float towards(float from, float to, float most, float* span) {
         if (!std::isfinite(to)) to = 0.f;
-        const float d = to - from;
-        return d > most ? from + most : (d < -most ? from - most : to);
+        const float d = to - from, way = std::fabs(d);
+        if (way > *span) *span = way;
+        if (*span > kRampSpan) most *= *span / kRampSpan;
+        if (way <= most) { *span = 0.f; return to; }
+        return d > 0.f ? from + most : from - most;
     }
 };
 

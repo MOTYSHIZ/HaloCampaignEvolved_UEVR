@@ -22,8 +22,8 @@ using API = uevr::API;
 
 bool hudsplit_parse_key(const char* key, const char* val, double v) {
     (void)val;
-    if (_stricmp(key, "hudtopheight") == 0)    { g_cfg.hud_top_height = clampf((float)v, -20.0f, 20.0f); return true; }
-    if (_stricmp(key, "hudbottomheight") == 0) { g_cfg.hud_bottom_height = clampf((float)v, -20.0f, 20.0f); return true; }
+    if (_stricmp(key, "hudtopheight") == 0)    { g_cfg.hud_top_height = clampf((float)v, -100.0f, 100.0f); return true; }
+    if (_stricmp(key, "hudbottomheight") == 0) { g_cfg.hud_bottom_height = clampf((float)v, -100.0f, 100.0f); return true; }
     if (_stricmp(key, "hudsplittop") == 0)     { g_cfg.hud_split_top = clampf((float)v, 0.05f, 0.95f); return true; }
     if (_stricmp(key, "hudsplitbottom") == 0)  { g_cfg.hud_split_bottom = clampf((float)v, 0.05f, 0.95f); return true; }
     if (_stricmp(key, "hudsplitgate") == 0)    { g_cfg.hud_split_gate = v != 0.0; return true; }
