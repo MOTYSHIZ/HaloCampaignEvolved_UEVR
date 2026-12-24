@@ -173,7 +173,7 @@
 #include "palettearm/PaletteArm.hpp"
 #include "palettearm/PaletteHook.hpp"
 #include "features/palettewpn/BlamPalette.hpp"
-#include "features/headbuttons/HeadButtons.hpp"   // headbuttons_xinput_score, headbuttons_last_press
+#include "features/headbuttons/HeadButtons.hpp"   // headbuttons_xinput_score, headbuttons_last_x/y
 #include "features/forcetube/ForceTube.hpp"
 #include "core/WeaponObject.hpp"
 #include "core/Clock.hpp"
@@ -15557,10 +15557,9 @@ public:
                         // second of this press -- the two read Y from different sources, a poll apart) is the
                         // pause's alone: it steps no camera and resets nothing.
                         const int hold_ms = g_cfg.veh_cam_reset_hold_ms;
-                        auto button = [t, hold_ms](bool now, bool was, ULONGLONG& down, bool& held, void (*tap)()) {
+                        auto button = [t, hold_ms](bool now, bool was, ULONGLONG& down, bool& held, ULONGLONG at_head, void (*tap)()) {
                             if (now && !was) { down = t; held = false; }
                             if (down != 0 && !held && g_pause_head_at != 0 && g_pause_head_at + 250 >= down) held = true;
-                            const ULONGLONG at_head = halo::headbuttons_last_press();   // the scoreboard or the voice press
                             if (down != 0 && !held && at_head != 0 && at_head + 250 >= down) held = true;
                             if (now && down != 0 && !held && hold_ms > 0 && t - down >= (ULONGLONG)hold_ms) {
                                 held = true;
@@ -15571,8 +15570,9 @@ public:
                                 down = 0;
                             }
                         };
-                        button(x, s_x, s_x_down, s_x_held, [] { veh_cam_mode_next(); });        // X: the camera's next tethering mode
-                        button(y, s_y, s_y_down, s_y_held, [] { veh_cam_next_prev(+1); });     // Y: next camera
+                        // `at_head`: that button's last press at the head, the voice chat's or the scoreboard's.
+                        button(x, s_x, s_x_down, s_x_held, halo::headbuttons_last_x(), [] { veh_cam_mode_next(); });        // X: the camera's next tethering mode
+                        button(y, s_y, s_y_down, s_y_held, halo::headbuttons_last_y(), [] { veh_cam_next_prev(+1); });     // Y: next camera
                     }
                     s_x = x; s_y = y; s_primed = true;
                 }
