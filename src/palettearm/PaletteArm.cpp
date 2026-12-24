@@ -979,6 +979,13 @@ constexpr BakedRest kBakedRest[] = {
     { "BP_FP_PlasmaRifle_WeaponActor_C",    {0.196119f,-0.046881f,-0.079476f}, {0.072218f,-0.996859f,0.032513f}, {0.995106f,0.074218f,0.065230f}, {-0.067439f,0.027643f,0.997340f},  {-0.017135f,0.029538f,-0.059280f}, {0.083451f,-0.121680f,0.989055f}, {-0.693939f,-0.719411f,-0.029956f}, {0.715182f,-0.683844f,-0.144474f},  {0.022181f,-0.027235f,0.001593f}, {0.983692f,0.170443f,0.057442f}, {-0.179305f,0.954414f,0.238629f}, {-0.014151f,-0.245037f,0.969410f} },
     { "BP_FP_NeedleRifleWeaponActor_C",     {0.050952f,-0.062237f,-0.085636f}, {0.021100f,-0.999645f,-0.016290f}, {0.999665f,0.020851f,0.015322f}, {-0.014976f,-0.016608f,0.999750f},  {-0.017580f,0.135970f,-0.011737f}, {0.225944f,-0.142639f,0.963641f}, {-0.611173f,-0.791063f,0.026207f}, {0.758562f,-0.594873f,-0.265913f},  {0.015027f,-0.027150f,0.015278f}, {0.992347f,0.108859f,0.058291f}, {-0.114517f,0.987896f,0.104634f}, {-0.046195f,-0.110509f,0.992801f} },
     { "BP_FP_SpikeRifle_WeaponActor_C",     {0.160783f,-0.076587f,-0.059045f}, {0.052693f,-0.997320f,-0.050752f}, {0.995924f,0.048758f,0.075886f}, {-0.073208f,-0.054544f,0.995824f},  {-0.021004f,0.051072f,-0.055138f}, {0.333695f,-0.246214f,0.909960f}, {-0.537542f,-0.842671f,-0.030883f}, {0.774400f,-0.478837f,-0.413545f},  {0.018676f,-0.038845f,-0.011735f}, {0.998616f,0.031890f,-0.041821f}, {-0.031546f,0.999463f,0.008841f}, {0.042080f,-0.007509f,0.999086f} },
+    // The remaining first-person weapons: the Energy Sword from its decoded idle, the rest from headset
+    // sessions. All sixteen agree with the idles decoded from the game to about 2 degrees.
+    { "BP_FP_Needler_WeaponActor_C", {0.257312f,-0.068635f,-0.093691f}, {0.086804f,-0.995984f,0.021947f}, {0.959598f,0.089511f,0.266756f}, {-0.267649f,-0.002095f,0.963514f},  {-0.022772f,-0.002519f,-0.060812f}, {0.118988f,-0.250083f,0.960885f}, {-0.787121f,-0.613650f,-0.062240f}, {0.605212f,-0.748928f,-0.269862f},  {0.007816f,-0.039009f,-0.007535f}, {0.983519f,-0.180309f,0.013356f}, {0.176701f,0.974224f,0.140229f}, {-0.038296f,-0.135558f,0.990029f} },
+    { "BP_FP_BeamRifle_WeaponActor_C", {0.082908f,-0.068861f,-0.055818f}, {0.014662f,-0.999683f,0.020464f}, {0.999747f,0.015007f,0.016776f}, {-0.017078f,0.020213f,0.999650f},  {-0.026574f,0.073855f,-0.064649f}, {0.177192f,-0.010320f,0.984122f}, {-0.671165f,-0.732620f,0.113161f}, {0.719820f,-0.680560f,-0.136740f},  {0.016828f,-0.026888f,0.005381f}, {0.999193f,-0.015672f,-0.036975f}, {0.024034f,0.970987f,0.237921f}, {0.032173f,-0.238618f,0.970580f} },
+    { "BP_FP_FlakCannon_WeaponActor_C", {0.185953f,-0.084135f,-0.074761f}, {-0.002544f,-0.999994f,-0.002402f}, {0.999996f,-0.002547f,0.001289f}, {-0.001295f,-0.002398f,0.999996f},  {-0.033035f,0.056101f,-0.009191f}, {0.671466f,-0.486948f,0.558583f}, {-0.601350f,-0.798538f,0.026745f}, {0.433026f,-0.353862f,-0.829018f},  {0.026913f,-0.025133f,-0.001361f}, {0.978804f,-0.026198f,0.203115f}, {-0.036688f,0.953309f,0.299760f}, {-0.201485f,-0.300858f,0.932142f} },
+    { "BP_FP_SentinelBeamWeaponActor_C", {0.106231f,-0.089490f,-0.107131f}, {0.029662f,-0.938771f,0.343263f}, {0.997705f,0.048717f,0.047020f}, {-0.060864f,0.341080f,0.938062f},  {-0.055780f,0.061940f,0.063656f}, {-0.070384f,0.426192f,-0.901891f}, {-0.153231f,-0.898021f,-0.412405f}, {-0.985681f,0.109171f,0.128512f},  {0.019673f,-0.134863f,0.004587f}, {0.991755f,-0.108525f,0.068157f}, {0.067102f,0.892869f,0.445288f}, {-0.109180f,-0.437043f,0.892789f} },
+    { "BP_FP_EnergySword_WeaponActor_C", {0.225726f,-0.135682f,-0.094679f}, {0.063211f,-0.988333f,0.138570f}, {0.697126f,0.143084f,0.702526f}, {-0.714157f,0.052193f,0.698037f}, {-0.208836f,0.059933f,0.000189f}, {-0.216378f,-0.191122f,-0.957420f}, {-0.333675f,-0.907123f,0.256493f}, {-0.917519f,0.374966f,0.132509f}, {0.017112f,-0.025862f,0.004185f}, {0.987933f,0.136591f,0.073015f}, {-0.134408f,0.990341f,-0.034042f}, {-0.076960f,0.023817f,0.996750f} },
 };
 const BakedRest* baked_rest_for(const char* cls) {
     if (cls == nullptr || cls[0] == 0) return nullptr;
@@ -991,6 +998,13 @@ void adopt_baked(const BakedRest& b) {
     s_recoil.adopt(V(b.marker), B(b.mf, b.ml, b.mu));
     s_action.hand.adopt(V(b.sup), B(b.sf, b.sl, b.su));
     s_aim_rest.adopt(V(b.aim), B(b.af, b.al, b.au));
+}
+void set_home(const BakedRest& b) {
+    pa::Mat3 m;
+    m.forward = pa::Vec3{b.mf[0], b.mf[1], b.mf[2]};
+    m.left    = pa::Vec3{b.ml[0], b.ml[1], b.ml[2]};
+    m.up      = pa::Vec3{b.mu[0], b.mu[1], b.mu[2]};
+    s_recoil.set_home(m);
 }
 // Every rest pose seen across eleven weapons rests the marker's forward axis within 5 degrees of
 // Blam -Y (the gun's long axis is the marker's LEFT). A learn far off that is a pause in some
@@ -2218,18 +2232,27 @@ bool drive_palette(const pa::PaletteAccess& access) {
                         std::strncpy(s_bake_cls, cls != nullptr ? cls : "", sizeof(s_bake_cls) - 1);
                         s_bake_cls[sizeof(s_bake_cls) - 1] = 0;
                         s_bake_stable = 0;
+                        s_rest_tried  = false;      // a class read late, or a stale one, is looked up again
                     }
                     if (s_bake_stable == 30 && s_bake_cls[0] != 0) strcpy_s(s_cls_settled, sizeof(s_cls_settled), s_bake_cls);
                 }
-                // A model never seen this session starts from the rest its weapon class taught in an
-                // earlier one (halo_vr_restposes.txt), else the BAKED rest (kBakedRest), as soon as the
-                // class is known to be the new weapon's.
-                if (live && !s_rest_tried && !s_recoil.have_ref && !s_action.hand.have && s_bake_cls[0] != 0 &&
+                // A model never seen this session starts from the BAKED rest (kBakedRest), else from what its
+                // weapon class taught in an earlier session (halo_vr_restposes.txt), as soon as the class is
+                // known to be the new weapon's. The baked rest is also the weapon's HOME, which stops a pause
+                // in its draw being learned; a rest already known and far from home is replaced by it.
+                if (live && !s_rest_tried && s_bake_cls[0] != 0 &&
                     (s_bake_stable >= 10 || (s_bake_stable >= 2 && std::strcmp(s_bake_cls, s_prev_model_cls) != 0))) {
                     s_rest_tried = true;
                     const char* from = nullptr;
-                    if (g_cfg.pa_rest_memory != 0 && saved_rest_adopt(s_bake_cls)) from = "the rest pose it learned in an earlier session";
-                    else if (const BakedRest* b = baked_rest_for(s_bake_cls)) { adopt_baked(*b); from = "the baked rest pose"; }
+                    const bool fresh = !s_recoil.have_ref && !s_action.hand.have;
+                    const BakedRest* b = baked_rest_for(s_bake_cls);
+                    if (b != nullptr) {
+                        set_home(*b);
+                        if (fresh || (s_recoil.have_ref && !s_recoil.near_home(s_recoil.ref_basis))) { adopt_baked(*b); from = "the baked rest pose"; }
+                    } else {
+                        s_recoil.have_home = false;
+                        if (fresh && g_cfg.pa_rest_memory != 0 && saved_rest_adopt(s_bake_cls)) from = "the rest pose it learned in an earlier session";
+                    }
 #if HALO_VR_DEV
                     if (from != nullptr)
                         API::get()->log_info("[Halo-CampE-UEVR] PALETTE MEMORY: model %d is %s -- %s and hand relations "
@@ -2255,15 +2278,18 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     (std::max)(0.0f, g_cfg.pa_melee_thrust_cm - g_cfg.pa_recoil_max_cm) * melee_join_w;
                 // The manual reload's shot trim (shotAnimTrimMs): after the recoil the shotgun's shot is its pump,
                 // which the hand does itself, so the gun stops following it.
+                static std::chrono::steady_clock::time_point s_act_t{};
+                float adt = 1.0f / 60.0f;                       // since the last live update
+                if (live) {
+                    const auto tnow = std::chrono::steady_clock::now();
+                    adt = std::chrono::duration<float>(tnow - s_act_t).count();
+                    s_act_t = tnow;
+                }
                 kick = s_recoil.update(marker_now, stock_w, frozen ? 0.0f : g_cfg.pa_recoil * ::halo::features_pa_shot_recoil_gain(),
-                                       thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active && !s_replay_on);
+                                       thrust_cap_cm * 0.01f, live && !frozen && !s_sprint.active && !s_replay_on, adt);
                 if (live) {
                     // The STOCK support wrist in the STOCK marker's frame: neither has been touched
                     // yet (the carry is applied below, the arms after that).
-                    static std::chrono::steady_clock::time_point s_act_t{};
-                    const auto  tnow = std::chrono::steady_clock::now();
-                    const float adt  = std::chrono::duration<float>(tnow - s_act_t).count();
-                    s_act_t = tnow;
                     const auto&    swn  = access.palette[support_arm.wrist];
                     const pa::Mat3 minv = pa::transpose(stock_w);
                     [[maybe_unused]] const float was = s_action.weight;
@@ -2285,7 +2311,7 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     // ...the AIM wrist's rest relation, for the modes that hold it to the gun...
                     const auto& awn = access.palette[aim_arm.wrist];
                     s_aim_rest.learn(teach, pa::transform_vector(minv, awn.position - marker_now),
-                                     pa::multiply(minv, pa::orthonormal_basis(awn)));
+                                     pa::multiply(minv, pa::orthonormal_basis(awn)), adt);
                     // ...both hands' rest SHAPES, refreshed whenever the gun and that hand are at rest
                     // (a shape captured mid-animation would be held instead of the grip)...
                     aim_on_grip = teach && s_aim_rest.have && s_aim_rest.dev_m < 0.005f && s_aim_rest.stable >= 20;
@@ -2311,9 +2337,12 @@ bool drive_palette(const pa::PaletteAccess& access) {
                     s_equip.update(pad_age_s(s_pad_swap_ticks), weapon_changed, s_recoil, adt,
                                    youngest(youngest(reload_age, throw_age), melee_age));
                     // What this weapon taught, kept for the next session (saved_rest_offer): all three
-                    // rests LEARNED, under a class settled since this model came in. Every 16th frame.
+                    // rests LEARNED, under a class settled since this model came in, and at rest now: the
+                    // reference is blended toward a new rest, and a step of the way there is not one.
+                    // Every 16th frame.
                     static unsigned s_offer_n = 0;
                     if (g_cfg.pa_rest_memory != 0 && ((++s_offer_n & 15u) == 0u) && s_bake_stable >= 30 &&
+                        !s_recoil.have_home && s_recoil.at_rest() &&
                         s_recoil.have_ref && !s_recoil.remembered && s_action.hand.have && !s_action.hand.remembered &&
                         s_aim_rest.have && !s_aim_rest.remembered && !s_sprint.active && !s_replay_on)
                         saved_rest_offer(s_bake_cls);

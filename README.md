@@ -280,7 +280,7 @@ box copies these across for you, or copy them yourself from the renamed folder i
 | `halo_vr_handposes.json` | your edited hand poses |
 | `halo_vr_vehcams.json` | your vehicle cameras, if you edited them |
 | `halo_vr_reloads.json` | how each weapon reloads by hand, including your per-weapon reload calibrations |
-| `halo_vr_restposes.txt` | each weapon's resting pose, as the mod learned it in play (it learns it again if deleted) |
+| `halo_vr_restposes.txt` | the resting pose of any weapon the mod has none built in for, as learned in play (it learns it again if deleted) |
 | `data\Controls Presets\` | the controls presets you saved |
 
 Settings get added, renamed and re-tuned between releases, and a value measured against an older
