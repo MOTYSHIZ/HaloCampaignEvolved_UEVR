@@ -14,7 +14,7 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 ```
 [PluginLoader] Loaded ...\UnrealVRMod\HaloCampaignEvolved\plugins\halo_vr.dll
-[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.98.0  (halo_vr.dll)
+[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.97.0  (halo_vr.dll)
 [Halo-CampE-UEVR] UEVR backend: tag=... branch=... commit=...
 ```
 
@@ -376,27 +376,27 @@ grenade. If a weapon never takes hold where you naturally hold it, record its ha
 
 **Y at my head no longer pauses.**
 
-Since 0.98 it is the scoreboard, while you hold it. Press left Y and right B together to pause, and
+Since 0.97 it is the scoreboard, while you hold it. Press left Y and right B together to pause, and
 again to resume. To have the old way back, set `pausehead=1`; the scoreboard then gives way to it.
 
-If Y at your head still pauses, a controls preset saved before 0.98 switched it back on: untick **Y at
+If Y at your head still pauses, a controls preset saved before 0.97 switched it back on: untick **Y at
 your head pauses instead** on the menu's **Controls** page, then save the preset again.
 
 **The HUD sits lower than it used to, or in two parts.**
 
-Since 0.98 the top and bottom of the HUD each have their own height, a little lower by default. Set
+Since 0.97 the top and bottom of the HUD each have their own height, a little lower by default. Set
 them on the menu's **Crosshair and HUD** page. **Put the parts back together** there (or
 `hudtopheight=0` and `hudbottomheight=0`) gives the HUD of 0.95 back.
 
 **When the game goes black, something looks wrong around the edges.**
 
-The game's black screens and fades cover your whole view since 0.98. `viewfade=0` keeps them on the
+The game's black screens and fades cover your whole view since 0.97. `viewfade=0` keeps them on the
 game's 2D picture, as before. Please tell us which headset and runtime you use.
 
 **Sticks, triggers and buttons do nothing, or I walk where my hand points (campaign or MJOLNIR Core).**
 
 Older versions of this mod did that when VR started at the main menu with Epic's overlay loaded. Update
-to 0.98 or newer. If it still happens, send us your log: its lines with `PAD:` in them say what the
+to 0.97 or newer. If it still happens, send us your log: its lines with `PAD:` in them say what the
 mod found.
 
 **Menus respond to the wrong buttons.**
