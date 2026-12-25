@@ -111,10 +111,10 @@ appropriately.
   right stick whenever a hand is near your head (or, with `mapdpadshift=1`, on the left stick while
   you hold right-stick-up), all remappable. Menu-aware: in menus your right controller's B acts as
   *back* and the gameplay remaps stand down.
-- **A HUD like the Chief's visor** — the top and bottom of the game's HUD each sit at their own height.
+- **HUD height settings** — move the top and bottom of the HUD up or down separately, so it frames your view like Chief's visor.
   Set both to taste on the **Crosshair and HUD** page (`hudtopheight`, `hudbottomheight`; 0 for both =
   one piece).
-- **Black screens that surround you** — when the game fades to black or loads, the black covers your
+- **Full-view fades** — when the game fades to black or loads, the black covers your
   whole view instead of a rectangle in front of you (`viewfade=0` for the rectangle).
 - **Cutscenes and sound that work in VR** — pre-rendered cutscenes play on a single flat screen in
   front of you (size adjustable), and positional audio follows your head rather than your gun.
@@ -803,7 +803,7 @@ on Steam or the Microsoft Store / Game Pass.
   place; load it again. If MJOLNIR offers an update at the main menu, its **Update and restart**
   starts the game again without VR: choose not now, update from MJOLNIR's own launcher, then press
   Launch in ours. The Microsoft Store / Game Pass copy has not been tried with MJOLNIR.
-- **Black screens** can show faint, hair-thin lines at the edges of the game's 2D picture while you
+- **Fades to black** can show faint lines at the edges of the game's 2D picture while you
   turn your head.
 - **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
   **only one eye** once a mission is entered. **[Our UEVR build](#our-uevr-build-recommended), which
