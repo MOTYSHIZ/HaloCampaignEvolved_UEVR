@@ -132,7 +132,8 @@ be switched on. If the first game does not close by itself, the launcher asks yo
 The first of those two starts runs the anti-cheat, and the game must not have another mod's files in it
 then. So the launcher moves them to a folder named `HaloCEVR - mods set aside` and the date, beside the
 game's folder, and puts them back before the second start. If it was cut short, open the launcher again
-with the game closed: it puts them back. If you installed MJOLNIR again in the meantime, the new files
+with the game closed: it puts them back, though it first waits a few minutes if that first start may
+still be coming up. If you installed MJOLNIR again in the meantime, the new files
 stay in the game and the old ones stay in that folder, which you can then delete.
 
 **Windows or the Xbox app says "This game is already running", but no game is open.**

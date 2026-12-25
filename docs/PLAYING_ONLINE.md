@@ -44,7 +44,7 @@ MJOLNIR Core supports this copy, and its players can play with Steam players. Th
 1. In MJOLNIR's launcher, check that it points at the Xbox copy (its folder ends in `Halo- Campaign Evolved\Content`), then install its mods and multiplayer from there. Each copy of the game needs its own install: having MJOLNIR in your Steam copy doesn't count.
 2. Close MJOLNIR's launcher, then press **Launch** in the HaloCEVR launcher. The game starts twice, as always with this copy.
 
-The first of the two starts runs the anti-cheat, so our launcher moves MJOLNIR's files out of the game's folder for it, then closes that start and the anti-cheat's window and puts the files back before the second. Nothing is deleted. If the launcher or the PC goes down in between, open the launcher again and it puts them back.
+The first of the two starts runs the anti-cheat, so our launcher moves MJOLNIR's files out of the game's folder for it, then closes that start and the anti-cheat's window and puts the files back before the second. Nothing is deleted. If the launcher or the PC goes down in between, open the launcher again and it puts them back, within a few minutes.
 
 **The game crashes as it starts (*Fatal Error! Crashdump written to...*)?** Check that you started it from the HaloCEVR launcher. If you did, please send us that crash file.
 
