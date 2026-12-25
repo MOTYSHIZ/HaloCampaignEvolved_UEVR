@@ -122,7 +122,9 @@ carries a different release.
 Expected. The Xbox app's copy runs only while Windows holds a fresh licence for it, and only a normal
 start gets one. So the launcher starts the game the usual way first, waits for the licence (up to a
 few minutes), closes that game, then starts it again without its anti-cheat. An anti-cheat error, or
-the first game closing by itself, is part of the first start. VR comes on about 40 seconds after the
+the first game closing by itself, is part of the first start. Leave the anti-cheat's window alone if it
+stays open: the second start can need it, and the launcher closes it for you later. A second
+`HaloCEVRLauncher.exe` in Task Manager is part of this too, and goes away by itself. VR comes on about 40 seconds after the
 second start is up: stay at the title screen or main menu until then. Offline play does not need to
 be switched on. If the first game does not close by itself, the launcher asks you to close its window.
 
@@ -133,11 +135,17 @@ game's folder, and puts them back before the second start. If it was cut short, 
 with the game closed: it puts them back. If you installed MJOLNIR again in the meantime, the new files
 stay in the game and the old ones stay in that folder, which you can then delete.
 
+**Windows or the Xbox app says "This game is already running", but no game is open.**
+Something the game left behind is still running, usually its crash report window. Close that message and
+the crash report window, then press **Launch** again: the launcher closes a leftover crash report by
+itself first. If the message comes back, end `CrashReportClient.exe` and `start_protected_game.exe` in
+Task Manager, or restart the PC.
+
 **The Xbox app's copy does not start from the launcher.**
 Don't start it from the Xbox app or the Start menu and then press **Enter VR**: started that way it
 runs Easy Anti-Cheat, and the mod must never be put into it. The Xbox app's copy needs the Xbox app
 signed in, and on its first start it can ask you to sign in, in the game's window. If the second start
-closes by itself about 20 seconds in, its licence had already run out: press **Launch** again. Otherwise
+closes by itself within its first half minute, press **Launch** again. Otherwise
 tell us what the launcher said in the Discord thread.
 
 **Matchmaking (Firefight Quick Play) says protected multiplayer is unavailable.**
