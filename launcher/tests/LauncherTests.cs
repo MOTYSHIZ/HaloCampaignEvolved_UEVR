@@ -862,7 +862,7 @@ namespace HaloCEVR {
             before = Snapshot(content);
             Check(aside.SetAside(content) == 42 && aside.Pending && ModsAside.Find(content).Count == 0);
             Check(Snapshot(content) == Snapshot(StoreCopy(Path.Combine(root, "plain"), false)) && AsideFolders(content).Length == 1);
-            Check(aside.Where is { Name: "MJOLNIR" } where && where.Content == content && where.Aside == AsideFolders(content)[0] && !SafePath.IsInside(where.Aside, Path.GetDirectoryName(content)!));
+            Check(aside.Where is { Name: "MJOLNIR" } where && (DateTime.Now - where.Since).TotalSeconds is >= 0 and < 60 && where.Content == content && where.Aside == AsideFolders(content)[0] && !SafePath.IsInside(where.Aside, Path.GetDirectoryName(content)!));
             Check(aside.Restore() && Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0);
             Check(aside.Restore() && Snapshot(content) == before); // twice does nothing
 

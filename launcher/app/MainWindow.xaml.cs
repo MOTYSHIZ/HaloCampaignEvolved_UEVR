@@ -364,7 +364,7 @@ namespace HaloCEVR {
 
         // Runs one thing at a time, with its failures shown rather than lost.
         async Task Busy(string label, string failure, Func<Task> work) {
-            if (m_busy.Length > 0) {
+            if (m_busy.Length > 0 || m_leaving) {
                 return;
             }
 
@@ -521,6 +521,8 @@ namespace HaloCEVR {
             if (m_aside!.Pending) {
                 Say("Putting " + SetAsideName + " back in the game's folder...");
 
+                await CloseFirstStart(cancel);
+
                 if (await PutModsBack() is string stuck) {
                     throw new LauncherException(stuck);
                 }
@@ -569,6 +571,11 @@ namespace HaloCEVR {
                     firstStart = await StoreLicence(game, run, cancel);
 
                     if (m_aside.Pending) {
+                        // Without a keeper the starter would have to stay for step 2, and the files cannot go back beside it.
+                        if (m_keeper is not { Alive: true }) {
+                            throw new LauncherException("The launcher could not keep the first start going long enough to put " + SetAsideName + " back for the second one, so it stopped here. Press Launch to try again.");
+                        }
+
                         await PutModsBackForStepTwo(cancel);
                     }
 
@@ -631,6 +638,7 @@ namespace HaloCEVR {
                 // Step 1 stopped with the files still out. After Cancel its game may be yet to come: they go back
                 // when CloseAfterStop is done with that. Whatever cannot go back now, Refresh tries again.
                 if (m_aside.Pending && m_lateStarts == 0) {
+                    await CloseFirstStart();
                     await PutModsBack();
                 }
             }
@@ -648,10 +656,6 @@ namespace HaloCEVR {
         // Step 1 runs the anti-cheat, and the game must be as the Xbox app installed it then. Nothing happens, and nothing
         // is said, when no other mod is in this copy.
         async Task SetModsAside(GameInstall game, CancellationToken cancel) {
-            if (!StoreStart.SetsModsAside) {
-                return;
-            }
-
             var content = await Task.Run(() => ModsAside.RealContent(game.Folder));
             var found = await Task.Run(() => ModsAside.Find(content));
 
@@ -675,20 +679,36 @@ namespace HaloCEVR {
 
             return await Task.Run(() => {
                 if (aside.Where is { } where && !Game.ModsMayGoBack(where.Content)) {
-                    return "The game or its anti-cheat window is still open, and " + where.Name + "'s files can only go back in the game's folder once it is gone. Close it, then press Launch again.";
+                    return "The game or its anti-cheat window is still open, and " + where.Name + "'s files can only go back in the game's folder once it is gone. Close it, then press Launch again. " +
+                           "If you see no window, end start_protected_game.exe in Task Manager.";
                 }
 
                 return aside.Restore() ? null : aside.StillAside();
             });
         }
 
-        // Between the two starts: waits until the files may go back, for as long as the licence allows, and puts them back.
+        // Closes the game and the anti-cheat starter of the start the files were moved out for, and of no other. Never with
+        // step 2 still to come unless the keeper is there: step 2 needs one of them.
+        async Task CloseFirstStart(CancellationToken cancel = default) {
+            if (m_aside?.Where is { } where) {
+                await Game.CloseNormalStart(where.Content, where.Since, m_log.Write, cancel);
+            }
+        }
+
+        // Between the two starts, with the keeper up: closes what is left of step 1 and puts the files back, for as long as
+        // the licence allows.
         async Task PutModsBackForStepTwo(CancellationToken cancel) {
             var name = SetAsideName;
             var waited = Stopwatch.StartNew();
 
             using (Ticking(elapsed => Say("Step 1 of 2: putting " + name + " back in the game's folder..." + Clock.Elapsed(elapsed)))) {
-                while (await PutModsBack() is string stuck) {
+                while (true) {
+                    await CloseFirstStart(cancel);
+
+                    if (await PutModsBack() is not string stuck) {
+                        return;
+                    }
+
                     if (waited.Elapsed > TimeSpan.FromSeconds(20)) {
                         throw new LauncherException(stuck);
                     }
@@ -711,6 +731,30 @@ namespace HaloCEVR {
             } finally {
                 m_repairing = false;
                 m_nextRepair = DateTime.Now.AddSeconds(5);
+            }
+        }
+
+        bool m_leaving, m_mayClose; // the window waits for the files to go back; it has waited
+
+        // The launcher is being closed with the files out. `ours`: during its own step 1, so what that started is closed.
+        async Task PutModsBackAndClose(bool ours) {
+            var name = SetAsideName;
+            Say("Putting " + name + " back in the game's folder, then closing...");
+
+            try {
+                await Task.Delay(100); // a window cannot be closed from its own Closing event
+
+                if (ours) {
+                    await CloseFirstStart();
+                }
+
+                if (await PutModsBack() is not null) {
+                    PromptDialog.Show(this, "Some mod files are still set aside",
+                        "The game is still open, or something else is using its folder, so " + name + "'s files could not go back in yet. Close the game, then open this launcher again: it puts them back as it starts.");
+                }
+            } finally {
+                m_mayClose = true;
+                Close();
             }
         }
 
@@ -766,6 +810,15 @@ namespace HaloCEVR {
 
             try {
                 await CloseLateGame(game, since, cancelled, launch);
+
+                // Another mod's files that step 1 had out go back now, unless a new launch is seeing to that itself.
+                if (m_busyRuns == launch) {
+                    await CloseFirstStart();
+                }
+
+                if (m_busyRuns == launch) {
+                    await PutModsBack();
+                }
             } finally {
                 --m_lateStarts;
             }
@@ -1699,21 +1752,28 @@ namespace HaloCEVR {
         void Close_Click(object sender, RoutedEventArgs e) => Close();
 
         void Window_Closing(object sender, CancelEventArgs e) {
-            if (m_busy.Length > 0 && m_cancelLaunch.Visibility != Visibility.Visible && m_download.Visibility != Visibility.Visible) {
+            if (!m_mayClose && m_busy.Length > 0 && m_cancelLaunch.Visibility != Visibility.Visible && m_download.Visibility != Visibility.Visible) {
                 e.Cancel = true; // files are being moved, or the game is being put into VR: it takes seconds
                 return;
             }
 
             // Step 1 was under way, or an earlier run left files out. What cannot go back now does when the launcher next starts.
-            if (m_aside?.Where is { } where) {
+            if (!m_mayClose && m_aside?.Where is { } where) {
+                bool ours = m_cancelLaunch.Visibility == Visibility.Visible || m_lateStarts > 0; // else a game that is up is the player's own
                 m_cancel?.Cancel();
 
                 if (!Game.ModsMayGoBack(where.Content) || !m_aside.Restore()) {
                     m_log.Write("closing with " + where.Name + "'s files still in " + where.Aside);
 
                     if (!m_sessionEnding) {
-                        PromptDialog.Show(this, "Some mod files are still set aside",
-                            "The game is still open, or something else is using its folder, so " + where.Name + "'s files could not go back in yet. Close the game, then open this launcher again: it puts them back as it starts.");
+                        e.Cancel = true;
+
+                        if (!m_leaving) {
+                            m_leaving = true;
+                            _ = PutModsBackAndClose(ours);
+                        }
+
+                        return;
                     }
                 }
             }

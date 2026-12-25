@@ -537,6 +537,14 @@ namespace HaloCEVR {
         // Whether the anti-cheat's starter of this copy is running, whenever it was started.
         public static bool StarterAlive(string folder) => GamesAndStarters(pid => ImagePath(pid) is { } image && IsStarterOf(image, folder)).Count > 0;
 
+        // Closes what a normal start made at or after `since` left running, the way Close does: at most 8 seconds for each.
+        public static async Task CloseNormalStart(string folder, DateTime since, Action<string> log, CancellationToken cancel = default) {
+            foreach (var pid in await Task.Run(() => NormalStart(folder, since), cancel)) {
+                log("closing what the first start left running: " + pid);
+                await Close(pid, TimeSpan.FromSeconds(3), log, cancel, TimeSpan.FromSeconds(5));
+            }
+        }
+
         // The package a process runs in, by family name, or null for none.
         public static string? PackageFamily(int pid) {
             var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);

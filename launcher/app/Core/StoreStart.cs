@@ -22,9 +22,6 @@ namespace HaloCEVR {
         // before the game checks it, and a licence about 3 minutes old has worked while 7 did not.
         public static readonly TimeSpan LicenceFreshFor = TimeSpan.FromSeconds(45);
 
-        // Whether step 1 has another mod's files moved out of the game's folder (ModsAside).
-        public static readonly bool SetsModsAside = false;
-
         // Step 1 is skipped only when its licence is fresh AND its anti-cheat starter is still running: without a process of
         // a normal start in the package, the game quits as it starts.
         public static bool OneStartIsEnough(DateTime? licensedUtc, DateTime nowUtc, bool starterAlive) => starterAlive && LicenceFresh(licensedUtc, nowUtc);

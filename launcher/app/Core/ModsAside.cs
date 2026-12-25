@@ -34,11 +34,12 @@ namespace HaloCEVR {
         // Whether files may still be out of the game's folder.
         public bool Pending => File.Exists(m_file);
 
-        // The game's folder the ledger is about, where its files are, and what to call them. Null when nothing is pending.
-        public (string Content, string Aside, string Name)? Where {
+        // The game's folder the ledger is about, where its files are, what to call them, and when they were moved out, which
+        // is just before the first start they made way for. Null when nothing is pending.
+        public (string Content, string Aside, string Name, DateTime Since)? Where {
             get {
                 lock (m_lock) {
-                    return Read(out _) is { } ledger ? (ledger.Content, ledger.Aside, NameOf(ledger.Items)) : null;
+                    return Read(out _) is { } ledger ? (ledger.Content, ledger.Aside, NameOf(ledger.Items), File.GetLastWriteTime(m_file)) : null;
                 }
             }
         }
