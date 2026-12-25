@@ -747,7 +747,7 @@ end
 -- The catalog's full text stays in the tooltip. Search reads these too.
 local HELP = {
     movedir = "Which way pushing the left stick forward walks you: where your head faces, or where one of your hands points. A hand pointing almost straight up or down keeps its last direction.",
-    hudtopheight = "Spreads the HUD out like a helmet's visor: raise the top part (positive) and lower the bottom part (negative). The crosshair and anything in the middle of the screen stay where they are. 0 and 0 = one piece.",
+    hudtopheight = "How high the top part of the HUD sits, like a helmet's visor. Positive = higher, negative = lower. The crosshair and anything in the middle of the screen stay where they are. 0 for both parts = the HUD in one piece.",
     hudbottomheight = "The grenades, weapon, ammo and lower visor lines. Negative = lower. Menus, cutscenes and the Aim Frame show the HUD in one piece.",
     hudreservescale = "The small spare-ammo number beside your rounds: brightened to match them, and this many times its own size.",
     vrmapping = "The VR controls keep doing the same thing whatever button layout the game is set to (Bumper Jumper, Recon...).",
@@ -4298,7 +4298,7 @@ ACT.hud_together = { id = "act:hudtogether", label = "Put the parts back togethe
                      notes = "The HUD in one piece again: both heights back to 0.",
                      draw = function()
                          if imgui.button("Put the parts back together##hudtogether") then
-                             pending_user.hudtopheight, pending_user.hudbottomheight = false, false
+                             pending_user.hudtopheight, pending_user.hudbottomheight = "0", "0"
                              write_commands()
                          end
                      end }
