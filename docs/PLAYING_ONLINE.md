@@ -46,11 +46,13 @@ MJOLNIR Core supports this copy, and its players can play with Steam players. **
 3. Start the game from MJOLNIR's launcher. The first time, it may only show the Halo splash and close: start it again.
 4. At the main menu, press **Enter VR** in the HaloCEVR launcher.
 
-**The game crashes as it starts (*Fatal Error! Crashdump written to...*), or closes by itself after about 20 seconds?** Its licence has probably run out. A normal start from the Xbox app gets a new one, and it only lasts a few minutes, so be quick between these steps:
+**The game closes by itself after about 20 seconds?** Its licence has probably run out. A normal start from the Xbox app gets a new one, and it only lasts a few minutes, so be quick between these steps:
 
 1. In MJOLNIR's launcher, open the play options under the picture on **Home** and choose **Set Aside Mods for Protected Play**.
 2. Start the game from the Xbox app, wait until it opens, and close it.
 3. Choose **Restore Mods**, then **Launch** straight away.
+
+**The game crashes as it starts (*Fatal Error! Crashdump written to...*)?** We have seen this on one PC and don't know the cause yet. The steps above did not fix it there. Please send us that crash file.
 
 ## The game's own co-op and Firefight, with friends who are not in VR
 
