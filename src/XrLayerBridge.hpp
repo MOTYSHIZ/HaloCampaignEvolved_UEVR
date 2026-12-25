@@ -83,6 +83,18 @@ bool xrbridge_set_mono_place(float up_m, float pitch_rad);
 // the head (false); see HaloVrLayerApi::set_mono_stay. false returned = layer absent, gated off, or
 // too old to know the call: the screen follows the head.
 bool xrbridge_set_mono_stay(bool on);
+// Black screens and fades over the whole view, for the next `arm_frames` submitted frames (see
+// HaloVrLayerApi::set_view_fade). Callable from the end-frame callback, and meant to be.
+// Absent = no layer, gated off, or too old to know the call. Refused = the runtime would not take the frames and
+// the layer switched it off for this session. Either way fades stay on the game's own picture.
+enum class XrViewFadeAnswer { Ok, Absent, Refused };
+XrViewFadeAnswer xrbridge_set_view_fade(int arm_frames, int sample, float lap_m);
+// The HUD's top and bottom parts at their own heights, for the next `arm_frames` submitted frames (see
+// HaloVrLayerApi::set_hud_split). Callable from the end-frame callback, and meant to be. Absent and Refused as
+// above; either way the HUD stays in one piece.
+enum class XrHudSplitAnswer { Ok, Absent, Refused };
+XrHudSplitAnswer xrbridge_set_hud_split(int arm_frames, float top, float bottom, float top_border, float bottom_border,
+                                        int flags);
 // One of the application's swapchains: its created size, the release count at its last release, and the
 // count when the previous xrEndFrame returned (see HaloVrLayerApi::swapchain_info). false = layer absent,
 // too old to know the call, or the swapchain is not in its table. Callable from the end-frame callback.

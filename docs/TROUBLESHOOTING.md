@@ -14,7 +14,7 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 ```
 [PluginLoader] Loaded ...\UnrealVRMod\HaloCampaignEvolved\plugins\halo_vr.dll
-[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.95.1  (halo_vr.dll)
+[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.97.0  (halo_vr.dll)
 [Halo-CampE-UEVR] UEVR backend: tag=... branch=... commit=...
 ```
 
@@ -43,19 +43,11 @@ shipped defaults.
 
 **I have the Game Pass / Microsoft Store version.**
 
-It is supported, but starting it without anti-cheat (`-noeac`, needed since the December 15 game
-update) has not been tested yet. The launcher finds the Xbox app's copy and starts it through Windows
-as the Start menu does, adding `-noeac`; please tell us whether it works for you. No
-renaming is needed. UEVR names the profile
-folder after the executable with its extension stripped, and this game's executable is
-`HaloCampaignEvolved.exe` in both the `Win64` (Steam) and `WinGDK` (Game Pass) builds — so the
-profile is `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` either way and the release zip imports to the
-right place unmodified.
-
-The advice you may have seen to swap `Win64` for `WinGDK` is real, but it belongs to games whose Game
-Pass executable has a different *name* (`Foo-Win64-Shipping.exe` versus `Foo-WinGDK-Shipping.exe`).
-This game does not. If you want to check for yourself rather than take our word for it: inject once,
-then look at which folder appears under `%APPDATA%\UnrealVRMod\` and make your profile match it.
+It is supported. Since the December 15 game update the launcher starts the Xbox app's copy twice:
+once the usual way, so Windows gives the game its licence, then again without its anti-cheat
+(`-noeac`), which is the start VR goes into: see *The Xbox app's copy starts twice* under [The launcher](#the-launcher).
+UEVR names the profile folder after the game's program, which is `HaloCampaignEvolved.exe` in both
+copies, so both use `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` and nothing needs renaming.
 
 The two builds are genuinely different binaries, so if something misbehaves on only one of them,
 please say which store you play on when you report it.
@@ -126,16 +118,24 @@ The profile folder holds another release, or files you changed. **Install** rena
 **Keep what I have** launches with the folder as it is, and the launcher stops asking until it
 carries a different release.
 
+**The Xbox app's copy starts twice, or shows an anti-cheat error first.**
+Expected. The Xbox app's copy runs only while Windows holds a fresh licence for it, and only a normal
+start gets one. So the launcher starts the game the usual way first, waits for the licence (up to a
+few minutes), closes that game, then starts it again without its anti-cheat. An anti-cheat error, or
+the first game closing by itself, is part of the first start. VR comes on about 40 seconds after the
+second start is up: stay at the title screen or main menu until then. Offline play does not need to
+be switched on. If the first game does not close by itself, the launcher asks you to close its window.
+
 **The Xbox app's copy does not start from the launcher.**
-Starting the Xbox app's copy without anti-cheat has not been tested since the December 15 game update.
 Don't start it from the Xbox app or the Start menu and then press **Enter VR**: started that way it
-runs Easy Anti-Cheat, and the mod must never be put into it. Tell us what the launcher said in the
-Discord thread. The Xbox app's copy needs the Xbox app signed in, and on its first start it can ask
-you to sign in, in the game's window.
+runs Easy Anti-Cheat, and the mod must never be put into it. The Xbox app's copy needs the Xbox app
+signed in, and on its first start it can ask you to sign in, in the game's window. If the second start
+closes by itself about 20 seconds in, its licence had already run out: press **Launch** again. Otherwise
+tell us what the launcher said in the Discord thread.
 
 **Matchmaking (Firefight Quick Play) says protected multiplayer is unavailable.**
 Expected: the launcher starts the game without its anti-cheat (`-noeac`), and the game refuses its
-protected online play then. The campaign, co-op and serverless Firefight work; see
+protected online play then. The campaign, co-op, serverless Firefight and MJOLNIR Core matches work; see
 [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 
 **Since the December 15 game update, an older launcher cannot put the game into VR.**
@@ -181,8 +181,10 @@ reconfiguring in between.
 If one eye keeps coming up black, check that UEVR's own **Native Stereo Fix** is off (UEVR's
 **Unreal** page, under **Native Stereo Fix**). The mod ships it off; with it on, one eye can go black.
 
-**The launcher always uses our UEVR build**, which fixes the causes we found for the hang — see
-[Our UEVR build](../README.md#our-uevr-build-recommended) in the README.
+**For the hang, use our UEVR build.** The launcher always does: it fixes the
+causes we found for it, and injecting has been far more reliable with it — see
+[Our UEVR build](../README.md#our-uevr-build-recommended) in the README. If you are on stock UEVR,
+switching is the first thing to try.
 
 This is a **UEVR-side problem, not a mod bug**, on the evidence we have. The hang has been seen with
 the plugin removed from the profile entirely, so it happens with no mod code loaded at all; and
@@ -233,13 +235,13 @@ runtime, then launch again:
 When it works, the `OpenXR system Name:` line in `log.txt` names the runtime the game is using.
 
 **UEVR says the runtime failed / SteamVR's compositor never starts.**
-Check the runtime selection in the UEVR frontend before assuming SteamVR is broken — a mismatch
-between the requested runtime and what is actually running looks exactly like a corrupt install.
+Check which OpenXR runtime is Windows' default (the entry above) before assuming SteamVR is broken — a
+mismatch between it and what is actually running looks exactly like a corrupt install.
 On a SteamVR-only setup, an OpenXR selection has been seen to leave `vrcompositor` never starting.
 That is the one case where trying `Frontend_RequestedRuntime=openvr_api.dll` in the profile's
 `config.txt` is worth it — but OpenVR is not supported: the control layout comes through wrong, and
-the Aim Frame zoom, the crisp reticule, the waypoint markers and the text notes are missing (the mod
-shows a panel saying so at the main menu). Treat it as a diagnostic rather than a fix, and report
+the Aim Frame zoom, the crisp reticule, the waypoint markers, the text notes, the HUD's separate
+heights and the whole-view black screens are missing (the mod shows a panel saying so at the main menu). Treat it as a diagnostic rather than a fix, and report
 it. **OpenXR is the supported runtime**; see the README's runtime section.
 
 **My antivirus flags the DLL, or the launcher's `HaloCEVRInject.exe`.**
@@ -372,6 +374,31 @@ grenade. If a weapon never takes hold where you naturally hold it, record its ha
   unticked (`scopeframe=0`), the older lens takes its place. The lens also needs **Zoom with the
   left trigger** (`scope=1`, the default) on the **Weapons** page.
 
+**Y at my head no longer pauses.**
+
+Since 0.97 it is the scoreboard, while you hold it. Press left Y and right B together to pause, and
+again to resume. To have the old way back, set `pausehead=1`; the scoreboard then gives way to it.
+
+If Y at your head still pauses, a controls preset saved before 0.97 switched it back on: untick **Y at
+your head pauses instead** on the menu's **Controls** page, then save the preset again.
+
+**The HUD sits lower than it used to, or in two parts.**
+
+Since 0.97 the top and bottom of the HUD each have their own height, a little lower by default. Set
+them on the menu's **Crosshair and HUD** page. **Put the parts back together** there (or
+`hudtopheight=0` and `hudbottomheight=0`) gives the HUD of 0.95 back.
+
+**When the game goes black, something looks wrong around the edges.**
+
+The game's black screens and fades cover your whole view since 0.97. `viewfade=0` keeps them on the
+game's 2D picture, as before. Please tell us which headset and runtime you use.
+
+**Sticks, triggers and buttons do nothing, or I walk where my hand points (campaign or MJOLNIR Core).**
+
+Older versions of this mod did that when VR started at the main menu with Epic's overlay loaded. Update
+to 0.97 or newer. If it still happens, send us your log: its lines with `PAD:` in them say what the
+mod found.
+
 **Menus respond to the wrong buttons.**
 Menu handling needs `menudetect=1` (default). In menus, right-controller B is Back and the
 gameplay remaps are suspended; if a specific menu misbehaves, report which one.
@@ -391,7 +418,7 @@ directions:
 - **No file at all** — the layer never loaded. `log.txt` has an `XRLAYER:` line from the mod saying
   what it did at startup:
   - `HALOVR_LAYER_DISABLE is set` — that environment variable switches the layer off; remove it.
-  - `no apilayer\ in the profile` — the layer files are missing. Reinstall the release zip.
+  - `no apilayer\ in the profile` — the layer files are missing. Install the mod again from the launcher.
   - `API layer enabled for THIS PROCESS ONLY` — the mod did its part, so the OpenXR loader declined.
     Most likely the game is running on **OpenVR** rather than OpenXR (the layer only exists on the
     OpenXR side — see *Runtime: use OpenXR* in the README), or it is being run **as
@@ -402,14 +429,15 @@ directions:
   layer agreed on a version.
 
 To turn the compositor drawing off and go back to the in-world reticule and waypoints, set
-`xrlayer=0` and `xrlayernav=0` in `halo_vr_user.cfg`.
+`xrlayer=0` and `xrlayernav=0` in `halo_vr_user.cfg`. `xrlayer=0` also puts the HUD back in one piece and
+black screens back on the game's 2D picture.
 
 **I registered the layer by hand under the v0.4.0–v0.4.2 instructions.**
 That registration is no longer needed, and it still points at whichever copy of the layer you
 registered — possibly an older one than the release you now run. Run
 `apilayer\Unregister-XrApiLayer.ps1` once (right-click → **Run with PowerShell**) — it removes only
 what it added and leaves other software's OpenXR layers alone. If you have since deleted or moved
-the folder you registered from, run it with `-All` from any copy of the release zip.
+the folder you registered from, run it with `-All` from the `ModFiles\apilayer` folder of any copy of the launcher's zip.
 
 **Another VR game started behaving oddly.**
 The layer checks which program it is in the moment it starts and does nothing at all outside this
@@ -445,5 +473,5 @@ the `ExportedConfigs` folder there if you exported configs and no longer want th
 That is everything — **unless you registered the OpenXR layer by hand under the v0.4.0–v0.4.2
 instructions**, which recorded one value under `HKEY_CURRENT_USER` pointing at the mod's folder. In
 that case run `apilayer\Unregister-XrApiLayer.ps1` before deleting the folder and that value goes
-too. If the folder is already gone, re-extract the zip anywhere and run the script from there with
-`-All`.
+too. If the folder is already gone, unzip the launcher's zip anywhere and run the script from its
+`ModFiles\apilayer` folder with `-All`.

@@ -1036,6 +1036,17 @@ bool distribute_forearm_twist(BlamMatrix4x3* palette, const ArmNodes& arm, const
 
 void RecoilPass::reset() { *this = RecoilPass{}; }
 
+void RecoilPass::set_home(const Mat3& basis) {
+    have_home = valid_basis(basis);
+    if (have_home) home_basis = basis;
+}
+bool RecoilPass::near_home(const Mat3& basis) const {
+    if (!have_home) return true;
+    const float align = std::min(std::min(dot(home_basis.forward, basis.forward), dot(home_basis.left, basis.left)),
+                                 dot(home_basis.up, basis.up));
+    return align > std::cos(kHomeDeg * 0.01745329252f);
+}
+
 Vec3 RecoilPass::update(const Vec3& marker_pos, const Mat3& marker_basis, float gain, float max_m,
                         bool learn) {
     last_back_m = 0.0f;
@@ -1074,6 +1085,7 @@ Vec3 RecoilPass::update(const Vec3& marker_pos, const Mat3& marker_basis, float 
                                    near_align > 0.99619f;                      // 1.5 cm, 5 degrees
             if (!near_rest) need = 90;
         }
+        if (!near_home(marker_basis)) need = kFarStable;
         if (stable >= need) {
             if (!have_ref || remembered) { ref_pos = marker_pos; ref_basis = marker_basis; have_ref = true; ++latches; }
             else {
@@ -1129,7 +1141,10 @@ bool RecoilPass::at_rest() const {
 }
 
 void RecoilPass::adopt(const Vec3& pos, const Mat3& basis) {
+    const bool had_home = have_home;
+    const Mat3 home     = home_basis;
     reset();
+    have_home = had_home; home_basis = home;
     if (!finite(pos) || !valid_basis(basis)) return;
     ref_pos = pos; ref_basis = basis; have_ref = true; remembered = true;
 }

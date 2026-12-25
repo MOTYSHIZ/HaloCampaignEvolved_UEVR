@@ -27,7 +27,8 @@ bool eye_body_world(Vec3* out);
 bool eye_head_offset(Vec3* out);
 
 // A reflected LineTraceSingle on the given ETraceTypeQuery index. GAME THREAD. False on a miss or
-// when the reflection did not resolve.
+// when the reflection did not resolve. Also false when it looked past a MJOLNIR map's mesh: that mesh may be
+// what the player stands on, so the surface found beyond it is not known to be his floor.
 bool kismet_line_trace(const Vec3& a, const Vec3& b, uevr::API::UObject* const* ignore, int n_ignore,
                        int channel, Vec3* out_impact);
 
@@ -102,6 +103,7 @@ struct TraceHit {
     uevr::API::UObject* component = nullptr;   // the blocking hit's component, if it resolved
     uevr::API::UObject* inside    = nullptr;   // an actor the trace STARTED inside and looked past
     int                 retries   = 0;         // how many start-inside hits were looked past
+    bool                converted = false;     // a MJOLNIR map's mesh was looked past (hit_trace_passable)
 };
 
 // A trace that STARTS INSIDE A BODY reports it as a hit at the start (Time 0, the engine's
@@ -121,7 +123,8 @@ struct TraceHit {
 // through. If the engine does not report start-inside hits for a line trace at all, none of this runs.
 //
 // AND ANY TRACE LOOKS PAST A PASSABLE ACTOR (hit_trace_passable, HitTrace.hpp): one that blocks the
-// channel without being anything a round or an eye stops at -- the Library's atmosphere cylinders.
+// channel without being anything a round or an eye stops at -- the Library's atmosphere cylinders, the
+// leftover collision boxes of MJOLNIR maps' meshes.
 // The aim ray's own rule and switch (tracepassthrough), so the two can never disagree about it; up to
 // four actors per trace, bodies included.
 bool run_trace(const TraceFn& t, const Vec3& a, const Vec3& b, float radius, int channel,

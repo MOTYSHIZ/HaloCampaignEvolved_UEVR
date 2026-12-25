@@ -10,6 +10,7 @@
 #include "Rig.hpp"                     // player_trace_ignore: the pawn and the gun the trace ignores
 #include "UeObject.hpp"                // narrow, class_name_of: the contact line names what it hit
 #include "core/EyeTrace.hpp"
+#include "core/SimTrace.hpp"           // walls that only the Halo simulation has
 #include "core/WorldScale.hpp"         // uevr_cm_per_metre_cached: the plausible head's reach
 #include "core/host/PluginState.hpp"
 #include "uevr/API.hpp"
@@ -212,9 +213,32 @@ void headblock_tick(bool active, API::UObject* const* ignore, int n_ignore, floa
         }
     }
 
+    // THE SIMULATION'S WALLS, where Unreal's cannot be relied on (core/SimTrace.hpp). While it answers there they
+    // count alone, otherwise the nearer of the two holds the head. When it stops knowing right after holding it,
+    // the release waits a moment for the next answer.
+    constexpr float kSimMinLeanCm = 5.0f;    // below this the offset has no steady direction
+    constexpr WallTolerance kSimTol{25.0f, 15.0f, 40.0f};
+    constexpr ULONGLONG kSimHoldMs = 150;
+    static ULONGLONG s_sim_hold_until = 0;
+    const float L_unreal = L_raw;
+    float L_sim = -1.0f;
+    WallAnswer sim = WallAnswer::Unknown;
+    if (len > kSimMinLeanCm) {
+        float at = 0.0f;
+        sim = sim_wall_range(SimRay::Head, B, Vec3{c.x / len, c.y / len, c.z / len}, len + r, kSimTol, &at);
+        if (sim == WallAnswer::Hit) L_sim = (std::max)(0.0f, at - r);
+    }
+    if (sim_walls_alone()) { L_raw = -1.0f; hit = false; }
+    const bool sim_nearer = L_sim >= 0.0f && (L_raw < 0.0f || L_sim < L_raw);
+    if (sim_nearer) { L_raw = L_sim; hit = true; }
+    const ULONGLONG now_ms = GetTickCount64();
+    if (L_sim >= 0.0f) s_sim_hold_until = now_ms + kSimHoldMs;
+    const bool sim_hold = sim == WallAnswer::Unknown && now_ms < s_sim_hold_until;
+    if (sim_hold) hit = hit || s_hit_prev;
+
     // Tighten at once -- geometry must never be seen through. Loosen at headblockrelease cm/s, so
     // a hit that clears (a corner passed, a grazing edge) eases the head out instead of popping it.
-    const float rel = g_cfg.head_block_release * ((dt > 0.0f && dt < 0.5f) ? dt : 0.0f);
+    const float rel = sim_hold ? 0.0f : g_cfg.head_block_release * ((dt > 0.0f && dt < 0.5f) ? dt : 0.0f);
     if (L_raw >= 0.0f && (s_L < 0.0f || L_raw < s_L)) {
         s_L = L_raw;
     } else if (s_L >= 0.0f) {
@@ -230,8 +254,8 @@ void headblock_tick(bool active, API::UObject* const* ignore, int n_ignore, floa
             if (hit) {
                 // WHAT holds the head, by name: a wall reads as world geometry; anything on the
                 // player (a body part, a held thing) is a bug in what the trace ignores.
-                std::string what = "an unnamed component";
-                if (API::UObject* comp = th.component) {
+                std::string what = sim_nearer ? "a wall in the simulation" : "an unnamed component";
+                if (API::UObject* comp = sim_nearer ? nullptr : th.component) {
                     std::string cn = "?", on = "?";
                     if (const auto* fn = comp->get_fname()) cn = narrow(fn->to_string());
                     if (API::UObject* owner = comp->get_outer()) {
@@ -250,9 +274,10 @@ void headblock_tick(bool active, API::UObject* const* ignore, int n_ignore, floa
         static uint32_t s_n = 0;
         if ((s_n++ % (uint32_t)g_cfg.head_block_log) == 0u) {
             hblog("HEADBLOCK %s body=(%.0f %.0f %.0f) head=(%.1f %.1f %.1f)|%.1f| hit=%d loc=(%.0f %.0f %.0f) "
-                  "Lraw=%.1f L=%.1f pushed=%.1f cm r=%.1f ch=%d ignore=%d",
+                  "Lraw=%.1f L=%.1f pushed=%.1f cm r=%.1f ch=%d ignore=%d | unreal=%.1f sim=%.1f (%s)",
                   mode_name(eff), B.x, B.y, B.z, c.x, c.y, c.z, len, (int)hit, loc.x, loc.y, loc.z,
-                  L_raw, s_L, g_pushed.load(), r, ch, n_ignore);
+                  L_raw, s_L, g_pushed.load(), r, ch, n_ignore, L_unreal, L_sim,
+                  sim == WallAnswer::Hit ? "hit" : sim == WallAnswer::Clear ? "clear" : "unknown");
         }
     }
 }

@@ -418,6 +418,8 @@ struct RecoilPass {
     int   stable{0};
     int   latches{0};            // times a rest pose was first learned (diagnostics)
     bool  remembered{false};     // the rest pose was adopted, not learned: see adopt()
+    bool  have_home{false};      // the weapon's authored rest is known: see set_home()
+    Mat3  home_basis{};
     float last_back_m{0.0f};     // what the last update let through, metres (diagnostics)
     float last_moved_m{0.0f};    // how far the marker is from its rest pose, metres...
     float last_turned_deg{0.0f}; // ...and how far it has turned (both 0 until a rest pose is known)
@@ -428,6 +430,15 @@ struct RecoilPass {
     // -- the first learn re-anchors it in a third of a second whatever the distance, since an
     // idle sway can leave two learns of the same weapon a few centimetres apart.
     void adopt(const Vec3& pos, const Mat3& basis);
+    // How the weapon's own idle holds it. A first draw pauses with the gun turned well away (the Spike
+    // Rifle 70 degrees off for longer than a third of a second), and taking that pause for rest ends the
+    // hold in the middle of the draw. A pose turned more than kHomeDeg from home has to last kFarStable
+    // updates before it is believed: longer than any draw, and still finite, so a game update that
+    // changes a weapon's idle is learned rather than refused. Kept by adopt(), cleared by reset().
+    static constexpr float kHomeDeg   = 8.0f;
+    static constexpr int   kFarStable = 360;         // 6 s: the palette builder runs at a fixed 60 Hz
+    void set_home(const Mat3& basis);
+    bool near_home(const Mat3& basis) const;         // true when no home is known
     Vec3 update(const Vec3& marker_pos, const Mat3& marker_basis, float gain, float max_m, bool learn);
     // Known, holding still, and where it was learned: the only state rest RELATIONS are learned in.
     bool at_rest() const;

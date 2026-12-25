@@ -157,6 +157,7 @@ local HINTS = {
     cutscenesize   = { t = "slider", min = 0.25, max = 1.5 },
     menuscreen     = { t = "bool" },
     menupointer    = { t = "bool" },
+    viewfade       = { t = "bool" },
     tpbody         = { t = "bool" },
     tpbodybehindhead       = { t = "slider", min = -30, max = 30, needs = { "tpbody" } },   -- cm
     tpbodybehindheadcrouch = { t = "slider", min = -30, max = 60, needs = { "tpbody" } },   -- cm
@@ -390,7 +391,7 @@ local LABELS = {
     menudetect = "Detect menus", calibkey = "Weapon pose calibration key", aimcalibkey = "Aim calibration key",
     palettecalibkey = "Weapon placement calibration key", palettewpncalibkey = "This weapon's placement calibration key",
     hmdleash = "Keep the game camera with you", hmdleashlat = "Free movement sideways",
-    hmdleashvert = "Free movement up and down", cutscenesize = "Cutscene screen size", menuscreen = "Main menu stays in place", menupointer = "Point and click in the game's menus", tpbody = "See your whole body", tpbodybehindhead = "Body behind your head (cm)", tpbodybehindheadcrouch = "Body behind your head while crouched (cm)", cutscenestay = "Cutscene screen stays in place",
+    hmdleashvert = "Free movement up and down", cutscenesize = "Cutscene screen size", menuscreen = "Main menu stays in place", menupointer = "Point and click in the game's menus", viewfade = "Black screens cover your whole view", tpbody = "See your whole body", tpbodybehindhead = "Body behind your head (cm)", tpbodybehindheadcrouch = "Body behind your head while crouched (cm)", cutscenestay = "Cutscene screen stays in place",
     aimreticule = "Show the reticule", aimreticuletrace = "Place the reticule on the surface you aim at",
     aimreticulemaxdist = "Farthest reticule distance", aimreticulesurfaceoff = "Lift the reticule off walls",
     aimreticuleminscale = "Smallest reticule size", aimreticuleminscaledist = "Reticule fade-in distance",
@@ -500,6 +501,8 @@ do   -- merged into HINTS and LABELS; a block of its own keeps the chunk under L
 local MORE_HINTS = {
     movedir        = { t = "enum", items = { "Where you look", "Where your other hand points", "Where your aim hand points" }, values = { 0, 1, 2 } },
     dpadhead       = { t = "bool" },
+    scorehead      = { t = "bool" },
+    voicehead      = { t = "bool" },
     pausehead      = { t = "bool" },
     pausechord     = { t = "bool" },
     rgripswallow   = { t = "bool" },
@@ -547,13 +550,16 @@ local MORE_HINTS = {
     scopefpdepth   = { t = "bool" },
     rigfast        = { t = "bool" },
     hudreservescale = { t = "slider", min = 0, max = 3 },
+    hudtopheight    = { t = "slider", min = -100, max = 100, int = true, needs = { "xrlayer" } },   -- percent of the HUD's height
+    hudbottomheight = { t = "slider", min = -100, max = 100, int = true, needs = { "xrlayer" } },
 }
 for k, v in pairs(MORE_HINTS) do HINTS[k] = v end
 
 -- Plain names for rows the table above leaves to the catalog's wording (which reads as documentation, not a label).
 local MORE_LABELS = {
     movedir = "Stick forward walks",
-    dpadhead = "Reach for your head: the right stick is the d-pad", pausehead = "Tap Y near your head to pause", pausechord = "Press Y+B together to pause",
+    dpadhead = "Reach for your head: the right stick is the d-pad", scorehead = "Hold Y at your head for the scoreboard", voicehead = "Press X at your head to talk, again to stop",
+    pausehead = "Y at your head pauses instead", pausechord = "Press Y+B together to pause",
     maprstickup = "Right stick up presses", rgripswallow = "Keep the right grip for weapon switching",
     bindgswitch = "Switch grenade button", bindequip = "Equipment button", grenadefrom = "Grenade button", grenadeaction = "...which sends",
     xrlayernav = "Sharp waypoints (drawn by the headset)", cutsceneup = "Cutscene screen height",
@@ -569,6 +575,7 @@ local MORE_LABELS = {
     handsmoothline = "Steady two-handed aim (per zoom level)",
     handsmoothlinestrength = "Steadiness, not zoomed", handsmoothlinezoom1strength = "Steadiness, zoomed once",
     handsmoothlinezoom2strength = "Steadiness, zoomed twice (sniper, beam rifle)",
+    hudtopheight = "Top part height (% of the HUD)", hudbottomheight = "Bottom part height (% of the HUD)",
     hudreservescale = "Reserve ammo number size (0 = the game's own)", vrmapping = "Follow the game's controller layout",
     roomscalerecenterjump = "After a jump, bring your view back over Chief",
     roomscalerecenterjumptime = "Jump slide time (seconds)",
@@ -590,7 +597,7 @@ local MORE_LABELS = {
     xrtextfadeout = "Note fade out (ms)", xrtextbg = "Note backing",
     turnmode = "Turn style", headblock = "Keep your head out of walls", hmdleash = "Keep the game camera with you (for no roomscale)",
     roomscale = "Roomscale: walking in your room moves you", handsmooth = "Steady my hands", handsmoothhands = "Hands to steady",
-    cutscenesize = "Cutscene screen size", menuscreen = "Main menu stays in place", menupointer = "Point and click in the game's menus", tpbody = "See your whole body", tpbodybehindhead = "Body behind your head (cm)", tpbodybehindheadcrouch = "Body behind your head while crouched (cm)", cutscenestay = "Cutscene screen stays in place",
+    cutscenesize = "Cutscene screen size", menuscreen = "Main menu stays in place", menupointer = "Point and click in the game's menus", viewfade = "Black screens cover your whole view", tpbody = "See your whole body", tpbodybehindhead = "Body behind your head (cm)", tpbodybehindheadcrouch = "Body behind your head while crouched (cm)", cutscenestay = "Cutscene screen stays in place",
     aimreticule = "Show the crosshair where your shots land",
     xrlayer = "Sharp crosshair (drawn by the headset)", aimwidget = "Use the game's own crosshair art",
     aimwidgettint = "Crosshair tint strength", aimreticuletrace = "Put the crosshair on what you aim at",
@@ -722,7 +729,9 @@ local TIPS = {
     cullfix = "Off brings back the game's own behaviour after a restart.",
     lumensoftware = "Switching it makes the game pause for a moment.",
     dpadhead = "If it triggers when you did not mean it, raise the distance or the wait under Advanced.",
-    pausehead = "Works everywhere but the main menu, and the same gesture resumes.",
+    scorehead = "Your left hand, near your head. Off while Y at your head pauses instead.",
+    voicehead = "Your left hand, near your head. The game's voice chat must be set to push to talk.",
+    pausehead = "The scoreboard gives way to it. Works everywhere but the main menu, and the same gesture resumes.",
     rgripswallow = "Off hands the right grip back to the game, where it is the equipment button.",
 }
 
@@ -743,6 +752,8 @@ end
 -- The catalog's full text stays in the tooltip. Search reads these too.
 local HELP = {
     movedir = "Which way pushing the left stick forward walks you: where your head faces, or where one of your hands points. A hand pointing almost straight up or down keeps its last direction.",
+    hudtopheight = "How high the top part of the HUD sits, like a helmet's visor. Positive = higher, negative = lower. The crosshair and anything in the middle of the screen stay where they are. 0 for both parts = the HUD in one piece.",
+    hudbottomheight = "The grenades, weapon, ammo and lower visor lines. Negative = lower. Menus, cutscenes and the Aim Frame show the HUD in one piece.",
     hudreservescale = "The small spare-ammo number beside your rounds: brightened to match them, and this many times its own size.",
     vrmapping = "The VR controls keep doing the same thing whatever button layout the game is set to (Bumper Jumper, Recon...).",
     roomscalerecenterjump = "Walking in your room can leave your view beside Chief instead of over him. This slides it back while you jump, when it is hard to notice. Turn it off if the slide feels strange.",
@@ -771,6 +782,7 @@ local HELP = {
     cutscenesize = "Cutscenes play on one flat screen in front of you. 1 fills the view; smaller looks like a screen further away.",
     cutsceneup = "Raise or lower that screen (cm).",
     menuscreen = "On: the main menu stands still in front of you. Off: it follows your head.",
+    viewfade = "On: when the game goes black (loading, dying, the end of a level), the black covers your whole view. Off: it stays on a rectangle in front of you.",
     menupointer = "Point your weapon hand at the game's own menus and pull its trigger to click. Hold it to drag; the right stick scrolls. The left stick, d-pad and buttons still work.",
     tpbody = "Look down and see your chest, hips and legs. Off: the game's own legs, with no chest.",
     tpbodybehindhead = "How far behind your head your hips and legs stand. Higher keeps them out of the way when you look down.",
@@ -831,6 +843,8 @@ local HELP = {
     maprstickup = "Pushing the right stick up presses this button. L3 (left stick click) is sprint, the default.",
     mapdpadshift = "Hold right stick up to turn the left stick into the d-pad (the old way).",
     dpadhead = "Bring a hand near your head and the right stick becomes the d-pad.",
+    scorehead = "Shows the scoreboard for as long as you hold left Y with that hand near your head.",
+    voicehead = "Left X with that hand near your head opens your microphone; the same press closes it.",
     pausehead = "Opens the pause menu, even when the game window is not focused.",
     pausechord = "Left Y and right B pressed together open the pause menu; the same chord resumes.",
     rgripswallow = "The right grip switches weapons over your shoulder, so the game never sees it.",
@@ -3421,8 +3435,8 @@ local SCHEME = {
     "mapdpaddz", "maprstickdz", "bindcrouch", "bindmelee", "bindreload", "bindscope", "bindequip", "bindgswitch", "binddpadshift",
     "mapmenuback", "grenadefrom", "grenadeaction", "gripexclusive", "meleemask", "holsterswapmask", "holsterthrowmask",
     "holstergswitchmask", "reloadmask", "reloadgrip",
-    -- Reaching for your head: the d-pad and the pause.
-    "dpadhead", "dpadheadcm", "dpadheadhyst", "dpadheaddwell", "pausehead", "pausechord",
+    -- Reaching for your head: the d-pad, the scoreboard, voice chat and the pause.
+    "dpadhead", "dpadheadcm", "dpadheadhyst", "dpadheaddwell", "scorehead", "voicehead", "pausehead", "pausechord",
     -- Zoom.
     "scopehold", "zoomtaphold", "zoomtapms",
     -- Two-handed aiming and its steadiness.
@@ -4011,20 +4025,18 @@ local ACT = {
                      imgui.spacing()
                      dim_block("Our test: RTX 4090, 2368 x 2536 per eye, one indoor spot. Your numbers will " ..
                                "differ, but the order of what helps most should hold.")
-                     heading("Injection")
+                     heading("Entering VR")
                      print_text_block("- Injected, but nothing shows in the headset (most often on the Microsoft Store / Game Pass " ..
                                       "version). UEVR asks Windows' default OpenXR runtime for your headset and finds none if that default " ..
                                       "isn't the app you play through: for example, Meta Horizon Link (the Oculus app) is the default but " ..
-                                      "you play through Steam Link or Virtual Desktop. The Store version hits this most, because the Xbox " ..
-                                      "app starts it with the Windows default. Close the game, make your app the default OpenXR runtime, " ..
-                                      "then launch and inject again. SteamVR: SteamVR Settings > OpenXR > Set SteamVR as OpenXR Runtime. " ..
+                                      "you play through Steam Link or Virtual Desktop. Close the game, make your app the default OpenXR runtime, " ..
+                                      "then launch again. SteamVR: SteamVR Settings > OpenXR > Set SteamVR as OpenXR Runtime. " ..
                                       "Virtual Desktop: choose VDXR as the OpenXR runtime in the Virtual Desktop Streamer app. Quest Link / " ..
                                       "Air Link: in the Meta Horizon Link app, Settings > General > OpenXR Runtime, set it as active.")
-                     print_text_block("- The game hangs when you inject. Inject at the main menu, never mid-mission. Our " ..
-                                      "UEVR build makes the hang much rarer; if it still hangs, close the game, " ..
-                                      "relaunch, and inject again.")
-                     print_text_block("- The game comes up in only one eye. Close the game, relaunch, and inject again at the " ..
-                                      "main menu. If it keeps happening, check that UEVR's Native Stereo Fix is off (the " ..
+                     print_text_block("- The game hangs or crashes while it starts. Close it and launch again. If it keeps " ..
+                                      "happening, tick Wait for the main menu before entering VR in the launcher, launch, " ..
+                                      "and press Enter VR at the main menu.")
+                     print_text_block("- The game comes up in only one eye. Close the game and launch again. If it keeps happening, check that UEVR's Native Stereo Fix is off (the " ..
                                       "mod ships it off): in UEVR's menu, on the Unreal page, under Native Stereo Fix.")
                      heading("Motion controls")
                      print_text_block("- The gun ignores your hand from the moment you load in. Press a trigger or a " ..
@@ -4287,6 +4299,14 @@ ACT.uevr_hud_size = { id = "uevr:UI_Size", label = "HUD and menu size",
                                            where = "on its Runtime page, under Overlay Options",
                                            help = "How big the game's HUD and its menus are drawn." })
                       end }
+ACT.hud_together = { id = "act:hudtogether", label = "Put the parts back together",
+                     notes = "The HUD in one piece again: both heights back to 0.",
+                     draw = function()
+                         if imgui.button("Put the parts back together##hudtogether") then
+                             pending_user.hudtopheight, pending_user.hudbottomheight = "0", "0"
+                             write_commands()
+                         end
+                     end }
 ACT.uevr_win_dist = { id = "uevr:UI_Framework_Distance", label = "This window: distance",
                       notes = "How far away this settings window sits.",
                       draw = function()
@@ -4530,7 +4550,7 @@ local PAGES = {
                                                     { key = "hmdleash", show = function() return num_of("roomscale") == 0 end } } },
           { name = "Crouching", items = { "heightcrouch" } },
           { name = "Action buttons", items = { ACT.binds } },
-          { name = "Buttons and gestures", items = { "maprstickup", "dpadhead", "pausehead", "pausechord" } },
+          { name = "Buttons and gestures", items = { "maprstickup", "dpadhead", "scorehead", "voicehead", "pausechord", "pausehead" } },
           { name = "The game's menus", items = { "menupointer" } },
           { name = "This menu", items = { ACT.uevr_hold, ACT.uevr_l3r3_recenter } } },
       advanced = {
@@ -4560,6 +4580,7 @@ local PAGES = {
                                 "handsmoothdcut", "handsmoothmelee" } },
           { "Cutscenes", { "cutscenepitch" } },
           { "Main menu", { "menuscreen" } },
+          { "Black screens and fades", { "viewfade" } },
 } },
     { id = "height", title = "Height",
       blurb = "Your view height, standing or seated. Crouching is on the Controls page.",
@@ -4614,6 +4635,7 @@ local PAGES = {
       sections = {
           { name = "Crosshair", items = { "aimreticule", "aimwidgetscale", "aimwidgetgain", "hudhide" } },
           { name = "The game's HUD and menus", items = { ACT.uevr_hud_dist, ACT.uevr_hud_size } },
+          { name = "HUD top and bottom apart", items = { "hudtopheight", "hudbottomheight", ACT.hud_together } },
           { name = "Notes in front of you", items = { { key = "xrtextscale", show = when_on("xrtext") } } },
           { name = "This settings window", items = { ACT.uevr_win_dist, ACT.uevr_win_size, ACT.uevr_win_screen } } },
       advanced = {
@@ -5040,6 +5062,10 @@ local KEYWORDS = {
     handsmoothlinestrength = "aim sensitivity sensitive overshoot unstable hovers shaky wobble two hands",
     cutscenesize = "movie video cinema far away distance close big huge", cutsceneup = "movie video",
     menupointer = "point click laser pointer mouse cursor main menu pause menu select trigger hand",
+    viewfade = "black screen fade to black loading screen death respawn rectangle dark whole view surround",
+    hudtopheight = "visor helmet hud height top bottom apart split spread grenades ammo shield tracker radar objective raise higher",
+    hudbottomheight = "visor helmet hud height top bottom apart split spread grenades ammo shield tracker radar weapon lower",
+    ["act:hudtogether"] = "visor helmet hud height top bottom apart split spread grenades ammo shield tracker radar reset join",
     menuscreen = "main menu title screen follow head locked fixed still virtual screen",
     tpbody = "torso chest legs feet full body third person avatar look down see myself",
     tpbodybehindhead = "torso body legs position offset forward back",
@@ -5062,7 +5088,7 @@ local KEYWORDS = {
     lumensoftware = "lumen ray tracing raytracing rtx lighting light gi global illumination fps performance frame rate faster",
     culldist = "view distance fps performance lod", perflog = "stutter lag fps choppy slow framerate frame rate performance hitch logs log file where",
     mapbtnlog = "controller buttons report logs log file where",
-    dpadhead = "dpad d-pad grenade switch", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run sprint invert inverted pitch look up down aim up",
+    dpadhead = "dpad d-pad grenade switch", scorehead = "score board tab view back", voicehead = "mic microphone push to talk chat", pausehead = "start menu", pausechord = "start menu y b chord", maprstickup = "run sprint invert inverted pitch look up down aim up",
     maprstickdown = "crouch invert inverted pitch look up down aim down",
     gripexclusive = "grenade", hmdleashlat = "leash", armdriver = "ik elbows",
     ["act:equipanim"] = "equip draw ready take out pull out put away switch weapon animation",

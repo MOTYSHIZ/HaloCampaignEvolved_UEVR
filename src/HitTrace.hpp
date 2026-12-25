@@ -52,13 +52,14 @@ bool hit_trace_ready();
 // collision shape or volume brush (triggers, effect volumes) or a gravity lift's push zone -- never any
 // other hidden mesh, which may be a wall's collision proxy -- except a shape on a biped or vehicle, which is kept
 // because ignoring that actor would ignore its body too. This wider rule is hit_trace's only:
-// hit_trace_passable, which the head block shares, still answers for the class list alone.
+// hit_trace_passable, which the head block shares, answers for the class list and converted maps' meshes
+// alone.
 // A SOFT CEILING (a flying level's invisible limit, by its "+soft_ceiling" material) is looked past here and in
 // hit_trace_solid alike: it turns a ship back and stops neither a round nor the space behind it.
 bool hit_trace(const Vec3& start, const Vec3& end,
                uevr::API::UObject* const* ignore, int ignore_count, Vec3* out_hit);
 
-// hit_trace() for a CAMERA, not an aim: the class list is still looked past, but collision shapes,
+// hit_trace() for a CAMERA, not an aim: what hit_trace_passable names is looked past, but collision shapes,
 // volume brushes and gravity lifts' push zones still stop it. An invisible wall at a map edge is exactly
 // what a chase camera's spring arm must not swing through.
 bool hit_trace_solid(const Vec3& start, const Vec3& end,
@@ -66,9 +67,12 @@ bool hit_trace_solid(const Vec3& start, const Vec3& end,
 
 // True when `hit_component` belongs to an actor a trace should look past -- one that blocks the
 // trace channel without being anything a player can see or shoot (BP_AtmoArray_C, the Library's
-// atmosphere cylinders). Fills `out_owner` with that actor, to add to the ignore list and trace
-// again. False for nullptr, or with tracepassthrough=0. GAME THREAD; logs once per class.
-bool hit_trace_passable(uevr::API::UObject* hit_component, uevr::API::UObject** out_owner);
+// atmosphere cylinders), or a mesh of a MJOLNIR map, whose Unreal collision is a leftover box. Fills
+// `out_owner` with that actor, to add to the ignore list and trace again, and `out_converted` with
+// whether it was such a map mesh. False for nullptr, or with tracepassthrough=0. GAME THREAD; logs once
+// per class.
+bool hit_trace_passable(uevr::API::UObject* hit_component, uevr::API::UObject** out_owner,
+                        bool* out_converted = nullptr);
 
 // The passable actors (as hit_trace_passable) on the line from `start` to `end`, the one `start` is
 // inside included: a trace that starts inside a shape hits it at the start. Every other hit is looked

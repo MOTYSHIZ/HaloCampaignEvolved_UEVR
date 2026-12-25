@@ -99,6 +99,7 @@
 #include "core/PalettePose.hpp"     // the on-foot reticule's STOMPLOG marks
 #include "core/ReticuleDepth.hpp"   // the on-foot reticule's trace depth publish
 #include "core/RoomTurn.hpp"       // room_turned: UEVR's recenter turn
+#include "core/SimTrace.hpp"
 #include "core/UnitState.hpp"
 #include "core/ControlsLayout.hpp"   // VR controls independent of the game's controller layout
 #include "core/registry/Features.hpp"   // FEATURE REGISTRY hook: startup resolved-state log
@@ -143,6 +144,7 @@
 #include "features/vehcam/VehCamSelect.hpp"   // vehcam_presets_init/poll: halo_vr_vehcams.json
 #include "features/menuscreen/MenuScreen.hpp"   // menuscreen_init, menuscreen_holding
 #include "features/menupointer/MenuPointer.hpp"   // menupointer_on_message
+#include "features/viewfade/ViewFade.hpp"   // viewfade_wants_subsystem, viewfade_subsystem_pass
 #include "core/reload/ReloadEngine.hpp"         // reload_weapons_init/poll: halo_vr_reloads.json
 #include "core/reload/ReloadPrompt.hpp"         // reload_prompt_frame: a hint riding the drawn gun, re-placed per frame
 #include "AimTrace.hpp"
@@ -172,8 +174,11 @@
 #include "palettearm/PaletteArm.hpp"
 #include "palettearm/PaletteHook.hpp"
 #include "features/palettewpn/BlamPalette.hpp"
+#include "features/headbuttons/HeadButtons.hpp"   // headbuttons_xinput_score, headbuttons_last_x/y
 #include "features/forcetube/ForceTube.hpp"
 #include "core/WeaponObject.hpp"
+#include "core/Clock.hpp"
+#include "core/fixes/PadRoute.hpp"
 #include "BlamAim.hpp"
 #include "BlamDrive.hpp"
 #include "HitTrace.hpp"
@@ -192,7 +197,7 @@
 // Shipped version, logged at startup so a bug report identifies the build it came from. There is no
 // other build marker in the DLL, so this is the only thing tying a log.txt to a release.
 // BUMP THIS WITH THE RELEASE TAG -- CI publishes on `v*`, and the two are not linked automatically.
-#define HALO_VR_VERSION "0.95.1"
+#define HALO_VR_VERSION "0.97.0"
 
 // THE VERSION A PLAYER IS SHOWN (the menu window's title). Only the build CI makes from a release tag knows which
 // release it is: scripts\build.ps1 defines HALO_VR_TAGGED_BUILD there. Every other build sits somewhere between two
@@ -2335,6 +2340,7 @@ constexpr uint8_t VERDICT_NAV      = 0x04;
 constexpr uint8_t VERDICT_WIDGETISH= 0x08;   // menudump discovery only
 constexpr uint8_t VERDICT_TRACKER  = 0x10;   // HaloUIMotionTrackerImage (trackerhead)
 constexpr uint8_t VERDICT_TRKSUB   = 0x20;   // the tracker's player data subsystem (trackercompass)
+constexpr uint8_t VERDICT_HUDDATA  = 0x40;   // the HUD data subsystem (viewfade)
 
 // A sweep in progress. Everything the loop needs is captured HERE at pass start rather than read
 // from g_cfg inside the loop: a pass now spans several ticks and the config is live-reloaded, so
@@ -2362,6 +2368,8 @@ struct RescanPass {
     TrackedObject trk[8];   int trk_n  = 0;
     bool          trk_want = false;
     TrackedObject trk_sub;
+    bool          hud_data_want = false;
+    TrackedObject hud_data;
 
     std::wstring wanted;
     wchar_t      nav_w[64] = {0};
@@ -2390,6 +2398,7 @@ uint8_t class_verdict(const void* cls, API::UObject* o) {
     if (g_pass.nav_w[0] != 0 && cn.find(g_pass.nav_w) != std::wstring::npos) f |= VERDICT_NAV;
     if (g_pass.trk_want && cn.find(L"MotionTrackerImage") != std::wstring::npos) f |= VERDICT_TRACKER;
     if (g_pass.trk_want && cn.find(L"MotionTrackerPlayerDataSubsystem") != std::wstring::npos) f |= VERDICT_TRKSUB;
+    if (g_pass.hud_data_want && cn == L"HudDataSubsystem") f |= VERDICT_HUDDATA;
     if (g_pass.menu_dump && (cn.find(L"WBP_") != std::wstring::npos ||
                              cn.find(L"UserWidget") != std::wstring::npos)) f |= VERDICT_WIDGETISH;
 
@@ -2560,6 +2569,8 @@ void rescan_publish(uint32_t tick) {
         }
     }
 
+    if (g_pass.hud_data_want) halo::viewfade_subsystem_pass(g_pass.hud_data);
+
     // ---- PROOF THAT THE SLICED PATH ACTUALLY RAN, and the evidence for the growth story above.
     //
     // Not "the symbol is in the binary" and not "it compiled": this line only appears if a pass
@@ -2682,7 +2693,7 @@ void rescan_slice(uint32_t tick) {
         if (ocls == nullptr) continue;
 
         const uint8_t f = class_verdict(ocls, o);
-        if ((f & (VERDICT_RETICLE | VERDICT_MENU | VERDICT_NAV | VERDICT_TRACKER | VERDICT_TRKSUB)) == 0
+        if ((f & (VERDICT_RETICLE | VERDICT_MENU | VERDICT_NAV | VERDICT_TRACKER | VERDICT_TRKSUB | VERDICT_HUDDATA)) == 0
             && !g_pass.menu_dump) continue;
 
         if (o == ocls->get_class_default_object()) continue;   // never the CDO
@@ -2692,6 +2703,7 @@ void rescan_slice(uint32_t tick) {
         if ((f & VERDICT_MENU)    && g_pass.menu_n < 8) g_pass.menu[g_pass.menu_n++].set_at(o, i);
         if ((f & VERDICT_TRACKER) && g_pass.trk_n  < 8) g_pass.trk [g_pass.trk_n++ ].set_at(o, i);
         if ((f & VERDICT_TRKSUB)  && g_pass.trk_sub.empty()) g_pass.trk_sub.set_at(o, i);
+        if ((f & VERDICT_HUDDATA) && g_pass.hud_data.empty()) g_pass.hud_data.set_at(o, i);
 
         // Discovery. The match list above is a guess at this game's naming, and a guess that fails
         // silently would leave menu detection permanently off with no clue why. With menudump=1,
@@ -2771,6 +2783,7 @@ void reticle_rescan(uint32_t tick) {
                          && (g_trk_count == 0
                              || (g_cfg.tracker_compass && !g_trk_compass_down && g_trk_sub.empty()))
                          && (int32_t)(tick - g_trk_next_scan) >= 0)  // tracker widget or its compass not yet resolved (backs off)
+                     || halo::viewfade_wants_subsystem()             // a few passes at most, then it does without
                      || (g_cfg.menu_detect && !g_ui_manager_ok.load());   // candidates are the fallback
     if (!needed) return;
 
@@ -2791,6 +2804,7 @@ void reticle_rescan(uint32_t tick) {
     g_pass.menu_detect = g_cfg.menu_detect;
     g_pass.menu_dump   = g_cfg.menu_dump;
     g_pass.trk_want    = g_cfg.tracker_head && !g_trk_fn_missing;
+    g_pass.hud_data_want = halo::viewfade_wants_subsystem();
     g_pass.wanted      = wanted_widget_class();
 
     // The navpoint class comes from config (navclass -- a pak-inventory guess until confirmed
@@ -4958,8 +4972,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // NumBits == num then num is the SLOT COUNT, the popcount is the live count, and the gap
         // between them is exactly the phantom population.
         struct FBitArrayRaw {
-            uint32_t  inline_bits[4];   // TInlineAllocator<4>: bits 0..127 live here
-            uint32_t* secondary;        // only used above 128 bits
+            uint32_t  inline_bits[4];   // TInlineAllocator<4>: the bits while there are <= 128 of them
+            uint32_t* secondary;        // non-null: ALL the bits live here (the inline words are stale)
             int32_t   num_bits;
             int32_t   max_bits;
         };
@@ -4967,30 +4981,42 @@ void nav_world_tick(bool engaged, uint32_t tick) {
                                 reinterpret_cast<const uint8_t*>(map) + sizeof(FMapRaw));
         bool    alloc_ok   = false;
         int32_t alloc_live = 0;
+        // ONE STORAGE AT A TIME. TInlineAllocator keeps every element inline OR every element in the
+        // secondary block, never a split: once the array has outgrown 128 bits the secondary block holds
+        // bits 0..127 too, and stays in use if the array later shrinks back under 128 with its slack kept.
+        const uint32_t* alloc_words = nullptr;
         if (!IsBadReadPtr(alloc, sizeof(FBitArrayRaw))) {
             // NumBits tracks Data.Num() one-for-one in TSparseArray::Add, so this is a tight
             // structural check: a wrong offset almost never lands on a value that equals num.
             alloc_ok = (alloc->num_bits == map->num)
                     && (alloc->max_bits >= alloc->num_bits)
-                    && (alloc->num_bits > 0) && (alloc->num_bits <= 4096)
-                    && (alloc->num_bits <= 128 ? alloc->secondary == nullptr
-                                               : !IsBadReadPtr(alloc->secondary, 8));
+                    && (alloc->num_bits > 0) && (alloc->num_bits <= 4096);
             if (alloc_ok) {
-                for (int32_t i2 = 0; i2 < alloc->num_bits; ++i2) {
-                    const uint32_t w = (i2 < 128) ? alloc->inline_bits[i2 >> 5]
-                                                  : alloc->secondary[i2 >> 5];
-                    if ((w >> (i2 & 31)) & 1u) ++alloc_live;
-                }
+                const size_t word_bytes = (size_t)((alloc->num_bits + 31) >> 5) * sizeof(uint32_t);
+                if (alloc->secondary != nullptr)  alloc_words = IsBadReadPtr(alloc->secondary, word_bytes) ? nullptr : alloc->secondary;
+                else if (alloc->num_bits <= 128)  alloc_words = alloc->inline_bits;
+                alloc_ok = alloc_words != nullptr;   // > 128 bits with no secondary block is not this layout
+            }
+            if (alloc_ok) {
+                for (int32_t i2 = 0; i2 < alloc->num_bits; ++i2)
+                    if ((alloc_words[i2 >> 5] >> (i2 & 31)) & 1u) ++alloc_live;
                 // At least one live entry, never more than there are slots. All-zeros or all-ones
-                // is what an unrelated field looks like.
-                alloc_ok = (alloc_live > 0) && (alloc_live <= alloc->num_bits);
+                // is what an unrelated field looks like -- UNTIL the layout has proven itself once.
+                // AN EMPTY MAP IS ALL ZEROS TOO. When every navpoint is freed (between waves, after a
+                // checkpoint reload) num stays at the slot count and every bit is clear. Refusing that
+                // fell open and drew every freed slot's stale position: in a co-op Firefight session
+                // one ally marker stayed frozen in place for ~56 minutes. The structural checks above
+                // still have to pass every tick; only the "at least one live" half is waived, and only
+                // after a validation with live entries, since the layout is the engine's and does not
+                // change between maps.
+                static bool s_layout_proven = false;
+                if (alloc_live > 0 && alloc_live <= alloc->num_bits) s_layout_proven = true;
+                alloc_ok = (alloc_live > 0 || s_layout_proven) && (alloc_live <= alloc->num_bits);
             }
         }
         auto entry_live = [&](int32_t idx) -> bool {
             if (!alloc_ok || idx < 0 || idx >= alloc->num_bits) return true;   // fail OPEN
-            const uint32_t w = (idx < 128) ? alloc->inline_bits[idx >> 5]
-                                           : alloc->secondary[idx >> 5];
-            return ((w >> (idx & 31)) & 1u) != 0;
+            return ((alloc_words[idx >> 5] >> (idx & 31)) & 1u) != 0;
         };
         {
             // Say it once, and again whenever the answer changes. "Resolved" here is a claim about
@@ -5078,8 +5104,13 @@ void nav_world_tick(bool engaged, uint32_t tick) {
 
         // ---- PASS A: RESOLVE. Collect entries that read like a live navpoint the game is showing.
         struct NavwCand { uint64_t ident; int prio; Vec3 wp; API::UClass* ecls; int slot; int32_t s; char cls[48]; float rank; };
+        // NAVW_SCAN_MAX bounds the index scan when the allocation bitmap did NOT validate.
+        // NAVW_CAND_MAX bounds how many live entries one sweep collects (Firefight has had 27 live
+        // at once). NAVW_LIVE_SCAN_MAX bounds the index scan when the bitmap DID validate.
         constexpr int NAVW_SCAN_MAX = 32;
-        NavwCand cand[NAVW_SCAN_MAX];
+        constexpr int NAVW_CAND_MAX = 64;
+        constexpr int32_t NAVW_LIVE_SCAN_MAX = 256;
+        NavwCand cand[NAVW_CAND_MAX];
         int n_cand = 0, seen_entries = 0;
 
         // POPULATION CAP: `max` IS CAPACITY, NOT POPULATION. FScriptArray's ArrayMax is the
@@ -5101,9 +5132,19 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // in excess of what the map says exists, i.e. a direct measurement of how much garbage the
         // old unbounded scan was feeding in. Zero means the bound never mattered.
         // The space mission has had 17 navpoints live at once, so there the scan goes past 16.
-        const int32_t scan_cap = high_level ? NAVW_SCAN_MAX : 16;
-        const int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
-        const int32_t pop_cap = (map->num > 0 && map->num < scan_hi) ? map->num : scan_hi;
+        //
+        // WITH A VALIDATED ALLOCATION BITMAP THE INDEX CAP IS NOT NEEDED, AND IT WAS HIDING MARKERS.
+        // The bitmap names every live slot, so free slots are skipped before they cost anything and
+        // garbage cannot get in; the scan covers every slot the bitmap covers. Without this, a busy
+        // map (Firefight: num=27, measured 2026-12-17) left its live entries above index 16 while
+        // the 16 below were all free: the sweep found nothing, the flat navpoint layer came back,
+        // and ordnance and last-enemy markers showed in screen space.
+        // Without a validated bitmap, the old index cap stands.
+        const int32_t scan_cap = alloc_ok ? NAVW_LIVE_SCAN_MAX : (high_level ? NAVW_SCAN_MAX : 16);
+        int32_t scan_hi = (map->max < scan_cap) ? map->max : scan_cap;
+        if (alloc_ok && alloc->num_bits < scan_hi) scan_hi = alloc->num_bits;
+        const int32_t pop_cap = alloc_ok ? alloc_live
+                              : ((map->num > 0 && map->num < scan_hi) ? map->num : scan_hi);
 
 #if HALO_VR_DEV
         // Per-entry census cadence, decided ONCE for the whole sweep and armed here rather than
@@ -5117,7 +5158,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         const bool census_fast = (g_cfg.nav_world_log != 0) && ((tick % 64) == 0);
 #endif
 
-        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_SCAN_MAX; ++s) {
+        for (int32_t s = 0; s < scan_hi && n_cand < NAVW_CAND_MAX; ++s) {
             const uint8_t* elem = reinterpret_cast<const uint8_t*>(map->data) + (size_t)s * stride;
             if (IsBadReadPtr(elem, (size_t)stride)) continue;
             // A FREED SLOT IS SKIPPED BEFORE IT COSTS ANYTHING -- deliberately above the pop_cap
@@ -5401,8 +5442,8 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // entries accepted last tick are re-checked here: freed by the game, live with no
         // position, or live with a position and dropped by a filter (the census deltas name it).
         {
-            static int32_t    s_prev_s[NAVW_SCAN_MAX] = {};
-            static char       s_prev_cls[NAVW_SCAN_MAX][48] = {};
+            static int32_t    s_prev_s[NAVW_CAND_MAX] = {};
+            static char       s_prev_cls[NAVW_CAND_MAX][48] = {};
             static int        s_prev_n = 0;
             static NavwCensus s_prev_census = {};
             if (n_cand == 0 && s_prev_n > 0) {
@@ -5448,7 +5489,7 @@ void nav_world_tick(bool engaged, uint32_t tick) {
         // one, giving free slots to the rest, retiring slots whose identity is not among the
         // chosen. A given navpoint keeps its slot for its lifetime; a short slot budget (>8 live
         // navpoints) sheds the lowest-priority ones, never an objective.
-        int order[NAVW_SCAN_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
+        int order[NAVW_CAND_MAX]; for (int i = 0; i < n_cand; ++i) order[i] = i;
         for (int i = 1; i < n_cand; ++i) {          // insertion sort by (prio, rank, ident), all asc
             const int key = order[i]; int j = i - 1;
             auto worse = [&](int a, int b) {
@@ -7007,6 +7048,14 @@ static void onfoot_reticule_tick(API::UObject* rig, const Vec3& comp_world, doub
                         const float hy = hit.y - origin.y;
                         const float hz = hit.z - origin.z;
                         h = std::sqrt(hx * hx + hy * hy + hz * hz);
+                    }
+                    // On a MJOLNIR map the walls exist only in the Halo simulation, so its answer
+                    // replaces Unreal's, hit or miss (core/SimTrace.hpp). No answer = no change.
+                    halo::sim_trace_publish_ray(halo::SimRay::Foot, origin, fwd, tmax);
+                    float sim_h = 0.0f;
+                    bool  sim_hit = false;
+                    if (halo::sim_trace_latest(halo::SimRay::Foot, &sim_h, &sim_hit)) { got = sim_hit; h = sim_hit ? sim_h : 0.0f; }
+                    if (got) {
                         if (h > cap) {
                             // Beyond the cap: park at the cap EXACTLY. No
                             // surface offset -- there is no surface here to
@@ -9827,6 +9876,25 @@ void update() {
         float rx = 0.0f, ry = 0.0f;
         aim_control_law(tick_law, ctrl_yaw, ctrl_pitch, aim_yaw, aim_pitch, g_last_dt.load(), &rx, &ry);
         g_out_rx = rx; g_out_ry = ry;
+    }
+    // THE RETICLE'S AIM WITHOUT A GAMEPAD READ. With aimrate=1 the law runs inside the gamepad callback and is the
+    // only writer of g_desired_*, which the reticle is drawn along. When no read has arrived for a second and a half
+    // that value would stay wherever it was while the shots, sampled live, go on following the hand. Publish the same
+    // live sample here until reads come back. An aim calibration or an empty pose still holds the value.
+    {
+        static uint32_t  s_pad_last = 0;
+        static long long s_pad_at = 0;   // when the last read was seen
+        const uint32_t  pad_now = g_xhits.load(std::memory_order_relaxed);
+        const long long now_ms = halo::clock::now_ms();
+        if (pad_now != s_pad_last || s_pad_at == 0) { s_pad_last = pad_now; s_pad_at = now_ms; }
+        if (g_cfg.aim_rate_render && now_ms - s_pad_at > 1500 && !g_stick_mode.load() && !g_aimcal_held.load() &&
+            !(g_cfg.aim_freeze_lost && halo::g_ctrl_pose_empty.load(std::memory_order_relaxed))) {
+            float live_yaw = 0.0f, live_pitch = 0.0f;
+            if (desired_aim_now(&live_yaw, &live_pitch)) {
+                halo::g_desired_yaw = live_yaw;
+                halo::g_desired_pitch = live_pitch;
+            }
+        }
     }
     // STICK MODE: the law stays disarmed (cleared at entry), so both hook paths pass the player's
     // right stick straight through -- the whole point of the mode.
@@ -13611,6 +13679,8 @@ public:
             if (delta > g_dt_worst.load()) g_dt_worst = delta;
         }
         features_tick_stage("start");
+        halo::pad_route_tick(g_xhits.load(std::memory_order_relaxed),
+                             !halo::g_frontend_active.load(std::memory_order_relaxed));
         origin_carry_tick_start();
         features_engine_tick_start();
         // The braces are load-bearing: PERF_TICK must CLOSE before perf_hitch_report() reads the
@@ -15497,9 +15567,10 @@ public:
                         // second of this press -- the two read Y from different sources, a poll apart) is the
                         // pause's alone: it steps no camera and resets nothing.
                         const int hold_ms = g_cfg.veh_cam_reset_hold_ms;
-                        auto button = [t, hold_ms](bool now, bool was, ULONGLONG& down, bool& held, void (*tap)()) {
+                        auto button = [t, hold_ms](bool now, bool was, ULONGLONG& down, bool& held, ULONGLONG at_head, void (*tap)()) {
                             if (now && !was) { down = t; held = false; }
                             if (down != 0 && !held && g_pause_head_at != 0 && g_pause_head_at + 250 >= down) held = true;
+                            if (down != 0 && !held && at_head != 0 && at_head + 250 >= down) held = true;
                             if (now && down != 0 && !held && hold_ms > 0 && t - down >= (ULONGLONG)hold_ms) {
                                 held = true;
                                 veh_cam_view_reset();
@@ -15509,8 +15580,9 @@ public:
                                 down = 0;
                             }
                         };
-                        button(x, s_x, s_x_down, s_x_held, [] { veh_cam_mode_next(); });        // X: the camera's next tethering mode
-                        button(y, s_y, s_y_down, s_y_held, [] { veh_cam_next_prev(+1); });     // Y: next camera
+                        // `at_head`: that button's last press at the head, the voice chat's or the scoreboard's.
+                        button(x, s_x, s_x_down, s_x_held, halo::headbuttons_last_x(), [] { veh_cam_mode_next(); });        // X: the camera's next tethering mode
+                        button(y, s_y, s_y_down, s_y_held, halo::headbuttons_last_y(), [] { veh_cam_next_prev(+1); });     // Y: next camera
                     }
                     s_x = x; s_y = y; s_primed = true;
                 }
@@ -16183,6 +16255,7 @@ public:
         // until both are released, so the chord neither swaps weapons nor does what B does. The first press
         // has already reached the game by then, as in MCC. Not while the head-tap has just paused on the same
         // Y: one gesture, one START. Placed after the head-tap block for that reason.
+        bool yb_chord = false;
         if (g_cfg.pause_chord) {
             constexpr WORD kChordY = 0x8000, kChordB = 0x4000;
             static ULONGLONG s_chord_first = 0;
@@ -16243,7 +16316,10 @@ public:
                 --s_chord_pulse;
                 state->dwPacketNumber++;
             }
+            yb_chord = s_chord_latched;
         }
+        // Left Y at the head: the scoreboard. After Y+B, which has the first claim on Y.
+        halo::headbuttons_xinput_score(state, raw_btn, yb_chord);
 
         // ---- ...and what the PALETTE ARMS need to know about it: melee, swap and throw as the game
         // is about to see them, gesture-injected or thumbed. The animation preferences key off these

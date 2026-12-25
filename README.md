@@ -4,7 +4,8 @@
 > **Since the December 15, 2026 game update, the mod plays with the game's anti-cheat switched off.**
 > The update added Easy Anti-Cheat, and a VR mod cannot run alongside it. From v0.95.1 the launcher
 > starts the game with the game's own `-noeac` option: the campaign and serverless Firefight games
-> work, and matchmaking such as Firefight Quick Play does not. To play co-op or Firefight with friends, see
+> work, and matchmaking such as Firefight Quick Play does not. For multiplayer matches there is
+> [MJOLNIR Core](#multiplayer-with-mjolnir-core). To play co-op or Firefight with friends, see
 > [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 > Please don't try to make the mod run with the anti-cheat on: that could put your account at risk.
 
@@ -23,9 +24,9 @@ on Blam. So a number of workarounds were required to get aim and movement workin
 appropriately.
 
 > **Status: early access.** Built for both the Steam and the Game Pass / Microsoft Store releases of
-> Halo: Campaign Evolved (the Store version has not been tested since the December 15 update). **[Install it with the launcher](#install)**: it installs
+> Halo: Campaign Evolved. **[Install it with the launcher](#install)**: it installs
 > the mod, starts the game and puts it into VR, with [our UEVR build](#uevr-version) built in.
-> Works in campaign co-op and serverless Firefight: see [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
+> Works in campaign co-op, serverless Firefight and MJOLNIR Core multiplayer: see [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 
 > [!TIP]
 > **Supporting the mod.** I was recently caught up in layoffs, so I'm putting a lot of my time into
@@ -35,6 +36,9 @@ appropriately.
 
 ## Features
 
+- **Multiplayer with MJOLNIR Core** — play its multiplayer matches in VR, on its own maps, alongside
+  players with or without a headset. Your aim, movement, vehicles and walls work there as they do in
+  the campaign (see [Multiplayer with MJOLNIR Core](#multiplayer-with-mjolnir-core)).
 - **True 1:1 motion aim** — the mod writes Halo's own aim state directly, upstream of the game's
   aim acceleration, deadzone and aim-assist, so projectiles, target logic, and vehicles keep
   working exactly as the game intends. Shots converge to your sightline, so what you're pointing
@@ -107,6 +111,11 @@ appropriately.
   right stick whenever a hand is near your head (or, with `mapdpadshift=1`, on the left stick while
   you hold right-stick-up), all remappable. Menu-aware: in menus your right controller's B acts as
   *back* and the gameplay remaps stand down.
+- **A HUD like the Chief's visor** — the top and bottom of the game's HUD each sit at their own height.
+  Set both to taste on the **Crosshair and HUD** page (`hudtopheight`, `hudbottomheight`; 0 for both =
+  one piece).
+- **Black screens that surround you** — when the game fades to black or loads, the black covers your
+  whole view instead of a rectangle in front of you (`viewfade=0` for the rectangle).
 - **Cutscenes and sound that work in VR** — pre-rendered cutscenes play on a single flat screen in
   front of you (size adjustable), and positional audio follows your head rather than your gun.
 - **Pose-match calibration** — optional per-hardware tuning: line your controller up with the visual
@@ -132,9 +141,7 @@ appropriately.
 - **Windows 10 or 11, 64-bit, with Microsoft's .NET Desktop Runtime 6 or newer (x64)** for the
   launcher. Many PCs have it already; if yours does not, Windows says so the first time you open the
   launcher and offers the download from Microsoft.
-- **UEVR** — nothing to get: the launcher comes with [our UEVR build](#uevr-version). Installing by
-  hand instead, you can also use stock [nightly-01138 or newer](#uevr-version); older builds render
-  this game black.
+- **UEVR** — nothing to get: the launcher comes with [our UEVR build](#uevr-version).
 - A VR headset set to the **OpenXR** runtime — the shipped config selects this for you. OpenVR is
   not supported; see [Runtime](#runtime-use-openxr) if yours ends up on it.
 - A VR controller pair. Developed against Quest touch controllers over Steam Link, and used on
@@ -155,7 +162,7 @@ appropriately.
 
 ### Our UEVR build (recommended)
 
-**Built into the launcher**, which downloads it from each release as `UEVR-HaloVR-AFW-01139.zip`. It is stock UEVR nightly-01139 plus
+**Built into the launcher.** It is stock UEVR nightly-01139 plus
 changes made for this mod (all source diffs ship inside it, in its `patches` folder):
 
 - **PureDark's Alternate Frame Warping (AFW)**, from his beta 6 build, as an optional Rendering
@@ -179,9 +186,31 @@ changes made for this mod (all source diffs ship inside it, in its `patches` fol
 The launcher uses it with nothing for you to set up. It is an unofficial build, not a praydog or PureDark build: please report problems with it to us, not
 to the UEVR project or to PureDark.
 
+### Stock UEVR
+
+The launcher always uses our build, and since the December 15 game update the launcher is the way to
+play (see [No installing by hand](#no-installing-by-hand)). For anyone injecting UEVR themselves, the
+minimum is below.
+
+**Minimum: [nightly-01138](https://github.com/praydog/UEVR-nightly/releases/tag/nightly-01138-158232aa0703f39014931a8a2320e0633c3c47d4).
+Newer is fine.**
+
+**Anything older will not work**, and this is the one hard rule here. Halo: Campaign Evolved runs a
+nonstandard UE 5.5.4 that needs the double-precision view-matrix handling introduced in 01138 —
+before that, the scene renders black with a working HUD. That is a floor, not a ceiling.
+
+**Newer nightlies and forks work in practice.** 01138 is what the mod is *developed against*, so it
+is the safest answer if something is behaving oddly and you want to remove a variable. But later
+nightlies (01139 among them) and PureDark's **AFW** fork are in regular use with this mod, including
+by the people who build it. Being on one of those is not a red flag and is not the first thing to
+suspect when something breaks.
+
+If you do hit a problem, the version is worth *mentioning* — the mod logs it at startup, so it is
+already in your `log.txt` — but please do not assume it is the cause and reinstall on that basis.
+
 ## Install
 
-1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.95.1.zip`.
+1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.97.0.zip`.
 2. Unzip **all** of it into a folder of its own, for example `C:\Games\HaloCEVR`, and keep that
    folder: the launcher runs from it every time. Not inside the game's folder or inside
    `%APPDATA%\UnrealVRMod\` (the launcher refuses to run from either).
@@ -214,7 +243,8 @@ Settings**).
   for why that is a convenience and not a guarantee.
 - **It writes nothing into the game's folder.** It starts the game without the game's anti-cheat,
   with the game's own `-noeac` option: the Steam copy by starting the game's own program (Steam must
-  be running and signed in), the Xbox app's copy through Windows as the Start menu does. Then it puts
+  be running and signed in), the Xbox app's copy through Windows, in two starts (see
+  [Known issues](#known-issues)). Then it puts
   UEVR into it with `HaloCEVRInject.exe`, a small helper beside UEVR's files that
   loads only UEVR's own files from its own folder, and only into Halo: Campaign Evolved.
 - **It needs no administrator rights, no installer and no registry changes.** Its own log and
@@ -224,12 +254,26 @@ Settings**).
   It downloads only from this repo's releases on GitHub, checks every download against the checksum
   GitHub publishes for it, and installs nothing that does not match.
 
-### No installing by hand for now
+### No installing by hand
 
-Since the December 15, 2026 game update, the launcher is the only way to play: it starts the game
-without Easy Anti-Cheat and puts it into VR in one step, and UEVR's own injector does not work with a
-game started that way. The mod and UEVR zips stay attached to each release because the launcher
-downloads them when it updates.
+Since the December 15 game update, the launcher is the way to play. The game has to be started
+without its anti-cheat before UEVR can go in, and the launcher does that for you, on both the Steam
+and the Xbox app copies. The mod and our UEVR build come inside the launcher's zip, so releases no
+longer attach them as separate downloads.
+
+## Multiplayer with MJOLNIR Core
+
+[MJOLNIR Core](https://mjolnircore.com) by devnull9090 is a separate mod that adds multiplayer to the
+game: lobbies, game modes and maps. This mod plays alongside it in the same game. Neither one contains
+or changes the other.
+
+1. Install MJOLNIR Core with [its own launcher](https://mjolnircore.com/download).
+2. Start the game with **our** launcher, as always. MJOLNIR comes up by itself.
+3. Host or join a match from MJOLNIR's lobby.
+
+Hold left Y with your left hand near your head for the scoreboard, and press left X there to talk. More
+in [Playing Online](docs/PLAYING_ONLINE.md#multiplayer-matches-with-mjolnir-core). Please report VR problems in
+MJOLNIR matches to us first, not to MJOLNIR.
 
 ## Updating: install every release fresh
 
@@ -247,7 +291,7 @@ folder and keep applying. A profile that has been updated in place several times
 anyone has tested.
 
 **You can try to keep your settings, but we can't guarantee they carry over.** The launcher's tick
-box *Keep my settings and calibration* copies these across for you:
+box copies these across for you, or copy them yourself from the renamed folder into the new one:
 
 | File | What it holds |
 |---|---|
@@ -257,7 +301,7 @@ box *Keep my settings and calibration* copies these across for you:
 | `halo_vr_handposes.json` | your edited hand poses |
 | `halo_vr_vehcams.json` | your vehicle cameras, if you edited them |
 | `halo_vr_reloads.json` | how each weapon reloads by hand, including your per-weapon reload calibrations |
-| `halo_vr_restposes.txt` | each weapon's resting pose, as the mod learned it in play (it learns it again if deleted) |
+| `halo_vr_restposes.txt` | the resting pose of any weapon the mod has none built in for, as learned in play (it learns it again if deleted) |
 | `data\Controls Presets\` | the controls presets you saved |
 
 Settings get added, renamed and re-tuned between releases, and a value measured against an older
@@ -280,8 +324,8 @@ If — and only if — you registered the OpenXR layer by hand under the v0.4.0�
 (see [Crisp reticule and waypoints](#crisp-reticule-and-waypoints)), run
 `apilayer\Unregister-XrApiLayer.ps1` from inside that folder **before** deleting it. That
 registration is the one thing this mod ever put outside its own folder, and the script is the way to
-take it back out. If you have already deleted the folder, re-extract the zip anywhere and run the
-script from there with `-All`.
+take it back out. If you have already deleted the folder, unzip the launcher's zip anywhere and run the
+script from its `ModFiles\apilayer` folder with `-All`.
 
 ## Required game settings
 
@@ -300,8 +344,8 @@ launcher says VR did not start because no headset was found, see
 [Troubleshooting](docs/TROUBLESHOOTING.md#the-launcher).
 
 **OpenVR is not supported.** The game still runs on it, but much of the mod is missing: the Aim
-Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers and the
-text notes all need OpenXR, and your controller buttons come through mapped wrong, so the control
+Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers, the
+text notes, the HUD's separate heights and the whole-view black screens all need OpenXR, and your controller buttons come through mapped wrong, so the control
 layout below won't match what your controllers do. The mod says so: a panel under UEVR's screen at
 the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. The usual cause is an older install, or a UEVR frontend with a runtime selected from another game.
 
@@ -331,7 +375,8 @@ nothing to register and nothing is written outside the mod's folder.
 - The layer checks which program it is in the moment it starts, and in anything that is not Halo it
   does nothing at all — no interception, no work, no files written.
 - To go back to drawing them in the world, set `xrlayer=0` (reticule) and `xrlayernav=0`
-  (waypoints) in `halo_vr_user.cfg`. Setting the environment variable `HALOVR_LAYER_DISABLE=1`
+  (waypoints) in `halo_vr_user.cfg`. `xrlayer=0` also puts the HUD back in one piece and black
+  screens back on the game's 2D picture. Setting the environment variable `HALOVR_LAYER_DISABLE=1`
   stops the layer loading at all.
 - **Run the game normally, not as administrator.** In an elevated program the OpenXR loader ignores
   the layer path the mod hands it, so that ordinary software cannot inject code into elevated
@@ -363,9 +408,9 @@ first time the layer loads into the game.
 | Right grip | Reach over your right shoulder and squeeze to switch weapons; over your left shoulder or at your right hip to put the weapon away and free your hand (squeeze there again to bring it back) |
 | Left / right grip, **dead in co-op** | Switch which player you watch (the game's d-pad up and down; `deadgripswitch=0` to turn it off) |
 | Right A | Jump |
-| Left Y | Switch weapon — with a controller near your head, **pause** instead |
+| Left Y | Switch weapon — with your left hand near your head, hold it for the **scoreboard** instead (`scorehead=0` to turn it off) |
 | Left Y + right B together | **Pause**, and the same again resumes from the pause menu (`pausechord=0` to turn it off) |
-| Left X | Equipment / overshield |
+| Left X | Equipment / overshield — with your left hand near your head, **voice chat** on, and again for off; the game's voice chat must be set to push to talk (`voicehead=0` to turn it off) |
 | Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). On weapons set up for it, a tap with a loaded magazine just seated and the slide locked back releases the slide instead. **Hold:** the game's interact, weapon swap and get-into-vehicle, as quick as in the flat game (a press longer than 250 ms, `reloadhold`, is never a tap). A weapon without a manual reload, or `reloadvr=0`, leaves B entirely to the game. Pressed with left Y: **pause**. In menus: **Back** |
 
 ### How to zoom
@@ -442,7 +487,7 @@ Getting into a vehicle seat or a mounted turret gives you **the mod's own vehicl
 | Left trigger (hold) | Handbrake — the sharp, quick turn. **In passenger seats: switch weapon** |
 | Right trigger | Fire |
 | Right stick click | Banshee: drop the bomb. **Seraph: switch between its cannon and its bombs** (the right trigger fires both) |
-| Head | Free look, as always. Left Y with a controller near your head, or left Y + right B, still pauses |
+| Head | Free look, as always. Left Y + right B still pauses, and left Y or X with your left hand near your head is still the scoreboard and voice chat |
 
 Good to know:
 
@@ -507,8 +552,8 @@ first run). Every available setting — with comments and its default — is lis
 `halo_vr_user_reference.txt` next to it (the on/off switches of the Experimental features are the
 exception: those are on the menu's Experimental page): copy the keys you want into your file, remove the
 leading `#`, set your value, save. It applies live while you play (~2 s), and the file is yours —
-nothing the mod does rewrites it. (When you install a new release you delete the whole folder, so
-keep a copy if you want to try carrying it over: see
+nothing the mod does rewrites it. (A new release is installed fresh, and your old folder is renamed
+and kept; the launcher's tick box can carry this file across: see
 [Updating](#updating-install-every-release-fresh).) The important knobs:
 
 | Key | Default | Meaning |
@@ -526,6 +571,8 @@ keep a copy if you want to try carrying it over: see
 | `scope` | 1 | The older lens on the gun, used when the Aim Frame isn't |
 | `scopezoom` | 16 | The older lens's magnification |
 | `xrlayer` / `xrlayernav` | 1 / 1 | Draw the reticule / waypoints with the headset's compositor (0 = draw them in the world) |
+| `hudtopheight` / `hudbottomheight` | -12 / -21 | Height of the HUD's top and bottom parts, in percent of the HUD's height; negative = lower, 0 / 0 = the HUD in one piece |
+| `viewfade` | 1 | The game's black screens and fades cover your whole view (0 = only its 2D picture) |
 | `cutscenesize` | 0.75 | Size of the cutscene screen (1.0 = edge to edge) |
 
 [`halo_vr_user_reference.txt`](profile/halo_vr_user_reference.txt) is the full player-facing
@@ -700,9 +747,15 @@ on Steam or the Microsoft Store / Game Pass.
 
 ## Known issues
 
-- **Game Pass / Microsoft Store: starting without anti-cheat has not been tested yet.** Since the
-  December 15 game update the mod needs the game started with `-noeac`; the launcher does this for the
-  Xbox app's copy too, but nobody has confirmed it works there.
+- **Game Pass / Microsoft Store: the game starts twice, and VR comes on a few minutes after Launch.**
+  The Xbox app's copy only runs while Windows holds a fresh licence for it, and a licence comes only
+  from a normal start, which runs the anti-cheat. So the launcher starts the game the usual way, waits
+  for the licence, closes that game, then starts it again without its anti-cheat and puts VR into it
+  about 40 seconds later. It explains each step as it goes. An anti-cheat error on the first start,
+  or that game closing by itself, is expected. Offline play does not need to be switched on. This has
+  been tested on a PC where the anti-cheat refuses the first start; where the first start plays
+  normally, it has not been tried yet. If the first start does not close by itself, the launcher asks
+  you to close it.
 - **Sudden 3DoF (frozen hands) that recovers when you press something.** Three separate causes, all
   with the same symptom:
   1. **Motion controllers going to sleep.** If you set the controllers down or hold still long
@@ -734,7 +787,7 @@ on Steam or the Microsoft Store / Game Pass.
   auto height can't find your real floor, so it follows your eye level instead and physical crouch
   stays off.
 - **PureDark's AFW build of UEVR: doubled reticle and waypoint markers.** 0.6.x drew them doubled
-  there. This release reworks how the mod handles AFW's alternating eyes, and we now test with our
+  there. 0.7.0 reworked how the mod handles AFW's alternating eyes, and we now test with our
   own AFW build, but we can't promise it is fixed on yours. If they still double, set `xrlayer=0`
   and `xrlayernav=0`, and please tell us.
 - **Vehicles:** the first time you board a vehicle in a session can hitch once. Rarely, after
@@ -742,6 +795,12 @@ on Steam or the Microsoft Store / Game Pass.
   The vehicle cameras were developed on the Steam version and have not been tried on the Microsoft
   Store / Game Pass version: if vehicles misbehave there, `vehtp=0` gives the game's own camera and
   controls back, and please tell us.
+- **MJOLNIR Core:** the first campaign level loaded after a MJOLNIR match can put you in the wrong
+  place; load it again. If MJOLNIR offers an update at the main menu, its **Update and restart**
+  starts the game again without VR: choose not now, update from MJOLNIR's own launcher, then press
+  Launch in ours. The Microsoft Store / Game Pass copy has not been tried with MJOLNIR.
+- **Black screens** can show faint, hair-thin lines at the edges of the game's 2D picture while you
+  turn your head.
 - **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
   **only one eye** once a mission is entered. **[Our UEVR build](#our-uevr-build-recommended), which
   the launcher uses, addresses the hang.** If it still happens, quit the game (the launcher's **Quit game**, or Task Manager) and
@@ -765,7 +824,7 @@ scripts\build.ps1 -SdkPath <path-to-a-praydog/UEVR-checkout>
 
 Every `.cpp` under `src/` is compiled automatically, so **adding a file needs no build-script edit**.
 `scripts\build.ps1 -Deploy` also installs the DLL into your live profile, and `scripts\package.ps1`
-assembles the release zip.
+assembles the mod zip that goes inside the launcher package (`scripts\package-launcher.ps1`).
 
 The OpenXR API layer that draws the crisp reticule and waypoints is a separate DLL under
 `apilayer/`, built by `scripts\build-apilayer.ps1`. It needs nothing but the Windows SDK and the
@@ -792,6 +851,9 @@ that start.
 **Special thanks to [praydog](https://github.com/praydog/UEVR)** — for UEVR itself, which every one
 of these projects stands on, for the nonstandard 5.5.4 fix that had this game rendering in VR within
 days of its release, and for the plugin SDK this mod is written against. Hail to the king.
+
+**Special thanks to [devnull9090](https://github.com/devnull9090)** — for
+[MJOLNIR Core](https://github.com/devnull9090/mjolnir-core), the multiplayer this mod plays alongside.
 
 **Special thanks to [blindcowboy24](https://github.com/blindcowboy24)** — My main direct contributor to the project! He's responsible for many neat feature additions and fixes (per-weapon calibration, directional melee including the left-hand directional melee, over the shoulder holster, and more on the way). 
 Unparalleled patience and politeness in his manner of contribution, with great communication and flexibility in direction. Honestly wasn't expecting this kind of big help. Can't thank you enough, bro!

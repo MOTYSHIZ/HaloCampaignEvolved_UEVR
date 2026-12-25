@@ -593,6 +593,172 @@ namespace HaloCEVR {
             Check(LauncherSettings.Load(root) is { Game: "", GameFolders.Length: 0, KeepProfileFor: "" });
             Put(Path.Combine(root, "HaloCEVRLauncher.settings.json"), "{\"GameFolders\":[null,\"C:\\\\Halo\",\" \"]}");
             Check(LauncherSettings.Load(root).GameFolders.SequenceEqual(new[] { @"C:\Halo" }));
+
+            // The two-start notice shows until the player hides it, and stays hidden across a restart.
+            Check(!LauncherSettings.Load(root).HideStoreTwoStarts && !new LauncherSettings().HideStoreTwoStarts);
+            new LauncherSettings { HideStoreTwoStarts = true }.Save(root);
+            Check(LauncherSettings.Load(root).HideStoreTwoStarts);
+            new LauncherSettings { HideStoreTwoStarts = false }.Save(root);
+            Check(!LauncherSettings.Load(root).HideStoreTwoStarts);
+        }
+
+        static (int Code, string Error) PowerShellRun(string script) {
+            var info = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = new UTF8Encoding(false),
+            };
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            info.ArgumentList.Add("-EncodedCommand");
+            info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+            using var process = System.Diagnostics.Process.Start(info)!;
+            _ = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            return (process.ExitCode, error);
+        }
+
+        static string PowerShellEcho(string literal) {
+            var script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n[Console]::Out.Write(" + literal + ")\n";
+            var info = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = new UTF8Encoding(false),
+            };
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            info.ArgumentList.Add("-EncodedCommand");
+            info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+            using var process = System.Diagnostics.Process.Start(info)!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            return output;
+        }
+
+        static void StoreStarts() {
+            static string Event(int id, string time, string name, string package) =>
+                $"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>{id}</EventID><TimeCreated SystemTime='{time}'/></System>" +
+                $"<EventData><Data Name='{name}'>{package}</Data><Data Name='UserId'>NULL</Data></EventData></Event>\r\n";
+            var events = Event(117, "2026-12-20T20:45:42.9527707Z", "PackageName", Game.StoreFamily) +
+                         Event(116, "2026-12-20T20:45:42.2833844Z", "PackageName", Game.StoreFamily.ToLowerInvariant()) +
+                         Event(117, "2026-12-20T21:00:00Z", "PackageName", "Some.OtherGame_8wekyb3d8bbwe");
+            var times = StoreStart.LicenceTimes(events, Game.StoreFamily);
+            Check(times.Count == 2 && times.Max() == new DateTime(2026, 12, 20, 20, 45, 42, DateTimeKind.Utc).AddTicks(9527707) && times.All(t => t.Kind == DateTimeKind.Utc));
+            Check(StoreStart.LicenceTimes("not xml <", Game.StoreFamily).Count == 0 && StoreStart.LicenceTimes("", Game.StoreFamily).Count == 0);
+
+            var now = new DateTime(2026, 12, 20, 21, 0, 0, DateTimeKind.Utc);
+            Check(StoreStart.LicenceFresh(now.AddSeconds(-30), now) && !StoreStart.LicenceFresh(now.AddSeconds(-60), now) && !StoreStart.LicenceFresh(null, now));
+            Check(!StoreStart.LicenceFresh(now.AddMinutes(5), now)); // a clock that disagrees is not a fresh licence
+            Check(StoreStart.LicenceUsableForStepTwo(now.AddSeconds(-20), now) && !StoreStart.LicenceUsableForStepTwo(now.AddSeconds(-90), now));
+
+            var script = StoreStart.PackageScript(Game.StoreFamily, "AppHaloCampaignEvolvedShipping", @"D:\Games\Bob's Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe");
+            Check(script.Contains(@"-Command 'D:\Games\Bob''s Halo\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe'") && script.Contains("-Args '-noeac'") &&
+                  script.Contains("-PackageFamilyName 'Microsoft.198377053870B_8wekyb3d8bbwe'") && script.Contains("exit 1"));
+            Check(StoreStart.PackageFailure("The term 'Invoke-CommandInDesktopPackage' is not recognized as the name of a cmdlet").Contains("1809") &&
+                  StoreStart.PackageFailure("Access is denied.").EndsWith("Access is denied."));
+            // The error id line decides, in any Windows language; the message is what the player is shown.
+            Check(StoreStart.PackageFailure("CommandNotFoundException\r\nLe terme n'est pas reconnu").Contains("1809") &&
+                  StoreStart.PackageFailure("UnauthorizedAccess,Microsoft.Windows.Appx\r\nZugriff verweigert").EndsWith(": Zugriff verweigert"));
+
+            // Every kind of single quote PowerShell ends a literal at comes back unchanged through real PowerShell.
+            var quotes = "Bob's \u2018Halo\u2019 \u201Ax\u201B";
+            Check(StoreStart.Literal(quotes) == "'Bob''s \u2018\u2018Halo\u2019\u2019 \u201A\u201Ax\u201B\u201B'");
+            Check(PowerShellEcho(StoreStart.Literal(quotes)) == quotes, "PowerShell read back: " + PowerShellEcho(StoreStart.Literal(quotes)));
+
+            // The real script, for a package that does not exist: it fails, and says so as an id line, then the message.
+            var (code, error) = PowerShellRun(StoreStart.PackageScript("NoSuch.Package_0000000000000", "App", @"C:\no-such-folder\x.exe"));
+            var errorLines = error.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Check(code == 1 && errorLines.Length >= 2 && errorLines[0].Length > 0 && !errorLines[0].Contains(' '), "exit " + code + ", said: " + error);
+            Check(!StoreStart.PackageFailure(error).Contains("<Objs") && !StoreStart.PackageFailure(error).Contains("CLIXML") && StoreStart.PackageFailure(error).Contains("NoSuch.Package"), StoreStart.PackageFailure(error));
+            Check(StoreStart.PackageFailure("#< CLIXML\r\nCommandNotFoundException\r\nnot found\r\n<Objs Version=\"1\"></Objs>").Contains("1809"));
+
+            Check(Game.CanLoadInto(Environment.ProcessId) == Game.Access.Open && Game.CanLoadInto(int.MaxValue - 1) == Game.Access.Unknown);
+            Check(Game.IsRunning(Environment.ProcessId) && !Game.IsRunning(int.MaxValue - 1));
+            // The anti-cheat starter is matched by package folder name: Windows shows the same package under two paths.
+            Check(Game.IsStarterOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\"));
+            Check(!Game.IsStarterOf(@"C:\Program Files\WindowsApps\Some.OtherGame_1.0_x64__abc\start_protected_game.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
+            Check(!Game.IsStarterOf(@"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\HaloCampaignEvolved.exe", @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe"));
+            // An XboxGames install: its folder's last name is "Content", which another game's Content folder must not match.
+            Check(Game.IsStarterOf(@"E:\XboxGames\Halo- Campaign Evolved\Content\start_protected_game.exe", @"E:\XboxGames\Halo- Campaign Evolved\Content"));
+            Check(!Game.IsStarterOf(@"E:\XboxGames\Other Game\Content\start_protected_game.exe", @"E:\XboxGames\Halo- Campaign Evolved\Content"));
+            Check(Game.IsStarterOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\start_protected_game.exe", @"E:\XboxGames\Halo- Campaign Evolved\Content"));
+            // The Xbox copy's own exe only: never Steam's, never another package's.
+            const string store = @"N:\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe";
+            Check(Game.IsStoreGameOf(@"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", store));
+            Check(!Game.IsStoreGameOf(@"D:\Steam\steamapps\common\Halo Campaign Evolved\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", store));
+            Check(!Game.IsStoreGameOf(@"C:\Program Files\WindowsApps\Some.OtherGame_1.0_x64__abc\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", store));
+            // The package folder a junction to XboxGames\<game>\Content: the running game reports the junction's target.
+            {
+                var junctionRoot = Path.Combine(Path.GetTempPath(), "hcevr-junction-" + Guid.NewGuid().ToString("N"));
+                var content = Path.Combine(junctionRoot, "XboxGames", "Halo- Campaign Evolved", "Content");
+                var package = Path.Combine(junctionRoot, "WindowsApps", "Some.Package_1.0_x64__abc");
+                Directory.CreateDirectory(content);
+                Directory.CreateDirectory(Path.GetDirectoryName(package)!);
+                using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{package}\" \"{content}\"") { CreateNoWindow = true, UseShellExecute = false })) {
+                    mklink!.WaitForExit();
+                }
+
+                try {
+                    Check(Directory.Exists(package));
+                    Check(Game.IsStoreGameOf(content + @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", package));
+                    Check(!Game.IsStoreGameOf(Path.Combine(junctionRoot, "XboxGames", "Other Game", "Content") + @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", package));
+                } finally {
+                    Directory.Delete(package);
+                    Directory.Delete(junctionRoot, true);
+                }
+            }
+            // -noeac in a command line, as its own argument only.
+            Check(Game.AsksNoAntiCheat("\"C:\\x\\HaloCampaignEvolved.exe\" -noeac") && Game.AsksNoAntiCheat("x.exe -NoEAC -log") && !Game.AsksNoAntiCheat("x.exe -noeacx") && !Game.AsksNoAntiCheat("x.exe"));
+            Check(Game.CommandLine(Environment.ProcessId) is { } own && own.Contains("LauncherTests", StringComparison.OrdinalIgnoreCase) && Game.CommandLine(int.MaxValue - 1) == null);
+        }
+
+        // Closing step 1's game without a handle to it: the process list decides, and a refused end is watched past.
+        static void Closes() {
+            var quick = TimeSpan.FromMilliseconds(60);
+            var poll = TimeSpan.FromMilliseconds(5);
+            bool Close(Func<bool> ask, Func<bool> gone, Func<bool> end) =>
+                Game.CloseWith(ask, gone, end, quick, quick, poll, CancellationToken.None).GetAwaiter().GetResult();
+
+            // It closes when asked: never ended.
+            bool closed = false, ended = false;
+            Check(Close(() => closed = true, () => closed, () => ended = true) && !ended);
+
+            // It ignores the close request, and ending it works.
+            closed = ended = false;
+            Check(Close(() => false, () => ended, () => ended = true) && ended);
+
+            // It ignores the close request and ending it is refused: it stays, and Close says so.
+            int ends = 0;
+            Check(!Close(() => false, () => false, () => { ends++; return false; }) && ends == 1);
+
+            // Ending it is refused, but it goes a moment later anyway (the player closed it): that counts.
+            var refusedAt = System.Diagnostics.Stopwatch.StartNew();
+            bool refused = false;
+            Check(Close(() => false, () => refused && refusedAt.ElapsedMilliseconds > 20, () => { refused = true; refusedAt.Restart(); return false; }));
+
+            // Cancel stops the wait.
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            bool stopped = false;
+
+            try {
+                Game.CloseWith(() => false, () => false, () => false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), poll, cancel.Token).GetAwaiter().GetResult();
+            } catch (OperationCanceledException) {
+                stopped = true;
+            }
+
+            Check(stopped);
+
+            // The real thing, on a throwaway process with no window: the close request does nothing, ending it works.
+            Check(Game.InProcessList(Environment.ProcessId) && !Game.InProcessList(int.MaxValue - 1));
+            using var ping = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+            Check(Game.Close(ping.Id, TimeSpan.FromMilliseconds(300)).GetAwaiter().GetResult() && !Game.InProcessList(ping.Id));
+            Check(Game.WaitGone(ping.Id, TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult());
+        }
+
+        static void Clocks() {
+            Check(Clock.Show(TimeSpan.Zero) == "0:00" && Clock.Show(TimeSpan.FromSeconds(83.9)) == "1:23" && Clock.Show(TimeSpan.FromSeconds(-3)) == "0:00");
+            Check(Clock.Elapsed(TimeSpan.FromSeconds(83)) == " (1:23)" && Clock.Elapsed(TimeSpan.FromSeconds(83), TimeSpan.FromMinutes(4)) == " (1:23 of 4:00)");
+            var forty = TimeSpan.FromSeconds(40);
+            Check(Clock.SecondsLeft(forty, TimeSpan.Zero) == 40 && Clock.SecondsLeft(forty, TimeSpan.FromSeconds(0.4)) == 40 &&
+                  Clock.SecondsLeft(forty, TimeSpan.FromSeconds(39.5)) == 1 && Clock.SecondsLeft(forty, forty) == 0 && Clock.SecondsLeft(forty, TimeSpan.FromSeconds(55)) == 0);
         }
 
         static void BigButton() {
@@ -778,6 +944,9 @@ namespace HaloCEVR {
                 Paths();
                 Lists();
                 ReleaseLists();
+                StoreStarts();
+                Closes();
+                Clocks();
                 BigButton();
                 ReportCleanUp();
 

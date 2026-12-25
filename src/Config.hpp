@@ -310,6 +310,14 @@ struct Config {
     float aim_move_lead_ms = -1.0f;
     // One sim step in ms, added to the measured render lag: the shot leaves after the next tick moves.
     float aim_move_lead_step_ms = 33.3f;
+    // Where the target's distance comes from (core/SimTrace.hpp). 0 = Unreal's ray only; 1 = the Halo
+    // simulation's own ray test while MJOLNIR is loaded or the level is not one of the game's own, whose maps
+    // need not have Unreal collision; 2 = always.
+    int   aim_sim_trace = 1;
+    // Whether the head block and the vehicle camera ask it for walls as well, on levels that are not the game's own
+    // (with aimsimtrace=2, on any). 0 = Unreal's walls only; 1 = the simulation's while it answers, on the game's own
+    // levels the nearer of the two; 2 = the simulation's alone everywhere (dev builds, a test).
+    int   aim_sim_walls = 1;
     // AIMCONV diagnostic: log the offset, the range and the resulting bend every N ticks. 0 = off.
     // Dev builds only.
     int   aim_conv_log = 0;
@@ -808,7 +816,8 @@ struct Config {
     // LOOK PAST actors that block the trace channel but not a round or the eye (tracepassthrough;
     // the list is in HitTrace.cpp: BP_AtmoArray_C, the Library's atmosphere cylinders), and past
     // bare collision shapes and volume brushes (triggers) and gravity lifts' push zones, but never a
-    // biped's or vehicle's own shape, and never any other hidden mesh (it may be a wall's collision).
+    // biped's or vehicle's own shape, and never any other hidden mesh (it may be a wall's collision). Also past
+    // the leftover collision boxes of MJOLNIR maps' own meshes.
     // Every hit_trace() caller -- the aim ray and reticule, the scope's focus, the navpoint and vehicle traces -- re-traces with such an
     // actor ignored. false = stop at them, as before (A/B).
     bool  trace_pass_through = true;
@@ -2411,11 +2420,16 @@ struct Config {
     // live EVERYWHERE BUT THE FRONTEND (2026-09-27): on foot, in a vehicle seat (where the pausing Y
     // also steps no vehicle camera), dead, in a cutscene, loading -- and in the pause menu, where the
     // same START resumes, so one gesture pauses and unpauses.
-    bool  pause_head      = true;
+    // Off by default: the press is the scoreboard's now (score_head), and Y+B below pauses. On, it keeps the press.
+    bool  pause_head      = false;
     // PAUSE BY Y+B, as in the MCC VR mod: left Y and right B pressed together (the second within 250 ms of
     // the first) send START once, and neither reaches the game until both are let go. Everywhere but the
     // frontend, like the head-tap, so the same chord resumes from the pause menu.
     bool  pause_chord     = true;
+    // LEFT Y AT THE HEAD = the scoreboard while held; LEFT X AT THE HEAD = voice chat on, and off again.
+    // See features/headbuttons/HeadButtons.hpp.
+    bool  score_head      = true;    // scorehead
+    bool  voice_head      = true;    // voicehead
     int   map_rstick_down = 0x2000;   // right stick DOWN -> B, crouch on this game's pad map
     // right stick UP -> LTHUMB (left-stick click), SPRINT on this game's pad map. Held for as long
     // as the stick is, so it works whether the game treats sprint as a press or a hold. Stands down
@@ -3902,6 +3916,14 @@ struct Config {
     // menupointerbehind (dev): 1 = it also works while another window is in front of the game. 0 = only with the
     // game in front.
     bool  menu_pointer_behind = true;
+    // viewfade: 1 = the game's black screens and fades cover the whole view. 0 = they stay on its 2D picture.
+    // See features/viewfade/ViewFade.hpp.
+    int   view_fade       = 1;
+    // (dev) viewfadegate: 0 = always on, so that whatever the picture's edge shows is spread; for tests.
+    bool  view_fade_gate  = true;
+    float view_fade_after = 10.0f;    // (dev) viewfadeafter: seconds it stays on after a load at most, 0..60
+    float view_fade_lap   = 0.01f;    // (dev) viewfadelap: overlap of the surround and the picture while they are black, metres
+    int   view_fade_sample = 0;       // (dev) viewfadesample: the edge it is taken from: 0 left, 1 right, 2 top, 3 bottom
     // PLACEMENT of the head-locked movie panel (mode 6 = the shipped cutscenemono). Both are
     // comfort tuning like cutscenesize, live (~2 s).
     //   cutsceneup    -- vertical shift in CENTIMETRES (every distance key here is cm, per Unreal).
@@ -4739,8 +4761,9 @@ struct Config {
     // "Play equip animation" writes equip mode 1 (the gun hand only, the default before) into that
     // weapon's wpnanim line in halo_vr_weapons.cfg.
     int   pa_equip_anim    = 3;       // DEV KEY paequipanim
-    // Each weapon's rest pose as learned in play, kept in halo_vr_restposes.txt and adopted from the
-    // first draw of the next session (what mode 3 holds the gun to). 0 = neither read nor written.
+    // The rest pose (what mode 3 holds the gun to) of a weapon without a built-in one, as learned in play:
+    // kept in halo_vr_restposes.txt and adopted from the first draw of the next session. 0 = neither read
+    // nor written.
     int   pa_rest_memory   = 1;       // DEV KEY parestmemory
     int   pa_sprint_anim   = 0;       // DEV KEY pasprintanim
     int   pa_sprint_mask   = 0x0040;  // DEV KEY pasprintmask: XInput LEFT_THUMB, the sprint button on the default pad map
@@ -5523,6 +5546,15 @@ struct Config {
     // hudreservescale: the weapon display's reserve number drawn in the rounds' colour and brightness, at this many
     // times its own size (it grows away from the rounds). 0 = as the game draws it (small and dim).
     float hud_reserve_scale = 1.3f;
+    // hudtopheight / hudbottomheight: the height of the HUD's top and bottom parts, in percent of the HUD's height,
+    // positive = higher. 0 and 0 = the HUD in one piece. See features/hudsplit/HudSplit.hpp.
+    float hud_top_height    = -12.0f;
+    float hud_bottom_height = -21.0f;
+    float hud_split_top     = 0.31f;    // (dev) hudsplittop: where the top part ends, as a fraction of the HUD's height
+    float hud_split_bottom  = 0.725f;   // (dev) hudsplitbottom: where the bottom part begins
+    bool  hud_split_gate    = true;     // (dev) hudsplitgate: 0 = always in parts, menus and heights of 0 included; for tests
+    bool  hud_split_fill    = true;     // (dev) hudsplitfill: 0 = leave the gaps beside the parts open
+    bool  hud_split_log     = false;    // (dev builds) hudsplitlog: 1 = the API layer's status line every 5 s
     #include "core/config/ConfigFields.inl"   // the fork's cfg fields (core, read by features and core)
 };
 

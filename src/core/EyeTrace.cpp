@@ -289,7 +289,8 @@ bool run_trace(const TraceFn& t, const Vec3& a, const Vec3& b, float radius, int
         API::UObject* comp = nullptr;
         if (!trace_once(t, world, a, b, radius, channel, ig, n, &loc, &imp, &time, &comp)) return false;
         API::UObject* owner = nullptr;
-        const bool passable = hit_trace_passable(comp, &owner);
+        bool converted = false;
+        const bool passable = hit_trace_passable(comp, &owner, &converted);
         // LINE TRACES ONLY (t.radius < 0: the line function has no Radius). A line starts inside
         // something only when the camera POINT is inside it. A sphere starts inside anything within
         // its radius -- a real wall the body stands close to -- and that start hit is the correct
@@ -307,6 +308,7 @@ bool run_trace(const TraceFn& t, const Vec3& a, const Vec3& b, float radius, int
         API::UObject* actor = passable ? owner : comp->get_outer();
         if (out_hit != nullptr) {
             if (inside_body) out_hit->inside = actor;
+            if (converted) out_hit->converted = true;
             out_hit->retries = attempt + 1;
         }
         if (actor == nullptr || attempt == kExtra) return false;
@@ -348,7 +350,8 @@ bool kismet_line_trace(const Vec3& a, const Vec3& b, API::UObject* const* ignore
                        int channel, Vec3* out_impact) {
     if (!traces_ready() || !g_line.ok) return false;
     Vec3 loc{};
-    return run_trace(g_line, a, b, 0.0f, channel, ignore, n_ignore, &loc, out_impact);
+    TraceHit th{};
+    return run_trace(g_line, a, b, 0.0f, channel, ignore, n_ignore, &loc, out_impact, &th) && !th.converted;
 }
 
 namespace {

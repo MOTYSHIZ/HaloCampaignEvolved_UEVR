@@ -1740,6 +1740,8 @@ void parse_config_key_2(const char* key, const char* val, double v) {
         if (_stricmp(key, "scopeframecentre")  == 0) { g_cfg.scope_frame_centre = (v != 0.0); return; }
         if (_stricmp(key, "zoomtapms")         == 0) { g_cfg.zoom_tap_ms = clampf((float)v, 80.0f, 1000.0f); return; }
         if (_stricmp(key, "aimmoveleadms")     == 0) { g_cfg.aim_move_lead_ms = clampf((float)v, -1.0f, 200.0f); return; }
+        if (_stricmp(key, "aimsimtrace")       == 0) { g_cfg.aim_sim_trace = (int)clampf((float)v, 0.0f, 2.0f); return; }
+        if (_stricmp(key, "aimsimwalls")       == 0) { g_cfg.aim_sim_walls = (int)clampf((float)v, 0.0f, 2.0f); return; }
         if (_stricmp(key, "aimmoveleadstepms") == 0) { g_cfg.aim_move_lead_step_ms = clampf((float)v, 0.0f, 100.0f); return; }
         if (_stricmp(key, "attachpermanent") == 0) g_cfg.attach_permanent = (v != 0.0);
         else if (_stricmp(key, "gainadapt")   == 0) g_cfg.gain_adapt    = (v != 0.0);
