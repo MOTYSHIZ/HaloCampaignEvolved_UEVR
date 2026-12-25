@@ -271,6 +271,10 @@ or changes the other.
 2. Start the game with **our** launcher, as always. MJOLNIR comes up by itself.
 3. Host or join a match from MJOLNIR's lobby.
 
+**On the Xbox app / Game Pass copy, don't press Launch in our launcher while MJOLNIR is installed:** start the
+game from MJOLNIR's launcher and press **Enter VR** in ours. See
+[the steps](docs/PLAYING_ONLINE.md#mjolnir-core-with-the-xbox-app--game-pass-copy).
+
 Hold left Y with your left hand near your head for the scoreboard, and press left X there to talk. More
 in [Playing Online](docs/PLAYING_ONLINE.md#multiplayer-matches-with-mjolnir-core). Please report VR problems in
 MJOLNIR matches to us first, not to MJOLNIR.

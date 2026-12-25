@@ -15,11 +15,13 @@ The game has its own way to start without anti-cheat: the `-noeac` option. The H
 | Campaign, alone or in co-op | Works |
 | Serverless Firefight (custom games) | Works |
 | Matchmaking, such as Firefight Quick Play | Refused by the game |
-| MJOLNIR Core multiplayer matches, hosting or joining | Works, from v0.97 |
+| MJOLNIR Core multiplayer matches, hosting or joining | Works on Steam, from v0.97. Not tried in VR on the Xbox app copy |
 
 ## Multiplayer matches with MJOLNIR Core
 
 [MJOLNIR Core](https://mjolnircore.com) is a separate mod, by devnull9090, that adds multiplayer to the game: its own lobbies, game modes and maps. Its players start the game without anti-cheat too, and its lobbies are made for that, so here a VR player can **join as well as host**.
+
+On Steam (the Xbox app's copy has [its own steps](#mjolnir-core-with-the-xbox-app--game-pass-copy)):
 
 1. Install MJOLNIR Core with [its own launcher](https://mjolnircore.com/download). Everyone in the match needs it, in VR or not.
 2. Start the game with the HaloCEVR launcher, as always. MJOLNIR comes up by itself.
@@ -31,7 +33,20 @@ Good to know:
 - **Scoreboard:** hold left Y with your left hand near your head. **Voice chat:** press left X there to start talking, and again to stop. The game's voice chat must be set to push to talk.
 - **If MJOLNIR offers an update at the main menu,** its **Update and restart** starts the game again without VR. Choose not now, update from MJOLNIR's own launcher, then press **Launch** in ours.
 - **If the next campaign level puts you in the wrong place** after a MJOLNIR match, load it again.
-- Several VR players in one match, and the Microsoft Store / Game Pass copy with MJOLNIR, have not been tried yet.
+- Several VR players in one match have not been tried yet.
+
+### MJOLNIR Core with the Xbox app / Game Pass copy
+
+MJOLNIR Core supports this copy, and its players can play with Steam players. **Nobody has tried it with VR yet**, so please tell us how it goes.
+
+**Don't press Launch in the HaloCEVR launcher while MJOLNIR is installed in this copy.** That starts the game with its anti-cheat first, and MJOLNIR's files must not be in the game's folder then. Start the game with MJOLNIR's launcher instead, which leaves the anti-cheat out:
+
+1. Before you install MJOLNIR's files, start the game once from the Xbox app and close it. An anti-cheat error is fine.
+2. In MJOLNIR's launcher, check that it points at the Xbox copy (its folder ends in `Halo- Campaign Evolved\Content`), then install multiplayer.
+3. Start the game from MJOLNIR's launcher. The first time, it may only show the Halo splash and close: start it again.
+4. At the main menu, press **Enter VR** in the HaloCEVR launcher.
+
+If the game closes by itself after about 20 seconds, its licence has probably run out. In MJOLNIR's launcher choose **Set Aside Mods for Protected Play**, start the game from the Xbox app and close it, then choose **Restore Mods** and go straight on from step 3.
 
 ## The game's own co-op and Firefight, with friends who are not in VR
 
