@@ -21,6 +21,6 @@ namespace HaloCEVR {
         public NormalStart? Look(bool up) => up ? this with { Seen = true } : Seen ? null : this;
 
         // An Xbox message is up and nothing of this start is: it comes, if at all, only after the answer.
-        public NormalStart WaitsForAnswer(DateTime now) => Seen || now - Asked >= AnswerWithin ? this : this with { From = now };
+        public NormalStart WaitsForAnswer(DateTime now) => Seen || !MayStillCome(now) || now - Asked >= AnswerWithin ? this : this with { From = now };
     }
 }

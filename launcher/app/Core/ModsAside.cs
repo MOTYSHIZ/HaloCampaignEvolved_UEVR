@@ -39,6 +39,7 @@ namespace HaloCEVR {
         readonly object m_lock = new();
         readonly Func<string, bool> m_running;
         readonly Func<string, DateTime, bool> m_up;
+        readonly Func<bool> m_asks;
         NormalStart? m_start;
         DateTime m_startKept; // From, as the ledger has it
         string[] m_contents = Array.Empty<string>(); // the copies to look for set-aside folders beside
@@ -47,11 +48,12 @@ namespace HaloCEVR {
         string? m_note;
 
         // `running`: whether the game or its anti-cheat starter in this folder runs. `up`: whether anything of a normal start
-        // of it, asked for at this time (UTC), does. The tests bring their own.
-        public ModsAside(string launcherFolder, Action<string> log, Func<string, bool>? running = null, Func<string, DateTime, bool>? up = null) {
+        // of it, asked for at this time (UTC), does. `asks`: whether an Xbox message is up. The tests bring their own.
+        public ModsAside(string launcherFolder, Action<string> log, Func<string, bool>? running = null, Func<string, DateTime, bool>? up = null, Func<bool>? asks = null) {
             (m_file, m_log) = (Path.Combine(launcherFolder, LedgerName), log);
             m_running = running ?? (content => !Game.ModsMayGoBack(content));
             m_up = up ?? ((content, asked) => Game.NormalStart(content, asked.ToLocalTime()).Count > 0);
+            m_asks = asks ?? Game.GamingServicesAsks;
             m_start = Read(out _)?.Start;
         }
 
@@ -75,6 +77,22 @@ namespace HaloCEVR {
         }
 
         public bool StartMayCome(DateTime now) => Start?.MayStillCome(now) == true;
+
+        // The same, after a look at what is there now of this copy (its folder).
+        public bool StartMayCome(string content, DateTime now) {
+            lock (m_lock) {
+                if (m_start is { } start) {
+                    bool up = m_up(content, start.Asked);
+                    Look(start.Asked, up);
+
+                    if (!up && m_asks()) {
+                        WaitsForAnswer(now);
+                    }
+                }
+
+                return StartMayCome(now);
+            }
+        }
 
         // What was seen of the start asked for at `asked`. A newer one is not touched.
         public void Look(DateTime asked, bool up) {
@@ -356,15 +374,13 @@ namespace HaloCEVR {
                         return Back.InUse;
                     }
 
-                    if (m_start is { } start) {
-                        Look(start.Asked, m_up(ledger.Content, start.Asked));
-                    }
+                    bool coming = StartMayCome(ledger.Content, now); // looks first: what came up since then is seen by the next line
 
                     if (m_running(ledger.Content)) {
                         return Back.GameUp;
                     }
 
-                    if (StartMayCome(now)) {
+                    if (coming) {
                         return Back.StartComing;
                     }
 

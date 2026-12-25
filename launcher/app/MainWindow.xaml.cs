@@ -714,15 +714,8 @@ namespace HaloCEVR {
             _ => m_aside!.StillAside(),
         };
 
-        // Whether the last normal start may still bring the game up, after a look at what is running.
-        Task<bool> FirstMayCome(GameInstall game) => Task.Run(() => {
-            if (m_aside!.Start is not { } start) {
-                return false;
-            }
-
-            m_aside.Look(start.Asked, Game.NormalStart(game.Folder, start.Asked.ToLocalTime()).Count > 0);
-            return m_aside.StartMayCome(DateTime.UtcNow);
-        });
+        // Whether the last normal start may still bring the game up, after a look at what is there now.
+        Task<bool> FirstMayCome(GameInstall game) => Task.Run(() => m_aside!.StartMayCome(game.Folder, DateTime.UtcNow));
 
         string m_asideNote = ""; // files that stay out for good, and where: shown under the game from then on
 
@@ -933,9 +926,9 @@ namespace HaloCEVR {
                         return;
                     }
 
-                    if (cancelled && m_busy.Length == 0) {
+                    if (m_busy.Length == 0 && (cancelled || !ofSecond)) {
                         told = true;
-                        Say("Stopped. The game that was already starting has been closed.");
+                        Say(cancelled ? "Stopped. The game that was already starting has been closed." : "The game that was still starting has been closed. Press Launch to try again.");
                     }
 
                     if (ofSecond) {
@@ -1001,17 +994,19 @@ namespace HaloCEVR {
 
         // Step 1: the packaged start, until Windows reports the licence; then whatever game it brought up is closed.
         // Returns when it started, in local time, so step 1's own anti-cheat starter can be told apart later.
-        static readonly TimeSpan LicenceWait = TimeSpan.FromMinutes(4);
-
         async Task<DateTime> StoreLicence(GameInstall game, StoreRun run, CancellationToken cancel) {
             const string step = "Step 1 of 2: ";
             var since = DateTime.UtcNow;
             var startedLocal = since.ToLocalTime();
             // Windows may have a question first (signed in on another device, the game is already running), in a window that
             // can sit behind this one. The game comes up, if at all, only after the answer.
-            bool asking = false, asked = false;
+            // Showing: a message is up now. Asking: it has stayed, so the player is told. Asked: that has happened.
+            bool showing = false, asking = false, asked = false;
+            var clock = new LicenceClock();
+            var waiting = new Stopwatch();
             const string answer = "Windows is showing an Xbox message about the game. Answer it, and the launch goes on...";
-            using var licenceWait = Ticking(elapsed => Say(step + (asking ? answer : "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here...") + Clock.Elapsed(elapsed, LicenceWait)));
+            using var licenceWait = Ticking(elapsed => Say(step + (asking ? answer + Clock.Elapsed(elapsed)
+                : "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here..." + Clock.Elapsed(clock.Waited(waiting.Elapsed), LicenceClock.Limit))));
             m_aside!.Start = NormalStart.At(since);
             run.Reserved = false;
 
@@ -1046,8 +1041,11 @@ namespace HaloCEVR {
                     while (true) {
                         var (asks, came) = await Task.Run(() => (Game.GamingServicesAsks(), Game.NormalStart(game.Folder, startedLocal).Count > 0), over);
                         m_aside.Look(since, came);
+                        showing = asks && !came;
 
-                        if (!asks || came) {
+                        if (showing) {
+                            m_aside.WaitsForAnswer(DateTime.UtcNow);
+                        } else {
                             up.Restart();
                         }
 
@@ -1092,12 +1090,17 @@ namespace HaloCEVR {
             }
 
             async Task PickUpLicence() {
-                // The packaged start itself is slow: the licence arrived 2 min 7 s after it on a test PC, so 2 minutes was
-                // too tight. The licence's short life counts from when it is installed, so waiting longer here costs nothing.
-                if (!await StoreStart.WaitForLicence(since, LicenceWait, cancel)) {
+                waiting.Start();
+
+                // The licence's short life counts from when it is installed, so waiting longer here costs nothing.
+                if (!await StoreStart.WaitForLicence(since, () => clock.Over(waiting.Elapsed, showing), cancel)) {
                     // Four minutes on, this start's game is up if it is coming at all, and the advice is to start the game from
-                    // the Xbox app to check it: nothing is left for the clean-up after a stopped launch to close.
-                    m_aside.Start = null;
+                    // the Xbox app to check it: nothing is left for the clean-up after a stopped launch to close. After a
+                    // message that is not certain, so then the start keeps the time it has left (NormalStart).
+                    if (!asked && !showing) {
+                        m_aside.Start = null;
+                    }
+
                     ThrowIfRefused();
                     throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again." + XboxStartNote(game));
                 }
@@ -1111,7 +1114,7 @@ namespace HaloCEVR {
                 // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it. A
                 // question from Windows gets as long as the licence did, and the moment starts again after the answer.
                 while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
-                    if (asking && unanswered.Elapsed < LicenceWait) {
+                    if (asking && unanswered.Elapsed < LicenceClock.Limit) {
                         waited.Restart();
                     }
 

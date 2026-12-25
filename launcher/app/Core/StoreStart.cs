@@ -11,6 +11,29 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 
 namespace HaloCEVR {
+    // How long step 1 waits for the licence. While an Xbox message waits for the player's answer nothing can come, so that
+    // time is not counted, up to a limit, and the answer starts the wait again from the beginning.
+    sealed class LicenceClock {
+        // The packaged start itself is slow: the licence arrived 2 min 7 s after it on a test PC, so 2 minutes was too tight.
+        public static readonly TimeSpan Limit = TimeSpan.FromMinutes(4);
+
+        TimeSpan m_last, m_from, m_asked;
+
+        // `now`: since the wait began. Called again and again, about once a second.
+        public bool Over(TimeSpan now, bool asking) {
+            if (asking) {
+                m_asked += now - m_last;
+                m_from = now;
+            }
+
+            m_last = now;
+            return asking ? m_asked >= NormalStart.AnswerWithin : now - m_from >= Limit;
+        }
+
+        // How much of the limit is used.
+        public TimeSpan Waited(TimeSpan now) => now - m_from;
+    }
+
     // Starting the Xbox app's copy without the anti-cheat. Its packaged start only reaches the anti-cheat's starter, which
     // ignores -noeac, so the game's own exe is started with -noeac inside its package instead. That start finds a licence
     // only for a few minutes after a normal packaged start has put one on the PC (about 3 minutes worked; 7 and 28 did
@@ -190,11 +213,9 @@ namespace HaloCEVR {
             return "Windows could not start the Xbox app's copy without its anti-cheat" + (message.Length > 0 ? ": " + message : ".");
         }
 
-        // Waits for a licence event newer than `since`. True when one came.
-        public static async Task<bool> WaitForLicence(DateTime sinceUtc, TimeSpan limit, CancellationToken cancel) {
-            var waited = Stopwatch.StartNew();
-
-            while (waited.Elapsed < limit) {
+        // Waits for a licence event newer than `since`, until `over` says it took too long. True when one came.
+        public static async Task<bool> WaitForLicence(DateTime sinceUtc, Func<bool> over, CancellationToken cancel) {
+            while (!over()) {
                 if (await Task.Run(LastLicenceUtc, cancel) is { } at && at >= sinceUtc.AddSeconds(-2)) {
                     return true;
                 }

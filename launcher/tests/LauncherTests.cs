@@ -843,6 +843,7 @@ namespace HaloCEVR {
             const string bin = @"Meteorite\Binaries\WinGDK\", paks = @"Meteorite\Content\Paks\";
             var said = new List<string>();
             bool running = false, up = false; // the game or its starter; and whether it is of the start that was asked for
+            bool asks = false; // an Xbox message
 
             // Puts them back at a time when no start can still be coming.
             static bool Back(ModsAside aside) => aside.PutBack(DateTime.UtcNow.AddMinutes(5)) == ModsAside.Back.Done;
@@ -850,12 +851,12 @@ namespace HaloCEVR {
             (string Content, string Data, ModsAside Aside) Make(string name, bool mods = true) {
                 var data = Path.Combine(root, name, "launcher");
                 Directory.CreateDirectory(data);
-                return (StoreCopy(Path.Combine(root, name), mods), data, new ModsAside(data, said.Add, _ => running, (_, _) => up));
+                return (StoreCopy(Path.Combine(root, name), mods), data, new ModsAside(data, said.Add, _ => running, (_, _) => up, () => asks));
             }
 
             // Nothing to do: nothing is found, moved, written or said.
             var (content, data, aside) = Make("none", false);
-            ModsAside Again() => new(data, said.Add, _ => running, (_, _) => up); // the next launcher in the same folder
+            ModsAside Again() => new(data, said.Add, _ => running, (_, _) => up, () => asks); // the next launcher in the same folder
             var before = Snapshot(content);
             Check(ModsAside.Find(content).Count == 0 && aside.SetAside(content, DateTime.UtcNow) == 0 && !aside.Pending && aside.Where == null && Back(aside));
             Check(Snapshot(content) == before && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0 && said.Count == 0);
@@ -959,7 +960,7 @@ namespace HaloCEVR {
             Check(Back(aside) && !aside.Pending && Snapshot(content) == before && AsideFolders(content).Length == 0);
 
             // No ledger, no move.
-            var noData = new ModsAside(Path.Combine(root, "part", "no such folder"), said.Add, _ => running, (_, _) => up);
+            var noData = new ModsAside(Path.Combine(root, "part", "no such folder"), said.Add, _ => running, (_, _) => up, () => asks);
             Check(Fails(() => { noData.SetAside(content, DateTime.UtcNow); }) != null && Snapshot(content) == before && AsideFolders(content).Length == 0);
 
             // The game was uninstalled meanwhile: the files stay where they are, and nothing is pending any more.
@@ -1001,7 +1002,7 @@ namespace HaloCEVR {
 
             ModsAside Elsewhere(string name) {
                 Directory.CreateDirectory(Path.Combine(root, "elsewhere", name));
-                var made = new ModsAside(Path.Combine(root, "elsewhere", name), said.Add, _ => running, (_, _) => up);
+                var made = new ModsAside(Path.Combine(root, "elsewhere", name), said.Add, _ => running, (_, _) => up, () => asks);
                 made.LookFor(new[] { content });
                 return made;
             }
@@ -1023,7 +1024,7 @@ namespace HaloCEVR {
             other = Elsewhere("c");
             other.SetAside(content, DateTime.UtcNow);
             Put(Path.Combine(content, paks, "pakchunk4-MJOLNIR.pak"), "four");
-            new ModsAside(Path.Combine(root, "elsewhere", "b"), said.Add, _ => running, (_, _) => up).SetAside(content, DateTime.UtcNow);
+            new ModsAside(Path.Combine(root, "elsewhere", "b"), said.Add, _ => running, (_, _) => up, () => asks).SetAside(content, DateTime.UtcNow);
             Check(AsideFolders(content).Length == 2);
             File.Delete(Path.Combine(root, "elsewhere", "b", ledgerName));
             File.Delete(Path.Combine(root, "elsewhere", "c", ledgerName));
@@ -1111,6 +1112,14 @@ namespace HaloCEVR {
             aside.Look(t, false);
             Check(Try(300) == ModsAside.Back.StartComing);
 
+            // An Xbox message waits for the player: the start can come as late as the answer does, and the next launcher
+            // hears of it too.
+            aside.Start = NormalStart.At(t);
+            asks = true;
+            Check(Enumerable.Range(1, 5).All(i => Try(i * 200) == ModsAside.Back.StartComing));
+            asks = false;
+            Check(Again().PutBack(At(1239)) == ModsAside.Back.StartComing && Snapshot(content) == clean);
+
             // That start was not made after all: the one before it counts again, until its own time is up.
             aside.Start = NormalStart.At(t);
             Check(Try(200) == ModsAside.Back.StartComing);
@@ -1163,10 +1172,39 @@ namespace HaloCEVR {
             // Nothing up says nothing until something of it has been.
             Check(start.Look(false) == start && start.Look(true) is { Seen: true } seen && seen.Look(true) == seen && seen.Look(false) == null);
 
-            // An Xbox message holds it up: the time starts again with each look, for 20 minutes at most, and not once it is up.
-            var held = start.WaitsForAnswer(t.AddMinutes(10));
-            Check(held.Asked == t && held.MayStillCome(t.AddMinutes(13)) && !held.MayStillCome(t.AddMinutes(14)));
-            Check(held.WaitsForAnswer(t.AddMinutes(20)) == held && start.Look(true)!.WaitsForAnswer(t.AddMinutes(3)) == start.Look(true));
+            // An Xbox message holds it up: the time starts again with each look, for 20 minutes at most, not once it is up,
+            // and not for one that is no longer expected.
+            var held = start.WaitsForAnswer(t.AddMinutes(3)).WaitsForAnswer(t.AddMinutes(6));
+            Check(held.Asked == t && held.MayStillCome(t.AddMinutes(9)) && !held.MayStillCome(t.AddMinutes(10)) && held.WaitsForAnswer(t.AddMinutes(11)) == held);
+            Check(start.Look(true)!.WaitsForAnswer(t.AddMinutes(3)) == start.Look(true));
+
+            for (int minute = 0; minute < 60; ++minute) {
+                held = held.WaitsForAnswer(t.AddMinutes(6 + minute));
+            }
+
+            Check(held.From == t.AddMinutes(19) && !held.MayStillCome(t.AddMinutes(23)));
+
+            // The licence: 4 minutes without a message.
+            static TimeSpan Seconds(double s) => TimeSpan.FromSeconds(s);
+
+            // When the wait is over, with a message up from one second to another.
+            static int OverAt(int from, int to) {
+                var clock = new LicenceClock();
+                int now = 0;
+
+                while (!clock.Over(Seconds(now), now >= from && now < to)) {
+                    ++now;
+                }
+
+                return now;
+            }
+
+            Check(OverAt(0, 0) == 240);
+            Check(OverAt(10, 600) == 599 + 240 && OverAt(235, 500) == 499 + 240); // answered late: the whole wait again
+            Check(OverAt(10, 9999) == 9 + 20 * 60); // never answered
+            var shown = new LicenceClock();
+            shown.Over(Seconds(100), true);
+            Check(shown.Waited(Seconds(130)) == Seconds(30)); // what the status line counts
 
             // Which late game is a stopped launch's: any after Cancel; after a failure only the kind still expected.
             const string first = "HaloCampaignEvolved.exe", second = "HaloCampaignEvolved.exe -noeac";
