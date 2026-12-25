@@ -791,7 +791,7 @@ namespace HaloCEVR {
             Check(!StoreStart.OneStartIsEnough(now.AddSeconds(-60), now, true) && !StoreStart.OneStartIsEnough(null, now, true));
 
             const string copy = @"E:\XboxGames\Halo- Campaign Evolved\Content", package = @"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe";
-            const string exe = @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", starter = @"\start_protected_game.exe";
+            const string exe = @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", starter = @"\start_protected_game.exe", reporter = @"\Engine\Binaries\Win64\CrashReportClient.exe";
             const string steam = @"D:\Steam\steamapps\common\Halo Campaign Evolved", other = @"E:\XboxGames\Other Game\Content";
 
             // Files stay out while this copy's game or starter runs, whoever started it; another game's does not matter.
@@ -806,6 +806,10 @@ namespace HaloCEVR {
             Check(!Game.IsOfNormalStart(copy + exe, "HaloCampaignEvolved.exe -noeac", since.AddSeconds(4), since, copy));
             Check(!Game.IsOfNormalStart(null, null, since.AddSeconds(4), since, copy) && !Game.IsOfNormalStart(other + starter, "", since.AddSeconds(4), since, copy) &&
                   !Game.IsOfNormalStart(steam + starter, "", since.AddSeconds(4), since, copy));
+
+            // The crash reporter of this package only: Steam's copy and every other Unreal game have one too.
+            Check(Game.IsCrashReporterOf(copy + reporter, copy) && Game.IsCrashReporterOf(package + reporter, copy));
+            Check(!Game.IsCrashReporterOf(steam + reporter, copy) && !Game.IsCrashReporterOf(other + reporter, copy) && !Game.IsCrashReporterOf(copy + exe, copy));
         }
 
         // A made-up Xbox app copy: the game's own files, and with `mods` MJOLNIR's as it installs them.

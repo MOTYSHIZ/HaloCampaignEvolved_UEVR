@@ -545,6 +545,44 @@ namespace HaloCEVR {
             }
         }
 
+        const string CrashReporterTail = @"\Engine\Binaries\Win64\CrashReportClient.exe";
+
+        // The Xbox app copy's own crash reporter. Left open after a crash, it keeps the package in use, and Windows then
+        // refuses a normal start ("This game is already running").
+        public static bool IsCrashReporterOf(string image, string folder) =>
+            image.EndsWith(CrashReporterTail, StringComparison.OrdinalIgnoreCase) && InPackage(image[..^CrashReporterTail.Length], folder);
+
+        public static List<int> CrashReporters(string folder) {
+            var found = new List<int>();
+
+            foreach (var process in Process.GetProcessesByName("CrashReportClient")) {
+                using (process) {
+                    if (ImagePath(process.Id) is { } image && IsCrashReporterOf(image, folder)) {
+                        found.Add(process.Id);
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        // Whether the Xbox app's own message window is up, which is where it says that a game is already running.
+        public static bool GamingServicesAsks() {
+            bool up = false;
+
+            foreach (var process in Process.GetProcessesByName("gamingservicesui")) {
+                using (process) {
+                    try {
+                        up |= process.MainWindowHandle != IntPtr.Zero;
+                    } catch (InvalidOperationException) {
+                        // gone
+                    }
+                }
+            }
+
+            return up;
+        }
+
         // The package a process runs in, by family name, or null for none.
         public static string? PackageFamily(int pid) {
             var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);

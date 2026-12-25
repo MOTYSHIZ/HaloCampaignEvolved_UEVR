@@ -567,6 +567,7 @@ namespace HaloCEVR {
                     // wait for the keeper: it joins meanwhile.
                     keeper = StartKeeper(game, DateTime.MinValue, joining.Token);
                 } else {
+                    await CloseCrashReporters(game, cancel);
                     await SetModsAside(game, cancel);
                     firstStart = await StoreLicence(game, run, cancel);
 
@@ -792,6 +793,18 @@ namespace HaloCEVR {
             }
         }
 
+        // A crash reporter the game left behind keeps the package in use, and Windows would refuse step 1.
+        async Task CloseCrashReporters(GameInstall game, CancellationToken cancel) {
+            foreach (var pid in await Task.Run(() => Game.CrashReporters(game.Folder), cancel)) {
+                Say("Step 1 of 2: closing the crash report the game left open...");
+                m_log.Write("closing the game's leftover crash reporter: " + pid);
+
+                if (!await Game.Close(pid, TimeSpan.FromSeconds(3), m_log.Write, cancel, TimeSpan.FromSeconds(5))) {
+                    m_log.Write("it did not close: " + pid);
+                }
+            }
+        }
+
         // Which of the launch's starts may still bring a game up: one asked of Windows whose game has not been dealt with.
         sealed class StoreRun {
             public bool FirstPending, SecondPending;
@@ -964,6 +977,7 @@ namespace HaloCEVR {
                     // Four minutes on, this start's game is up if it is coming at all, and the advice is to start the game from
                     // the Xbox app to check it: nothing is left for the clean-up after a stopped launch to close.
                     run.FirstPending = false;
+                    ThrowIfRefused();
                     throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again." + XboxStartNote(game));
                 }
 
@@ -985,6 +999,15 @@ namespace HaloCEVR {
                 }
 
                 await KeeperFirst(); // the starter alone, or nothing
+                ThrowIfRefused();
+            }
+
+            // Windows would not start the game, and its message about that is up.
+            void ThrowIfRefused() {
+                if (m_keeper == null && Game.NormalStart(game.Folder, startedLocal).Count == 0 && Game.GamingServicesAsks()) {
+                    m_log.Write("step 1 brought nothing up, and an Xbox message window is showing");
+                    throw new LauncherException("Windows did not start the game: it thinks the game is still running. Close the Xbox message about it, then press Launch again. If it comes back, restart the PC.");
+                }
             }
         }
 
