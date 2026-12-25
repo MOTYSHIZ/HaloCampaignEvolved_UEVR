@@ -27,6 +27,7 @@ namespace HaloCEVR {
 
         LauncherLog m_log = null!;
         internal LauncherLog? Log => m_log; // null until the window has loaded
+        ModsAside? m_aside;               // another mod's files, out of the Xbox app's copy during its step 1; null until loaded
         LauncherSettings m_settings = new();
         DiagnosticBuild? m_diagnostic;
         Package? m_package;
@@ -64,6 +65,13 @@ namespace HaloCEVR {
             }
 
             FindGames(m_settings.Game);
+            m_aside = new ModsAside(Folder, m_log.Write);
+            Application.Current.SessionEnding += (_, _) => m_sessionEnding = true;
+
+            if (m_aside.Where is { } left) {
+                Say("Putting " + left.Name + " back in the game's folder...");
+                await RepairSetAside();
+            }
 
             Say("Checking this copy of the launcher...");
             await OpenPackage();
@@ -346,6 +354,10 @@ namespace HaloCEVR {
             m_import.IsEnabled = still && m_package != null;
             m_gameDir.IsEnabled = GameFolder != null;
             HotKey(running && !vr && idle);
+
+            if (m_busy.Length == 0 && m_lateStarts == 0 && !m_repairing && m_aside is { Pending: true } && DateTime.Now >= m_nextRepair) {
+                _ = RepairSetAside();
+            }
         }
 
         int m_busyRuns; // how many times Busy has started work: tells one launch from the next, even while its failure is shown
@@ -504,6 +516,15 @@ namespace HaloCEVR {
         // put a licence on the PC in the last 45 seconds, then the exe with -noeac. One attempt; a failure stops with a message.
         // Returns once that game has kept running for 40 seconds (WatchStoreGame). Null when the player declined the two starts.
         async Task<int?> LaunchStore(GameInstall game, CancellationToken cancel) {
+            // Files an earlier run left out go back before anything starts.
+            if (m_aside!.Pending) {
+                Say("Putting " + SetAsideName + " back in the game's folder...");
+
+                if (await PutModsBack() is string stuck) {
+                    throw new LauncherException(stuck);
+                }
+            }
+
             var licensed = await Task.Run(StoreStart.LastLicenceUtc, cancel);
             bool fresh = StoreStart.LicenceFresh(licensed, DateTime.UtcNow);
             m_log.Write("Xbox app copy: last licence " + (licensed is { } at ? at.ToString("u") : "none in the last hour") + (fresh ? ", still fresh: one start" : ": two starts"));
@@ -536,7 +557,13 @@ namespace HaloCEVR {
 
             try {
                 if (!fresh) {
+                    await SetModsAside(game, cancel);
                     firstStart = await StoreLicence(game, run, cancel);
+
+                    if (m_aside.Pending) {
+                        await PutModsBackForStepTwo(cancel);
+                    }
+
                     step = "Step 2 of 2: ";
 
                     // The licence lasts only minutes, and step 2's game checks it about 2 minutes after step 2 starts. If
@@ -588,6 +615,90 @@ namespace HaloCEVR {
                 throw;
             } finally {
                 shell?.Dispose();
+
+                // Step 1 stopped with the files still out. After Cancel its game may be yet to come: they go back
+                // when CloseAfterStop is done with that. Whatever cannot go back now, Refresh tries again.
+                if (m_aside.Pending && m_lateStarts == 0) {
+                    await PutModsBack();
+                }
+            }
+        }
+
+        // ------------------------------------------------------- another mod's files, out of the way during step 1
+
+        int m_lateStarts;       // stopped launches whose game may still come up (CloseAfterStop)
+        bool m_repairing;       // RepairSetAside is at it
+        DateTime m_nextRepair;  // when Refresh may try again
+        bool m_sessionEnding;   // Windows is shutting down: no questions
+
+        string SetAsideName => m_aside?.Where?.Name ?? ModsAside.OtherMod;
+
+        // Step 1 runs the anti-cheat, and the game must be as the Xbox app installed it then. Nothing happens, and nothing
+        // is said, when no other mod is in this copy.
+        async Task SetModsAside(GameInstall game, CancellationToken cancel) {
+            if (!StoreStart.SetsModsAside) {
+                return;
+            }
+
+            var content = await Task.Run(() => ModsAside.RealContent(game.Folder));
+            var found = await Task.Run(() => ModsAside.Find(content));
+
+            if (found.Count == 0) {
+                return;
+            }
+
+            using (Ticking(elapsed => Say("Step 1 of 2: moving " + ModsAside.NameOf(found) + " aside while the Xbox app checks your licence..." + Clock.Elapsed(elapsed)))) {
+                await Task.Run(() => m_aside!.SetAside(content));
+            }
+
+            cancel.ThrowIfCancellationRequested();
+        }
+
+        // Puts the files back if they may go back now (Game.ModsMayGoBack). Null when nothing is out any more, else what to
+        // tell the player.
+        async Task<string?> PutModsBack() {
+            if (m_aside is not { Pending: true } aside) {
+                return null;
+            }
+
+            return await Task.Run(() => {
+                if (aside.Where is { } where && !Game.ModsMayGoBack(where.Content)) {
+                    return "The game or its anti-cheat window is still open, and " + where.Name + "'s files can only go back in the game's folder once it is gone. Close it, then press Launch again.";
+                }
+
+                return aside.Restore() ? null : aside.StillAside();
+            });
+        }
+
+        // Between the two starts: waits until the files may go back, for as long as the licence allows, and puts them back.
+        async Task PutModsBackForStepTwo(CancellationToken cancel) {
+            var name = SetAsideName;
+            var waited = Stopwatch.StartNew();
+
+            using (Ticking(elapsed => Say("Step 1 of 2: putting " + name + " back in the game's folder..." + Clock.Elapsed(elapsed)))) {
+                while (await PutModsBack() is string stuck) {
+                    if (waited.Elapsed > TimeSpan.FromSeconds(20)) {
+                        throw new LauncherException(stuck);
+                    }
+
+                    await Task.Delay(500, cancel);
+                }
+            }
+        }
+
+        // Files left out by a run that was cut short. Never closes anything: with the game up, Refresh asks again later.
+        async Task RepairSetAside() {
+            if (m_repairing) {
+                return;
+            }
+
+            m_repairing = true;
+
+            try {
+                await PutModsBack();
+            } finally {
+                m_repairing = false;
+                m_nextRepair = DateTime.Now.AddSeconds(5);
             }
         }
 
@@ -605,11 +716,22 @@ namespace HaloCEVR {
         // (accepted: the player then sees the game come up and can close it).
         async Task CloseAfterStop(GameInstall game, DateTime since, bool cancelled) {
             int launch = m_busyRuns;
+            ++m_lateStarts;
+
+            try {
+                await CloseLateGame(game, since, cancelled, launch);
+            } finally {
+                --m_lateStarts;
+            }
+        }
+
+        async Task CloseLateGame(GameInstall game, DateTime since, bool cancelled, int launch) {
             m_log.Write("launch stopped: a game Windows was already starting is closed if it turns up");
             await Task.Delay(500);
 
             if (cancelled && m_busy.Length == 0) {
-                Say("Stopped. Windows may still bring the game up in the next few minutes; if it does, the launcher closes it.");
+                Say("Stopped. Windows may still bring the game up in the next few minutes; if it does, the launcher closes it." +
+                    (m_aside!.Pending ? " " + (SetAsideName == ModsAside.OtherMod ? "Your other mod" : SetAsideName) + " goes back in the game's folder after that." : ""));
             }
 
             var waited = Stopwatch.StartNew();
@@ -646,6 +768,10 @@ namespace HaloCEVR {
 
         static readonly TimeSpan StoreKeepsRunning = TimeSpan.FromSeconds(40); // the keep-running check before VR
 
+        // Goes with advice to start the game from the Xbox app: that start runs the anti-cheat, which wants the game without other mods.
+        string XboxStartNote(GameInstall game) => m_aside!.Pending || ModsAside.Find(ModsAside.RealContent(game.Folder)).Count > 0
+            ? " Take other mods out of the game first; for MJOLNIR, choose Set Aside Mods for Protected Play in its launcher." : "";
+
         static string StoreQuitAdvice(bool fresh) => fresh
             ? "The game closed by itself right after it started: the licence from the last start had already run out. Press Launch again; the launcher will start the game twice this time."
             : "The game closed by itself right after it started, so the licence from the first start was not enough. Press Launch to try once more. If it keeps happening, start the game from the Xbox app once to check that it runs.";
@@ -676,7 +802,7 @@ namespace HaloCEVR {
 
                 if (!Game.IsRunning(pid)) {
                     m_log.Write("the game quit " + (int)alive.Elapsed.TotalSeconds + " s after it appeared");
-                    throw new LauncherException(StoreQuitAdvice(fresh));
+                    throw new LauncherException(StoreQuitAdvice(fresh) + (fresh ? "" : XboxStartNote(game)));
                 }
             }
         }
@@ -699,7 +825,7 @@ namespace HaloCEVR {
                 // Four minutes on, this start's game is up if it is coming at all, and the advice is to start the game from
                 // the Xbox app to check it: nothing is left for the clean-up after a stopped launch to close.
                 run.FirstPending = false;
-                throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again.");
+                throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again." + XboxStartNote(game));
             }
 
             m_log.Write("licence installed");
@@ -1488,6 +1614,20 @@ namespace HaloCEVR {
             if (m_busy.Length > 0 && m_cancelLaunch.Visibility != Visibility.Visible && m_download.Visibility != Visibility.Visible) {
                 e.Cancel = true; // files are being moved, or the game is being put into VR: it takes seconds
                 return;
+            }
+
+            // Step 1 was under way, or an earlier run left files out. What cannot go back now does when the launcher next starts.
+            if (m_aside?.Where is { } where) {
+                m_cancel?.Cancel();
+
+                if (!Game.ModsMayGoBack(where.Content) || !m_aside.Restore()) {
+                    m_log.Write("closing with " + where.Name + "'s files still in " + where.Aside);
+
+                    if (!m_sessionEnding) {
+                        PromptDialog.Show(this, "Some mod files are still set aside",
+                            "The game is still open, or something else is using its folder, so " + where.Name + "'s files could not go back in yet. Close the game, then open this launcher again: it puts them back as it starts.");
+                    }
+                }
             }
 
             KeepLayout();

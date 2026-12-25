@@ -501,6 +501,29 @@ namespace HaloCEVR {
         public static bool IsStoreGameOf(string image, string folder) =>
             image.EndsWith(StoreExeTail, StringComparison.OrdinalIgnoreCase) && InPackage(image[..^StoreExeTail.Length], folder);
 
+        // The Xbox app copy's game and the anti-cheat's starter, whichever are running. The starter can outlive the game it
+        // started. One whose path cannot be read counts: it may be this copy's.
+        public static List<int> StoreProcesses(string folder) {
+            var found = new List<int>();
+
+            foreach (var name in new[] { ProcessName, "start_protected_game" }) {
+                foreach (var process in Process.GetProcessesByName(name)) {
+                    using (process) {
+                        if (ImagePath(process.Id) is not { } image || IsStoreGameOf(image, folder) || IsStarterOf(image, folder)) {
+                            found.Add(process.Id);
+                        }
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        // THE RULE for when another mod's files may go back into the Xbox app's copy (ModsAside): asked before every move
+        // back, and nowhere else decided. Not while its game or the anti-cheat's starter runs. Nothing is closed for it:
+        // a starter ended after step 1 leaves step 2's game without the GDK runtime, and it quits within seconds.
+        public static bool ModsMayGoBack(string folder) => StoreProcesses(folder).Count == 0;
+
         public static bool IsStoreGame(int pid, GameInstall game) => ImagePath(pid) is { } image && IsStoreGameOf(image, game.Folder);
 
         // Whether `root`, the folder a running program of the package is in, is the package installed in `folder`. Windows

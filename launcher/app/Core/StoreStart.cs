@@ -21,6 +21,10 @@ namespace HaloCEVR {
         // before the game checks it, and a licence about 3 minutes old has worked while 7 did not.
         public static readonly TimeSpan LicenceFreshFor = TimeSpan.FromSeconds(45);
 
+        // Whether step 1 has another mod's files moved out of the game's folder (ModsAside). Off until it is settled when they
+        // may go back before step 2 (Game.ModsMayGoBack): the starter can still be running then, and it must be left alone.
+        public static readonly bool SetsModsAside = false;
+
         const string LicensingLog = "Microsoft-Client-Licensing-Platform/Admin";
 
         // How old the licence may be when step 2 starts. Step 2's game checks it about 2 to 2.5 minutes later, and a licence
