@@ -14,7 +14,7 @@ UEVR load it, followed by the mod's own banner and the UEVR build it is running 
 
 ```
 [PluginLoader] Loaded ...\UnrealVRMod\HaloCampaignEvolved\plugins\halo_vr.dll
-[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.95.2  (halo_vr.dll)
+[Halo-CampE-UEVR] Halo: Campaign Evolved VR  v0.98.0  (halo_vr.dll)
 [Halo-CampE-UEVR] UEVR backend: tag=... branch=... commit=...
 ```
 
@@ -381,6 +381,28 @@ grenade. If a weapon never takes hold where you naturally hold it, record its ha
   layer on OpenXR (see the next section). On OpenVR, with `xrlayer=0`, or with **Aim Frame Zoom**
   unticked (`scopeframe=0`), the older lens takes its place. The lens also needs **Zoom with the
   left trigger** (`scope=1`, the default) on the **Weapons** page.
+
+**Y at my head no longer pauses.**
+
+Since 0.98 it is the scoreboard, while you hold it. Press left Y and right B together to pause, and
+again to resume. To have the old way back, set `pausehead=1`; the scoreboard then gives way to it.
+
+**The HUD sits lower than it used to, or in two parts.**
+
+Since 0.98 the top and bottom of the HUD each have their own height, a little lower by default. Set
+them on the menu's **Crosshair and HUD** page. **Put the parts back together** there (or
+`hudtopheight=0` and `hudbottomheight=0`) gives the HUD of 0.95 back.
+
+**When the game goes black, something looks wrong around the edges.**
+
+The game's black screens and fades cover your whole view since 0.98. `viewfade=0` keeps them on the
+game's 2D picture, as before. Please tell us which headset and runtime you use.
+
+**In a MJOLNIR Core match my controls are dead, or I walk where my hand points.**
+
+Older versions of this mod did that when VR started at the main menu with Epic's overlay loaded. Update
+to 0.98 or newer. If it still happens, send us your log: its lines starting `PAD` say what the mod
+found.
 
 **Menus respond to the wrong buttons.**
 Menu handling needs `menudetect=1` (default). In menus, right-controller B is Back and the

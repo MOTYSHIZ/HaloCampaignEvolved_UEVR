@@ -4,7 +4,8 @@
 > **Since the December 15, 2026 game update, the mod plays with the game's anti-cheat switched off.**
 > The update added Easy Anti-Cheat, and a VR mod cannot run alongside it. From v0.95.1 the launcher
 > starts the game with the game's own `-noeac` option: the campaign and serverless Firefight games
-> work, and matchmaking such as Firefight Quick Play does not. To play co-op or Firefight with friends, see
+> work, and matchmaking such as Firefight Quick Play does not. For multiplayer matches there is
+> [MJOLNIR Core](#multiplayer-with-mjolnir-core). To play co-op or Firefight with friends, see
 > [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 > Please don't try to make the mod run with the anti-cheat on: that could put your account at risk.
 
@@ -23,9 +24,9 @@ on Blam. So a number of workarounds were required to get aim and movement workin
 appropriately.
 
 > **Status: early access.** Built for both the Steam and the Game Pass / Microsoft Store releases of
-> Halo: Campaign Evolved (the Store version has not been tested since the December 15 update). **[Install it with the launcher](#install)**: it installs
+> Halo: Campaign Evolved. **[Install it with the launcher](#install)**: it installs
 > the mod, starts the game and puts it into VR, with [our UEVR build](#uevr-version) built in.
-> Works in campaign co-op and serverless Firefight: see [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
+> Works in campaign co-op, serverless Firefight and MJOLNIR Core multiplayer: see [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 
 > [!TIP]
 > **Supporting the mod.** I was recently caught up in layoffs, so I'm putting a lot of my time into
@@ -35,6 +36,9 @@ appropriately.
 
 ## Features
 
+- **Multiplayer with MJOLNIR Core** — play its multiplayer matches in VR, on its own maps, alongside
+  players with or without a headset. Your aim, movement, vehicles and walls work there as they do in
+  the campaign (see [Multiplayer with MJOLNIR Core](#multiplayer-with-mjolnir-core)).
 - **True 1:1 motion aim** — the mod writes Halo's own aim state directly, upstream of the game's
   aim acceleration, deadzone and aim-assist, so projectiles, target logic, and vehicles keep
   working exactly as the game intends. Shots converge to your sightline, so what you're pointing
@@ -107,6 +111,11 @@ appropriately.
   right stick whenever a hand is near your head (or, with `mapdpadshift=1`, on the left stick while
   you hold right-stick-up), all remappable. Menu-aware: in menus your right controller's B acts as
   *back* and the gameplay remaps stand down.
+- **A HUD like the Chief's visor** — the top and bottom of the game's HUD each sit at their own height.
+  Set both to taste on the **Crosshair and HUD** page (`hudtopheight`, `hudbottomheight`; 0 for both =
+  one piece).
+- **Black screens that surround you** — when the game fades to black or loads, the black covers your
+  whole view instead of a rectangle in front of you (`viewfade=0` for the rectangle).
 - **Cutscenes and sound that work in VR** — pre-rendered cutscenes play on a single flat screen in
   front of you (size adjustable), and positional audio follows your head rather than your gun.
 - **Pose-match calibration** — optional per-hardware tuning: line your controller up with the visual
@@ -132,9 +141,7 @@ appropriately.
 - **Windows 10 or 11, 64-bit, with Microsoft's .NET Desktop Runtime 6 or newer (x64)** for the
   launcher. Many PCs have it already; if yours does not, Windows says so the first time you open the
   launcher and offers the download from Microsoft.
-- **UEVR** — nothing to get: the launcher comes with [our UEVR build](#uevr-version). Installing by
-  hand instead, you can also use stock [nightly-01138 or newer](#uevr-version); older builds render
-  this game black.
+- **UEVR** — nothing to get: the launcher comes with [our UEVR build](#uevr-version).
 - A VR headset set to the **OpenXR** runtime — the shipped config selects this for you. OpenVR is
   not supported; see [Runtime](#runtime-use-openxr) if yours ends up on it.
 - A VR controller pair. Developed against Quest touch controllers over Steam Link, and used on
@@ -203,7 +210,7 @@ already in your `log.txt` — but please do not assume it is the cause and reins
 
 ## Install
 
-1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.95.2.zip`.
+1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.98.0.zip`.
 2. Unzip **all** of it into a folder of its own, for example `C:\Games\HaloCEVR`, and keep that
    folder: the launcher runs from it every time. Not inside the game's folder or inside
    `%APPDATA%\UnrealVRMod\` (the launcher refuses to run from either).
@@ -253,6 +260,20 @@ Since the December 15 game update, the launcher is the way to play. The game has
 without its anti-cheat before UEVR can go in, and the launcher does that for you, on both the Steam
 and the Xbox app copies. The mod and our UEVR build come inside the launcher's zip, so releases no
 longer attach them as separate downloads.
+
+## Multiplayer with MJOLNIR Core
+
+[MJOLNIR Core](https://mjolnircore.com) by devnull9090 is a separate mod that adds multiplayer to the
+game: lobbies, game modes and maps. This mod plays alongside it in the same game. Neither one contains
+or changes the other.
+
+1. Install MJOLNIR Core with [its own launcher](https://mjolnircore.com/download).
+2. Start the game with **our** launcher, as always. MJOLNIR comes up by itself.
+3. Host or join a match from MJOLNIR's lobby.
+
+Hold left Y with your left hand near your head for the scoreboard, and press left X there to talk. More
+in [Playing Online](docs/PLAYING_ONLINE.md#multiplayer-matches-with-mjolnir-core). Please report VR problems in
+MJOLNIR matches to us first, not to MJOLNIR.
 
 ## Updating: install every release fresh
 
@@ -549,6 +570,8 @@ keep a copy if you want to try carrying it over: see
 | `scope` | 1 | The older lens on the gun, used when the Aim Frame isn't |
 | `scopezoom` | 16 | The older lens's magnification |
 | `xrlayer` / `xrlayernav` | 1 / 1 | Draw the reticule / waypoints with the headset's compositor (0 = draw them in the world) |
+| `hudtopheight` / `hudbottomheight` | -12 / -21 | Height of the HUD's top and bottom parts, in percent of the HUD's height; negative = lower, 0 / 0 = the HUD in one piece |
+| `viewfade` | 1 | The game's black screens and fades cover your whole view (0 = only its 2D picture) |
 | `cutscenesize` | 0.75 | Size of the cutscene screen (1.0 = edge to edge) |
 
 [`halo_vr_user_reference.txt`](profile/halo_vr_user_reference.txt) is the full player-facing
@@ -763,7 +786,7 @@ on Steam or the Microsoft Store / Game Pass.
   auto height can't find your real floor, so it follows your eye level instead and physical crouch
   stays off.
 - **PureDark's AFW build of UEVR: doubled reticle and waypoint markers.** 0.6.x drew them doubled
-  there. This release reworks how the mod handles AFW's alternating eyes, and we now test with our
+  there. 0.7.0 reworked how the mod handles AFW's alternating eyes, and we now test with our
   own AFW build, but we can't promise it is fixed on yours. If they still double, set `xrlayer=0`
   and `xrlayernav=0`, and please tell us.
 - **Vehicles:** the first time you board a vehicle in a session can hitch once. Rarely, after
@@ -771,6 +794,12 @@ on Steam or the Microsoft Store / Game Pass.
   The vehicle cameras were developed on the Steam version and have not been tried on the Microsoft
   Store / Game Pass version: if vehicles misbehave there, `vehtp=0` gives the game's own camera and
   controls back, and please tell us.
+- **MJOLNIR Core:** the first campaign level loaded after a MJOLNIR match can put you in the wrong
+  place; load it again. If MJOLNIR offers an update at the main menu, its **Update and restart**
+  starts the game again without VR: choose not now, update from MJOLNIR's own launcher, then press
+  Launch in ours. The Microsoft Store / Game Pass copy has not been tried with MJOLNIR.
+- **Black screens** can show faint, hair-thin lines at the edges of the game's 2D picture while you
+  turn your head.
 - **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
   **only one eye** once a mission is entered. **[Our UEVR build](#our-uevr-build-recommended), which
   the launcher uses, addresses the hang.** If it still happens, quit the game (the launcher's **Quit game**, or Task Manager) and
@@ -821,6 +850,9 @@ that start.
 **Special thanks to [praydog](https://github.com/praydog/UEVR)** — for UEVR itself, which every one
 of these projects stands on, for the nonstandard 5.5.4 fix that had this game rendering in VR within
 days of its release, and for the plugin SDK this mod is written against. Hail to the king.
+
+**Special thanks to [devnull9090](https://github.com/devnull9090)** — for
+[MJOLNIR Core](https://github.com/devnull9090/mjolnir-core), the multiplayer this mod plays alongside.
 
 **Special thanks to [blindcowboy24](https://github.com/blindcowboy24)** — My main direct contributor to the project! He's responsible for many neat feature additions and fixes (per-weapon calibration, directional melee including the left-hand directional melee, over the shoulder holster, and more on the way). 
 Unparalleled patience and politeness in his manner of contribution, with great communication and flexibility in direction. Honestly wasn't expecting this kind of big help. Can't thank you enough, bro!

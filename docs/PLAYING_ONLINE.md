@@ -1,6 +1,6 @@
 # Playing Online
 
-*Last updated: 16 December 2026: the VR player always has to host, and two VR players cannot play together. This page changes as we learn more, so check back before a session with friends.*
+*Last updated: 25 December 2026: MJOLNIR Core matches work in VR from v0.98. This page changes as we learn more, so check back before a session with friends.*
 
 ## Why VR means no anti-cheat
 
@@ -15,12 +15,31 @@ The game has its own way to start without anti-cheat: the `-noeac` option. The H
 | Campaign, alone or in co-op | Works |
 | Serverless Firefight (custom games) | Works |
 | Matchmaking, such as Firefight Quick Play | Refused by the game |
+| MJOLNIR Core multiplayer matches, hosting or joining | Works, from v0.98 |
 
-## Playing with friends who are not in VR
+## Multiplayer matches with MJOLNIR Core
+
+[MJOLNIR Core](https://mjolnircore.com) is a separate mod, by devnull9090, that adds multiplayer to the game: its own lobbies, game modes and maps. Its players start the game without anti-cheat too, and its lobbies are made for that, so here a VR player can **join as well as host**.
+
+1. Install MJOLNIR Core with [its own launcher](https://mjolnircore.com/download). Everyone in the match needs it, in VR or not.
+2. Start the game with the HaloCEVR launcher, as always. MJOLNIR comes up by itself.
+3. Host or join a match from MJOLNIR's lobby.
+
+Good to know:
+
+- **Use v0.98 or newer.** With older versions the controls, head-relative movement and aim can break in these matches.
+- **Scoreboard:** hold left Y with your left hand near your head. **Voice chat:** press left X there to start talking, and again to stop. The game's own voice chat setting must be on.
+- **If MJOLNIR offers an update at the main menu,** its **Update and restart** starts the game again without VR. Choose not now, update from MJOLNIR's own launcher, then press **Launch** in ours.
+- **If the next campaign level puts you in the wrong place** after a MJOLNIR match, load it again.
+- Several VR players in one match, and the Microsoft Store / Game Pass copy with MJOLNIR, have not been tried yet.
+
+## The game's own co-op and Firefight, with friends who are not in VR
+
+*This part is about the game's own modes, not MJOLNIR's matches.*
 
 **The VR player hosts.** A friend who starts the game normally, with anti-cheat, can join a game hosted by a player without anti-cheat. It does not work the other way round: the game sends a player who started without anti-cheat back to the main menu when they join anyone else's game, whether or not the host has anti-cheat. This goes for campaign co-op and Firefight alike: your friends start the game as they always do, and you host.
 
-**Two VR players cannot play together.** One of them would have to join the other's game, and the game sends them back to the main menu as above. Only one player in a game can be in VR, and that player hosts.
+**Two VR players cannot play together in these modes.** One of them would have to join the other's game, and the game sends them back to the main menu as above. Only one player in such a game can be in VR, and that player hosts.
 
 ### Campaign co-op
 
@@ -43,7 +62,7 @@ The VR player still has to host. A friend hosting would mean the VR player joins
 
 ## Microsoft Store / Game Pass
 
-Starting the Store version without anti-cheat has not been tested yet.
+The launcher starts this copy twice, and VR comes on a few minutes after **Launch**: see [Known issues](../README.md#known-issues). Playing online from it in VR has not been tested yet.
 
 ## Tell us what you find
 
