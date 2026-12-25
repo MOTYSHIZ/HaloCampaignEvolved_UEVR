@@ -64,14 +64,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: |
-            build/HaloCampaignEvolved.zip
-            build/HaloCampaignEvolved.zip.sha256
-          # DRAFT, NOT PUBLISHED. A tag build assembles the release -- notes, the zip, and the
-          # SHA-256 CI itself computed -- then stops, so a human reads it before anyone can
-          # download it. Publishing is a deliberate click, never a side effect of a tag push.
-          # This is also what keeps the CI-artifact rule honest: the files attached and the
-          # hash published come from THIS build, so they cannot drift apart.
+          # No files: a release has one download, the launcher package, which is assembled from this
+          # build's artifact (scripts\package-launcher.ps1) and uploaded to the draft.
+          # DRAFT, NOT PUBLISHED. A tag build opens the release with the SHA-256 CI computed, then
+          # stops, so a human reads it before anyone can download it. Publishing is a deliberate
+          # click, never a side effect of a tag push.
           draft: true
           generate_release_notes: true
           # append_body, NOT body: this adds the hash to whatever notes are already on the release
@@ -80,8 +77,8 @@ jobs:
           body: |
 
             ---
-            **SHA-256** of `HaloCampaignEvolved.zip`, computed by CI from the exact file attached above:
+            **SHA-256** of `HaloCampaignEvolved.zip`, the mod as CI built it from this tag, which is inside the launcher package:
             ```
             ${{ steps.pkg.outputs.sha256 }}
             ```
-            A local build will hash differently and that is expected — verify against this value.
+            A local build will hash differently, and that is expected.
