@@ -520,8 +520,8 @@ namespace HaloCEVR {
             return found;
         }
 
-        // THE RULE for when another mod's files may go back into the Xbox app's copy (ModsAside): asked before every move
-        // back, and nowhere else decided. Not while its game or its anti-cheat starter runs; the starter can outlive the game.
+        // The part of the rule for another mod's files (ModsAside.PutBack) that processes answer: they may not go back into the
+        // Xbox app's copy while its game or its anti-cheat starter runs. The starter can outlive the game.
         public static bool ModsMayGoBack(string folder) => GamesAndStarters(pid => HoldsModsBack(ImagePath(pid), folder)).Count == 0;
 
         // One whose path cannot be read counts: it may be this copy's.
@@ -533,6 +533,15 @@ namespace HaloCEVR {
 
         public static bool IsOfNormalStart(string? image, string? commandLine, DateTime? started, DateTime since, string folder) =>
             image != null && (IsStoreGameOf(image, folder) || IsStarterOf(image, folder)) && started >= since && !(commandLine != null && AsksNoAntiCheat(commandLine));
+
+        // Whether a game of the Xbox app's copy that came up after a launch was stopped is one of that launch's, to be closed.
+        // `first`, `second`: whether that start may still bring one up. After Cancel every one is. After a failure one the
+        // player started from the Xbox app must be left alone, so only the kind that is still expected is closed.
+        public static bool IsLateGame(string? commandLine, bool cancelled, bool first, bool second) =>
+            cancelled || (IsSecondStart(commandLine) ? second : first);
+
+        // Step 2's game says -noeac. A command line that cannot be read is a protected game's: step 1's.
+        public static bool IsSecondStart(string? commandLine) => commandLine != null && AsksNoAntiCheat(commandLine);
 
         // Whether the anti-cheat's starter of this copy is running, whenever it was started.
         public static bool StarterAlive(string folder) => GamesAndStarters(pid => ImagePath(pid) is { } image && IsStarterOf(image, folder)).Count > 0;

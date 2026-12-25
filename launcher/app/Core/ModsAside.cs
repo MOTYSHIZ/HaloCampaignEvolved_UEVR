@@ -12,7 +12,7 @@ namespace HaloCEVR {
     // step 1 runs the game with its anti-cheat. This moves them out before step 1 and back after it. Files are only
     // renamed, on the same drive: never copied, never deleted, never put over another file. A ledger beside the launcher
     // says what is out, written before the first move, so whatever interrupts a run, the next one can put everything back.
-    // Only files: whether the game is running is the caller's to check.
+    // It also keeps the normal start they are out for, because they may not go back while that one can still come up.
     sealed class ModsAside {
         const string Bin = @"Meteorite\Binaries\WinGDK";
         const string Paks = @"Meteorite\Content\Paks";
@@ -22,25 +22,94 @@ namespace HaloCEVR {
         public const string OtherMod = "your other mod";
 
         // Content: the game's folder, the one with Meteorite in it. Aside: where its files are. Items: paths relative to both.
-        sealed record Ledger(string Content, string Aside, string[] Items);
+        // Out: when the first of them went out, in UTC. Start: the normal start that may still come up, if one may.
+        sealed record Ledger(string Content, string Aside, string[] Items, DateTime? Out, NormalStart? Start);
+
+        // What came of trying to put the files back. StartComing and GameUp: not yet. Stuck: something holds a file.
+        public enum Back { Done, StartComing, GameUp, Stuck }
 
         readonly string m_file;
         readonly Action<string> m_log;
         readonly object m_lock = new();
+        readonly Func<string, bool> m_running;
+        readonly Func<string, DateTime, bool> m_up;
+        NormalStart? m_start;
         string m_said = "";
         string? m_note;
 
-        public ModsAside(string launcherFolder, Action<string> log) => (m_file, m_log) = (Path.Combine(launcherFolder, "HaloCEVRLauncher.set-aside.json"), log);
+        // `running`: whether the game or its anti-cheat starter in this folder runs. `up`: whether anything of a normal start
+        // of it, asked for at this time (UTC), does. The tests bring their own.
+        public ModsAside(string launcherFolder, Action<string> log, Func<string, bool>? running = null, Func<string, DateTime, bool>? up = null) {
+            (m_file, m_log) = (Path.Combine(launcherFolder, "HaloCEVRLauncher.set-aside.json"), log);
+            m_running = running ?? (content => !Game.ModsMayGoBack(content));
+            m_up = up ?? ((content, asked) => Game.NormalStart(content, asked.ToLocalTime()).Count > 0);
+            m_start = Read(out _)?.Start;
+        }
 
         // Whether files may still be out of the game's folder.
         public bool Pending => File.Exists(m_file);
+
+        // The last normal start the launcher asked for, until it has come and gone; null when there is none to expect. Kept
+        // here with files out or not, and in the ledger while they are, so the next launcher knows of it too.
+        public NormalStart? Start {
+            get {
+                lock (m_lock) {
+                    return m_start;
+                }
+            }
+            set {
+                lock (m_lock) {
+                    m_start = value;
+                    KeepStart();
+                }
+            }
+        }
+
+        public bool StartMayCome(DateTime now) => Start?.MayStillCome(now) == true;
+
+        // What was seen of the start asked for at `asked`. A newer one is not touched.
+        public void Look(DateTime asked, bool up) {
+            lock (m_lock) {
+                if (m_start is { } start && start.Asked == asked && start.Look(up) is var seen && seen != start) {
+                    Start = seen;
+                }
+            }
+        }
+
+        // An Xbox message about the game is up. Asked every second, so the ledger hears of it only now and then.
+        public void WaitsForAnswer(DateTime now) {
+            lock (m_lock) {
+                if (m_start?.WaitsForAnswer(now) is { } start && start != m_start) {
+                    m_start = start;
+
+                    if (now - m_startKept > TimeSpan.FromSeconds(30)) {
+                        KeepStart();
+                    }
+                }
+            }
+        }
+
+        DateTime m_startKept;
+
+        // A ledger that cannot be written now still holds the start as it was, which only keeps the files out longer.
+        void KeepStart() {
+            m_startKept = m_start?.From ?? default;
+
+            if (Read(out _) is { } ledger && ledger.Start != m_start) {
+                try {
+                    Write(ledger with { Start = m_start });
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                    SayOnce("the set-aside ledger could not be updated: " + ex.Message);
+                }
+            }
+        }
 
         // The game's folder the ledger is about, where its files are, what to call them, and when they were moved out, which
         // is just before the first start they made way for. Null when nothing is pending.
         public (string Content, string Aside, string Name, DateTime Since)? Where {
             get {
                 lock (m_lock) {
-                    return Read(out _) is { } ledger ? (ledger.Content, ledger.Aside, NameOf(ledger.Items), File.GetLastWriteTime(m_file)) : null;
+                    return Read(out _) is { } ledger ? (ledger.Content, ledger.Aside, NameOf(ledger.Items), ledger.Out!.Value.ToLocalTime()) : null;
                 }
             }
         }
@@ -115,20 +184,28 @@ namespace HaloCEVR {
             return folder;
         }
 
-        // Moves this copy's files out; how many went. When one will not go, everything is put back and this throws.
-        public int SetAside(string content) {
+        // Moves this copy's files out for a normal start that is about to be asked for; how many are out then. Files that are
+        // out already stay out, and what has turned up in the game since joins them. From here on that start counts as asked
+        // for: the caller sets Start when it really is, or back to what it was when it is not. When a file will not go, this
+        // throws, and what it moved is put back unless an earlier start may still come up.
+        public int SetAside(string content, DateTime now) {
             lock (m_lock) {
-                if (!RestoreNow()) {
+                var items = Find(content);
+                var pending = Read(out bool unreadable);
+
+                if (pending != null && !Directory.Exists(pending.Aside) && RestoreNow()) {
+                    pending = null; // nothing of it is out any more
+                }
+
+                if (unreadable || pending != null && !(Directory.Exists(pending.Aside) && Game.SameFolder(pending.Content, content))) {
                     throw new LauncherException(StillAside()); // one ledger at a time
                 }
 
-                var items = Find(content);
-
-                if (items.Count == 0) {
+                if (pending == null && items.Count == 0) {
                     return 0;
                 }
 
-                var name = NameOf(items);
+                var name = NameOf(items.Concat(pending?.Items ?? Array.Empty<string>()));
 
                 // The ledger would not be believed with such a name in it, and the files would stay out.
                 if (items.Find(item => !IsKnown(item)) is { } unknown) {
@@ -137,11 +214,30 @@ namespace HaloCEVR {
                         "Rename or remove that file, then press Launch again:\n\n" + Path.GetFileName(unknown));
                 }
 
+                // Installed again while the older ones are out: two of a file, and one place for it.
+                var twice = items.Where(item => pending != null && Exists(Path.Combine(pending.Aside, item))).ToList();
+
+                if (twice.Any(item => !IsLeftover(item, Path.Combine(content, item)))) {
+                    m_log("in the game's folder again while the older one is in " + pending!.Aside + ": " + twice[0]);
+                    throw new LauncherException("Files of " + name + " were installed again while the launcher had them out of the game's folder, and Windows may still be bringing up an earlier start of the game. " +
+                        "Wait a few minutes, then press Launch again: the launcher sorts the files out first.");
+                }
+
                 string? unused = null; // the new folder, until the ledger knows about it
+                var earlier = m_start;
 
                 try {
-                    var aside = unused = NewFolder(content);
-                    Write(new Ledger(content, aside, items.ToArray()));
+                    foreach (var item in twice) {
+                        MoveLeftover(Path.Combine(content, item), pending!.Aside);
+                        items.Remove(item);
+                    }
+
+                    var start = NormalStart.At(now);
+                    var aside = pending?.Aside ?? (unused = NewFolder(content));
+                    var ledger = pending == null ? new Ledger(content, aside, items.ToArray(), now, start)
+                                                 : pending with { Items = pending.Items.Union(items, StringComparer.OrdinalIgnoreCase).ToArray(), Start = start };
+                    Write(ledger);
+                    m_start = start;
                     unused = null;
 
                     foreach (var item in items) {
@@ -150,8 +246,8 @@ namespace HaloCEVR {
                         Move(Path.Combine(content, item), to);
                     }
 
-                    m_log($"set aside {items.Count} of {name}'s files and folders in {aside}");
-                    return items.Count;
+                    m_log($"set aside {items.Count} of {name}'s files and folders in {aside}" + (pending != null ? $", {ledger.Items.Length} in all" : ""));
+                    return ledger.Items.Length;
                 } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception) {
                     m_log("could not set " + name + " aside: " + ex.Message);
 
@@ -159,7 +255,8 @@ namespace HaloCEVR {
                         RemoveEmpty(unused);
                     }
 
-                    bool back = RestoreNow();
+                    bool back = pending == null && earlier?.MayStillCome(now) != true && RestoreNow();
+                    Start = earlier;
                     throw new LauncherException("The launcher could not move " + name + " out of the game's folder, so the game was not started. " +
                         "Close " + name + "'s launcher and anything else that is using the game's folder, then press Launch again." +
                         (back ? "" : "\n\n" + StillAside()) + "\n\nWindows said: " + ex.Message, false, ex);
@@ -167,20 +264,31 @@ namespace HaloCEVR {
             }
         }
 
-        // Puts back whatever is out. True when nothing is left to put back; false keeps the ledger for another try.
-        public bool Restore() {
+        // THE RULE for when another mod's files may go back into the Xbox app's copy, and the only way they do: not while the
+        // game or its anti-cheat starter runs, and not while a normal start the launcher asked for may still come up. Of that
+        // one nothing may be running yet, so the processes alone would say yes too soon. Puts back whatever is out if so.
+        public Back PutBack(DateTime now) {
             lock (m_lock) {
-                return RestoreNow();
+                if (Read(out bool unreadable) is not { } ledger) {
+                    return unreadable ? Back.Stuck : Back.Done;
+                }
+
+                if (m_start is { } start) {
+                    Look(start.Asked, m_up(ledger.Content, start.Asked));
+                }
+
+                return m_running(ledger.Content) ? Back.GameUp : StartMayCome(now) ? Back.StartComing : RestoreNow() ? Back.Done : Back.Stuck;
             }
         }
 
-        // For the player, when Restore could not put everything back.
+        // For the player, when not everything could be put back.
         public string StillAside() {
             var name = Where?.Name ?? OtherMod;
             return "Some of " + name + "'s files are still out of the game's folder. Close " + name + "'s launcher and anything else that is using the game's folder, " +
                    "then press Launch again: the launcher puts them back first." + (Where is { } at ? " They are safe in " + at.Aside + "." : "");
         }
 
+        // True when nothing is left to put back; false keeps the ledger for another try.
         bool RestoreNow() {
             if (Read(out bool unreadable) is not { } ledger) {
                 return !unreadable;
@@ -287,7 +395,13 @@ namespace HaloCEVR {
             try {
                 if (JsonSerializer.Deserialize<Ledger>(File.ReadAllText(m_file)) is { Content: { } content, Aside: { } aside, Items: { } items } ledger &&
                     Path.IsPathFullyQualified(content) && Path.IsPathFullyQualified(aside) && items.All(IsKnown)) {
-                    return ledger;
+                    if (ledger.Out != null) {
+                        return ledger;
+                    }
+
+                    // From a launcher that did not write the times: it wrote the ledger just before it asked for the start.
+                    var written = File.GetLastWriteTimeUtc(m_file);
+                    return ledger with { Out = written, Start = NormalStart.At(written) };
                 }
 
                 Damaged();

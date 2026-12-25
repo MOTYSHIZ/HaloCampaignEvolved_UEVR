@@ -842,17 +842,22 @@ namespace HaloCEVR {
         static void OtherModsAside(string root) {
             const string bin = @"Meteorite\Binaries\WinGDK\", paks = @"Meteorite\Content\Paks\";
             var said = new List<string>();
+            bool running = false, up = false; // the game or its starter; and whether it is of the start that was asked for
+
+            // Puts them back at a time when no start can still be coming.
+            static bool Back(ModsAside aside) => aside.PutBack(DateTime.UtcNow.AddMinutes(5)) == ModsAside.Back.Done;
 
             (string Content, string Data, ModsAside Aside) Make(string name, bool mods = true) {
                 var data = Path.Combine(root, name, "launcher");
                 Directory.CreateDirectory(data);
-                return (StoreCopy(Path.Combine(root, name), mods), data, new ModsAside(data, said.Add));
+                return (StoreCopy(Path.Combine(root, name), mods), data, new ModsAside(data, said.Add, _ => running, (_, _) => up));
             }
 
             // Nothing to do: nothing is found, moved, written or said.
             var (content, data, aside) = Make("none", false);
+            ModsAside Again() => new(data, said.Add, _ => running, (_, _) => up); // the next launcher in the same folder
             var before = Snapshot(content);
-            Check(ModsAside.Find(content).Count == 0 && aside.SetAside(content) == 0 && !aside.Pending && aside.Where == null && aside.Restore());
+            Check(ModsAside.Find(content).Count == 0 && aside.SetAside(content, DateTime.UtcNow) == 0 && !aside.Pending && aside.Where == null && Back(aside));
             Check(Snapshot(content) == before && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0 && said.Count == 0);
             Check(ModsAside.Find(Path.Combine(root, "no such copy")).Count == 0);
 
@@ -864,36 +869,36 @@ namespace HaloCEVR {
 
             // Out: the game as it was installed, and everything in one folder beside the game's own. Back: as before.
             before = Snapshot(content);
-            Check(aside.SetAside(content) == 42 && aside.Pending && ModsAside.Find(content).Count == 0);
+            Check(aside.SetAside(content, DateTime.UtcNow) == 42 && aside.Pending && ModsAside.Find(content).Count == 0);
             Check(Snapshot(content) == Snapshot(StoreCopy(Path.Combine(root, "plain"), false)) && AsideFolders(content).Length == 1);
             Check(aside.Where is { Name: "MJOLNIR" } where && (DateTime.Now - where.Since).TotalSeconds is >= 0 and < 60 && where.Content == content && where.Aside == AsideFolders(content)[0] && !SafePath.IsInside(where.Aside, Path.GetDirectoryName(content)!));
-            Check(aside.Restore() && Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0);
-            Check(aside.Restore() && Snapshot(content) == before); // twice does nothing
+            Check(Back(aside) && Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0);
+            Check(Back(aside) && Snapshot(content) == before); // twice does nothing
 
             // The launcher ended while they were out: the next one reads the ledger and puts them back.
-            aside.SetAside(content);
-            Check(new ModsAside(data, said.Add) is { Pending: true } next && next.Restore() && !next.Pending && Snapshot(content) == before);
+            aside.SetAside(content, DateTime.UtcNow);
+            Check(Again() is { Pending: true } next && Back(next) && !next.Pending && Snapshot(content) == before);
 
             // Cut short halfway through moving them out: only some are out.
-            aside.SetAside(content);
+            aside.SetAside(content, DateTime.UtcNow);
             var half = aside.Where!.Value.Aside;
             Directory.Move(Path.Combine(half, bin, "ue4ss"), Path.Combine(content, bin, "ue4ss"));
             File.Move(Path.Combine(half, found[5]), Path.Combine(content, found[5]));
-            Check(new ModsAside(data, said.Add).Restore() && Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0);
+            Check(Back(Again()) && Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0);
 
-            // Setting aside again with a ledger left over puts the old ones back first: nothing is lost.
-            aside.SetAside(content);
+            // Setting aside again with the first ones still out: what is new joins them, and nothing is lost.
+            aside.SetAside(content, DateTime.UtcNow);
             Put(Path.Combine(content, paks, "pakchunk1-MJOLNIR-new.pak"), "new");
-            Check(aside.SetAside(content) == 43 && AsideFolders(content).Length == 1 && aside.Restore() && Snapshot(content).Contains("MJOLNIR-new.pak=new"));
+            Check(aside.SetAside(content, DateTime.UtcNow) == 43 && AsideFolders(content).Length == 1 && Back(aside) && Snapshot(content).Contains("MJOLNIR-new.pak=new"));
 
             // The other mod's launcher installed some again meanwhile: those stay, ours stay aside, and the log says where.
             (content, data, aside) = Make("again");
-            aside.SetAside(content);
+            aside.SetAside(content, DateTime.UtcNow);
             Put(Path.Combine(content, bin, "dwmapi.dll"), "newer proxy");
             Put(Path.Combine(content, bin, "ue4ss", "UE4SS.dll"), "newer ue4ss");
             Put(Path.Combine(content, found[2]), "newer pak");
             said.Clear();
-            Check(aside.Restore() && !aside.Pending && AsideFolders(content).Length == 1);
+            Check(Back(aside) && !aside.Pending && AsideFolders(content).Length == 1);
             var kept = AsideFolders(content)[0];
             Check(File.ReadAllText(Path.Combine(content, bin, "dwmapi.dll")) == "newer proxy" && File.ReadAllText(Path.Combine(content, bin, "ue4ss", "UE4SS.dll")) == "newer ue4ss" &&
                   File.ReadAllText(Path.Combine(content, found[2])) == "newer pak" && File.Exists(Path.Combine(content, found[3])));
@@ -902,31 +907,31 @@ namespace HaloCEVR {
             Check(said.Any(line => line.StartsWith("3 were in the game's folder again") && line.Contains(kept)), string.Join(" | ", said));
             Check(aside.TakeNote() is { } note && note.Contains("MJOLNIR") && note.Contains(kept) && aside.TakeNote() == null); // the player is told where, once
             before = Snapshot(content);
-            Check(aside.Restore() && Snapshot(content) == before);
+            Check(Back(aside) && Snapshot(content) == before);
 
             // A ue4ss folder with no UE4SS.dll in it is not an install: it makes way for the real one, and is kept.
             (content, data, aside) = Make("leftover");
             before = Snapshot(content);
-            aside.SetAside(content);
+            aside.SetAside(content, DateTime.UtcNow);
             Put(Path.Combine(content, bin, "ue4ss", "UE4SS.log"), "a line");
-            Check(aside.Restore() && !aside.Pending && Snapshot(content) == before && aside.TakeNote() == null);
+            Check(Back(aside) && !aside.Pending && Snapshot(content) == before && aside.TakeNote() == null);
             Check(AsideFolders(content).Length == 1 && Snapshot(AsideFolders(content)[0]) == "UE4SS.log=a line", string.Join(" | ", AsideFolders(content)));
 
             // While the real one is still held, neither is lost, and the loader stays out.
-            aside.SetAside(content);
+            aside.SetAside(content, DateTime.UtcNow);
             Put(Path.Combine(content, bin, "ue4ss", "UE4SS.log"), "another line");
 
             using (new FileStream(Path.Combine(aside.Where!.Value.Aside, bin, "ue4ss", "UE4SS.dll"), FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                Check(!aside.Restore() && aside.Pending && !File.Exists(Path.Combine(content, bin, "dwmapi.dll")));
+                Check(!Back(aside) && aside.Pending && !File.Exists(Path.Combine(content, bin, "dwmapi.dll")));
             }
 
-            Check(aside.Restore() && Snapshot(content) == before && AsideFolders(content).Length == 2 && AsideFolders(content).Any(f => Snapshot(f) == "UE4SS.log=another line"));
+            Check(Back(aside) && Snapshot(content) == before && AsideFolders(content).Length == 2 && AsideFolders(content).Any(f => Snapshot(f) == "UE4SS.log=another line"));
 
             // A name the ledger would not be believed with: refused before anything moves.
             (content, data, aside) = Make("long");
             Put(Path.Combine(content, paks, "pakchunk1-MJOLNIR-" + new string('x', 180) + ".pak"), "long");
             before = Snapshot(content);
-            var refused = Fails(() => { aside.SetAside(content); });
+            var refused = Fails(() => { aside.SetAside(content, DateTime.UtcNow); });
             Check(refused != null && refused.Contains("nothing was moved") && refused.Contains("pakchunk1-MJOLNIR-xxx"), refused ?? "");
             Check(Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0);
 
@@ -935,7 +940,7 @@ namespace HaloCEVR {
             before = Snapshot(content);
 
             using (new FileStream(Path.Combine(content, found[20]), FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                var why = Fails(() => { aside.SetAside(content); });
+                var why = Fails(() => { aside.SetAside(content, DateTime.UtcNow); });
                 Check(why != null && why.Contains("could not move MJOLNIR out of the game's folder") && why.Contains("press Launch again") && !why.Contains("still out"), why ?? "");
                 Check(ModsAside.Find(content).Count == 42 && !aside.Pending && AsideFolders(content).Length == 0);
             }
@@ -943,24 +948,24 @@ namespace HaloCEVR {
             Check(Snapshot(content) == before);
 
             // A file in use on the way back: the ledger stays, and the next try finishes.
-            aside.SetAside(content);
+            aside.SetAside(content, DateTime.UtcNow);
             Check(aside.StillAside().Contains(AsideFolders(content)[0]));
 
             using (new FileStream(Path.Combine(aside.Where!.Value.Aside, found[20]), FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 // The loader waits with it: UE4SS never comes up without the rest.
-                Check(!aside.Restore() && aside.Pending && ModsAside.Find(content).Count == 40 && !File.Exists(Path.Combine(content, bin, "dwmapi.dll")));
+                Check(!Back(aside) && aside.Pending && ModsAside.Find(content).Count == 40 && !File.Exists(Path.Combine(content, bin, "dwmapi.dll")));
             }
 
-            Check(aside.Restore() && !aside.Pending && Snapshot(content) == before && AsideFolders(content).Length == 0);
+            Check(Back(aside) && !aside.Pending && Snapshot(content) == before && AsideFolders(content).Length == 0);
 
             // No ledger, no move.
-            var noData = new ModsAside(Path.Combine(root, "part", "no such folder"), said.Add);
-            Check(Fails(() => { noData.SetAside(content); }) != null && Snapshot(content) == before && AsideFolders(content).Length == 0);
+            var noData = new ModsAside(Path.Combine(root, "part", "no such folder"), said.Add, _ => running, (_, _) => up);
+            Check(Fails(() => { noData.SetAside(content, DateTime.UtcNow); }) != null && Snapshot(content) == before && AsideFolders(content).Length == 0);
 
             // The game was uninstalled meanwhile: the files stay where they are, and nothing is pending any more.
-            aside.SetAside(content);
+            aside.SetAside(content, DateTime.UtcNow);
             Directory.Move(content, content + "-gone");
-            Check(aside.Restore() && !aside.Pending && Directory.GetFiles(AsideFolders(content)[0], "*", SearchOption.AllDirectories).Length == 43);
+            Check(Back(aside) && !aside.Pending && Directory.GetFiles(AsideFolders(content)[0], "*", SearchOption.AllDirectories).Length == 43);
             Check(aside.TakeNote()?.Contains(AsideFolders(content)[0]) == true);
 
             // A ledger that is damaged, or names anything but these files, moves nothing.
@@ -973,10 +978,93 @@ namespace HaloCEVR {
             foreach (var text in new[] { "{", "null", "{\"Content\":null}", System.Text.Json.JsonSerializer.Serialize(new { Content = content, Aside = elsewhere, Items = new[] { "evil.dll" } }),
                                          System.Text.Json.JsonSerializer.Serialize(new { Content = content, Aside = elsewhere, Items = new[] { paks + @"..\MJOLNIR.pak" } }) }) {
                 File.WriteAllText(ledger, text);
-                Check(aside.Restore() && !aside.Pending && Snapshot(content) == before && File.Exists(Path.Combine(elsewhere, "evil.dll")), text);
+                Check(Back(aside) && !aside.Pending && Snapshot(content) == before && File.Exists(Path.Combine(elsewhere, "evil.dll")), text);
             }
 
+            // A ledger without the times, as an earlier launcher wrote it: its own age counts.
+            (content, data, aside) = Make("old ledger");
+            before = Snapshot(content);
+            aside.SetAside(content, DateTime.UtcNow);
+            ledger = Path.Combine(data, "HaloCEVRLauncher.set-aside.json");
+            var old = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ledger))!.AsObject();
+            Check(old.Remove("Out") && old.Remove("Start"));
+            File.WriteAllText(ledger, old.ToJsonString());
+            Check(Again().PutBack(DateTime.UtcNow) == ModsAside.Back.StartComing);
+            File.SetLastWriteTimeUtc(ledger, DateTime.UtcNow.AddMinutes(-5));
+            Check(Again().PutBack(DateTime.UtcNow) == ModsAside.Back.Done && Snapshot(content) == before);
+
+            // From here on, when they may go back. T is when Windows was asked for the anti-cheat's start.
+            (content, data, aside) = Make("rule");
+            before = Snapshot(content);
+            var clean = Snapshot(StoreCopy(Path.Combine(root, "plain"), false));
+            var t = DateTime.UtcNow;
+            DateTime At(double seconds) => t.AddSeconds(seconds);
+            ModsAside.Back Try(double seconds) => aside.PutBack(At(seconds));
+
+            // Nothing runs, and that proves nothing: the start may still come. 4 minutes after T it does not.
+            aside.SetAside(content, At(-2));
+            Check(Try(-1) == ModsAside.Back.StartComing); // from the moment they are out
+            aside.Start = NormalStart.At(t);
+            Check(Try(1) == ModsAside.Back.StartComing && Try(239) == ModsAside.Back.StartComing && Snapshot(content) == clean);
+            aside = Again(); // the launcher was closed, or went down: the next one keeps to it
+            Check(aside.StartMayCome(At(200)) && Try(200) == ModsAside.Back.StartComing && Snapshot(content) == clean);
+            Check(Try(241) == ModsAside.Back.Done && Snapshot(content) == before);
+
+            // Its game comes up, and is closed: they go back at once, also when another launcher sees it go.
+            foreach (var another in new[] { false, true }) {
+                aside.SetAside(content, t);
+                aside.Start = NormalStart.At(t);
+                running = up = true;
+                Check(Try(30) == ModsAside.Back.GameUp && Snapshot(content) == clean);
+                running = up = false;
+                aside = another ? Again() : aside;
+                Check(Try(40) == ModsAside.Back.Done && Snapshot(content) == before && aside.Start == null);
+            }
+
+            // A game that is not of that start (an earlier one's, or the player's) says nothing about it.
+            aside.SetAside(content, t);
+            aside.Start = NormalStart.At(t);
+            running = true;
+            Check(Try(30) == ModsAside.Back.GameUp);
+            running = false;
+            Check(Try(40) == ModsAside.Back.StartComing);
+
+            // Launch again meanwhile: they stay out, one folder holds them all, and the time counts from the newer start.
+            Put(Path.Combine(content, paks, "pakchunk2-MJOLNIR-new.pak"), "new");
+            var since = aside.Where!.Value.Since;
+            Check(aside.SetAside(content, At(100)) == 43 && Snapshot(content) == clean && AsideFolders(content).Length == 1 && aside.Where!.Value.Since == since);
+            aside.Start = NormalStart.At(At(101));
+            aside.Look(t, true); // the older start: no longer the one that counts
+            aside.Look(t, false);
+            Check(Try(300) == ModsAside.Back.StartComing);
+
+            // That start was not made after all: the one before it counts again, until its own time is up.
+            aside.Start = NormalStart.At(t);
+            Check(Try(200) == ModsAside.Back.StartComing);
+
+            // MJOLNIR's own files installed again meanwhile: no start with them there, and nothing is touched.
+            Put(Path.Combine(content, found[3]), "newer");
+            var both = Snapshot(content);
+            Check(Fails(() => { aside.SetAside(content, At(210)); })?.Contains("installed again") == true && Snapshot(content) == both && aside.Where!.Value.Since == since);
+            File.Delete(Path.Combine(content, found[3]));
+
+            // A leftover ue4ss folder makes way.
+            Put(Path.Combine(content, bin, "ue4ss", "UE4SS.log"), "a line");
+            Check(aside.SetAside(content, At(220)) == 43 && Snapshot(content) == clean && AsideFolders(content).Length == 2);
+
+            // One that will not move out while an earlier start may still come: the rest stay out too.
+            Put(Path.Combine(content, paks, "pakchunk3-MJOLNIR-new.pak"), "new");
+
+            using (new FileStream(Path.Combine(content, paks, "pakchunk3-MJOLNIR-new.pak"), FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                Check(Fails(() => { aside.SetAside(content, At(230)); })?.Contains(aside.Where!.Value.Aside) == true && ModsAside.Find(content).Count == 1);
+            }
+
+            // Windows refused the start, or it is over: nothing left to wait for.
+            aside.Start = null;
+            Check(Try(231) == ModsAside.Back.Done && ModsAside.Find(content).Count == 44 && !aside.Pending);
+
             // Windows' package folder: a junction to a junction to the game's folder.
+            before = Snapshot(content);
             var links = new[] { Path.Combine(root, "link2"), Path.Combine(root, "link1") };
 
             foreach (var (link, target) in new[] { (links[0], content), (links[1], links[0]) }) {
@@ -991,6 +1079,27 @@ namespace HaloCEVR {
             }
 
             Check(Snapshot(content) == before);
+        }
+
+        static void NormalStarts() {
+            var t = new DateTime(2026, 12, 25, 1, 0, 0, DateTimeKind.Utc);
+            var start = NormalStart.At(t);
+            Check(start.MayStillCome(t) && start.MayStillCome(t.AddSeconds(239)) && !start.MayStillCome(t.AddMinutes(4)));
+            Check(!start.MayStillCome(t.AddHours(-1))); // the clock was set back
+
+            // Nothing up says nothing until something of it has been.
+            Check(start.Look(false) == start && start.Look(true) is { Seen: true } seen && seen.Look(true) == seen && seen.Look(false) == null);
+
+            // An Xbox message holds it up: the time starts again with each look, for 20 minutes at most, and not once it is up.
+            var held = start.WaitsForAnswer(t.AddMinutes(10));
+            Check(held.Asked == t && held.MayStillCome(t.AddMinutes(13)) && !held.MayStillCome(t.AddMinutes(14)));
+            Check(held.WaitsForAnswer(t.AddMinutes(20)) == held && start.Look(true)!.WaitsForAnswer(t.AddMinutes(3)) == start.Look(true));
+
+            // Which late game is a stopped launch's: any after Cancel; after a failure only the kind still expected.
+            const string first = "HaloCampaignEvolved.exe", second = "HaloCampaignEvolved.exe -noeac";
+            Check(Game.IsLateGame(first, true, false, true) && Game.IsLateGame(second, true, true, false) && Game.IsLateGame(null, true, false, true));
+            Check(Game.IsLateGame(first, false, true, false) && Game.IsLateGame(null, false, true, false) && !Game.IsLateGame(second, false, true, false));
+            Check(Game.IsLateGame(second, false, false, true) && !Game.IsLateGame(first, false, false, true) && !Game.IsLateGame(null, false, false, true));
         }
 
         static void Clocks() {
@@ -1188,6 +1297,7 @@ namespace HaloCEVR {
                 Closes();
                 Keepers();
                 StoreSessions();
+                NormalStarts();
                 Clocks();
                 BigButton();
                 ReportCleanUp();
