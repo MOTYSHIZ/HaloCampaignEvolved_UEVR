@@ -13,6 +13,19 @@ namespace HaloCEVR {
         static Mutex? s_single;
 
         void App_Startup(object sender, StartupEventArgs e) {
+            // Not the launcher but its keeper: before the log and the one-launcher check, which belong to the real one.
+            if (Keeper.Asked(e.Args)) {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                System.Threading.Tasks.Task.Run(() => {
+                    try {
+                        Keeper.Run(e.Args);
+                    } finally {
+                        Environment.Exit(0);
+                    }
+                });
+                return;
+            }
+
             // HaloCEVRLauncher.exe --check: verifies this copy, says so in the log, and exits 0 or 1. No window.
             if (e.Args.Contains("--check")) {
                 var log = new LauncherLog(AppContext.BaseDirectory);

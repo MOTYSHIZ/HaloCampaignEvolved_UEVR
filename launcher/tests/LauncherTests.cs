@@ -753,6 +753,61 @@ namespace HaloCEVR {
             Check(Game.WaitGone(ping.Id, TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult());
         }
 
+        static void Keepers() {
+            var second = TimeSpan.FromSeconds(1);
+            var poll = TimeSpan.FromMilliseconds(5);
+            int polls = 0;
+            bool Never(TimeSpan wait) { Thread.Sleep(wait); ++polls; return false; }
+
+            // Told to end, at once or later; its launcher gone; its time up. Whichever comes first.
+            Check(Keeper.Wait(_ => true, () => true, second, poll) == Keeper.End.Told);
+            Check(Keeper.Wait(wait => { Never(wait); return polls >= 3; }, () => true, second, poll) == Keeper.End.Told && polls == 3);
+            Check(Keeper.Wait(Never, () => polls < 6, second, poll) == Keeper.End.LauncherGone && polls == 6);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Check(Keeper.Wait(Never, () => true, TimeSpan.FromMilliseconds(80), poll) == Keeper.End.TimeUp && clock.ElapsedMilliseconds is >= 80 and < 1000);
+            Check(Keeper.Limit <= TimeSpan.FromMinutes(5) && StoreStart.PastItsStart >= TimeSpan.FromSeconds(30));
+
+            // Only its own argument makes the launcher a keeper, and one with nothing to wait for ends at once.
+            var token = new string('a', 32);
+            Check(Keeper.Asked(new[] { "--keep-package", token, "1" }) && !Keeper.Asked(new[] { "--check" }) && !Keeper.Asked(Array.Empty<string>()));
+            clock.Restart();
+
+            foreach (var args in new[] { new[] { "--keep-package" }, new[] { "--keep-package", "x", "1" }, new[] { "--keep-package", token, "x" }, new[] { "--keep-package", token, Environment.ProcessId.ToString() } }) {
+                Keeper.Run(args);
+            }
+
+            Check(clock.ElapsedMilliseconds < 900);
+
+            // It goes into the package by the same route as the game.
+            var script = StoreStart.PackageScript(Game.StoreFamily, "App", @"D:\Bob's\HaloCEVRLauncher.exe", "--keep-package " + token + " 12");
+            Check(script.Contains(@"-Command 'D:\Bob''s\HaloCEVRLauncher.exe'") && script.Contains($"-Args '--keep-package {token} 12'"));
+            Check(Game.PackageFamily(Environment.ProcessId) == null && Game.PackageFamily(int.MaxValue - 1) == null);
+        }
+
+        static void StoreSessions() {
+            // One start only with a fresh licence and the starter of a normal start still there.
+            var now = new DateTime(2026, 12, 20, 21, 0, 0, DateTimeKind.Utc);
+            Check(StoreStart.OneStartIsEnough(now.AddSeconds(-30), now, true) && !StoreStart.OneStartIsEnough(now.AddSeconds(-30), now, false));
+            Check(!StoreStart.OneStartIsEnough(now.AddSeconds(-60), now, true) && !StoreStart.OneStartIsEnough(null, now, true));
+
+            const string copy = @"E:\XboxGames\Halo- Campaign Evolved\Content", package = @"C:\Program Files\WindowsApps\Microsoft.198377053870B_1.117.4353.0_x64__8wekyb3d8bbwe";
+            const string exe = @"\Meteorite\Binaries\WinGDK\HaloCampaignEvolved.exe", starter = @"\start_protected_game.exe";
+            const string steam = @"D:\Steam\steamapps\common\Halo Campaign Evolved", other = @"E:\XboxGames\Other Game\Content";
+
+            // Files stay out while this copy's game or starter runs, whoever started it; another game's does not matter.
+            Check(Game.HoldsModsBack(copy + exe, copy) && Game.HoldsModsBack(package + exe, copy) && Game.HoldsModsBack(copy + starter, copy) && Game.HoldsModsBack(package + starter, copy));
+            Check(!Game.HoldsModsBack(steam + @"\Meteorite\Binaries\Win64\HaloCampaignEvolved.exe", copy) && !Game.HoldsModsBack(steam + starter, copy) && !Game.HoldsModsBack(other + starter, copy));
+            Check(Game.HoldsModsBack(null, copy)); // cannot tell: may be ours
+
+            // What may be closed: this copy's, from this start or later, and never one started without the anti-cheat.
+            var since = new DateTime(2026, 12, 25, 1, 0, 0);
+            Check(Game.IsOfNormalStart(copy + starter, "start_protected_game.exe", since.AddSeconds(4), since, copy) && Game.IsOfNormalStart(package + exe, null, since, since, copy));
+            Check(!Game.IsOfNormalStart(copy + starter, "", since.AddSeconds(-1), since, copy) && !Game.IsOfNormalStart(copy + starter, "", null, since, copy));
+            Check(!Game.IsOfNormalStart(copy + exe, "HaloCampaignEvolved.exe -noeac", since.AddSeconds(4), since, copy));
+            Check(!Game.IsOfNormalStart(null, null, since.AddSeconds(4), since, copy) && !Game.IsOfNormalStart(other + starter, "", since.AddSeconds(4), since, copy) &&
+                  !Game.IsOfNormalStart(steam + starter, "", since.AddSeconds(4), since, copy));
+        }
+
         // A made-up Xbox app copy: the game's own files, and with `mods` MJOLNIR's as it installs them.
         static string StoreCopy(string root, bool mods, int paks = 40) {
             var content = Path.Combine(root, "XboxGames", "Halo- Campaign Evolved", "Content");
@@ -1098,6 +1153,8 @@ namespace HaloCEVR {
                 ReleaseLists();
                 StoreStarts();
                 Closes();
+                Keepers();
+                StoreSessions();
                 Clocks();
                 BigButton();
                 ReportCleanUp();

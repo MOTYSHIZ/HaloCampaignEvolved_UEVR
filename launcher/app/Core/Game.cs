@@ -455,7 +455,7 @@ namespace HaloCEVR {
         public static List<string> CloseStarterWindows(GameInstall game, DateTime since) {
             var said = new List<string>();
 
-            foreach (var process in Process.GetProcessesByName("start_protected_game")) {
+            foreach (var process in Process.GetProcessesByName(StarterName)) {
                 using (process) {
                     if (s_starterSeen.Contains(process.Id)) {
                         continue;
@@ -501,15 +501,16 @@ namespace HaloCEVR {
         public static bool IsStoreGameOf(string image, string folder) =>
             image.EndsWith(StoreExeTail, StringComparison.OrdinalIgnoreCase) && InPackage(image[..^StoreExeTail.Length], folder);
 
-        // The Xbox app copy's game and the anti-cheat's starter, whichever are running. The starter can outlive the game it
-        // started. One whose path cannot be read counts: it may be this copy's.
-        public static List<int> StoreProcesses(string folder) {
+        const string StarterName = "start_protected_game";
+
+        // The running games and anti-cheat starters, of any copy and any game, that `wanted` picks.
+        static List<int> GamesAndStarters(Func<int, bool> wanted) {
             var found = new List<int>();
 
-            foreach (var name in new[] { ProcessName, "start_protected_game" }) {
+            foreach (var name in new[] { ProcessName, StarterName }) {
                 foreach (var process in Process.GetProcessesByName(name)) {
                     using (process) {
-                        if (ImagePath(process.Id) is not { } image || IsStoreGameOf(image, folder) || IsStarterOf(image, folder)) {
+                        if (wanted(process.Id)) {
                             found.Add(process.Id);
                         }
                     }
@@ -520,9 +521,38 @@ namespace HaloCEVR {
         }
 
         // THE RULE for when another mod's files may go back into the Xbox app's copy (ModsAside): asked before every move
-        // back, and nowhere else decided. Not while its game or the anti-cheat's starter runs. Nothing is closed for it:
-        // a starter ended after step 1 leaves step 2's game without the GDK runtime, and it quits within seconds.
-        public static bool ModsMayGoBack(string folder) => StoreProcesses(folder).Count == 0;
+        // back, and nowhere else decided. Not while its game or its anti-cheat starter runs; the starter can outlive the game.
+        public static bool ModsMayGoBack(string folder) => GamesAndStarters(pid => HoldsModsBack(ImagePath(pid), folder)).Count == 0;
+
+        // One whose path cannot be read counts: it may be this copy's.
+        public static bool HoldsModsBack(string? image, string folder) => image == null || IsStoreGameOf(image, folder) || IsStarterOf(image, folder);
+
+        // What a normal start of the Xbox app's copy, made at or after `since`, has running: its starter and its game.
+        public static List<int> NormalStart(string folder, DateTime since) =>
+            GamesAndStarters(pid => IsOfNormalStart(ImagePath(pid), CommandLine(pid), StartTime(pid), since, folder));
+
+        public static bool IsOfNormalStart(string? image, string? commandLine, DateTime? started, DateTime since, string folder) =>
+            image != null && (IsStoreGameOf(image, folder) || IsStarterOf(image, folder)) && started >= since && !(commandLine != null && AsksNoAntiCheat(commandLine));
+
+        // Whether the anti-cheat's starter of this copy is running, whenever it was started.
+        public static bool StarterAlive(string folder) => GamesAndStarters(pid => ImagePath(pid) is { } image && IsStarterOf(image, folder)).Count > 0;
+
+        // The package a process runs in, by family name, or null for none.
+        public static string? PackageFamily(int pid) {
+            var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+
+            if (handle == IntPtr.Zero) {
+                return null;
+            }
+
+            try {
+                var name = new StringBuilder(256);
+                uint length = (uint)name.Capacity;
+                return GetPackageFamilyName(handle, ref length, name) == 0 ? name.ToString() : null;
+            } finally {
+                CloseHandle(handle);
+            }
+        }
 
         public static bool IsStoreGame(int pid, GameInstall game) => ImagePath(pid) is { } image && IsStoreGameOf(image, game.Folder);
 
@@ -621,6 +651,9 @@ namespace HaloCEVR {
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern int GetPackagePathByFullName(string fullName, ref uint length, StringBuilder? path);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetPackageFamilyName(IntPtr process, ref uint length, StringBuilder name);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern IntPtr OpenProcess(int access, bool inherit, int pid);

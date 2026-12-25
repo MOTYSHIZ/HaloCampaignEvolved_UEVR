@@ -513,7 +513,8 @@ namespace HaloCEVR {
 
         // Its packaged start always runs the anti-cheat, which keeps VR out, and its exe started with -noeac inside its
         // package finds a licence only for a few minutes after a packaged start. So: a packaged start first unless Windows
-        // put a licence on the PC in the last 45 seconds, then the exe with -noeac. One attempt; a failure stops with a message.
+        // put a licence on the PC in the last 45 seconds and that start's anti-cheat starter still runs, then the exe with
+        // -noeac. Between the two the keeper holds the package in use (Keeper). One attempt; a failure stops with a message.
         // Returns once that game has kept running for 40 seconds (WatchStoreGame). Null when the player declined the two starts.
         async Task<int?> LaunchStore(GameInstall game, CancellationToken cancel) {
             // Files an earlier run left out go back before anything starts.
@@ -526,14 +527,15 @@ namespace HaloCEVR {
             }
 
             var licensed = await Task.Run(StoreStart.LastLicenceUtc, cancel);
-            bool fresh = StoreStart.LicenceFresh(licensed, DateTime.UtcNow);
-            m_log.Write("Xbox app copy: last licence " + (licensed is { } at ? at.ToString("u") : "none in the last hour") + (fresh ? ", still fresh: one start" : ": two starts"));
+            bool starter = await Task.Run(() => Game.StarterAlive(game.Folder), cancel);
+            bool one = StoreStart.OneStartIsEnough(licensed, DateTime.UtcNow, starter);
+            m_log.Write("Xbox app copy: last licence " + (licensed is { } at ? at.ToString("u") : "none in the last hour") + (starter ? ", its anti-cheat starter is running" : ", no anti-cheat starter is running") + (one ? ": one start" : ": two starts"));
             var step = "";
             DateTime? firstStart = null;
 
             // The notice shows before every two-start launch until the player ticks "Don't show this again"; the
             // launcher's own tick box under Launch brings it back. The step lines below show every time either way.
-            if (!fresh && !m_settings.HideStoreTwoStarts) {
+            if (!one && !m_settings.HideStoreTwoStarts) {
                 bool hide = false;
                 int choice = PromptDialog.Show(this, StoreTwoStartsHeading, StoreTwoStartsText, new[] { "Start the game", "Cancel" }, StoreTwoStartsHide, ref hide);
 
@@ -554,9 +556,15 @@ namespace HaloCEVR {
             var asked = DateTime.Now;
             var run = new StoreRun();
             Process? shell = null;
+            using var joining = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            var keeper = Task.CompletedTask;
 
             try {
-                if (!fresh) {
+                if (one) {
+                    // The starter is there now, but the player can close it while Windows brings the game up. No need to
+                    // wait for the keeper: it joins meanwhile.
+                    keeper = StartKeeper(game, DateTime.MinValue, joining.Token);
+                } else {
                     await SetModsAside(game, cancel);
                     firstStart = await StoreLicence(game, run, cancel);
 
@@ -575,6 +583,7 @@ namespace HaloCEVR {
                     }
                 }
 
+                m_log.Write("starting step 2: keeper " + (m_keeper is { Alive: true } ? "alive" : "none") + ", anti-cheat starter " + (Game.StarterAlive(game.Folder) ? "alive" : "gone"));
                 var startedAt = DateTime.Now;
                 int pid;
 
@@ -591,7 +600,7 @@ namespace HaloCEVR {
                 using (Ticking(elapsed => Say(step + (m_waitForMenu.IsChecked == true
                            ? "the game is up. Checking that it keeps running... " + Clock.SecondsLeft(StoreKeepsRunning, elapsed) + " s"
                            : "the game is up. VR comes on in " + Seconds(Clock.SecondsLeft(StoreKeepsRunning, elapsed)) + ", once the launcher has checked that it keeps running. Stay at the title screen or main menu until then.")))) {
-                    await WatchStoreGame(pid, fresh, game, firstStart, cancel);
+                    await WatchStoreGame(pid, one, game, firstStart, cancel);
                 }
 
                 return pid;
@@ -615,6 +624,9 @@ namespace HaloCEVR {
                 throw;
             } finally {
                 shell?.Dispose();
+                joining.Cancel();
+                await keeper;
+                EndKeeper();
 
                 // Step 1 stopped with the files still out. After Cancel its game may be yet to come: they go back
                 // when CloseAfterStop is done with that. Whatever cannot go back now, Refresh tries again.
@@ -702,6 +714,40 @@ namespace HaloCEVR {
             }
         }
 
+        // --------------------------------------------------------------------------------- the keeper (Core\Keeper.cs)
+
+        Keeper? m_keeper; // up in the game's package, between step 1 and the end of step 2's start
+
+        void EndKeeper() {
+            m_keeper?.Dispose();
+            m_keeper = null;
+        }
+
+        // Waits for step 1's game or starter, then has a keeper join it. m_keeper is set only once it is up. Without one the
+        // launch goes on as it can: the starter, left alone, may do the same job.
+        async Task StartKeeper(GameInstall game, DateTime since, CancellationToken cancel) {
+            Keeper? keeper = null;
+
+            try {
+                while ((await Task.Run(() => Game.NormalStart(game.Folder, since), cancel)).Count == 0) {
+                    await Task.Delay(300, cancel);
+                }
+
+                keeper = await Task.Run(() => new Keeper(game, m_log.Write));
+
+                // Nothing waits for this alone: KeeperFirst and the launch itself give up on it sooner.
+                if (await keeper.WaitUp(TimeSpan.FromMinutes(2), cancel)) {
+                    (m_keeper, keeper) = (keeper, null);
+                }
+            } catch (OperationCanceledException) {
+                // the launch stopped, or step 1 brought nothing up
+            } catch (Exception ex) {
+                m_log.Write("no keeper: " + ex.Message);
+            } finally {
+                keeper?.Dispose();
+            }
+        }
+
         // Which of the launch's starts may still bring a game up: one asked of Windows whose game has not been dealt with.
         sealed class StoreRun {
             public bool FirstPending, SecondPending;
@@ -772,9 +818,9 @@ namespace HaloCEVR {
         string XboxStartNote(GameInstall game) => m_aside!.Pending || ModsAside.Find(ModsAside.RealContent(game.Folder)).Count > 0
             ? " Take other mods out of the game first; for MJOLNIR, choose Set Aside Mods for Protected Play in its launcher." : "";
 
-        static string StoreQuitAdvice(bool fresh) => fresh
+        static string StoreQuitAdvice(bool one) => one
             ? "The game closed by itself right after it started: the licence from the last start had already run out. Press Launch again; the launcher will start the game twice this time."
-            : "The game closed by itself right after it started, so the licence from the first start was not enough. Press Launch to try once more. If it keeps happening, start the game from the Xbox app once to check that it runs.";
+            : "The game closed by itself right after it started. Press Launch to try once more. If it keeps happening, start the game from the Xbox app once to check that it runs.";
 
         // The Xbox app copy's game, for its first 40 seconds, BEFORE VR goes in. Two reasons, and both are why VR waits:
         // - Without a licence the game quits about 20 seconds in. Injecting into it first would only hide why it quit.
@@ -782,9 +828,10 @@ namespace HaloCEVR {
         //   near the main menu. Going in while the game is still starting is the riskier time (the launcher's own advice
         //   for a game that closes while starting is "Wait for the main menu"), and it has not been tried on this copy.
         //   Keep this wait unless runs on this copy show earlier injection is just as reliable.
-        // Meanwhile it closes step 1's game if it turns up late (never this one) and asks step 1's anti-cheat starter to
-        // close its leftover error window, as its Exit button would.
-        async Task WatchStoreGame(int pid, bool fresh, GameInstall game, DateTime? firstStart, CancellationToken cancel) {
+        // Meanwhile it closes step 1's game if it turns up late (never this one). Once the game is past its start, and not a
+        // moment sooner, it ends the keeper and asks step 1's anti-cheat starter to close its leftover error window, as its
+        // Exit button would: until then one of the two has to be there, or the game quits.
+        async Task WatchStoreGame(int pid, bool one, GameInstall game, DateTime? firstStart, CancellationToken cancel) {
             var alive = Stopwatch.StartNew();
 
             while (alive.Elapsed < StoreKeepsRunning) {
@@ -794,15 +841,19 @@ namespace HaloCEVR {
                     await CloseExtraGame(other, cancel);
                 }
 
-                if (firstStart is { } began) {
-                    foreach (var line in Game.CloseStarterWindows(game, began)) {
-                        m_log.Write(line);
+                if (alive.Elapsed >= StoreStart.PastItsStart) {
+                    EndKeeper();
+
+                    if (firstStart is { } began) {
+                        foreach (var line in Game.CloseStarterWindows(game, began)) {
+                            m_log.Write(line);
+                        }
                     }
                 }
 
                 if (!Game.IsRunning(pid)) {
                     m_log.Write("the game quit " + (int)alive.Elapsed.TotalSeconds + " s after it appeared");
-                    throw new LauncherException(StoreQuitAdvice(fresh) + (fresh ? "" : XboxStartNote(game)));
+                    throw new LauncherException(StoreQuitAdvice(one) + (one ? "" : XboxStartNote(game)));
                 }
             }
         }
@@ -818,33 +869,70 @@ namespace HaloCEVR {
             using var licenceWait = Ticking(elapsed => Say(step + "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here..." + Clock.Elapsed(elapsed, LicenceWait)));
             run.FirstPending = true;
             await Task.Run(() => Game.StartStoreNormally(game), cancel);
+            using var looking = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            var keeper = StartKeeper(game, startedLocal, looking.Token);
 
-            // The packaged start itself is slow: the licence arrived 2 min 7 s after it on a test PC, so 2 minutes was
-            // too tight. The licence's short life counts from when it is installed, so waiting longer here costs nothing.
-            if (!await StoreStart.WaitForLicence(since, LicenceWait, cancel)) {
-                // Four minutes on, this start's game is up if it is coming at all, and the advice is to start the game from
-                // the Xbox app to check it: nothing is left for the clean-up after a stopped launch to close.
-                run.FirstPending = false;
-                throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again." + XboxStartNote(game));
-            }
-
-            m_log.Write("licence installed");
-            licenceWait.Dispose();
-            using var closing = Ticking(elapsed => Say(step + "licence picked up. Closing that start of the game..." + Clock.Elapsed(elapsed)));
-            var waited = Stopwatch.StartNew();
-
-            // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it.
-            while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
-                if (Game.FindRunning() is { } first) {
-                    await CloseExtraGame(first.Pid, cancel);
-                    run.FirstPending = false;
-                    break;
-                }
-
-                await Task.Delay(500, cancel);
+            try {
+                await PickUpLicence();
+            } finally {
+                looking.Cancel();
+                await keeper;
             }
 
             return startedLocal;
+
+            // The keeper has to join before anything of step 1 is closed. When step 1 has nothing up, none is coming.
+            async Task KeeperFirst() {
+                if (!keeper.IsCompleted && (await Task.Run(() => Game.NormalStart(game.Folder, startedLocal), cancel)).Count > 0) {
+                    await Task.WhenAny(keeper, Task.Delay(TimeSpan.FromSeconds(25), cancel));
+                }
+
+                looking.Cancel();
+                await keeper;
+
+                // The licence took long: a second keeper takes over from the first while step 1 is still up.
+                if (m_keeper is { Old: true } old) {
+                    using var soon = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                    soon.CancelAfter(TimeSpan.FromSeconds(20));
+                    await StartKeeper(game, startedLocal, soon.Token);
+
+                    if (m_keeper != old) {
+                        old.Dispose();
+                    }
+                }
+
+                cancel.ThrowIfCancellationRequested();
+            }
+
+            async Task PickUpLicence() {
+                // The packaged start itself is slow: the licence arrived 2 min 7 s after it on a test PC, so 2 minutes was
+                // too tight. The licence's short life counts from when it is installed, so waiting longer here costs nothing.
+                if (!await StoreStart.WaitForLicence(since, LicenceWait, cancel)) {
+                    // Four minutes on, this start's game is up if it is coming at all, and the advice is to start the game from
+                    // the Xbox app to check it: nothing is left for the clean-up after a stopped launch to close.
+                    run.FirstPending = false;
+                    throw new LauncherException("Windows did not report a licence for the game within 4 minutes of starting it. Start the game once from the Xbox app to check that it runs, then press Launch again." + XboxStartNote(game));
+                }
+
+                m_log.Write("licence installed");
+                licenceWait.Dispose();
+                using var closing = Ticking(elapsed => Say(step + "licence picked up. Closing that start of the game..." + Clock.Elapsed(elapsed)));
+                var waited = Stopwatch.StartNew();
+
+                // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it.
+                while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
+                    if (Game.FindRunning() is { } first) {
+                        await KeeperFirst();
+                        await CloseExtraGame(first.Pid, cancel);
+                        run.FirstPending = false;
+                        return;
+                    }
+
+                    await Task.Delay(500, cancel);
+                }
+
+                await KeeperFirst(); // the starter alone, or nothing
+            }
         }
 
         // Closes a game the anti-cheat started (step 1's). If the launcher cannot close it (a game the anti-cheat accepted

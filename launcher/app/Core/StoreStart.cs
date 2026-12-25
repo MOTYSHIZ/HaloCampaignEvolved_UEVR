@@ -15,15 +15,23 @@ namespace HaloCEVR {
     // ignores -noeac, so the game's own exe is started with -noeac inside its package instead. That start finds a licence
     // only for a few minutes after a normal packaged start has put one on the PC (about 3 minutes worked; 7 and 28 did
     // not, "no applicable licenses", and the game quit about 20 seconds in). So a normal start goes first unless one did
-    // just now. Nothing here touches the anti-cheat or any game file.
+    // just now. It also works only while something of that normal start is still alive in the package: see Keeper.
+    // Nothing here touches the anti-cheat or any game file.
     static class StoreStart {
         // How old a licence may be for step 1 to be skipped. The start without the anti-cheat takes about 2 more minutes
         // before the game checks it, and a licence about 3 minutes old has worked while 7 did not.
         public static readonly TimeSpan LicenceFreshFor = TimeSpan.FromSeconds(45);
 
-        // Whether step 1 has another mod's files moved out of the game's folder (ModsAside). Off until it is settled when they
-        // may go back before step 2 (Game.ModsMayGoBack): the starter can still be running then, and it must be left alone.
+        // Whether step 1 has another mod's files moved out of the game's folder (ModsAside).
         public static readonly bool SetsModsAside = false;
+
+        // Step 1 is skipped only when its licence is fresh AND its anti-cheat starter is still running: without a process of
+        // a normal start in the package, the game quits as it starts.
+        public static bool OneStartIsEnough(DateTime? licensedUtc, DateTime nowUtc, bool starterAlive) => starterAlive && LicenceFresh(licensedUtc, nowUtc);
+
+        // How long step 2's game needs something of the normal start alive beside it. Until then the keeper stays, and the
+        // starter's window is left alone. The game quits within about 5 seconds when nothing is.
+        public static readonly TimeSpan PastItsStart = TimeSpan.FromSeconds(30);
 
         const string LicensingLog = "Microsoft-Client-Licensing-Platform/Admin";
 
@@ -96,11 +104,11 @@ namespace HaloCEVR {
             }
         }
 
-        // The PowerShell that starts the game's exe with -noeac inside its package. Invoke-CommandInDesktopPackage is
+        // The PowerShell that starts a program inside the game's package: the game's exe with -noeac, or the keeper. Invoke-CommandInDesktopPackage is
         // Windows' own cmdlet (Appx module, Windows 10 1809 and later). Every value goes in as a single-quoted literal.
         // A failure writes two lines to standard error, in UTF-8: the error's id (the same in every Windows language),
         // then its message.
-        public static string PackageScript(string family, string appId, string exe) {
+        public static string PackageScript(string family, string appId, string exe, string arguments = Game.NoAntiCheat) {
             // UTF-8 through a writer of its own: setting [Console]::OutputEncoding does not change a redirected standard
             // error in Windows PowerShell. Made inside the try, so a failure there is reported like any other. Progress is
             // off: with standard error redirected, PowerShell writes progress records there as CLIXML ("Preparing modules
@@ -111,7 +119,7 @@ namespace HaloCEVR {
                    "try {\n" +
                    "    $said = New-Object System.IO.StreamWriter([Console]::OpenStandardError(), (New-Object System.Text.UTF8Encoding $false))\n" +
                    "    $said.AutoFlush = $true\n" +
-                   $"    Invoke-CommandInDesktopPackage -PackageFamilyName {Literal(family)} -AppId {Literal(appId)} -Command {Literal(exe)} -Args {Literal(Game.NoAntiCheat)}\n" +
+                   $"    Invoke-CommandInDesktopPackage -PackageFamilyName {Literal(family)} -AppId {Literal(appId)} -Command {Literal(exe)} -Args {Literal(arguments)}\n" +
                    "} catch {\n" +
                    "    if ($said -eq $null) { $said = [Console]::Error }\n" +
                    "    $said.WriteLine($_.FullyQualifiedErrorId)\n" +
@@ -139,7 +147,9 @@ namespace HaloCEVR {
 
         // Starts it, and returns the PowerShell process, whose exit code says whether Windows took the command. The game
         // itself takes about 2 minutes to appear after that.
-        public static Process StartInPackage(GameInstall game) {
+        public static Process StartInPackage(GameInstall game) => StartInPackage(game, game.Exe, Game.NoAntiCheat);
+
+        public static Process StartInPackage(GameInstall game, string exe, string arguments) {
             var parts = game.Aumid?.Split('!') ?? Array.Empty<string>();
             var appId = parts.Length == 2 ? parts[1] : "";
 
@@ -147,7 +157,7 @@ namespace HaloCEVR {
                 throw new LauncherException("The Xbox app's copy of the game has no app id, so it cannot be started without the anti-cheat.");
             }
 
-            var script = PackageScript(Game.StoreFamily, appId, game.Exe);
+            var script = PackageScript(Game.StoreFamily, appId, exe, arguments);
             var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
                 StandardErrorEncoding = Encoding.UTF8,
