@@ -4025,20 +4025,18 @@ local ACT = {
                      imgui.spacing()
                      dim_block("Our test: RTX 4090, 2368 x 2536 per eye, one indoor spot. Your numbers will " ..
                                "differ, but the order of what helps most should hold.")
-                     heading("Injection")
+                     heading("Entering VR")
                      print_text_block("- Injected, but nothing shows in the headset (most often on the Microsoft Store / Game Pass " ..
                                       "version). UEVR asks Windows' default OpenXR runtime for your headset and finds none if that default " ..
                                       "isn't the app you play through: for example, Meta Horizon Link (the Oculus app) is the default but " ..
-                                      "you play through Steam Link or Virtual Desktop. The Store version hits this most, because the Xbox " ..
-                                      "app starts it with the Windows default. Close the game, make your app the default OpenXR runtime, " ..
-                                      "then launch and inject again. SteamVR: SteamVR Settings > OpenXR > Set SteamVR as OpenXR Runtime. " ..
+                                      "you play through Steam Link or Virtual Desktop. Close the game, make your app the default OpenXR runtime, " ..
+                                      "then launch again. SteamVR: SteamVR Settings > OpenXR > Set SteamVR as OpenXR Runtime. " ..
                                       "Virtual Desktop: choose VDXR as the OpenXR runtime in the Virtual Desktop Streamer app. Quest Link / " ..
                                       "Air Link: in the Meta Horizon Link app, Settings > General > OpenXR Runtime, set it as active.")
-                     print_text_block("- The game hangs when you inject. Inject at the main menu, never mid-mission. Our " ..
-                                      "UEVR build makes the hang much rarer; if it still hangs, close the game, " ..
-                                      "relaunch, and inject again.")
-                     print_text_block("- The game comes up in only one eye. Close the game, relaunch, and inject again at the " ..
-                                      "main menu. If it keeps happening, check that UEVR's Native Stereo Fix is off (the " ..
+                     print_text_block("- The game hangs or crashes while it starts. Close it and launch again. If it keeps " ..
+                                      "happening, tick Wait for the main menu before entering VR in the launcher, launch, " ..
+                                      "and press Enter VR at the main menu.")
+                     print_text_block("- The game comes up in only one eye. Close the game and launch again. If it keeps happening, check that UEVR's Native Stereo Fix is off (the " ..
                                       "mod ships it off): in UEVR's menu, on the Unreal page, under Native Stereo Fix.")
                      heading("Motion controls")
                      print_text_block("- The gun ignores your hand from the moment you load in. Press a trigger or a " ..

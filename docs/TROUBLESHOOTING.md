@@ -45,17 +45,9 @@ shipped defaults.
 
 It is supported. Since the December 15 game update the launcher starts the Xbox app's copy twice:
 once the usual way, so Windows gives the game its licence, then again without its anti-cheat
-(`-noeac`), which is the start VR goes into. See the next entry for what you will see. Installing by
-hand, no renaming is needed. UEVR names the profile
-folder after the executable with its extension stripped, and this game's executable is
-`HaloCampaignEvolved.exe` in both the `Win64` (Steam) and `WinGDK` (Game Pass) builds — so the
-profile is `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` either way and the mod installs to the
-right place unmodified.
-
-The advice you may have seen to swap `Win64` for `WinGDK` is real, but it belongs to games whose Game
-Pass executable has a different *name* (`Foo-Win64-Shipping.exe` versus `Foo-WinGDK-Shipping.exe`).
-This game does not. If you want to check for yourself rather than take our word for it: inject once,
-then look at which folder appears under `%APPDATA%\UnrealVRMod\` and make your profile match it.
+(`-noeac`), which is the start VR goes into: see *The Xbox app's copy starts twice* under [The launcher](#the-launcher).
+UEVR names the profile folder after the game's program, which is `HaloCampaignEvolved.exe` in both
+copies, so both use `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` and nothing needs renaming.
 
 The two builds are genuinely different binaries, so if something misbehaves on only one of them,
 please say which store you play on when you report it.
@@ -143,7 +135,7 @@ tell us what the launcher said in the Discord thread.
 
 **Matchmaking (Firefight Quick Play) says protected multiplayer is unavailable.**
 Expected: the launcher starts the game without its anti-cheat (`-noeac`), and the game refuses its
-protected online play then. The campaign, co-op and serverless Firefight work; see
+protected online play then. The campaign, co-op, serverless Firefight and MJOLNIR Core matches work; see
 [Playing Online](https://github.com/MOTYSHIZ/HaloCampaignEvolved_UEVR/blob/main/docs/PLAYING_ONLINE.md).
 
 **Since the December 15 game update, an older launcher cannot put the game into VR.**
@@ -243,13 +235,13 @@ runtime, then launch again:
 When it works, the `OpenXR system Name:` line in `log.txt` names the runtime the game is using.
 
 **UEVR says the runtime failed / SteamVR's compositor never starts.**
-Check the runtime selection in the UEVR frontend before assuming SteamVR is broken — a mismatch
-between the requested runtime and what is actually running looks exactly like a corrupt install.
+Check which OpenXR runtime is Windows' default (the entry above) before assuming SteamVR is broken — a
+mismatch between it and what is actually running looks exactly like a corrupt install.
 On a SteamVR-only setup, an OpenXR selection has been seen to leave `vrcompositor` never starting.
 That is the one case where trying `Frontend_RequestedRuntime=openvr_api.dll` in the profile's
 `config.txt` is worth it — but OpenVR is not supported: the control layout comes through wrong, and
-the Aim Frame zoom, the crisp reticule, the waypoint markers and the text notes are missing (the mod
-shows a panel saying so at the main menu). Treat it as a diagnostic rather than a fix, and report
+the Aim Frame zoom, the crisp reticule, the waypoint markers, the text notes, the HUD's separate
+heights and the whole-view black screens are missing (the mod shows a panel saying so at the main menu). Treat it as a diagnostic rather than a fix, and report
 it. **OpenXR is the supported runtime**; see the README's runtime section.
 
 **My antivirus flags the DLL, or the launcher's `HaloCEVRInject.exe`.**
@@ -387,6 +379,9 @@ grenade. If a weapon never takes hold where you naturally hold it, record its ha
 Since 0.98 it is the scoreboard, while you hold it. Press left Y and right B together to pause, and
 again to resume. To have the old way back, set `pausehead=1`; the scoreboard then gives way to it.
 
+If Y at your head still pauses, a controls preset saved before 0.98 switched it back on: untick **Y at
+your head pauses instead** on the menu's **Controls** page, then save the preset again.
+
 **The HUD sits lower than it used to, or in two parts.**
 
 Since 0.98 the top and bottom of the HUD each have their own height, a little lower by default. Set
@@ -398,11 +393,11 @@ them on the menu's **Crosshair and HUD** page. **Put the parts back together** t
 The game's black screens and fades cover your whole view since 0.98. `viewfade=0` keeps them on the
 game's 2D picture, as before. Please tell us which headset and runtime you use.
 
-**In a MJOLNIR Core match my controls are dead, or I walk where my hand points.**
+**Sticks, triggers and buttons do nothing, or I walk where my hand points (campaign or MJOLNIR Core).**
 
 Older versions of this mod did that when VR started at the main menu with Epic's overlay loaded. Update
-to 0.98 or newer. If it still happens, send us your log: its lines starting `PAD` say what the mod
-found.
+to 0.98 or newer. If it still happens, send us your log: its lines with `PAD:` in them say what the
+mod found.
 
 **Menus respond to the wrong buttons.**
 Menu handling needs `menudetect=1` (default). In menus, right-controller B is Back and the
@@ -434,7 +429,8 @@ directions:
   layer agreed on a version.
 
 To turn the compositor drawing off and go back to the in-world reticule and waypoints, set
-`xrlayer=0` and `xrlayernav=0` in `halo_vr_user.cfg`.
+`xrlayer=0` and `xrlayernav=0` in `halo_vr_user.cfg`. `xrlayer=0` also puts the HUD back in one piece and
+black screens back on the game's 2D picture.
 
 **I registered the layer by hand under the v0.4.0–v0.4.2 instructions.**
 That registration is no longer needed, and it still points at whichever copy of the layer you
@@ -477,5 +473,5 @@ the `ExportedConfigs` folder there if you exported configs and no longer want th
 That is everything — **unless you registered the OpenXR layer by hand under the v0.4.0–v0.4.2
 instructions**, which recorded one value under `HKEY_CURRENT_USER` pointing at the mod's folder. In
 that case run `apilayer\Unregister-XrApiLayer.ps1` before deleting the folder and that value goes
-too. If the folder is already gone, re-extract the zip anywhere and run the script from there with
-`-All`.
+too. If the folder is already gone, unzip the launcher's zip anywhere and run the script from its
+`ModFiles\apilayer` folder with `-All`.

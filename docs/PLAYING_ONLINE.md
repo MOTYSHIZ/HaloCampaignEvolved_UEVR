@@ -1,6 +1,6 @@
 # Playing Online
 
-*Last updated: 25 December 2026: MJOLNIR Core matches work in VR from v0.98. This page changes as we learn more, so check back before a session with friends.*
+*Last updated: 24 December 2026: MJOLNIR Core matches work in VR from v0.98. This page changes as we learn more, so check back before a session with friends.*
 
 ## Why VR means no anti-cheat
 
@@ -28,7 +28,7 @@ The game has its own way to start without anti-cheat: the `-noeac` option. The H
 Good to know:
 
 - **Use v0.98 or newer.** With older versions the controls, head-relative movement and aim can break in these matches.
-- **Scoreboard:** hold left Y with your left hand near your head. **Voice chat:** press left X there to start talking, and again to stop. The game's own voice chat setting must be on.
+- **Scoreboard:** hold left Y with your left hand near your head. **Voice chat:** press left X there to start talking, and again to stop. The game's voice chat must be set to push to talk.
 - **If MJOLNIR offers an update at the main menu,** its **Update and restart** starts the game again without VR. Choose not now, update from MJOLNIR's own launcher, then press **Launch** in ours.
 - **If the next campaign level puts you in the wrong place** after a MJOLNIR match, load it again.
 - Several VR players in one match, and the Microsoft Store / Game Pass copy with MJOLNIR, have not been tried yet.

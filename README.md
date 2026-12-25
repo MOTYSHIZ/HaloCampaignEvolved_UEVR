@@ -344,8 +344,8 @@ launcher says VR did not start because no headset was found, see
 [Troubleshooting](docs/TROUBLESHOOTING.md#the-launcher).
 
 **OpenVR is not supported.** The game still runs on it, but much of the mod is missing: the Aim
-Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers and the
-text notes all need OpenXR, and your controller buttons come through mapped wrong, so the control
+Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers, the
+text notes, the HUD's separate heights and the whole-view black screens all need OpenXR, and your controller buttons come through mapped wrong, so the control
 layout below won't match what your controllers do. The mod says so: a panel under UEVR's screen at
 the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. The usual cause is an older install, or a UEVR frontend with a runtime selected from another game.
 
@@ -375,7 +375,8 @@ nothing to register and nothing is written outside the mod's folder.
 - The layer checks which program it is in the moment it starts, and in anything that is not Halo it
   does nothing at all — no interception, no work, no files written.
 - To go back to drawing them in the world, set `xrlayer=0` (reticule) and `xrlayernav=0`
-  (waypoints) in `halo_vr_user.cfg`. Setting the environment variable `HALOVR_LAYER_DISABLE=1`
+  (waypoints) in `halo_vr_user.cfg`. `xrlayer=0` also puts the HUD back in one piece and black
+  screens back on the game's 2D picture. Setting the environment variable `HALOVR_LAYER_DISABLE=1`
   stops the layer loading at all.
 - **Run the game normally, not as administrator.** In an elevated program the OpenXR loader ignores
   the layer path the mod hands it, so that ordinary software cannot inject code into elevated
@@ -409,7 +410,7 @@ first time the layer loads into the game.
 | Right A | Jump |
 | Left Y | Switch weapon — with your left hand near your head, hold it for the **scoreboard** instead (`scorehead=0` to turn it off) |
 | Left Y + right B together | **Pause**, and the same again resumes from the pause menu (`pausechord=0` to turn it off) |
-| Left X | Equipment / overshield — with your left hand near your head, **voice chat** on, and again for off (`voicehead=0` to turn it off) |
+| Left X | Equipment / overshield — with your left hand near your head, **voice chat** on, and again for off; the game's voice chat must be set to push to talk (`voicehead=0` to turn it off) |
 | Right B | **Tap:** reload — with manual reload on (the default) a tap drops the magazine (on some weapons it unlocks it or lifts the cover; on the shotgun it does nothing, shells come from your belt). On weapons set up for it, a tap with a loaded magazine just seated and the slide locked back releases the slide instead. **Hold:** the game's interact, weapon swap and get-into-vehicle, as quick as in the flat game (a press longer than 250 ms, `reloadhold`, is never a tap). A weapon without a manual reload, or `reloadvr=0`, leaves B entirely to the game. Pressed with left Y: **pause**. In menus: **Back** |
 
 ### How to zoom
@@ -551,8 +552,8 @@ first run). Every available setting — with comments and its default — is lis
 `halo_vr_user_reference.txt` next to it (the on/off switches of the Experimental features are the
 exception: those are on the menu's Experimental page): copy the keys you want into your file, remove the
 leading `#`, set your value, save. It applies live while you play (~2 s), and the file is yours —
-nothing the mod does rewrites it. (When you install a new release you delete the whole folder, so
-keep a copy if you want to try carrying it over: see
+nothing the mod does rewrites it. (A new release is installed fresh, and your old folder is renamed
+and kept; the launcher's tick box can carry this file across: see
 [Updating](#updating-install-every-release-fresh).) The important knobs:
 
 | Key | Default | Meaning |
@@ -823,7 +824,7 @@ scripts\build.ps1 -SdkPath <path-to-a-praydog/UEVR-checkout>
 
 Every `.cpp` under `src/` is compiled automatically, so **adding a file needs no build-script edit**.
 `scripts\build.ps1 -Deploy` also installs the DLL into your live profile, and `scripts\package.ps1`
-assembles the release zip.
+assembles the mod zip that goes inside the launcher package (`scripts\package-launcher.ps1`).
 
 The OpenXR API layer that draws the crisp reticule and waypoints is a separate DLL under
 `apilayer/`, built by `scripts\build-apilayer.ps1`. It needs nothing but the Windows SDK and the
