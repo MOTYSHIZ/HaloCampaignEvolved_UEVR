@@ -5548,8 +5548,8 @@ struct Config {
     float hud_reserve_scale = 1.3f;
     // hudtopheight / hudbottomheight: the height of the HUD's top and bottom parts, in percent of the HUD's height,
     // positive = higher. 0 and 0 = the HUD in one piece. See features/hudsplit/HudSplit.hpp.
-    float hud_top_height    = 0.0f;
-    float hud_bottom_height = 0.0f;
+    float hud_top_height    = -12.0f;
+    float hud_bottom_height = -21.0f;
     float hud_split_top     = 0.31f;    // (dev) hudsplittop: where the top part ends, as a fraction of the HUD's height
     float hud_split_bottom  = 0.725f;   // (dev) hudsplitbottom: where the bottom part begins
     bool  hud_split_gate    = true;     // (dev) hudsplitgate: 0 = always in parts, menus and heights of 0 included; for tests
