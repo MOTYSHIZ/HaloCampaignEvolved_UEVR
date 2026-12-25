@@ -28,7 +28,9 @@ namespace HaloCEVR {
         LauncherLog m_log = null!;
         internal LauncherLog? Log => m_log; // null until the window has loaded
         ModsAside? m_aside;               // another mod's files, out of the Xbox app's copy during its step 1; null until loaded
-        LauncherSettings m_settings = new();
+        // Read on first use: Loaded, which picks the game and ticks the boxes, can run before OnSourceInitialized, which sizes the window.
+        LauncherSettings m_settings => m_settingsRead ??= LauncherSettings.Load(Folder);
+        LauncherSettings? m_settingsRead;
         DiagnosticBuild? m_diagnostic;
         Package? m_package;
         string m_blocked = "";            // why nothing can be launched from this copy, if so
@@ -932,20 +934,51 @@ namespace HaloCEVR {
             const string step = "Step 1 of 2: ";
             var since = DateTime.UtcNow;
             var startedLocal = DateTime.Now;
-            using var licenceWait = Ticking(elapsed => Say(step + "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here..." + Clock.Elapsed(elapsed, LicenceWait)));
+            // Windows may have a question first (signed in on another device, the game is already running), in a window that
+            // can sit behind this one. The game comes up, if at all, only after the answer.
+            bool asking = false, asked = false;
+            const string answer = "Windows is showing an Xbox message about the game. Answer it, and the launch goes on...";
+            using var licenceWait = Ticking(elapsed => Say(step + (asking ? answer : "starting the game the usual Xbox way, so Windows picks up its licence. An anti-cheat message, or the game closing by itself, is expected here...") + Clock.Elapsed(elapsed, LicenceWait)));
             run.FirstPending = true;
             await Task.Run(() => Game.StartStoreNormally(game), cancel);
             using var looking = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             var keeper = StartKeeper(game, startedLocal, looking.Token);
+            using var step1 = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            var question = WatchForQuestion(step1.Token);
 
             try {
                 await PickUpLicence();
             } finally {
                 looking.Cancel();
+                step1.Cancel();
                 await keeper;
+                await question;
             }
 
             return startedLocal;
+
+            // The same window also shows the game's picture while a start goes well, so only one that stays counts.
+            async Task WatchForQuestion(CancellationToken over) {
+                var up = Stopwatch.StartNew();
+
+                try {
+                    while (true) {
+                        if (!await Task.Run(() => Game.GamingServicesAsks() && Game.NormalStart(game.Folder, startedLocal).Count == 0, over)) {
+                            up.Restart();
+                        }
+
+                        if (asking != up.Elapsed > TimeSpan.FromSeconds(5)) {
+                            asking = !asking;
+                            asked = true;
+                            m_log.Write(asking ? "an Xbox message window is up and the game is not: waiting for the player's answer" : "the Xbox message window is gone, or the game came up");
+                        }
+
+                        await Task.Delay(1000, over);
+                    }
+                } catch (OperationCanceledException) {
+                    // step 1 is over
+                }
+            }
 
             // The keeper has to join before anything of step 1 is closed. When step 1 has nothing up, none is coming.
             async Task KeeperFirst() {
@@ -983,11 +1016,17 @@ namespace HaloCEVR {
 
                 m_log.Write("licence installed");
                 licenceWait.Dispose();
-                using var closing = Ticking(elapsed => Say(step + "licence picked up. Closing that start of the game..." + Clock.Elapsed(elapsed)));
+                using var closing = Ticking(elapsed => Say(step + (asking ? answer : "licence picked up. Closing that start of the game...") + Clock.Elapsed(elapsed)));
                 var waited = Stopwatch.StartNew();
+                var unanswered = Stopwatch.StartNew();
 
-                // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it.
+                // The anti-cheat's start may still be bringing the game up; give it a moment to appear, then close it. A
+                // question from Windows gets as long as the licence did, and the moment starts again after the answer.
                 while (waited.Elapsed < TimeSpan.FromSeconds(15)) {
+                    if (asking && unanswered.Elapsed < LicenceWait) {
+                        waited.Restart();
+                    }
+
                     if (Game.FindRunning() is { } first) {
                         await KeeperFirst();
                         await CloseExtraGame(first.Pid, cancel);
@@ -1002,11 +1041,11 @@ namespace HaloCEVR {
                 ThrowIfRefused();
             }
 
-            // Windows would not start the game, and its message about that is up.
+            // Windows would not start the game, and has said so.
             void ThrowIfRefused() {
-                if (m_keeper == null && Game.NormalStart(game.Folder, startedLocal).Count == 0 && Game.GamingServicesAsks()) {
-                    m_log.Write("step 1 brought nothing up, and an Xbox message window is showing");
-                    throw new LauncherException("Windows did not start the game: it thinks the game is still running. Close the Xbox message about it, then press Launch again. If it comes back, restart the PC.");
+                if (m_keeper == null && Game.NormalStart(game.Folder, startedLocal).Count == 0 && (asked || Game.GamingServicesAsks())) {
+                    m_log.Write("step 1 brought nothing up, and an Xbox message window is or was showing");
+                    throw new LauncherException("Windows did not start the game, and its Xbox message says why. Answer or close that message, then press Launch again. If it says the game is already running and none is open, restart the PC.");
                 }
             }
         }
@@ -1819,7 +1858,6 @@ namespace HaloCEVR {
         // Before the window is first shown: the size and proportions it was closed with, as far as this screen allows.
         protected override void OnSourceInitialized(EventArgs e) {
             base.OnSourceInitialized(e);
-            m_settings = LauncherSettings.Load(Folder);
             var screen = SystemParameters.WorkArea;
             Width = Math.Clamp(m_settings.Width > 0 ? m_settings.Width : Width, MinWidth, Math.Max(MinWidth, screen.Width));
             Height = Math.Clamp(m_settings.Height > 0 ? m_settings.Height : Height, MinHeight, Math.Max(MinHeight, screen.Height));
