@@ -141,6 +141,11 @@ the crash report window, then press **Launch** again: the launcher closes a left
 itself first. If the message comes back, end `CrashReportClient.exe` and `start_protected_game.exe` in
 Task Manager, or restart the PC.
 
+**The launcher says Windows is showing an Xbox message.**
+Windows asks something before it starts the Xbox app's copy, in a window of its own that can sit behind the
+others. Answer it and the launch goes on. The usual one is "Looks like you're signed in on another device":
+**Sign in here** can sign you out there, so first make sure nobody is playing on it.
+
 **The Xbox app's copy does not start from the launcher.**
 Don't start it from the Xbox app or the Start menu and then press **Enter VR**: started that way it
 runs Easy Anti-Cheat, and the mod must never be put into it. The Xbox app's copy needs the Xbox app
