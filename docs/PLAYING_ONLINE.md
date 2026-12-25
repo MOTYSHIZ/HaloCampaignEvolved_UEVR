@@ -15,7 +15,7 @@ The game has its own way to start without anti-cheat: the `-noeac` option. The H
 | Campaign, alone or in co-op | Works |
 | Serverless Firefight (custom games) | Works |
 | Matchmaking, such as Firefight Quick Play | Refused by the game |
-| MJOLNIR Core multiplayer matches, hosting or joining | Works on Steam, from v0.97. The Xbox app copy starts with it, but no match has been tried in VR |
+| MJOLNIR Core multiplayer matches, hosting or joining | Works on Steam, from v0.97, and on the Xbox app copy with a launcher newer than v0.97.0. On the Xbox app copy we have only tried matches on our own, with no other players |
 
 ## Multiplayer matches with MJOLNIR Core
 
@@ -37,7 +37,7 @@ Good to know:
 
 ### MJOLNIR Core with the Xbox app / Game Pass copy
 
-MJOLNIR Core supports this copy, and its players can play with Steam players. The game starts with MJOLNIR from our launcher, but **nobody has played a match in VR on this copy yet**, so please tell us how it goes.
+MJOLNIR Core supports this copy, and its players can play with Steam players. The game starts with MJOLNIR from our launcher, and vehicles and their cameras work in its matches. **We have only tried this on our own, with no other players in the match**, so please tell us how yours goes.
 
 **Start the game from the HaloCEVR launcher, not from MJOLNIR's.** You need a HaloCEVR launcher newer than v0.97.0.
 
