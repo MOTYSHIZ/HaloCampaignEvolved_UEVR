@@ -1,6 +1,7 @@
 #include "HitTrace.hpp"
 
 #include "Config.hpp"
+#include "core/SimTrace.hpp"   // sim_modded_game
 #include "UeObject.hpp"   // narrow(), class_name_of() -- used by the dev hit readout
 #include "uevr/API.hpp"
 
@@ -490,8 +491,10 @@ bool hit_trace_undrawn(API::UObject* comp, API::UObject** out_owner) {
 // A biped's or vehicle's own is kept: the ignore list takes whole actors, and ignoring this one would ignore its body
 // too. The game's own meshes never match.
 //
-// The verdict is cached per component, keyed with its owner's name so a reused address is judged afresh.
+// The verdict is cached per component, keyed with its owner's name so a reused address is judged afresh. Without a mod
+// loader there is no such map, and nothing is looked up.
 bool is_converted_map_mesh(API::UObject* comp, API::UObject* owner) {
+    if (!sim_modded_game()) return false;
     const API::FName* on = owner->get_fname();
     if (on == nullptr) return false;
     struct Known { const void* comp = nullptr; int32_t name_idx = -1, name_num = 0; bool converted = false; };
