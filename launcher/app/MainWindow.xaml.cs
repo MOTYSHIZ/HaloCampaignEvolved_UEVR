@@ -312,6 +312,7 @@ namespace HaloCEVR {
 
             if (before != null && m_running == null) {
                 m_log.Write("the game exited");
+                StarterLeftBehind(gameClosed: true);
                 bool flat = m_vrState is VrState.NoHeadset or VrState.Failed;
                 bool early = !flat && before.Value.Pid == m_vrPid && DateTime.Now - m_vrSince < TimeSpan.FromMinutes(1) && m_waitForMenu.IsChecked != true;
                 m_vrPid = 0;
@@ -319,7 +320,8 @@ namespace HaloCEVR {
                 if (m_busy.Length == 0) {
                     Say(m_vrState == VrState.NoHeadset ? ConnectFirst :
                         early ? "The game closed while it was starting. If it happens again, tick \"Wait for the main menu before entering VR\" and launch once more."
-                              : "The game is closed. Press Launch to play again.");
+                              : "The game is closed. Press Launch to play again." + (m_aside is { Pending: true } ? " " + SetAsideNameFirst + " goes back in the game's folder in a moment." : ""));
+                    m_saidComing = m_aside is { Pending: true };
                 }
             } else if (before == null && m_running != null && m_busy.Length == 0) {
                 SayReady(); // started outside the launcher
@@ -759,7 +761,10 @@ namespace HaloCEVR {
             }
         }
 
-        // Files left out by a run that was cut short. Never closes anything: with the game up, Refresh asks again later.
+        readonly LeftoverStarter m_leftover = new();
+
+        // Files left out by a run that was cut short. Never closes a game: with one up, Refresh asks again later. Only an
+        // anti-cheat starter that was left behind is closed.
         async Task RepairSetAside() {
             if (m_repairing) {
                 return;
@@ -768,13 +773,34 @@ namespace HaloCEVR {
             m_repairing = true;
 
             try {
-                if (await PutModsBack() == ModsAside.Back.Done && m_saidComing && m_busy.Length == 0) {
+                var back = await PutModsBack();
+
+                if (back == ModsAside.Back.GameUp && m_busy.Length == 0 && m_lateStarts == 0 && await Task.Run(() => StarterLeftBehind(gameClosed: false)) && m_busy.Length == 0) {
+                    await CloseFirstStart();
+                    back = await PutModsBack();
+                }
+
+                if (back == ModsAside.Back.Done && m_saidComing && m_busy.Length == 0) {
                     m_saidComing = false;
                     SayReady();
                 }
             } finally {
                 m_repairing = false;
                 m_nextRepair = DateTime.Now.AddSeconds(5);
+            }
+        }
+
+        bool StarterLeftBehind(bool gameClosed) {
+            if (m_aside?.Where is not { } where) {
+                return false;
+            }
+
+            var games = Game.RunningPids();
+            var starters = Game.NormalStart(where.Content, where.Since).Except(games);
+
+            // Two threads ask.
+            lock (m_leftover) {
+                return m_leftover.Look(starters, gameClosed || games.Any(), DateTime.UtcNow);
             }
         }
 

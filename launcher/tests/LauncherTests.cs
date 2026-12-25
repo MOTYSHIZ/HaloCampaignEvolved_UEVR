@@ -1163,6 +1163,32 @@ namespace HaloCEVR {
             Check(Snapshot(content) == before);
         }
 
+        static void LeftoverStarters() {
+            var t = new DateTime(2026, 12, 25, 1, 0, 0, DateTimeKind.Utc);
+
+            // Its game has come and gone: left behind after 10 seconds, and not while a game is up.
+            var left = new LeftoverStarter();
+            Check(!left.Look(new[] { 7 }, false, t) && !left.Look(new[] { 7 }, true, t.AddSeconds(3)) && !left.Look(new[] { 7 }, true, t.AddMinutes(9)));
+            Check(!left.Look(new[] { 7 }, false, t.AddMinutes(9).AddSeconds(9)) && left.Look(new[] { 7 }, false, t.AddMinutes(9).AddSeconds(10)));
+
+            // No game seen: it may still bring one up, for as long as a start may take.
+            left = new LeftoverStarter();
+            Check(!left.Look(new[] { 7 }, false, t) && !left.Look(new[] { 7 }, false, t.AddSeconds(239)) && left.Look(new[] { 7 }, false, t.AddMinutes(4)));
+
+            // The first look at it is as its game closes: the same, but not for a starter that came after it.
+            left = new LeftoverStarter();
+            Check(!left.Look(new[] { 7 }, true, t) && !left.Look(new[] { 7 }, false, t.AddSeconds(9)) && left.Look(new[] { 7 }, false, t.AddSeconds(10)));
+            Check(!left.Look(new[] { 7 }, true, t.AddSeconds(14)) && !left.Look(new[] { 8 }, false, t.AddSeconds(15)) && !left.Look(new[] { 8 }, false, t.AddSeconds(200)));
+
+            // Another starter is a new start, whatever the last one did; none at all is nothing to close.
+            left = new LeftoverStarter();
+            Check(!left.Look(new[] { 7 }, true, t) && !left.Look(new[] { 8 }, false, t.AddSeconds(1)) && !left.Look(new[] { 8 }, false, t.AddSeconds(60)));
+            Check(!left.Look(Array.Empty<int>(), false, t.AddMinutes(2)) && !left.Look(Array.Empty<int>(), false, t.AddMinutes(20)));
+
+            // The clock was set back: counted again from there.
+            Check(!left.Look(new[] { 9 }, false, t) && !left.Look(new[] { 9 }, false, t.AddHours(-1)) && !left.Look(new[] { 9 }, false, t.AddHours(-1).AddSeconds(30)));
+        }
+
         static void NormalStarts() {
             var t = new DateTime(2026, 12, 25, 1, 0, 0, DateTimeKind.Utc);
             var start = NormalStart.At(t);
@@ -1409,6 +1435,7 @@ namespace HaloCEVR {
                 Keepers();
                 StoreSessions();
                 NormalStarts();
+                LeftoverStarters();
                 Clocks();
                 BigButton();
                 ReportCleanUp();
