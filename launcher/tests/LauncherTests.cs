@@ -753,6 +753,158 @@ namespace HaloCEVR {
             Check(Game.WaitGone(ping.Id, TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult());
         }
 
+        // A made-up Xbox app copy: the game's own files, and with `mods` MJOLNIR's as it installs them.
+        static string StoreCopy(string root, bool mods, int paks = 40) {
+            var content = Path.Combine(root, "XboxGames", "Halo- Campaign Evolved", "Content");
+            var bin = Path.Combine(content, "Meteorite", "Binaries", "WinGDK");
+            Put(Path.Combine(bin, "HaloCampaignEvolved.exe"), "game");
+            Put(Path.Combine(bin, "D3D12", "D3D12Core.dll"), "game");
+            Put(Path.Combine(content, "Meteorite", "Content", "Paks", "pakchunk0-WinGDK.pak"), "game");
+
+            if (mods) {
+                Put(Path.Combine(bin, "dwmapi.dll"), "proxy");
+                Put(Path.Combine(bin, "ue4ss", "UE4SS.dll"), "ue4ss");
+                Put(Path.Combine(bin, "ue4ss", "Mods", "Mjolnir", "main.lua"), "lua");
+
+                for (int i = 0; i < paks; ++i) {
+                    Put(Path.Combine(content, "Meteorite", "Content", "Paks", $"pakchunk{10000 + i}-MJOLNIRHUB-runtime-{i}_P.pak"), "pak " + i);
+                }
+            }
+
+            return content;
+        }
+
+        // Every file under a folder with its text, to compare a copy before and after.
+        static string Snapshot(string folder) => string.Join("\n", Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(folder, f) + "=" + File.ReadAllText(f)).OrderBy(line => line, StringComparer.Ordinal));
+
+        static string[] AsideFolders(string content) => Directory.GetDirectories(Path.GetFullPath(Path.Combine(content, "..", "..")), "HaloCEVR*");
+
+        static void OtherModsAside(string root) {
+            const string bin = @"Meteorite\Binaries\WinGDK\", paks = @"Meteorite\Content\Paks\";
+            var said = new List<string>();
+
+            (string Content, string Data, ModsAside Aside) Make(string name, bool mods = true) {
+                var data = Path.Combine(root, name, "launcher");
+                Directory.CreateDirectory(data);
+                return (StoreCopy(Path.Combine(root, name), mods), data, new ModsAside(data, said.Add));
+            }
+
+            // Nothing to do: nothing is found, moved, written or said.
+            var (content, data, aside) = Make("none", false);
+            var before = Snapshot(content);
+            Check(ModsAside.Find(content).Count == 0 && aside.SetAside(content) == 0 && !aside.Pending && aside.Where == null && aside.Restore());
+            Check(Snapshot(content) == before && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0 && said.Count == 0);
+            Check(ModsAside.Find(Path.Combine(root, "no such copy")).Count == 0);
+
+            // Detection: the loader, the ue4ss folder and MJOLNIR's paks, and none of the game's own files.
+            (content, data, aside) = Make("whole");
+            var found = ModsAside.Find(content);
+            Check(found.Count == 42 && found[0] == bin + "dwmapi.dll" && found[1] == bin + "ue4ss" && found.Skip(2).All(f => f.StartsWith(paks) && f.Contains("MJOLNIR")));
+            Check(ModsAside.NameOf(found) == "MJOLNIR" && ModsAside.NameOf(found.Take(2)) == ModsAside.OtherMod);
+
+            // Out: the game as it was installed, and everything in one folder beside the game's own. Back: as before.
+            before = Snapshot(content);
+            Check(aside.SetAside(content) == 42 && aside.Pending && ModsAside.Find(content).Count == 0);
+            Check(Snapshot(content) == Snapshot(StoreCopy(Path.Combine(root, "plain"), false)) && AsideFolders(content).Length == 1);
+            Check(aside.Where is { Name: "MJOLNIR" } where && where.Content == content && where.Aside == AsideFolders(content)[0] && !SafePath.IsInside(where.Aside, Path.GetDirectoryName(content)!));
+            Check(aside.Restore() && Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0);
+            Check(aside.Restore() && Snapshot(content) == before); // twice does nothing
+
+            // The launcher ended while they were out: the next one reads the ledger and puts them back.
+            aside.SetAside(content);
+            Check(new ModsAside(data, said.Add) is { Pending: true } next && next.Restore() && !next.Pending && Snapshot(content) == before);
+
+            // Cut short halfway through moving them out: only some are out.
+            aside.SetAside(content);
+            var half = aside.Where!.Value.Aside;
+            Directory.Move(Path.Combine(half, bin, "ue4ss"), Path.Combine(content, bin, "ue4ss"));
+            File.Move(Path.Combine(half, found[5]), Path.Combine(content, found[5]));
+            Check(new ModsAside(data, said.Add).Restore() && Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0);
+
+            // Setting aside again with a ledger left over puts the old ones back first: nothing is lost.
+            aside.SetAside(content);
+            Put(Path.Combine(content, paks, "pakchunk1-MJOLNIR-new.pak"), "new");
+            Check(aside.SetAside(content) == 43 && AsideFolders(content).Length == 1 && aside.Restore() && Snapshot(content).Contains("MJOLNIR-new.pak=new"));
+
+            // The other mod's launcher installed some again meanwhile: those stay, ours stay aside, and the log says where.
+            (content, data, aside) = Make("again");
+            aside.SetAside(content);
+            Put(Path.Combine(content, bin, "dwmapi.dll"), "newer proxy");
+            Put(Path.Combine(content, bin, "ue4ss", "UE4SS.dll"), "newer ue4ss");
+            Put(Path.Combine(content, found[2]), "newer pak");
+            said.Clear();
+            Check(aside.Restore() && !aside.Pending && AsideFolders(content).Length == 1);
+            var kept = AsideFolders(content)[0];
+            Check(File.ReadAllText(Path.Combine(content, bin, "dwmapi.dll")) == "newer proxy" && File.ReadAllText(Path.Combine(content, bin, "ue4ss", "UE4SS.dll")) == "newer ue4ss" &&
+                  File.ReadAllText(Path.Combine(content, found[2])) == "newer pak" && File.Exists(Path.Combine(content, found[3])));
+            Check(File.ReadAllText(Path.Combine(kept, bin, "dwmapi.dll")) == "proxy" && File.ReadAllText(Path.Combine(kept, bin, "ue4ss", "UE4SS.dll")) == "ue4ss" &&
+                  Directory.GetFiles(kept, "*", SearchOption.AllDirectories).Length == 4);
+            Check(said.Any(line => line.StartsWith("3 were in the game's folder again") && line.Contains(kept)), string.Join(" | ", said));
+            before = Snapshot(content);
+            Check(aside.Restore() && Snapshot(content) == before);
+
+            // One file will not move out: those that did are put back, and the player is told in plain words.
+            (content, data, aside) = Make("part");
+            before = Snapshot(content);
+
+            using (new FileStream(Path.Combine(content, found[20]), FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                var why = Fails(() => { aside.SetAside(content); });
+                Check(why != null && why.Contains("could not move MJOLNIR out of the game's folder") && why.Contains("press Launch again") && !why.Contains("still out"), why ?? "");
+                Check(ModsAside.Find(content).Count == 42 && !aside.Pending && AsideFolders(content).Length == 0);
+            }
+
+            Check(Snapshot(content) == before);
+
+            // A file in use on the way back: the ledger stays, and the next try finishes.
+            aside.SetAside(content);
+            Check(aside.StillAside().Contains(AsideFolders(content)[0]));
+
+            using (new FileStream(Path.Combine(aside.Where!.Value.Aside, found[20]), FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                Check(!aside.Restore() && aside.Pending && ModsAside.Find(content).Count == 41);
+            }
+
+            Check(aside.Restore() && !aside.Pending && Snapshot(content) == before && AsideFolders(content).Length == 0);
+
+            // No ledger, no move.
+            var noData = new ModsAside(Path.Combine(root, "part", "no such folder"), said.Add);
+            Check(Fails(() => { noData.SetAside(content); }) != null && Snapshot(content) == before && AsideFolders(content).Length == 0);
+
+            // The game was uninstalled meanwhile: the files stay where they are, and nothing is pending any more.
+            aside.SetAside(content);
+            Directory.Move(content, content + "-gone");
+            Check(aside.Restore() && !aside.Pending && Directory.GetFiles(AsideFolders(content)[0], "*", SearchOption.AllDirectories).Length == 43);
+
+            // A ledger that is damaged, or names anything but these files, moves nothing.
+            (content, data, aside) = Make("damaged");
+            before = Snapshot(content);
+            var ledger = Path.Combine(data, "HaloCEVRLauncher.set-aside.json");
+            var elsewhere = Path.Combine(root, "damaged", "elsewhere");
+            Put(Path.Combine(elsewhere, "evil.dll"), "evil");
+
+            foreach (var text in new[] { "{", "null", "{\"Content\":null}", System.Text.Json.JsonSerializer.Serialize(new { Content = content, Aside = elsewhere, Items = new[] { "evil.dll" } }),
+                                         System.Text.Json.JsonSerializer.Serialize(new { Content = content, Aside = elsewhere, Items = new[] { paks + @"..\MJOLNIR.pak" } }) }) {
+                File.WriteAllText(ledger, text);
+                Check(aside.Restore() && !aside.Pending && Snapshot(content) == before && File.Exists(Path.Combine(elsewhere, "evil.dll")), text);
+            }
+
+            // Windows' package folder: a junction to a junction to the game's folder.
+            var links = new[] { Path.Combine(root, "link2"), Path.Combine(root, "link1") };
+
+            foreach (var (link, target) in new[] { (links[0], content), (links[1], links[0]) }) {
+                using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+                mklink.WaitForExit();
+            }
+
+            Check(ModsAside.RealContent(links[1]) == content && ModsAside.RealContent(content) == content, ModsAside.RealContent(links[1]));
+
+            foreach (var link in links) {
+                Directory.Delete(link); // the junction only
+            }
+
+            Check(Snapshot(content) == before);
+        }
+
         static void Clocks() {
             Check(Clock.Show(TimeSpan.Zero) == "0:00" && Clock.Show(TimeSpan.FromSeconds(83.9)) == "1:23" && Clock.Show(TimeSpan.FromSeconds(-3)) == "0:00");
             Check(Clock.Elapsed(TimeSpan.FromSeconds(83)) == " (1:23)" && Clock.Elapsed(TimeSpan.FromSeconds(83), TimeSpan.FromMinutes(4)) == " (1:23 of 4:00)");
@@ -950,7 +1102,7 @@ namespace HaloCEVR {
                 BigButton();
                 ReportCleanUp();
 
-                foreach (var test in new Action<string>[] { Games, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config, VrStart, Reports, ReportsSurviveInstalls }) {
+                foreach (var test in new Action<string>[] { Games, OtherModsAside, Profiles, Packages, DownloadsAreChecked, Unpacking, Updates, UpdatesWithoutALauncher, SwapFailures, Config, VrStart, Reports, ReportsSurviveInstalls }) {
                     var folder = Path.Combine(root, test.Method.Name);
                     Directory.CreateDirectory(folder);
                     test(folder);
