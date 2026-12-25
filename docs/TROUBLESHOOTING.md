@@ -126,6 +126,13 @@ the first game closing by itself, is part of the first start. VR comes on about 
 second start is up: stay at the title screen or main menu until then. Offline play does not need to
 be switched on. If the first game does not close by itself, the launcher asks you to close its window.
 
+**The launcher says it is moving MJOLNIR aside, or MJOLNIR's files are missing from the Xbox app's copy.**
+The first of those two starts runs the anti-cheat, and the game must not have another mod's files in it
+then. So the launcher moves them to a folder named `HaloCEVR - mods set aside` and the date, beside the
+game's folder, and puts them back before the second start. If it was cut short, open the launcher again
+with the game closed: it puts them back. If you installed MJOLNIR again in the meantime, the new files
+stay in the game and the old ones stay in that folder, which you can then delete.
+
 **The Xbox app's copy does not start from the launcher.**
 Don't start it from the Xbox app or the Start menu and then press **Enter VR**: started that way it
 runs Easy Anti-Cheat, and the mod must never be put into it. The Xbox app's copy needs the Xbox app

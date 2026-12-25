@@ -271,9 +271,8 @@ or changes the other.
 2. Start the game with **our** launcher, as always. MJOLNIR comes up by itself.
 3. Host or join a match from MJOLNIR's lobby.
 
-**On the Xbox app / Game Pass copy, don't press Launch in our launcher while MJOLNIR is installed:** start the
-game from MJOLNIR's launcher and press **Enter VR** in ours. See
-[the steps](docs/PLAYING_ONLINE.md#mjolnir-core-with-the-xbox-app--game-pass-copy).
+**On the Xbox app / Game Pass copy too, start the game from our launcher, not from MJOLNIR's.** It needs a
+launcher newer than v0.97.0. See [the steps](docs/PLAYING_ONLINE.md#mjolnir-core-with-the-xbox-app--game-pass-copy).
 
 Hold left Y with your left hand near your head for the scoreboard, and press left X there to talk. More
 in [Playing Online](docs/PLAYING_ONLINE.md#multiplayer-matches-with-mjolnir-core). Please report VR problems in
@@ -802,7 +801,8 @@ on Steam or the Microsoft Store / Game Pass.
 - **MJOLNIR Core:** the first campaign level loaded after a MJOLNIR match can put you in the wrong
   place; load it again. If MJOLNIR offers an update at the main menu, its **Update and restart**
   starts the game again without VR: choose not now, update from MJOLNIR's own launcher, then press
-  Launch in ours. The Microsoft Store / Game Pass copy has not been tried with MJOLNIR.
+  Launch in ours. The Microsoft Store / Game Pass copy starts with MJOLNIR, but no match has been
+  tried in VR on it yet.
 - **Fades to black** can show faint lines at the edges of the game's 2D picture while you
   turn your head.
 - **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
