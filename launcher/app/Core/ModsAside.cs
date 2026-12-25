@@ -28,6 +28,7 @@ namespace HaloCEVR {
         readonly Action<string> m_log;
         readonly object m_lock = new();
         string m_said = "";
+        string? m_note;
 
         public ModsAside(string launcherFolder, Action<string> log) => (m_file, m_log) = (Path.Combine(launcherFolder, "HaloCEVRLauncher.set-aside.json"), log);
 
@@ -41,6 +42,15 @@ namespace HaloCEVR {
                 lock (m_lock) {
                     return Read(out _) is { } ledger ? (ledger.Content, ledger.Aside, NameOf(ledger.Items), File.GetLastWriteTime(m_file)) : null;
                 }
+            }
+        }
+
+        // What the player has to know about files that stayed out for good, with the folder they are in. Once; null when nothing.
+        public string? TakeNote() {
+            lock (m_lock) {
+                var note = m_note;
+                m_note = null;
+                return note;
             }
         }
 
@@ -68,9 +78,26 @@ namespace HaloCEVR {
         // What the player calls these files.
         public static string NameOf(IEnumerable<string> items) => items.Any(item => item.Contains(Mjolnir, StringComparison.OrdinalIgnoreCase)) ? Mjolnir : OtherMod;
 
+        // UE4SS's loader. The game starts UE4SS when it is there, so it must never be there without the rest.
+        static bool IsLoader(string item) => string.Equals(item, Proxy, StringComparison.OrdinalIgnoreCase);
+
+        // A ue4ss folder in the game without UE4SS.dll is no install, only a setting or a log that something wrote there
+        // while the real folder was out.
+        static bool IsLeftover(string item, string inGame) =>
+            string.Equals(item, Ue4ss, StringComparison.OrdinalIgnoreCase) && Directory.Exists(inGame) && !File.Exists(Path.Combine(inGame, "UE4SS.dll"));
+
+        // Such a folder makes way for the real one. It is kept, beside the set-aside folder.
+        void MoveLeftover(string inGame, string aside) {
+            var to = Path.Combine(Path.GetDirectoryName(aside)!, "HaloCEVR - leftover ue4ss " + Stamp);
+            Move(inGame, to);
+            m_log("a ue4ss folder without UE4SS.dll was in the way; it is now " + to);
+        }
+
+        static string Stamp => DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+
         // A ledger is a file anyone can edit, so only the paths Find gives are ever moved back.
         static bool IsKnown(string? item) =>
-            string.Equals(item, Proxy, StringComparison.OrdinalIgnoreCase) || string.Equals(item, Ue4ss, StringComparison.OrdinalIgnoreCase) ||
+            item != null && IsLoader(item) || string.Equals(item, Ue4ss, StringComparison.OrdinalIgnoreCase) ||
             item != null && SafePath.Normalise(item) == item && string.Equals(Path.GetDirectoryName(item), Paks, StringComparison.OrdinalIgnoreCase) &&
             Path.GetFileName(item).Contains(Mjolnir, StringComparison.OrdinalIgnoreCase);
 
@@ -102,6 +129,14 @@ namespace HaloCEVR {
                 }
 
                 var name = NameOf(items);
+
+                // The ledger would not be believed with such a name in it, and the files would stay out.
+                if (items.Find(item => !IsKnown(item)) is { } unknown) {
+                    m_log("not a name the ledger can hold: " + unknown);
+                    throw new LauncherException("One of " + name + "'s files has a name the launcher cannot move safely, so nothing was moved and the game was not started. " +
+                        "Rename or remove that file, then press Launch again:\n\n" + Path.GetFileName(unknown));
+                }
+
                 string? unused = null; // the new folder, until the ledger knows about it
 
                 try {
@@ -158,6 +193,7 @@ namespace HaloCEVR {
 
             if (!Directory.Exists(ledger.Content)) {
                 m_log("the game is no longer in " + ledger.Content + "; its mod files stay in " + ledger.Aside);
+                m_note = "The game is no longer in " + ledger.Content + ", so " + NameOf(ledger.Items) + "'s files stay in " + ledger.Aside + ".";
                 return Forget();
             }
 
@@ -165,8 +201,8 @@ namespace HaloCEVR {
             var occupied = new List<string>();
             var failed = new List<(string Item, string Why)>();
 
-            // The loader goes back last, so it is never there without the rest.
-            foreach (var item in ledger.Items.Reverse()) {
+            // The loader goes back last, and not while anything else could not.
+            foreach (var item in ledger.Items.Reverse().OrderBy(IsLoader)) {
                 var from = Path.Combine(ledger.Aside, item);
                 var to = Path.Combine(ledger.Content, item);
 
@@ -174,7 +210,11 @@ namespace HaloCEVR {
                     continue; // never went out, or is back already
                 }
 
-                if (Exists(to)) {
+                if (IsLoader(item) && failed.Count > 0) {
+                    break;
+                }
+
+                if (Exists(to) && !IsLeftover(item, to)) {
                     occupied.Add(item);
                     continue;
                 }
@@ -182,6 +222,10 @@ namespace HaloCEVR {
                 // An antivirus or the search indexer can hold a file for a moment.
                 for (int attempt = 0; ; ++attempt) {
                     try {
+                        if (Exists(to)) {
+                            MoveLeftover(to, ledger.Aside);
+                        }
+
                         Move(from, to);
                         ++moved;
                         break;
@@ -207,6 +251,8 @@ namespace HaloCEVR {
 
             if (occupied.Count > 0) {
                 m_log($"{occupied.Count} were in the game's folder again already, for example {occupied[0]}: those stay, and the ones set aside stay in {ledger.Aside}");
+                var name = NameOf(ledger.Items);
+                m_note = $"Files of {name} were installed again while the launcher had them out of the game's folder. The new ones stay in the game. The older ones are in {ledger.Aside}. If {name} works, you can delete that folder.";
             }
 
             RemoveEmpty(ledger.Aside);
@@ -280,7 +326,7 @@ namespace HaloCEVR {
         // A new folder on the game's drive, outside the game's own: beside it (in XboxGames), else at the top of the drive.
         static string NewFolder(string content) {
             var game = string.Equals(Path.GetFileName(content), "Content", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(content) : content;
-            var name = "HaloCEVR - mods set aside " + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+            var name = "HaloCEVR - mods set aside " + Stamp;
             var top = Path.Combine(Path.GetPathRoot(content)!, name);
 
             if (Path.GetDirectoryName(game) is string beside) {

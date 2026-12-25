@@ -900,8 +900,35 @@ namespace HaloCEVR {
             Check(File.ReadAllText(Path.Combine(kept, bin, "dwmapi.dll")) == "proxy" && File.ReadAllText(Path.Combine(kept, bin, "ue4ss", "UE4SS.dll")) == "ue4ss" &&
                   Directory.GetFiles(kept, "*", SearchOption.AllDirectories).Length == 4);
             Check(said.Any(line => line.StartsWith("3 were in the game's folder again") && line.Contains(kept)), string.Join(" | ", said));
+            Check(aside.TakeNote() is { } note && note.Contains("MJOLNIR") && note.Contains(kept) && aside.TakeNote() == null); // the player is told where, once
             before = Snapshot(content);
             Check(aside.Restore() && Snapshot(content) == before);
+
+            // A ue4ss folder with no UE4SS.dll in it is not an install: it makes way for the real one, and is kept.
+            (content, data, aside) = Make("leftover");
+            before = Snapshot(content);
+            aside.SetAside(content);
+            Put(Path.Combine(content, bin, "ue4ss", "UE4SS.log"), "a line");
+            Check(aside.Restore() && !aside.Pending && Snapshot(content) == before && aside.TakeNote() == null);
+            Check(AsideFolders(content).Length == 1 && Snapshot(AsideFolders(content)[0]) == "UE4SS.log=a line", string.Join(" | ", AsideFolders(content)));
+
+            // While the real one is still held, neither is lost, and the loader stays out.
+            aside.SetAside(content);
+            Put(Path.Combine(content, bin, "ue4ss", "UE4SS.log"), "another line");
+
+            using (new FileStream(Path.Combine(aside.Where!.Value.Aside, bin, "ue4ss", "UE4SS.dll"), FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                Check(!aside.Restore() && aside.Pending && !File.Exists(Path.Combine(content, bin, "dwmapi.dll")));
+            }
+
+            Check(aside.Restore() && Snapshot(content) == before && AsideFolders(content).Length == 2 && AsideFolders(content).Any(f => Snapshot(f) == "UE4SS.log=another line"));
+
+            // A name the ledger would not be believed with: refused before anything moves.
+            (content, data, aside) = Make("long");
+            Put(Path.Combine(content, paks, "pakchunk1-MJOLNIR-" + new string('x', 180) + ".pak"), "long");
+            before = Snapshot(content);
+            var refused = Fails(() => { aside.SetAside(content); });
+            Check(refused != null && refused.Contains("nothing was moved") && refused.Contains("pakchunk1-MJOLNIR-xxx"), refused ?? "");
+            Check(Snapshot(content) == before && !aside.Pending && AsideFolders(content).Length == 0 && Directory.GetFiles(data).Length == 0);
 
             // One file will not move out: those that did are put back, and the player is told in plain words.
             (content, data, aside) = Make("part");
@@ -920,7 +947,8 @@ namespace HaloCEVR {
             Check(aside.StillAside().Contains(AsideFolders(content)[0]));
 
             using (new FileStream(Path.Combine(aside.Where!.Value.Aside, found[20]), FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                Check(!aside.Restore() && aside.Pending && ModsAside.Find(content).Count == 41);
+                // The loader waits with it: UE4SS never comes up without the rest.
+                Check(!aside.Restore() && aside.Pending && ModsAside.Find(content).Count == 40 && !File.Exists(Path.Combine(content, bin, "dwmapi.dll")));
             }
 
             Check(aside.Restore() && !aside.Pending && Snapshot(content) == before && AsideFolders(content).Length == 0);
@@ -933,6 +961,7 @@ namespace HaloCEVR {
             aside.SetAside(content);
             Directory.Move(content, content + "-gone");
             Check(aside.Restore() && !aside.Pending && Directory.GetFiles(AsideFolders(content)[0], "*", SearchOption.AllDirectories).Length == 43);
+            Check(aside.TakeNote()?.Contains(AsideFolders(content)[0]) == true);
 
             // A ledger that is damaged, or names anything but these files, moves nothing.
             (content, data, aside) = Make("damaged");

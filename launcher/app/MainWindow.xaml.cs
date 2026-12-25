@@ -680,7 +680,7 @@ namespace HaloCEVR {
                 return null;
             }
 
-            return await Task.Run(() => {
+            var stuck = await Task.Run(() => {
                 if (aside.Where is { } where && !Game.ModsMayGoBack(where.Content)) {
                     return "The game or its anti-cheat window is still open, and " + where.Name + "'s files can only go back in the game's folder once it is gone. Close it, then press Launch again. " +
                            "If you see no window, end start_protected_game.exe in Task Manager.";
@@ -688,6 +688,18 @@ namespace HaloCEVR {
 
                 return aside.Restore() ? null : aside.StillAside();
             });
+
+            KeepNote();
+            return stuck;
+        }
+
+        string m_asideNote = ""; // files that stay out for good, and where: shown under the game from then on
+
+        void KeepNote() {
+            if (m_aside?.TakeNote() is string note) {
+                m_asideNote = note;
+                GameNote(null);
+            }
         }
 
         // Closes the game and the anti-cheat starter of the start the files were moved out for, and of no other. Never with
@@ -737,6 +749,8 @@ namespace HaloCEVR {
             }
         }
 
+        const string AsideForGood = "Some mod files stay out of the game's folder";
+
         bool m_leaving, m_mayClose; // the window waits for the files to go back; it has waited
 
         // The launcher is being closed with the files out. `ours`: during its own step 1, so what that started is closed.
@@ -754,6 +768,8 @@ namespace HaloCEVR {
                 if (await PutModsBack() is not null) {
                     PromptDialog.Show(this, "Some mod files are still set aside",
                         "The game is still open, or something else is using its folder, so " + name + "'s files could not go back in yet. Close the game, then open this launcher again: it puts them back as it starts.");
+                } else if (m_asideNote.Length > 0) {
+                    PromptDialog.Show(this, AsideForGood, m_asideNote);
                 }
             } finally {
                 m_mayClose = true;
@@ -1263,6 +1279,7 @@ namespace HaloCEVR {
         void GameNote(string? text) {
             text ??= Chosen == null ? "No installation found." :
                      Chosen.Route == Route.Direct ? "Neither Steam nor the Xbox app lists this copy, so its own program is started. Only copies from Steam and the Xbox app are tested and supported." : "";
+            text = string.Join("\n", new[] { text, m_asideNote }.Where(part => part.Length > 0));
             m_gameNote.Text = text;
             m_gameNote.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -1837,6 +1854,8 @@ namespace HaloCEVR {
 
                         return;
                     }
+                } else if (m_aside.TakeNote() is string note && !m_sessionEnding) {
+                    PromptDialog.Show(this, AsideForGood, note);
                 }
             }
 
