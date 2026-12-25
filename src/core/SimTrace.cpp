@@ -373,6 +373,17 @@ void say_answering(SimRay who, float range_cm, const char* how) {
 
 } // namespace
 
+bool sim_modded_game() {
+    static bool s_modded = false;
+    static uint64_t s_checked_at = 0;
+    if (s_modded) return true;
+    const uint64_t now = GetTickCount64();
+    if (s_checked_at != 0 && now - s_checked_at <= 2000) return false;
+    s_checked_at = now;
+    s_modded = mod_loader_present() || mjolnir_loaded();
+    return s_modded;
+}
+
 bool sim_walls_alone() {
 #if HALO_VR_DEV
     if (g_cfg.aim_sim_walls == 2) return true;

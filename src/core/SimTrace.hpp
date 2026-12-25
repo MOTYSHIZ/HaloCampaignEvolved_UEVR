@@ -47,6 +47,10 @@ WallAnswer sim_wall_range(SimRay who, const Vec3& o, const Vec3& dir, float len,
 // everywhere and always, for a test.
 bool sim_walls_alone();
 
+// GAME THREAD. Can somebody's own map be loaded at all: is a mod loader, or MJOLNIR, in this game? Looked up every 2 s
+// until it is, then a plain yes.
+bool sim_modded_game();
+
 // SIM THREAD ONLY, after the unit publish. Answers each published ray once, one per call.
 void sim_trace_run();
 
