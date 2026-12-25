@@ -31,16 +31,12 @@ every launch, including ones where the plugin loads perfectly. It is not evidenc
 **I'm installing a new release over an older one.**
 
 The launcher does this for you: its **Install update**, and the first Launch of a new launcher, rename
-the old profile folder and install the new release fresh. By hand, don't install over the top — delete `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\` first, then install the new release as if
-it were your first time. Installing over the top only adds and overwrites files, so anything an
+the old profile folder and install the new release fresh. Installing over the top only adds and overwrites files, so anything an
 earlier version left behind stays and keeps applying, and that mixed folder is not what any release
 was tested as. If the mod behaves oddly right after an update, this is the first thing to rule out.
 
-The launcher's tick box *Keep my settings and calibration* carries your own files across; by hand,
-you can copy `halo_vr_user.cfg` (your settings) and your calibration files — `halo_vr_calib.cfg`,
-`halo_vr_weapons.cfg`, `halo_vr_handposes.json`, `halo_vr_reloads.json` (how each weapon reloads by
-hand), `halo_vr_restposes.txt`, `halo_vr_vehcams.json` if you edited your vehicle
-cameras, and the `data\Controls Presets` folder if you saved presets — out first and put them back afterwards, but that is
+The launcher's tick box *Keep my settings and calibration* carries your own files across
+(`halo_vr_user.cfg`, your calibration files and your saved controls presets), but that is
 a convenience and not a guarantee: settings change between releases, and an old value can behave
 differently on a new build. If anything feels wrong after restoring them, delete them and use the
 shipped defaults.
@@ -178,8 +174,7 @@ It switches seat now, because left X steps the camera's tethering mode. The righ
 ## Injection
 
 **The game hangs when I inject.**
-With the launcher, see [the game hangs while it starts](#the-launcher). Injecting by hand, inject at
-the **main menu**, never mid-mission. If it hung, kill the game and start over.
+See [the game hangs while it starts](#the-launcher).
 
 **Injection failed even though I did it at the main menu.**
 It happens, and it is intermittent rather than a setup problem. Two shapes:
@@ -188,7 +183,7 @@ It happens, and it is intermittent rather than a setup problem. Two shapes:
 - it comes up **rendering only one eye**.
 
 Same remedy for both: close the game (the launcher's **Quit game**, or Task Manager) and launch
-again; by hand, relaunch and inject again at the main menu. A retry normally works, and nothing needs
+again. A retry normally works, and nothing needs
 reconfiguring in between.
 
 If one eye keeps coming up black, check that UEVR's own **Native Stereo Fix** is off (UEVR's
@@ -207,6 +202,24 @@ stereo is already running. Its signature in `log.txt` is `Hooked DirectX 12` fol
 
 If you can reproduce either reliably — especially a sequence that triggers it every time — that is
 worth reporting upstream to UEVR rather than here.
+
+**On an AMD Radeon card, the game crashes or freezes the moment the headset picture starts.**
+The game's crash reporter says `Interfaces.CopyCommandList->Close() failed` with `E_INVALIDARG`, or
+the game stops responding at its main menu as soon as VR starts, every time. We have one report of
+this so far, on an RX 9070 XT. The likely cause is the game's own **FSR** upscaler, which is the
+game's usual choice on AMD cards, running with two eyes. **This is not confirmed yet**: we test on
+NVIDIA cards, where the game uses DLSS, so we have never seen FSR run in VR. Things to try, in order:
+
+1. **Set the game's upscaler to TSR.** Start the game from Steam without the launcher, so it runs
+   flat. Under Settings > Graphics, set **Upscaler** to **TSR** (Unreal's own upscaler), then quit and
+   launch through the launcher again. Or edit the setting by hand: open
+   `%LOCALAPPDATA%\Meteorite\Saved\Config`, then the folder named with a long number, and in
+   `HaloLocalGameUserSettings.ini` change the line **Upscaler=FSR** to **Upscaler=TSR**.
+2. If it still crashes, turn off AMD Software's FSR 4 upgrade (override) for Halo: Campaign Evolved.
+3. If it still crashes, go back to the AMD driver you had before.
+
+Whatever the result, please send a report from the launcher's **Report a Problem** tab, saying what
+you tried. It is what will confirm or rule out this cause.
 
 **The game injects, but nothing shows in the headset (most often on the Microsoft Store / Game Pass version).**
 UEVR asks Windows' default OpenXR runtime for your headset. If that default is not the app you play

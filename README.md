@@ -326,11 +326,9 @@ launcher says VR did not start because no headset was found, see
 Frame zoom (you get the older lens on the gun), the crisp reticule, the waypoint markers and the
 text notes all need OpenXR, and your controller buttons come through mapped wrong, so the control
 layout below won't match what your controllers do. The mod says so: a panel under UEVR's screen at
-the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. Two ways you end up on OpenVR, both
-when installing by hand: you installed an earlier build, or your UEVR frontend has a runtime selected
-from another game.
+the main menu, and an `OPENVR IS NOT SUPPORTED` line in `log.txt`. The usual cause is an older install, or a UEVR frontend with a runtime selected from another game.
 
-To fix it, use the launcher, or pick **OpenXR** in the UEVR frontend before injecting, or set this in
+To fix it, use this release's launcher, or set this in
 `%APPDATA%\UnrealVRMod\HaloCampaignEvolved\config.txt`:
 
 ```
@@ -775,8 +773,7 @@ on Steam or the Microsoft Store / Game Pass.
   controls back, and please tell us.
 - **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
   **only one eye** once a mission is entered. **[Our UEVR build](#our-uevr-build-recommended), which
-  the launcher uses, addresses the hang**, so if you inject stock UEVR by hand, switching to it is the
-  first thing to try. Otherwise quit the game (the launcher's **Quit game**, or Task Manager) and
+  the launcher uses, addresses the hang.** If it still happens, quit the game (the launcher's **Quit game**, or Task Manager) and
   launch again — it's intermittent, and a retry normally works. If it keeps happening, tick **Wait
   for the main menu before entering VR**. As far as we
   can tell this is a UEVR issue rather than a mod bug: the hang has been observed with the plugin
