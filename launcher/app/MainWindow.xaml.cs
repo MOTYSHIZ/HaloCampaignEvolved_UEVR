@@ -69,6 +69,8 @@ namespace HaloCEVR {
             FindGames(m_settings.Game);
             m_aside = new ModsAside(Folder, m_log.Write);
             Application.Current.SessionEnding += (_, _) => m_sessionEnding = true;
+            var copies = m_games.Where(game => game.Route == Route.Store).Select(game => game.Folder).ToArray();
+            await Task.Run(() => m_aside.LookFor(copies.Select(ModsAside.RealContent)));
 
             if (m_aside.Where is { } left) {
                 Say("Putting " + left.Name + " back in the game's folder...");
@@ -526,6 +528,8 @@ namespace HaloCEVR {
         async Task<int?> LaunchStore(GameInstall game, CancellationToken cancel) {
             // Files an earlier run left out go back before anything starts. While that run's first start may still come up
             // they stay out, which is what the first start needs anyway.
+            await Task.Run(() => m_aside!.LookFor(new[] { ModsAside.RealContent(game.Folder) }), cancel);
+
             if (m_aside!.Pending) {
                 Say("Putting " + SetAsideName + " back in the game's folder...");
 
@@ -706,6 +710,7 @@ namespace HaloCEVR {
             ModsAside.Back.GameUp => "The game or its anti-cheat window is still open, and " + SetAsideName + "'s files can only go back in the game's folder once it is gone. Close it, then press Launch again. " +
                                      "If you see no window, end start_protected_game.exe in Task Manager.",
             ModsAside.Back.StartComing => "Windows may still be bringing up the first start of the game, so " + SetAsideName + "'s files stay out of the game's folder for now. The launcher puts them back by itself in a few minutes.",
+            ModsAside.Back.InUse => ModsAside.OtherLauncher,
             _ => m_aside!.StillAside(),
         };
 

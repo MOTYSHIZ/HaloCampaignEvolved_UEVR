@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -12,7 +13,8 @@ namespace HaloCEVR {
     // step 1 runs the game with its anti-cheat. This moves them out before step 1 and back after it. Files are only
     // renamed, on the same drive: never copied, never deleted, never put over another file. A ledger beside the launcher
     // says what is out, written before the first move, so whatever interrupts a run, the next one can put everything back.
-    // It also keeps the normal start they are out for, because they may not go back while that one can still come up.
+    // The set-aside folder holds a copy of it, for a launcher that was unzipped somewhere else since. It also keeps the
+    // normal start they are out for, because they may not go back while that one can still come up.
     sealed class ModsAside {
         const string Bin = @"Meteorite\Binaries\WinGDK";
         const string Paks = @"Meteorite\Content\Paks";
@@ -20,13 +22,17 @@ namespace HaloCEVR {
         const string Ue4ss = Bin + @"\ue4ss";
         const string Mjolnir = "MJOLNIR";
         public const string OtherMod = "your other mod";
+        const string LedgerName = "HaloCEVRLauncher.set-aside.json";
+        const string FolderName = "HaloCEVR - mods set aside "; // then the time
 
         // Content: the game's folder, the one with Meteorite in it. Aside: where its files are. Items: paths relative to both.
         // Out: when the first of them went out, in UTC. Start: the normal start that may still come up, if one may.
-        sealed record Ledger(string Content, string Aside, string[] Items, DateTime? Out, NormalStart? Start);
+        // Launcher, LauncherStarted: the process that wrote it, by its id and when it started (UTC).
+        sealed record Ledger(string Content, string Aside, string[] Items, DateTime? Out, NormalStart? Start, int Launcher, DateTime? LauncherStarted);
 
-        // What came of trying to put the files back. StartComing and GameUp: not yet. Stuck: something holds a file.
-        public enum Back { Done, StartComing, GameUp, Stuck }
+        // What came of trying to put the files back. StartComing and GameUp: not yet. InUse: another launcher that is running
+        // has them out. Stuck: something holds a file.
+        public enum Back { Done, StartComing, GameUp, InUse, Stuck }
 
         readonly string m_file;
         readonly Action<string> m_log;
@@ -34,13 +40,16 @@ namespace HaloCEVR {
         readonly Func<string, bool> m_running;
         readonly Func<string, DateTime, bool> m_up;
         NormalStart? m_start;
+        DateTime m_startKept; // From, as the ledger has it
+        string[] m_contents = Array.Empty<string>(); // the copies to look for set-aside folders beside
+        readonly HashSet<string> m_adopted = new(StringComparer.OrdinalIgnoreCase);
         string m_said = "";
         string? m_note;
 
         // `running`: whether the game or its anti-cheat starter in this folder runs. `up`: whether anything of a normal start
         // of it, asked for at this time (UTC), does. The tests bring their own.
         public ModsAside(string launcherFolder, Action<string> log, Func<string, bool>? running = null, Func<string, DateTime, bool>? up = null) {
-            (m_file, m_log) = (Path.Combine(launcherFolder, "HaloCEVRLauncher.set-aside.json"), log);
+            (m_file, m_log) = (Path.Combine(launcherFolder, LedgerName), log);
             m_running = running ?? (content => !Game.ModsMayGoBack(content));
             m_up = up ?? ((content, asked) => Game.NormalStart(content, asked.ToLocalTime()).Count > 0);
             m_start = Read(out _)?.Start;
@@ -89,13 +98,11 @@ namespace HaloCEVR {
             }
         }
 
-        DateTime m_startKept;
-
         // A ledger that cannot be written now still holds the start as it was, which only keeps the files out longer.
         void KeepStart() {
             m_startKept = m_start?.From ?? default;
 
-            if (Read(out _) is { } ledger && ledger.Start != m_start) {
+            if (Read(out _) is { } ledger && ledger.Start != m_start && !InUse(ledger)) {
                 try {
                     Write(ledger with { Start = m_start });
                 } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
@@ -103,6 +110,69 @@ namespace HaloCEVR {
                 }
             }
         }
+
+        // Takes over what an earlier launcher left out of these copies (their real folders), whichever folder it ran from. The
+        // ledger beside this launcher comes first; without one, the set-aside folders beside the game are looked through.
+        public void LookFor(IEnumerable<string> contents) {
+            lock (m_lock) {
+                m_contents = contents.ToArray();
+
+                if (Read(out bool unreadable) is not { } ledger) {
+                    if (!unreadable) {
+                        Adopt();
+                    }
+                } else if (!InUse(ledger)) {
+                    try {
+                        Write(ledger); // now this launcher's
+                    } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                        SayOnce("the set-aside ledger could not be updated: " + ex.Message);
+                    }
+                }
+            }
+        }
+
+        // Makes the ledger of one set-aside folder this launcher's own. False when there is none to take over. It is believed
+        // only about the folder it is in and the copy beside it, and each folder is taken over once.
+        bool Adopt() {
+            if (Pending) {
+                return false;
+            }
+
+            foreach (var (content, folder) in m_contents.SelectMany(content => AsideFolders(content).Select(folder => (content, folder)))) {
+                var file = Path.Combine(folder, LedgerName);
+
+                if (m_adopted.Contains(folder) || !File.Exists(file)) {
+                    continue;
+                }
+
+                try {
+                    if (Parse(file) is not { } ledger || !Game.SameFolder(ledger.Aside, folder) || !Game.SameFolder(ledger.Content, content)) {
+                        SayOnce("the ledger in " + folder + " is damaged, or not about this folder and this copy of the game, and is not used");
+                    } else if (InUse(ledger)) {
+                        SayOnce("another launcher is using " + folder);
+                    } else {
+                        Write(ledger);
+                        m_adopted.Add(folder);
+                        m_log("an earlier launcher left files in " + folder);
+
+                        if (m_start == null || ledger.Start?.From > m_start.From) {
+                            m_start = ledger.Start;
+                        }
+
+                        KeepStart();
+                        return true;
+                    }
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                    SayOnce("the ledger in " + folder + " could not be taken over: " + ex.Message);
+                }
+            }
+
+            return false;
+        }
+
+        // Whether the launcher that wrote it is another one, and still running.
+        static bool InUse(Ledger ledger) =>
+            ledger.Launcher != Environment.ProcessId && ledger.LauncherStarted is { } started && Game.IsSameProcess(ledger.Launcher, started);
 
         // The game's folder the ledger is about, where its files are, what to call them, and when they were moved out, which
         // is just before the first start they made way for. Null when nothing is pending.
@@ -193,6 +263,10 @@ namespace HaloCEVR {
                 var items = Find(content);
                 var pending = Read(out bool unreadable);
 
+                if (pending != null && InUse(pending) || OtherLauncherUses(content)) {
+                    throw new LauncherException(OtherLauncher);
+                }
+
                 if (pending != null && !Directory.Exists(pending.Aside) && RestoreNow()) {
                     pending = null; // nothing of it is out any more
                 }
@@ -234,7 +308,7 @@ namespace HaloCEVR {
 
                     var start = NormalStart.At(now);
                     var aside = pending?.Aside ?? (unused = NewFolder(content));
-                    var ledger = pending == null ? new Ledger(content, aside, items.ToArray(), now, start)
+                    var ledger = pending == null ? new Ledger(content, aside, items.ToArray(), now, start, 0, null)
                                                  : pending with { Items = pending.Items.Union(items, StringComparer.OrdinalIgnoreCase).ToArray(), Start = start };
                     Write(ledger);
                     m_start = start;
@@ -269,17 +343,50 @@ namespace HaloCEVR {
         // one nothing may be running yet, so the processes alone would say yes too soon. Puts back whatever is out if so.
         public Back PutBack(DateTime now) {
             lock (m_lock) {
-                if (Read(out bool unreadable) is not { } ledger) {
-                    return unreadable ? Back.Stuck : Back.Done;
-                }
+                do {
+                    if (Read(out bool unreadable) is not { } ledger) {
+                        if (unreadable) {
+                            return Back.Stuck;
+                        }
 
-                if (m_start is { } start) {
-                    Look(start.Asked, m_up(ledger.Content, start.Asked));
-                }
+                        continue; // to the next folder an earlier launcher left, if any
+                    }
 
-                return m_running(ledger.Content) ? Back.GameUp : StartMayCome(now) ? Back.StartComing : RestoreNow() ? Back.Done : Back.Stuck;
+                    if (InUse(ledger)) {
+                        return Back.InUse;
+                    }
+
+                    if (m_start is { } start) {
+                        Look(start.Asked, m_up(ledger.Content, start.Asked));
+                    }
+
+                    if (m_running(ledger.Content)) {
+                        return Back.GameUp;
+                    }
+
+                    if (StartMayCome(now)) {
+                        return Back.StartComing;
+                    }
+
+                    if (!RestoreNow()) {
+                        return Back.Stuck;
+                    }
+                } while (Adopt());
+
+                return Back.Done;
             }
         }
+
+        // Two launchers can run at once only for two Windows users.
+        public const string OtherLauncher = "Another HaloCEVR launcher on this PC is starting the Xbox app's copy of the game and has moved another mod's files out of its folder. Close that launcher, then press Launch again.";
+
+        static bool OtherLauncherUses(string content) => AsideFolders(content).Any(folder => {
+            try {
+                return Parse(Path.Combine(folder, LedgerName)) is { } ledger && Game.SameFolder(ledger.Content, content) && InUse(ledger);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return false; // most have no ledger any more
+            }
+        });
 
         // For the player, when not everything could be put back.
         public string StillAside() {
@@ -302,6 +409,7 @@ namespace HaloCEVR {
             if (!Directory.Exists(ledger.Content)) {
                 m_log("the game is no longer in " + ledger.Content + "; its mod files stay in " + ledger.Aside);
                 m_note = "The game is no longer in " + ledger.Content + ", so " + NameOf(ledger.Items) + "'s files stay in " + ledger.Aside + ".";
+                RemoveEmpty(ledger.Aside);
                 return Forget();
             }
 
@@ -393,19 +501,10 @@ namespace HaloCEVR {
             }
 
             try {
-                if (JsonSerializer.Deserialize<Ledger>(File.ReadAllText(m_file)) is { Content: { } content, Aside: { } aside, Items: { } items } ledger &&
-                    Path.IsPathFullyQualified(content) && Path.IsPathFullyQualified(aside) && items.All(IsKnown)) {
-                    if (ledger.Out != null) {
-                        return ledger;
-                    }
-
-                    // From a launcher that did not write the times: it wrote the ledger just before it asked for the start.
-                    var written = File.GetLastWriteTimeUtc(m_file);
-                    return ledger with { Out = written, Start = NormalStart.At(written) };
+                if (Parse(m_file) is { } ledger) {
+                    return ledger;
                 }
 
-                Damaged();
-            } catch (JsonException) {
                 Damaged();
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 SayOnce("the set-aside ledger could not be read: " + ex.Message);
@@ -425,37 +524,92 @@ namespace HaloCEVR {
             }
         }
 
-        // On the disk, whole, before any file moves.
-        void Write(Ledger ledger) {
-            var draft = m_file + ".new";
+        // Null when it is damaged, or says anything a launcher would not have written.
+        static Ledger? Parse(string file) {
+            try {
+                if (JsonSerializer.Deserialize<Ledger>(File.ReadAllText(file)) is { Content: { } content, Aside: { } aside, Items: { } items } ledger &&
+                    Path.IsPathFullyQualified(content) && Path.IsPathFullyQualified(aside) && items.All(IsKnown)) {
+                    if (ledger.Out != null) {
+                        return ledger;
+                    }
 
-            using (var file = File.Create(draft)) {
-                JsonSerializer.Serialize(file, ledger, new JsonSerializerOptions { WriteIndented = true });
-                file.Flush(true);
+                    // From a launcher that did not write the times: it wrote the ledger just before it asked for the start.
+                    var written = File.GetLastWriteTimeUtc(file);
+                    return ledger with { Out = written, Start = NormalStart.At(written) };
+                }
+            } catch (JsonException) {
+                // not a ledger
             }
 
-            File.Move(draft, m_file, true);
+            return null;
         }
 
-        // A new folder on the game's drive, outside the game's own: beside it (in XboxGames), else at the top of the drive.
-        static string NewFolder(string content) {
-            var game = string.Equals(Path.GetFileName(content), "Content", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(content) : content;
-            var name = "HaloCEVR - mods set aside " + Stamp;
-            var top = Path.Combine(Path.GetPathRoot(content)!, name);
+        static readonly DateTime s_started = Process.GetCurrentProcess().StartTime.ToUniversalTime();
 
-            if (Path.GetDirectoryName(game) is string beside) {
+        // On the disk, whole, before any file moves: beside the launcher, and in the set-aside folder.
+        void Write(Ledger ledger) {
+            ledger = ledger with { Launcher = Environment.ProcessId, LauncherStarted = s_started };
+            WriteTo(m_file);
+
+            if (Directory.Exists(ledger.Aside)) {
+                WriteTo(Path.Combine(ledger.Aside, LedgerName));
+            }
+
+            void WriteTo(string path) {
+                using (var file = File.Create(path + ".new")) {
+                    JsonSerializer.Serialize(file, ledger, new JsonSerializerOptions { WriteIndented = true });
+                    file.Flush(true);
+                }
+
+                File.Move(path + ".new", path, true);
+            }
+        }
+
+        // Where a set-aside folder can be: on the game's drive, outside the game's own folder. Beside it (in XboxGames), or
+        // at the top of the drive when that is not ours to write to.
+        static IEnumerable<string> Homes(string content) {
+            var game = string.Equals(Path.GetFileName(content), "Content", StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(content) : content;
+            return new[] { Path.GetDirectoryName(game), Path.GetPathRoot(content) }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
+        }
+
+        static string NewFolder(string content) {
+            var name = FolderName + Stamp;
+
+            foreach (var home in Homes(content).SkipLast(1)) {
                 try {
-                    return Directory.CreateDirectory(Path.Combine(beside, name)).FullName;
+                    return Directory.CreateDirectory(Path.Combine(home, name)).FullName;
                 } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-                    // not ours to write to
+                    // the next one, then
                 }
             }
 
-            return Directory.CreateDirectory(top).FullName;
+            return Directory.CreateDirectory(Path.Combine(Homes(content).Last(), name)).FullName;
         }
 
-        // Removes a set-aside folder and its folders as far as they are empty. A file in one keeps it.
+        static List<string> AsideFolders(string content) {
+            var found = new List<string>();
+
+            foreach (var home in Homes(content)) {
+                try {
+                    found.AddRange(Directory.GetDirectories(home, FolderName + "*"));
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                    // not there, or not ours to look into
+                }
+            }
+
+            return found;
+        }
+
+        // Removes a set-aside folder's ledger, then the folder and its folders as far as they are empty. A file in one keeps it.
         static void RemoveEmpty(string aside) {
+            foreach (var name in new[] { LedgerName, LedgerName + ".new" }) {
+                try {
+                    File.Delete(Path.Combine(aside, name));
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                    // it is found again next time, with nothing left to put back
+                }
+            }
+
             foreach (var folder in new[] { Bin, @"Meteorite\Binaries", Paks, @"Meteorite\Content", "Meteorite", "" }) {
                 try {
                     Directory.Delete(Path.Combine(aside, folder), false);

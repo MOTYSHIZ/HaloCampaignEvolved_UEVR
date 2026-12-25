@@ -342,6 +342,23 @@ namespace HaloCEVR {
             }
         }
 
+        // Whether process `pid` is the one that started then. Windows gives ids out again, so the time has to agree. One that
+        // will not tell it (another user's) counts when it has this program's name.
+        public static bool IsSameProcess(int pid, DateTime startedUtc) {
+            try {
+                using var process = Process.GetProcessById(pid);
+
+                try {
+                    return (process.StartTime.ToUniversalTime() - startedUtc).Duration() < TimeSpan.FromSeconds(2);
+                } catch (Win32Exception) {
+                    using var self = Process.GetCurrentProcess();
+                    return process.ProcessName == self.ProcessName;
+                }
+            } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) {
+                return false; // gone
+            }
+        }
+
         // Whether UEVR can be loaded into the game. Protected: it opens, but without the rights to load anything (the
         // anti-cheat takes them away), or Windows runs it as a protected process. Elevated: it runs as administrator and
         // this program does not, so it does not open at all. Asks only for rights; changes nothing in the game.

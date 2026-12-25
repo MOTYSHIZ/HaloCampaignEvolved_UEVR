@@ -993,6 +993,79 @@ namespace HaloCEVR {
             File.SetLastWriteTimeUtc(ledger, DateTime.UtcNow.AddMinutes(-5));
             Check(Again().PutBack(DateTime.UtcNow) == ModsAside.Back.Done && Snapshot(content) == before);
 
+            // The launcher's own folder is gone, and with it its ledger: one unzipped somewhere else finds the copy in the
+            // set-aside folder, and with it the start that may still come up.
+            (content, data, aside) = Make("elsewhere");
+            before = Snapshot(content);
+            const string ledgerName = "HaloCEVRLauncher.set-aside.json";
+
+            ModsAside Elsewhere(string name) {
+                Directory.CreateDirectory(Path.Combine(root, "elsewhere", name));
+                var made = new ModsAside(Path.Combine(root, "elsewhere", name), said.Add, _ => running, (_, _) => up);
+                made.LookFor(new[] { content });
+                return made;
+            }
+
+            aside.SetAside(content, DateTime.UtcNow);
+            var folder = aside.Where!.Value.Aside;
+            Check(File.ReadAllText(Path.Combine(folder, ledgerName)) == File.ReadAllText(Path.Combine(data, ledgerName)));
+            Directory.Delete(data, true);
+            var other = Elsewhere("b");
+            Check(other.Pending && other.Where!.Value.Aside == folder && other.PutBack(DateTime.UtcNow) == ModsAside.Back.StartComing && ModsAside.Find(content).Count == 0);
+            Check(Back(other) && !other.Pending && Snapshot(content) == before && AsideFolders(content).Length == 0);
+
+            // A damaged ledger beside the launcher: the copy is used instead.
+            other.SetAside(content, DateTime.UtcNow);
+            File.WriteAllText(Path.Combine(root, "elsewhere", "b", ledgerName), "{");
+            Check(Back(Elsewhere("b")) && Snapshot(content) == before && AsideFolders(content).Length == 0);
+
+            // More than one folder left behind: all of them go back.
+            other = Elsewhere("c");
+            other.SetAside(content, DateTime.UtcNow);
+            Put(Path.Combine(content, paks, "pakchunk4-MJOLNIR.pak"), "four");
+            new ModsAside(Path.Combine(root, "elsewhere", "b"), said.Add, _ => running, (_, _) => up).SetAside(content, DateTime.UtcNow);
+            Check(AsideFolders(content).Length == 2);
+            File.Delete(Path.Combine(root, "elsewhere", "b", ledgerName));
+            File.Delete(Path.Combine(root, "elsewhere", "c", ledgerName));
+            Check(Back(Elsewhere("d")) && ModsAside.Find(content).Count == 43 && AsideFolders(content).Length == 0);
+            File.Delete(Path.Combine(content, paks, "pakchunk4-MJOLNIR.pak"));
+
+            // It is believed only about its own folder, this copy and these files.
+            other.SetAside(content, DateTime.UtcNow);
+            folder = other.Where!.Value.Aside;
+            File.Delete(Path.Combine(root, "elsewhere", "c", ledgerName));
+            var whole = File.ReadAllText(Path.Combine(folder, ledgerName));
+
+            void Rewrite(string name, System.Text.Json.Nodes.JsonNode? value) {
+                var node = System.Text.Json.Nodes.JsonNode.Parse(whole)!;
+                node[name] = value;
+                File.WriteAllText(Path.Combine(folder, ledgerName), node.ToJsonString());
+            }
+
+            Put(Path.Combine(root, "elsewhere", "evil", "evil.dll"), "evil");
+
+            foreach (var (name, value) in new (string, System.Text.Json.Nodes.JsonNode?)[] {
+                         ("Aside", Path.Combine(root, "elsewhere", "evil")), ("Content", Path.Combine(root, "elsewhere", "evil")), ("Items", new System.Text.Json.Nodes.JsonArray("evil.dll")), ("Items", null) }) {
+                Rewrite(name, value);
+                Check(Elsewhere("e") is { Pending: false } none && Back(none) && ModsAside.Find(content).Count == 0 && File.Exists(Path.Combine(folder, ledgerName)), name);
+            }
+
+            // Never a folder that another launcher, still running, has files in. Once that one is gone, it is taken over.
+            using (var ping = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!) {
+                var began = ping.StartTime.ToUniversalTime();
+                Check(Game.IsSameProcess(ping.Id, began) && !Game.IsSameProcess(ping.Id, began.AddMinutes(-1)) && !Game.IsSameProcess(int.MaxValue - 1, began));
+                var node = System.Text.Json.Nodes.JsonNode.Parse(whole)!;
+                (node["Launcher"], node["LauncherStarted"]) = (ping.Id, began);
+                File.WriteAllText(Path.Combine(folder, ledgerName), node.ToJsonString());
+                Check(Elsewhere("f") is { Pending: false } busy && Back(busy) && Fails(() => { busy.SetAside(content, DateTime.UtcNow); }) == ModsAside.OtherLauncher && ModsAside.Find(content).Count == 0);
+                File.WriteAllText(Path.Combine(root, "elsewhere", "f", ledgerName), node.ToJsonString()); // the same launcher folder, opened by another Windows user
+                Check(Elsewhere("f").PutBack(DateTime.UtcNow.AddMinutes(5)) == ModsAside.Back.InUse && ModsAside.Find(content).Count == 0);
+                ping.Kill();
+                ping.WaitForExit();
+            }
+
+            Check(Back(Elsewhere("f")) && Snapshot(content) == before && AsideFolders(content).Length == 0, string.Join(" | ", said.TakeLast(5)));
+
             // From here on, when they may go back. T is when Windows was asked for the anti-cheat's start.
             (content, data, aside) = Make("rule");
             before = Snapshot(content);
