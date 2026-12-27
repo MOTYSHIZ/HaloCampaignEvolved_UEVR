@@ -210,7 +210,7 @@ already in your `log.txt` — but please do not assume it is the cause and reins
 
 ## Install
 
-1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.97.0.zip`.
+1. From this repo's **Releases** page, download `HaloCEVR-Launcher-0.97.1.zip`.
 2. Unzip **all** of it into a folder of its own, for example `C:\Games\HaloCEVR`, and keep that
    folder: the launcher runs from it every time. Not inside the game's folder or inside
    `%APPDATA%\UnrealVRMod\` (the launcher refuses to run from either).
@@ -271,8 +271,8 @@ or changes the other.
 2. Start the game with **our** launcher, as always. MJOLNIR comes up by itself.
 3. Host or join a match from MJOLNIR's lobby.
 
-**On the Xbox app / Game Pass copy too, start the game from our launcher, not from MJOLNIR's.** It needs a
-launcher newer than v0.97.0. See [the steps](docs/PLAYING_ONLINE.md#mjolnir-core-with-the-xbox-app--game-pass-copy).
+**On the Xbox app / Game Pass copy too, start the game from our launcher, not from MJOLNIR's.** It needs
+v0.97.1 or newer. See [the steps](docs/PLAYING_ONLINE.md#mjolnir-core-with-the-xbox-app--game-pass-copy).
 
 Hold left Y with your left hand near your head for the scoreboard, and press left X there to talk. More
 in [Playing Online](docs/PLAYING_ONLINE.md#multiplayer-matches-with-mjolnir-core). Please report VR problems in
@@ -801,8 +801,8 @@ on Steam or the Microsoft Store / Game Pass.
 - **MJOLNIR Core:** the first campaign level loaded after a MJOLNIR match can put you in the wrong
   place; load it again. If MJOLNIR offers an update at the main menu, its **Update and restart**
   starts the game again without VR: choose not now, update from MJOLNIR's own launcher, then press
-  Launch in ours. The Microsoft Store / Game Pass copy starts with MJOLNIR, but no match has been
-  tried in VR on it yet.
+  Launch in ours. The Microsoft Store / Game Pass copy works with MJOLNIR from v0.97.1, but we have
+  only tried matches there on our own, with no other players.
 - **Fades to black** can show faint lines at the edges of the game's 2D picture while you
   turn your head.
 - **Entering VR sometimes fails.** The game either hangs while UEVR goes in, or comes up rendering
